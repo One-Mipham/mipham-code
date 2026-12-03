@@ -796,7 +796,10 @@
       "select_provider_hint": "选择提供商 → Enter 查看模型",
       "select_model_hint": "选择模型 → Enter 切换",
       "needs_api_key": "{provider} 需要 API Key",
-      "api_key_placeholder": "粘贴 API Key 后按 Enter..."
+      "api_key_placeholder": "粘贴 API Key 后按 Enter...",
+      "search_placeholder": "输入以筛选...",
+      "search_no_match": "（无匹配模型）",
+      "search_hint": "输入筛选 · ↑↓ 移动 · Enter 选择 · Esc 清空搜索"
     },
     "command_picker": {
       "title": "命令",

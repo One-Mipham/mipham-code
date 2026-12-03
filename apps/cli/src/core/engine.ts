@@ -492,6 +492,25 @@ export class QueryEngine {
     this.instructionsLoader = loader
   }
 
+  /**
+   * Re-root the instruction chain at `cwd` and rebuild the system prompt
+   * (`/cd` — the loader it was built from still points at the directory the
+   * session was opened in, so entering a worktree and coming back kept reading
+   * the old chain).
+   *
+   * `loadAll` resets the loader in place, which is what keeps this one object
+   * behind both consumers: the base prompt (via the context rebuilder, which
+   * re-reads from the same instance) and the per-path nested-file lookup.
+   * Returns false when no loader is registered (daemon/attach paths, where the
+   * instruction chain belongs to the host process).
+   */
+  reloadInstructions(cwd: string): boolean {
+    if (!this.instructionsLoader) return false
+    this.instructionsLoader.loadAll(cwd)
+    this.context.refreshSystemPrompt()
+    return true
+  }
+
   /** Register inference hook (DLP) configuration. */
   setInferenceHookConfig(config: InferenceHookConfig): void {
     this.inferenceHookConfig = config

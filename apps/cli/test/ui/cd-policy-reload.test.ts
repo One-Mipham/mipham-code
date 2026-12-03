@@ -50,16 +50,23 @@ function mkCtx(options: { remote?: boolean } = {}) {
     listRules: () => live,
   }
   const setRulesLoader = vi.fn()
+  const reloadInstructions = vi.fn(() => true)
   const ctx = {
     sessionId: 'cd-test',
     engine: {
       isRemote: options.remote === true,
       getPermission: () => (options.remote ? facade : permission),
       setRulesLoader,
+      reloadInstructions,
       getContext: () => ({ getLog: () => null }),
     },
   }
-  return { ctx: ctx as unknown as Parameters<typeof cdCmd>[0], permission, setRulesLoader }
+  return {
+    ctx: ctx as unknown as Parameters<typeof cdCmd>[0],
+    permission,
+    setRulesLoader,
+    reloadInstructions,
+  }
 }
 
 let dir: string
@@ -96,14 +103,32 @@ describe('/cd 重放新目录的策略，并说清搬不动的那一半', () => 
     expect(res.content).toContain('Project rules now read from this directory.')
   })
 
-  it('永远说清「启动时装载、仍属于原目录」的那三样', async () => {
-    const { ctx } = mkCtx()
+  it('指令链换到新目录；「仍属于原目录」只剩 config.yml 规则与 hooks', async () => {
+    const { ctx, reloadInstructions } = mkCtx()
     const res = await cdCmd(ctx, [dir])
 
-    expect(res.content).toContain('still belonging to the original directory until restart')
-    expect(res.content).toContain('config.yml permissionRules')
-    expect(res.content).toContain('hooks')
-    expect(res.content).toContain('instruction files')
+    expect(reloadInstructions).toHaveBeenCalledWith(resolve(dir))
+    expect(res.content).toContain(
+      'Instruction files (CLAUDE.md chain) now read from this directory.',
+    )
+
+    const stillOld = res.content
+      .split('\n')
+      .find((l) => l.includes('still belonging to the original directory until restart'))!
+    expect(stillOld).toContain('config.yml permissionRules')
+    expect(stillOld).toContain('hooks')
+    // 指令链已经不在这句话里了 —— 它刚刚被重放。
+    expect(stillOld).not.toContain('instruction files')
+  })
+
+  it('装载器缺席（reloadInstructions 返回 false）⇒ 明说指令链没换', async () => {
+    const { ctx, reloadInstructions } = mkCtx()
+    reloadInstructions.mockReturnValue(false)
+
+    const res = await cdCmd(ctx, [dir])
+
+    expect(res.content).toContain('Instruction files could not be reloaded in this mode.')
+    expect(res.content).not.toContain('Instruction files (CLAUDE.md chain) now read')
   })
 
   it('没有任何规则可重放 ⇒ 不许声称「已应用」', async () => {
@@ -135,12 +160,14 @@ describe('/cd 重放新目录的策略，并说清搬不动的那一半', () => 
       permissions: { allow: ['Bash(npm test)'], deny: [] },
       hooks: {},
     })
-    const { ctx, permission, setRulesLoader } = mkCtx({ remote: true })
+    const { ctx, permission, setRulesLoader, reloadInstructions } = mkCtx({ remote: true })
 
     const res = await cdCmd(ctx, [dir])
 
     expect(permission.allow).not.toHaveBeenCalled()
     expect(setRulesLoader).not.toHaveBeenCalled()
+    // 指令链也属于 daemon：本地重放只会与宿主分叉。
+    expect(reloadInstructions).not.toHaveBeenCalled()
     expect(res.content).toContain('attached to a daemon')
     expect(res.content).toContain('belong to the daemon')
     // 不许把内部实现细节当错误印出来

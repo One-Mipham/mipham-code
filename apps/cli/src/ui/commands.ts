@@ -27,6 +27,8 @@ import { miphamHome, workflowScriptDir, workflowScriptDirs, worktreeRoot } from 
 import { fixDoctor, fixConfig, fixCache, selectRepoClaudeFiles } from '../core/fix'
 import { fixCodeTarget } from '../core/fix-code'
 import { homedir } from 'node:os'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   runCrsiModification,
   approvePending,
@@ -110,7 +112,12 @@ import {
 } from '../core/improvement-track'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
 import { getPreference, setPreference } from '../config/preferences'
-import { loadCrossSessionConfig, tryRestoreFromBackup } from '../config/loader'
+import {
+  loadCrossSessionConfig,
+  tryRestoreFromBackup,
+  loadDisabledMcpServers,
+  saveDisabledMcpServers,
+} from '../config/loader'
 import { getWorkspaceTrust } from '../core/workspace-trust'
 import { getMemoryManager } from '../core/memory/memory-loader'
 import { auditMemoryDir } from '../core/memory/memory-audit'
@@ -4004,14 +4011,34 @@ const copyCmd: CommandHandler = (ctx, args) => {
  * folds index and worktree into one view; untracked files need `ls-files`
  * because no `git diff` sees them.
  */
-async function readGitChangeSummary(): Promise<{ stat: string; untracked: string[] }> {
+export interface GitChangeView {
+  stat: string
+  untracked: string[]
+  /** 改动文件的仓库相对路径（含已删除的文件 —— 它们的目录仍可能有 REVIEW.md）。 */
+  files: string[]
+  /** 仓库根（`git rev-parse --show-toplevel`）；拿不到时为空串。 */
+  root: string
+}
+
+async function readGitChangeSummary(): Promise<GitChangeView> {
   const { execSync } = await import('node:child_process')
   let stat = ''
+  let files: string[] = []
   try {
     stat = execSync('git diff --stat HEAD', { encoding: 'utf-8', timeout: 5000 }).trim()
+    files = execSync('git diff --name-only HEAD', { encoding: 'utf-8', timeout: 5000 })
+      .split('\n')
+      .filter(Boolean)
   } catch {
     // No HEAD yet (fresh repository) — fall back to the index/worktree diff.
     stat = execSync('git diff --stat', { encoding: 'utf-8', timeout: 5000 }).trim()
+    try {
+      files = execSync('git diff --name-only', { encoding: 'utf-8', timeout: 5000 })
+        .split('\n')
+        .filter(Boolean)
+    } catch {
+      files = []
+    }
   }
   let untracked: string[] = []
   try {
@@ -4025,7 +4052,67 @@ async function readGitChangeSummary(): Promise<{ stat: string; untracked: string
     // Not a repository / git unavailable — the stat call above already decided
     // whether there is anything to report.
   }
-  return { stat, untracked }
+  let root = ''
+  try {
+    root = execSync('git rev-parse --show-toplevel', { encoding: 'utf-8', timeout: 5000 }).trim()
+  } catch {
+    // Not a repository — no folder-level REVIEW.md discovery.
+  }
+  return { stat, untracked, files: [...files, ...untracked], root }
+}
+
+const REVIEW_DOC_NAME = 'REVIEW.md'
+/** 单份 REVIEW.md 的读取上限 —— 评审指令不是被评审的代码，不需要整本进提示词。 */
+const REVIEW_DOC_MAX_CHARS = 8_000
+/** 所有 REVIEW.md 合计上限 —— 防止大仓里几十份文档把提示词挤爆。 */
+const REVIEW_DOCS_TOTAL_MAX_CHARS = 32_000
+
+/**
+ * 改动文件祖先目录里的 REVIEW.md（仓库根 → 由外到内）。
+ *
+ * 语义与 `CLAUDE.md` 的加载链一致：外层先读、内层后读，越具体越靠后。
+ * 同一份文件被多个改动文件共享时只收一次。`readFile` 返回 `null` 表示不存在，
+ * 由调用方提供，因此这条发现逻辑不碰真文件系统也能测。
+ */
+export function collectReviewDocs(
+  files: string[],
+  readFile: (relativePath: string) => string | null,
+): Array<{ path: string; content: string }> {
+  const dirs = new Set<string>([''])
+  for (const file of files) {
+    const norm = file.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (norm === '') continue
+    const parts = norm.split('/')
+    let cur = ''
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur === '' ? parts[i]! : `${cur}/${parts[i]!}`
+      dirs.add(cur)
+    }
+  }
+  const depth = (dir: string) => (dir === '' ? 0 : dir.split('/').length)
+  const ordered = [...dirs].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
+  const docs: Array<{ path: string; content: string }> = []
+  let budget = REVIEW_DOCS_TOTAL_MAX_CHARS
+  for (const dir of ordered) {
+    if (budget <= 0) break
+    const path = dir === '' ? REVIEW_DOC_NAME : `${dir}/${REVIEW_DOC_NAME}`
+    const content = readFile(path)
+    if (content === null || content.trim() === '') continue
+    const clipped = content.slice(0, Math.min(REVIEW_DOC_MAX_CHARS, budget))
+    budget -= clipped.length
+    docs.push({ path, content: clipped })
+  }
+  return docs
+}
+
+/** 把收集到的 REVIEW.md 拼成提示词里的一段；没有文档时返回空串。 */
+function formatReviewDocs(docs: Array<{ path: string; content: string }>): string {
+  if (docs.length === 0) return ''
+  const blocks = docs.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
+  return (
+    `\n\nFolder-level review instructions — REVIEW.md files in folders above the changed files. ` +
+    `Outer folders come first, inner folders last; where they conflict, the inner one wins.\n\n${blocks}`
+  )
 }
 
 const diffCmd: CommandHandler = async (_ctx) => {
@@ -4863,21 +4950,22 @@ function gitDiffBridgeCmd(opts: {
   noChangesKey: string
   runningKey: string
   errorKey: string
-  /** Either a fixed prompt, or a builder that reads the command args. A builder
-   *  may return an `{ error }` envelope instead — used when the args are
-   *  unusable, so the command reports that rather than forwarding a prompt the
-   *  user's flag never reached. */
-  forwardToAI: string | ((args: string[]) => string | { error: string })
+  /** Either a fixed prompt, or a builder that reads the command args and the
+   *  change view. A builder may return an `{ error }` envelope instead — used
+   *  when the args are unusable, so the command reports that rather than
+   *  forwarding a prompt the user's flag never reached. */
+  forwardToAI: string | ((args: string[], change: GitChangeView) => string | { error: string })
 }): CommandHandler {
   return async (ctx, args) => {
     const t = resolveT(ctx)
     try {
-      const { stat, untracked } = await readGitChangeSummary()
+      const change = await readGitChangeSummary()
+      const { stat, untracked } = change
       if (!stat && untracked.length === 0) {
         return { content: `─ ${opts.label} ─\n\n${t(opts.noChangesKey)}` }
       }
       const forwarded =
-        typeof opts.forwardToAI === 'function' ? opts.forwardToAI(args) : opts.forwardToAI
+        typeof opts.forwardToAI === 'function' ? opts.forwardToAI(args, change) : opts.forwardToAI
       if (typeof forwarded === 'object') {
         return { content: `─ ${opts.label} ─\n\n${forwarded.error}` }
       }
@@ -4953,9 +5041,19 @@ const codeReviewCmd = gitDiffBridgeCmd({
   noChangesKey: 'commands.code_review.no_changes',
   runningKey: 'commands.code_review.running',
   errorKey: 'commands.code_review.error',
-  forwardToAI: (args) => {
+  forwardToAI: (args, change) => {
     const maxFindings = resolveMaxFindings(args)
     if (!maxFindings.ok) return { error: maxFindings.error }
+    const baseDir = change.root !== '' ? change.root : process.cwd()
+    const reviewDocs = formatReviewDocs(
+      collectReviewDocs(change.files, (rel) => {
+        try {
+          return readFileSync(join(baseDir, rel), 'utf-8')
+        } catch {
+          return null
+        }
+      }),
+    )
     const cap =
       maxFindings.value === 'all'
         ? ' Report every finding, however many there are.'
@@ -4975,7 +5073,7 @@ const codeReviewCmd = gitDiffBridgeCmd({
       `Do not report reuse, simplification, efficiency, architecture or test-coverage cleanups — /simplify owns those. ` +
       `Mark each finding with exactly one severity: important (this change introduced or worsened it), ` +
       `pre_existing (it was already there before this change), or nit (minor). ` +
-      `End the summary with one suggested fix. If there is nothing to report, write exactly: "Code review found no issues."${cap}`
+      `End the summary with one suggested fix. If there is nothing to report, write exactly: "Code review found no issues."${cap}${reviewDocs}`
     )
   },
 })
@@ -5309,10 +5407,10 @@ const cdCmd: CommandHandler = async (ctx, args) => {
     ctx.setGitBranch?.((await import('../core/git-pr')).readGitBranch())
 
     // `/cd` 只搬了 cwd，而**按目录装载的闸门**分两半：
-    //   • 能在这里重放的 —— `.mipham/rules/*.md` 与 settings.json 的 permission 规则；
-    //   • 启动时一次性装载、搬不动的 —— config.yml 的 permissionRules、hooks、
-    //     指令文件（CLAUDE.md 链）。它们仍然属于**原来的**目录。
-    // 后半段必须说出口：否则用户以为自己已经在新项目的策略下，而实际生效的
+    //   • 能在这里重放的 —— `.mipham/rules/*.md`、settings.json 的 permission 规则，
+    //     以及指令文件（CLAUDE.md 链，`reloadInstructions` 重新锚定装载器并重刷系统提示）；
+    //   • 启动时一次性装载、搬不动的 —— config.yml 的 permissionRules 与 hooks。
+    // 后者必须说出口：否则用户以为自己已经在新项目的策略下，而实际生效的
     // 是上一个仓库的那一套。重放前半段是纯收紧/纯重放，不会放宽任何东西。
     const notes: string[] = []
     try {
@@ -5350,13 +5448,23 @@ const cdCmd: CommandHandler = async (ctx, args) => {
           notes.push(`Applied ${applied} settings.json permission rule(s) from this directory.`)
         ctx.engine.setRulesLoader(new RulesLoader(resolved))
         notes.push('Project rules now read from this directory.')
+        // The instruction chain is loaded once at startup and the loader that
+        // built the prompt still points at the directory the session opened in.
+        // Re-root it in place; the context rebuilder re-reads from the same
+        // loader instance, so the base prompt (and the per-path nested lookup)
+        // both move to the new directory.
+        notes.push(
+          ctx.engine.reloadInstructions(resolved)
+            ? 'Instruction files (CLAUDE.md chain) now read from this directory.'
+            : 'Instruction files could not be reloaded in this mode.',
+        )
       }
     } catch (err) {
       notes.push(`Could not reload this directory's policy: ${(err as Error).message}`)
     }
     notes.push(
       'Loaded at startup and still belonging to the original directory until restart: ' +
-        'config.yml permissionRules, hooks, and instruction files (CLAUDE.md chain).',
+        'config.yml permissionRules and hooks.',
     )
 
     try {
@@ -6516,6 +6624,13 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
         content: `Server "${sanitizeInlineField(name)}" not found in config.\n\nConfigured: ${mcpServers.map((s) => sanitizeInlineField(s.name)).join(', ') || '(none)'}`,
       }
     }
+    // Disabled is a gate on starting it, so an explicit connect must not tunnel
+    // through it — otherwise "off" lasts exactly until the next `/mcp connect`.
+    if (loadDisabledMcpServers().has(name)) {
+      return {
+        content: `Server "${sanitizeInlineField(name)}" is disabled. Run \`/mcp enable ${sanitizeInlineField(name)}\` first.`,
+      }
+    }
     const isOAuth = config.auth?.type === 'oauth'
     const label = isOAuth ? `${name} (OAuth)` : name
     try {
@@ -6631,7 +6746,13 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
 
     const toolsMap = ctx.engine.getTools()
     const lines: string[] = ['── MCP Reload ──', '']
+    const disabled = loadDisabledMcpServers()
     for (const config of mcpServers) {
+      if (disabled.has(config.name)) {
+        unregisterMcpServerTools(config.name, toolsMap)
+        lines.push(`⏸ ${sanitizeInlineField(config.name)} — disabled, skipped.`)
+        continue
+      }
       // Tools live in the engine registry, not in the connection: drop them before
       // reconnecting so a server that no longer offers a tool does not leave a
       // dead entry registered.
@@ -6649,9 +6770,90 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
     return { content: lines.join('\n') }
   }
 
+  // /mcp enable|disable <name|all>
+  if (sub === 'enable' || sub === 'disable') {
+    const disabling = sub === 'disable'
+    const heading = `MCP ${disabling ? 'Disable' : 'Enable'}`
+    const mcpServers = ctx.config.skills?.mcpServers ?? []
+    if (mcpServers.length === 0) {
+      return { content: `── ${heading} ──\n\nNo MCP servers configured.` }
+    }
+    const disabled = loadDisabledMcpServers()
+    const target = args[1]
+
+    // 没有服务器名时 CC 会打开 MCP 屏幕；这里没有屏幕，就把当前状态列出来并给
+    // 用法。假装打开了一个不会出现的界面，比什么都不做更坏。
+    if (!target) {
+      const lines = [`── ${heading} ──`, '']
+      for (const s of mcpServers) {
+        const state = disabled.has(s.name) ? '⏸ disabled' : '● enabled '
+        lines.push(`  ${state}  ${sanitizeInlineField(s.name)}`)
+      }
+      lines.push('', `Usage: /mcp ${sub} <server-name>  |  /mcp ${sub} all`)
+      return { content: lines.join('\n') }
+    }
+
+    if (target !== 'all' && !mcpServers.some((s) => s.name === target)) {
+      return {
+        content: [
+          `── ${heading} ──`,
+          '',
+          `Server "${sanitizeInlineField(target)}" not found in config.`,
+          `Configured: ${mcpServers.map((s) => sanitizeInlineField(s.name)).join(', ')}`,
+        ].join('\n'),
+      }
+    }
+
+    const targets = target === 'all' ? mcpServers.map((s) => s.name) : [target]
+    const next = new Set(disabled)
+    for (const name of targets) {
+      if (disabling) next.add(name)
+      else next.delete(name)
+    }
+
+    // Persist the gate **before** acting on connections: if the write fails, a
+    // server that looked disabled would come straight back next session.
+    let savedPath: string
+    try {
+      savedPath = saveDisabledMcpServers(next)
+    } catch (err) {
+      return {
+        content: `── ${heading} ──\n\nFailed to update settings.json: ${sanitizeInlineField(String(err))}`,
+      }
+    }
+
+    const lines = [
+      `── ${heading}: ${target === 'all' ? 'all' : sanitizeInlineField(target)} ──`,
+      '',
+    ]
+    for (const name of targets) {
+      if (disabling) {
+        client.disconnect(name)
+        unregisterMcpServerTools(name, ctx.engine.getTools())
+        lines.push(
+          `⏸ ${sanitizeInlineField(name)} — disabled; it will not start in future sessions.`,
+        )
+      } else {
+        const config = mcpServers.find((s) => s.name === name)!
+        try {
+          await client.connect(config)
+          const registered = registerMcpServerTools(name, ctx.engine.getTools())
+          lines.push(`🟢 ${sanitizeInlineField(name)} — enabled; ${registered} tool(s) registered.`)
+        } catch (err) {
+          lines.push(
+            `🔴 ${sanitizeInlineField(name)} — enabled, but connecting failed: ${sanitizeInlineField(String(err))}`,
+          )
+        }
+      }
+    }
+    lines.push('', `Saved to ${savedPath}.`)
+    return { content: lines.join('\n') }
+  }
+
   // /mcp (default status)
   const configuredServers = ctx.config.skills?.mcpServers ?? []
   const liveConnections = client.listConnections()
+  const disabledServers = loadDisabledMcpServers()
 
   const lines: string[] = ['── MCP Servers ──', '']
 
@@ -6660,16 +6862,19 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
     lines.push('')
     for (const s of configuredServers) {
       const live = liveConnections.find((c) => c.config.name === s.name)
-      const statusIcon = live
-        ? live.status === 'connected'
-          ? '🟢'
-          : live.status === 'connecting'
-            ? '🟡'
-            : live.status === 'error'
-              ? '🔴'
-              : '⚪'
-        : '⚪'
-      const statusLabel = live ? live.status : 'not started'
+      const isDisabled = disabledServers.has(s.name)
+      const statusIcon = isDisabled
+        ? '⏸'
+        : live
+          ? live.status === 'connected'
+            ? '🟢'
+            : live.status === 'connecting'
+              ? '🟡'
+              : live.status === 'error'
+                ? '🔴'
+                : '⚪'
+          : '⚪'
+      const statusLabel = isDisabled ? 'disabled' : live ? live.status : 'not started'
       const oauthTag = s.auth?.type === 'oauth' ? ' [OAuth]' : ''
       lines.push(`  ${statusIcon} ${sanitizeInlineField(s.name)}${oauthTag}  [${statusLabel}]`)
       const transportInfo = s.url
@@ -6691,6 +6896,8 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
   lines.push('  /mcp disconnect <name>  Disconnect from a server')
   lines.push('  /mcp reconnect <name>  Reconnect a dropped server (with backoff)')
   lines.push('  /mcp reload            Disconnect all and reconnect')
+  lines.push('  /mcp enable <name|all>  Enable a disabled server (persisted, user level)')
+  lines.push('  /mcp disable <name|all> Disable a server so it stops starting')
   lines.push('')
   lines.push('── Protocol ──')
   lines.push('MCP stdio transport (JSON-RPC 2.0) — fully implemented.')
@@ -7907,7 +8114,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/marketplace': 'Manage marketplace sources (add/list/remove)',
   '/browse-marketplace': 'Browse skills across all marketplace sources',
   '/remove-skill': 'Remove an installed skill',
-  '/mcp': 'MCP server status',
+  '/mcp': 'MCP server status; enable/disable servers',
   '/plugins': 'List installed plugins',
   '/plugin':
     'List plugins (alias of /plugins; use /install-plugin, /remove-plugin, /plugin-enable, /plugin-disable to manage)',

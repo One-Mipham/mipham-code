@@ -796,7 +796,10 @@
       "select_provider_hint": "Select a provider → Enter to see models",
       "select_model_hint": "Select a model → Enter to switch",
       "needs_api_key": "{provider} requires an API Key",
-      "api_key_placeholder": "Paste API Key and press Enter..."
+      "api_key_placeholder": "Paste API Key and press Enter...",
+      "search_placeholder": "Type to filter...",
+      "search_no_match": "(no matching models)",
+      "search_hint": "Type to filter · ↑↓ move · Enter select · Esc clears search"
     },
     "command_picker": {
       "title": "Commands",

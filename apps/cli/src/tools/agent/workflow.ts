@@ -18,6 +18,8 @@ export const workflowTool: ToolDefinition = {
     '## Primitives\n\n' +
     '- agent(prompt: string, opts?: {label?, phase?, schema?, model?, effort?, isolation?}): Promise<any> — spawn a subagent. ' +
     'Without schema, returns final text as string. With schema (JSON Schema), returns validated object — retries on mismatch.\n' +
+    '- stopAgent(id: string): number — abort the agent(s) started with `label: id`; the rest keep running. ' +
+    'Returns how many live calls were stopped (0 = already finished). The stopped call rejects with AbortError.\n' +
     '- parallel(thunks: Array<() => Promise<any>>): Promise<any[]> — BARRIER: runs all thunks concurrently, waits for all. ' +
     'Failed thunks resolve to null. Use filter(Boolean) before consuming results.\n' +
     '- pipeline(items: T[], ...stages): Promise<any[]> — NO barrier: each item flows through all stages independently. ' +

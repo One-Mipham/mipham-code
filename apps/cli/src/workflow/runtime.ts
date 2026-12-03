@@ -107,6 +107,17 @@ export async function runWorkflow(
 
   const budget = createBudget(budgetTotal)
 
+  /**
+   * Running agent calls by id, so the script can stop **one** of them.
+   *
+   * A Set per id because labels are script-chosen and two live calls may share
+   * one (a fan-out with the same `label`); stopping an id stops all of them.
+   * The controller is registered synchronously inside `runAgent` — before its
+   * first `await` — so `const p = agent(...); stopAgent('x')` works even though
+   * the call has not yielded yet.
+   */
+  const runningAgents = new Map<string, Set<AbortController>>()
+
   // Wrap primitives with journal recording + cache support
   const runAgent = async (prompt: string, opts?: Record<string, unknown>) => {
     // Check cache first
@@ -123,10 +134,16 @@ export async function runWorkflow(
     const phase = (opts?.phase as string) || 'default'
     const startTime = Date.now()
 
+    const controller = new AbortController()
+    const controllers = runningAgents.get(agentId) ?? new Set<AbortController>()
+    controllers.add(controller)
+    runningAgents.set(agentId, controllers)
+
     bus.emitEvent({ type: 'agent:start', agentId, label: agentId, phase })
 
     let result: unknown
     try {
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
       result = await workflowAgent(
         prompt,
         registry,
@@ -135,6 +152,7 @@ export async function runWorkflow(
           ...(opts || {}),
           permissionSystem: permission,
           services: engine.getSubAgentServices(),
+          signal: controller.signal,
         } as Record<string, unknown>,
         llm,
       )
@@ -161,6 +179,9 @@ export async function runWorkflow(
       // Still rethrow: a script that awaits this call must see the rejection, and
       // the catch below turns it into the run's own error message.
       throw err
+    } finally {
+      controllers.delete(controller)
+      if (controllers.size === 0) runningAgents.delete(agentId)
     }
 
     const durationMs = Date.now() - startTime
@@ -197,6 +218,29 @@ export async function runWorkflow(
     return pending
   }
 
+  /**
+   * Abort the agent(s) running under `id` (the `label` given to `agent()`), and
+   * leave every other call untouched. Returns how many live calls were stopped,
+   * so a script can tell "stopped it" from "it had already finished".
+   *
+   * The abort surfaces as a rejected `agent()` promise (`AbortError`) — a script
+   * that awaited it sees the rejection, and one that fire-and-forgot gets the
+   * run's journal/error handling for free. There is no path from here to "the
+   * whole workflow stops": that is the point of this being per-call.
+   */
+  const stopAgent = (id: string): number => {
+    const controllers = runningAgents.get(id)
+    if (!controllers) return 0
+    let stopped = 0
+    for (const controller of controllers) {
+      if (!controller.signal.aborted) {
+        controller.abort()
+        stopped++
+      }
+    }
+    return stopped
+  }
+
   const wrappedPhase = (title: string) => {
     phasePrimitive(title)
     bus.emitEvent({ type: 'phase:start', phase: title, timestamp: Date.now() })
@@ -222,6 +266,7 @@ export async function runWorkflow(
   // Inject primitives into the context (sealed so their constructor chain
   // can't reach host globals via `fn.constructor('return process')()`).
   sandboxCtx.agent = sealValue(agent)
+  sandboxCtx.stopAgent = sealValue(stopAgent)
   sandboxCtx.parallel = sealValue(parallel)
   sandboxCtx.pipeline = sealValue(pipeline)
   // verify()/judge() fan out their own agent calls, so they need the run's agent

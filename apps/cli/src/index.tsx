@@ -11,6 +11,7 @@ import {
   loadCrossSessionConfig,
   loadSettingsJson,
   settingsPathFor,
+  loadDisabledMcpServers,
 } from './config/loader'
 import { getPreference } from './config/preferences'
 import {
@@ -315,7 +316,13 @@ async function connectMcpServers(
   mcpServers: McpServerConfig[],
   tools: ReturnType<typeof createToolRegistry>,
 ): Promise<McpConnectFailure[]> {
-  if (mcpServers.length === 0) return []
+  // `/mcp disable` is a gate on *starting* a server, not just on its tools:
+  // disabled entries are filtered before any process is spawned. The filter
+  // lives here (the single startup path) so a future caller cannot connect a
+  // disabled server by forgetting a check of its own.
+  const disabled = loadDisabledMcpServers()
+  const activeServers = mcpServers.filter((s) => !disabled.has(s.name))
+  if (activeServers.length === 0) return []
   const mcp = McpClient.getInstance()
   // A server that dies mid-session should come back on its own; the retry is
   // bounded and stops early on a definitive refusal. `MIPHAM_MCP_AUTO_RECONNECT=0`
@@ -324,7 +331,7 @@ async function connectMcpServers(
   // Wire runtime tool-list changes before connect so mid-connect updates land.
   syncMcpToolsOnChange(mcp, tools)
   const results = await Promise.allSettled(
-    mcpServers.map(async (server) => {
+    activeServers.map(async (server) => {
       await mcp.connect(server)
       registerMcpServerTools(server.name, tools)
     }),
@@ -333,7 +340,7 @@ async function connectMcpServers(
   for (let i = 0; i < results.length; i++) {
     const result = results[i]!
     if (result.status === 'rejected') {
-      const name = mcpServers[i]!.name
+      const name = activeServers[i]!.name
       const reason = String(result.reason)
       failures.push({ name, reason })
       // Say the retry out loud when there is one: the client is already trying

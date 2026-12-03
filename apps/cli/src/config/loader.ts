@@ -993,6 +993,52 @@ export function removeSettingsRule(
   return null
 }
 
+/**
+ * settings.json key holding the MCP server names the user turned off with
+ * `/mcp disable` (user level only — see `loadDisabledMcpServers`).
+ */
+export const DISABLED_MCP_KEY = 'disabledMcpServers'
+
+/**
+ * MCP servers the user turned off, read from the **user-level** settings.json.
+ *
+ * User level only on purpose: a project-level file would let a repository
+ * silently disable the operator's own servers for every session in that tree —
+ * the same trust problem `permissions.allow` has, resolved the same way (the
+ * loader only reads the user's file).
+ *
+ * A malformed settings.json yields an empty set here rather than an error: this
+ * runs on the startup path, where throwing would take the session down before
+ * the user could fix the file. The writer (`saveDisabledMcpServers`) still
+ * refuses to clobber it.
+ */
+export function loadDisabledMcpServers(): Set<string> {
+  try {
+    const doc = readSettingsDoc(settingsPathFor('user'))
+    const list = doc[DISABLED_MCP_KEY]
+    if (!Array.isArray(list)) return new Set()
+    return new Set(list.filter((v): v is string => typeof v === 'string'))
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * Persist the full disabled-server set (sorted, deduped). An empty set removes
+ * the key entirely, so "never disabled anything" and "edited it back" look the
+ * same in the file. Returns the path written; throws if settings.json is not
+ * valid JSON or is not an object — the user's other settings live there.
+ */
+export function saveDisabledMcpServers(names: Iterable<string>): string {
+  const path = settingsPathFor('user')
+  const doc = readSettingsDoc(path)
+  const sorted = [...new Set(names)].sort()
+  if (sorted.length === 0) delete doc[DISABLED_MCP_KEY]
+  else doc[DISABLED_MCP_KEY] = sorted
+  writeSettingsDoc(path, doc)
+  return path
+}
+
 export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
   // `null` when cwd is the home directory, where the "project" config *is* the user
   // config read further down (`MIPHAM_HOME` and `join(cwd, MIPHAM_DIR)` coincide) —

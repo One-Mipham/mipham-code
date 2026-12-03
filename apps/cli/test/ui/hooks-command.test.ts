@@ -31,6 +31,8 @@ vi.mock('../../src/config/loader', () => ({
   },
   loadCrossSessionConfig: () => ({}),
   tryRestoreFromBackup: () => false,
+  loadDisabledMcpServers: () => new Set<string>(),
+  saveDisabledMcpServers: () => '',
 }))
 
 let trusted = false

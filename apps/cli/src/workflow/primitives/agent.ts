@@ -42,6 +42,11 @@ export interface WorkflowAgentOpts {
   services?: SubAgentServices
   /** Run the agent in an isolated git worktree (optional). */
   isolation?: 'worktree'
+  /**
+   * Abort this call without touching its siblings (`stopAgent(id)` in the
+   * workflow sandbox aborts the controller behind this signal).
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -168,6 +173,7 @@ export async function workflowAgent(
         effort: opts.effort,
         allowedTools: undefined, // use all tools by default
         worktreePath,
+        signal: opts.signal,
         // The prompt is computed by the script, not typed by the user — say so,
         // so text the script relayed from a file or another agent cannot pass
         // as the user's own opening instruction.
