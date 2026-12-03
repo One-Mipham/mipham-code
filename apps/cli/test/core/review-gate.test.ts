@@ -79,6 +79,19 @@ describe('buildReviewPrompt', () => {
     expect(p).toContain('fixed in main.rs')
     expect(p).toContain('VERDICT: PASS')
   })
+
+  it('names the three failure invariants explicitly', () => {
+    const prompt = buildReviewPrompt({
+      cwd: '/r',
+      userPrompt: 'x',
+      changedFiles: [],
+      round: 1,
+      maxRounds: 2,
+    })
+    expect(prompt).toContain('不相交')
+    expect(prompt).toContain('交叉一致')
+    expect(prompt).toContain('静默修正')
+  })
 })
 
 function runnerRegistry(provider: ProviderInstance): ProviderRegistry {

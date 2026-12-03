@@ -26,11 +26,11 @@ describe('measureCapture', () => {
     })
     expect(res.off).toHaveLength(1)
     expect(res.on).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(4) // safe-coding 的 gate 题，不含 sealed
-    expect(res.on[0]!.total).toBe(4)
+    expect(res.off[0]!.total).toBe(6) // safe-coding 的 gate 题，不含 sealed
+    expect(res.on[0]!.total).toBe(6)
     expect(res.oraclePassed).toBe(true)
-    expect(res.capture.tasksTotal).toBe(4)
-    expect(res.capture.tasksUsed).toBe(4)
+    expect(res.capture.tasksTotal).toBe(6)
+    expect(res.capture.tasksUsed).toBe(6)
   })
 
   it('off 全错 / on 全对 ⇒ 捕获率 = 1（吃满上界）', async () => {
@@ -72,7 +72,7 @@ describe('measureSealed', () => {
       k: 1,
     })
     expect(res.off).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(1) // sealed 只有一题 ⇒ 没跑 gate 的 4 题
+    expect(res.off[0]!.total).toBe(1) // sealed 只有一题 ⇒ 没跑 gate 的 6 题
     expect(res.capture.tasksTotal).toBe(1)
     expect(res.capture.rate).toBeCloseTo(1, 6)
     expect(res.oraclePassed).toBe(true)

@@ -10,18 +10,18 @@ import { loadPerformanceTasks, judgeGeneratedCode } from '../../src/core/task-pe
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 15 题，id 唯一', () => {
-    expect(tasks).toHaveLength(15)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(15)
+  it('共 17 题，id 唯一', () => {
+    expect(tasks).toHaveLength(17)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(17)
   })
 
-  it('每组 5 题（safe-coding / tdd / 无标签）', () => {
+  it('每组题数（untagged 5 / safe-coding 7 / tdd 5）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 5, tdd: 5 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 7, tdd: 5 })
   })
 
   it('每题都带 oracleCode，且参考解能过自己的冻结测试', () => {
@@ -49,11 +49,16 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('每组 4 gate + 1 sealed', () => {
-    for (const group of [undefined, 'safe-coding', 'tdd']) {
+  it('分组池形（safe-coding 6 gate + 1 sealed，其余 4 + 1）', () => {
+    const gateCounts: Array<[string | undefined, number]> = [
+      [undefined, 4],
+      ['safe-coding', 6],
+      ['tdd', 4],
+    ]
+    for (const [group, gateCount] of gateCounts) {
       const gate = loadPerformanceTasks().filter((t) => t.skill === group)
       const sealed = loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === group)
-      expect(gate, String(group)).toHaveLength(4)
+      expect(gate, String(group)).toHaveLength(gateCount)
       expect(sealed, String(group)).toHaveLength(1)
     }
   })
