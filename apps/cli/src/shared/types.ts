@@ -709,6 +709,8 @@ export interface ToolContext {
    * leaves the gate's counter at zero and the gate silently never fires.
    */
   onFileWrite?: (path: string) => void
+  /** Report an executed Bash command (success or failure). The verification baseline observes these. */
+  onCommand?: (command: string, ok: boolean) => void
   /**
    * Cancellation for the turn this tool call belongs to.
    *

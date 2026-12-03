@@ -13,6 +13,7 @@ import type { AgentDefinition } from '../agent/types'
 import type { ProviderRegistry } from '../providers/registry'
 import type { ToolDefinition } from '../shared/index.ts'
 import type { PermissionSystem } from './permission'
+import type { BaselineReport } from './verification-baseline'
 export { writtenPathsFor } from './write-paths'
 
 export interface ReviewRequest {
@@ -23,6 +24,8 @@ export interface ReviewRequest {
   maxRounds: number
   /** round > 1 时携带上一轮 findings,供复核而不是从头再报一遍。 */
   previousFindings?: string
+  /** 机械检查的观察结果:哪些跑了(含成败)、哪些没跑。 */
+  baseline?: BaselineReport
   /** 作者对着 findings 的最后一条说明(申辩或已修复说明),截断后传入。 */
   authorResponse?: string
   /** 本轮 turn 的取消信号 —— Ctrl+C / daemon stop 必须能取消评审。 */
@@ -88,6 +91,22 @@ export function buildReviewPrompt(req: ReviewRequest): string {
       ? req.changedFiles.map((f) => `- ${f}`)
       : ['- (没有记录到具体路径;请在工作目录里自行辨认本轮产物)']),
   ]
+
+  if (req.baseline) {
+    lines.push('', '机械检查状态:')
+    lines.push(`- 期望: ${req.baseline.expected.join(' / ') || '(无)'}`)
+    if (req.baseline.ran.length === 0) {
+      lines.push('- 已跑: (无)')
+    } else {
+      lines.push('- 已跑:')
+      for (const run of req.baseline.ran) {
+        const outcome = run.ok ? '通过' : '失败'
+        lines.push(`  - ${run.command} → ${outcome}${run.stale ? '(最后一次修改之前,不算数)' : ''}`)
+      }
+    }
+    lines.push(`- 未运行: ${req.baseline.missing.join(' / ') || '(无)'}`)
+    lines.push('未运行的检查不得当作已通过。')
+  }
 
   if (req.round > 1) {
     lines.push(

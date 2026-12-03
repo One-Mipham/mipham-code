@@ -17,6 +17,7 @@ import { recordToolCall } from '../telemetry/index'
 import type { ExperienceRuleEngine } from '../core/rule-engine.js'
 import { runPreToolGate } from '../core/tool-gate'
 import { writtenPathsFor } from '../core/write-paths'
+import { commandFor } from '../core/command-taps'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from '../core/inference-hook'
 import type { SubAgentServices } from './services'
 
@@ -848,6 +849,12 @@ export class SubAgent {
                 toolContext.onFileWrite?.(p)
               }
             }
+
+            // Command tap for the verification baseline. Deliberately outside
+            // the success branch: a failed run is a reading, not evidence that
+            // the check never ran.
+            const command = commandFor(tu.name, effectiveInput)
+            if (command !== undefined) toolContext.onCommand?.(command, result.success)
 
             if (sisFixSignature) {
               this.services?.gate.preflight?.()?.recordOutcome(sisFixSignature, result.success)

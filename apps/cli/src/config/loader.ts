@@ -1056,6 +1056,33 @@ export function loadReviewGateConfig(): ReviewGateSettings {
   }
 }
 
+export interface VerificationSettings {
+  enabled: boolean
+}
+
+/** Verification baseline defaults: on. */
+export const DEFAULT_VERIFICATION: VerificationSettings = { enabled: true }
+
+/**
+ * Verification baseline config, read from the **user-level** settings.json.
+ *
+ * User level only: a project file must not be able to turn the self-check off.
+ * A malformed file yields the defaults rather than throwing — startup path.
+ */
+export function loadVerificationConfig(): VerificationSettings {
+  try {
+    const doc = readSettingsDoc(settingsPathFor('user'))
+    const raw = doc.verification
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_VERIFICATION }
+    const obj = raw as Record<string, unknown>
+    return {
+      enabled: typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_VERIFICATION.enabled,
+    }
+  } catch {
+    return { ...DEFAULT_VERIFICATION }
+  }
+}
+
 /**
  * Persist the full disabled-server set (sorted, deduped). An empty set removes
  * the key entirely, so "never disabled anything" and "edited it back" look the

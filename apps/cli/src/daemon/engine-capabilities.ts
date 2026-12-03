@@ -33,7 +33,7 @@ import { HookEngine } from '../core/hooks'
 import { registerBuiltinHooks } from '../core/merge-gate'
 import { loadHookConfigs } from '../core/hooks-config'
 import { isSafeMode } from '../core/safe-mode'
-import { loadReviewGateConfig, loadSettingsJson } from '../config/loader'
+import { loadReviewGateConfig, loadVerificationConfig, loadSettingsJson } from '../config/loader'
 import { createReviewRunner } from '../core/review-gate'
 import { getWorkspaceTrust, warnProjectHooksSkipped } from '../core/workspace-trust'
 import { AgentRegistry } from '../agent/agent-registry'
@@ -237,6 +237,12 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
       permission: engine.getPermission(),
       services: engine.getSubAgentServices(),
     }),
+  })
+
+  // Verification baseline: observation only, session cwd (same as the reviewer).
+  engine.setVerificationBaseline({
+    ...loadVerificationConfig(),
+    cwd: opts.cwd,
   })
 }
 

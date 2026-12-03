@@ -1018,6 +1018,8 @@
     "turn_refused_reason": "The model declined this request: {reason}",
     "stop_hook_budget_spent": "The Stop hook asked for more work (\"{reason}\"), but this turn has used all {max} of its tool-calling rounds — stopping here. Send another message to continue.",
     "review_gate_error": "Review gate could not run: {message}. Continuing without a review.",
+    "verification_missing": "This turn wrote source files after the last mechanical check — these baseline checks have not run since the last edit: {missing}. Run them now, or end with two explicit sections: Verified / Not verified.",
+    "verification_budget_spent": "All tool-calling rounds for this turn are used, so these baseline checks were not run: {missing}.",
     "review_gate_budget_spent": "Review gate reached its {max}-review limit for this turn; continuing without another review.",
     "mcp_not_connected": "Error: MCP server \"{server}\" not connected",
     "mcp_tool_error": "MCP tool error: {error}",

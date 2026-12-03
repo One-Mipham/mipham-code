@@ -11,6 +11,7 @@ import {
   loadCrossSessionConfig,
   loadSettingsJson,
   loadReviewGateConfig,
+  loadVerificationConfig,
   settingsPathFor,
   loadDisabledMcpServers,
 } from './config/loader'
@@ -891,6 +892,11 @@ export async function runApp(options: RunOptions): Promise<void> {
       permission,
       services: engine.getSubAgentServices(),
     }),
+  })
+
+  engine.setVerificationBaseline({
+    ...loadVerificationConfig(),
+    cwd: () => process.cwd(),
   })
 
   // `config.permission` / `permissionRestrictions` are applied up top, on the instance

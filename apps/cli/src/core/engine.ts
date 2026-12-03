@@ -30,6 +30,13 @@ import { getBackgroundAgentRegistry } from '../agent/background-registry'
 import { RulesLoader } from './rules-loader'
 import { extractBashFileAccess } from './permission-rules'
 import { writtenPathsFor, type ReviewGateConfig } from './review-gate'
+import { commandFor } from './command-taps'
+import { detectProjectBaseline, evaluateBaseline, hasSourceWrite } from './verification-baseline'
+import type {
+  BaselineReport,
+  TurnCommand,
+  VerificationBaselineConfig,
+} from './verification-baseline'
 import { noteToolOutcome, reviewLedger } from './merge-gate'
 import { unprovenCountClaims } from './number-provenance'
 import type { InstructionsLoader } from './instructions'
@@ -482,6 +489,18 @@ export class QueryEngine {
   private reviewedAtOps = -1
   /** Review gate: this turn's user input (the reviewer's requirement). */
   private turnPrompt = ''
+  /** Verification baseline: commands observed this turn (both tool paths). */
+  private turnCommands: TurnCommand[] = []
+  /** Verification baseline: writes with their order, to tell stale runs from fresh ones. */
+  private turnWriteEvents: Array<{ path: string; seq: number }> = []
+  /** Verification baseline: monotonic order shared by writes and commands. */
+  private turnOpSeq = 0
+  /** Verification baseline: config. Absent means the baseline is off. */
+  private verificationConfig?: VerificationBaselineConfig
+  /** Verification baseline: this turn's report (passed to the reviewer). */
+  private baselineReport?: BaselineReport
+  /** Verification baseline: blocked once already this turn. */
+  private verificationBlocked = false
   /** Review gate: last FAIL findings, carried into the next review round. */
   private lastReviewFindings?: string
   /** A tool call failed since the last nudge check. */
@@ -574,6 +593,17 @@ export class QueryEngine {
   private recordWrite(path: string): void {
     this.reviewWriteOps++
     this.turnWrites.add(path)
+    this.turnWriteEvents.push({ path, seq: ++this.turnOpSeq })
+  }
+
+  /** Record an observed Bash command (success or failure) for the verification baseline. */
+  private recordCommand(command: string, ok: boolean): void {
+    this.turnCommands.push({ command, ok, seq: ++this.turnOpSeq })
+  }
+
+  /** Wire the verification baseline. Absent/disabled means it never runs. */
+  setVerificationBaseline(config: VerificationBaselineConfig): void {
+    this.verificationConfig = config
   }
 
   /** Wire the review gate. Absent/disabled means the gate never runs. */
@@ -814,6 +844,11 @@ export class QueryEngine {
     this.reviewTurnGeneration++
     this.reviewWriteOps = 0
     this.turnWrites.clear()
+    this.turnCommands = []
+    this.turnWriteEvents = []
+    this.turnOpSeq = 0
+    this.baselineReport = undefined
+    this.verificationBlocked = false
     this.reviewRounds = 0
     this.reviewedAtOps = -1
     this.turnPrompt = userInput
@@ -1741,12 +1776,22 @@ export class QueryEngine {
         onFileWrite: (p) => {
           if (writeGeneration === this.reviewTurnGeneration) this.recordWrite(p)
         },
+        onCommand: (command, ok) => {
+          if (writeGeneration === this.reviewTurnGeneration) this.recordCommand(command, ok)
+        },
       })
 
       // Review gate: count writes on the main tool funnel (the sub-agent loop
       // reports its own through `onFileWrite`).
       if (result.success && writeGeneration === this.reviewTurnGeneration) {
         for (const p of writtenPathsFor(name, effectiveParams)) this.recordWrite(p)
+      }
+
+      // Verification baseline: observe executed commands. Failure is recorded
+      // too — "ran and failed" is a reading, not "did not run".
+      const command = commandFor(name, effectiveParams)
+      if (command !== undefined && writeGeneration === this.reviewTurnGeneration) {
+        this.recordCommand(command, result.success)
       }
 
       // Track touched files for rules matching
@@ -2393,6 +2438,9 @@ export class QueryEngine {
       onFileWrite: (p) => {
         if (generation === this.reviewTurnGeneration) this.recordWrite(p)
       },
+      onCommand: (command, ok) => {
+        if (generation === this.reviewTurnGeneration) this.recordCommand(command, ok)
+      },
     }
   }
 
@@ -2658,6 +2706,12 @@ export class QueryEngine {
       }
     }
 
+    const baseline = this.checkVerificationBaseline(roundsLeft)
+    if (baseline.block) {
+      return { block: baseline.block, systemMessage: baseline.systemMessage ?? systemMessage }
+    }
+    systemMessage = baseline.systemMessage ?? systemMessage
+
     const gate = await this.checkReviewGate(roundsLeft, signal)
     if (gate.block) return { block: gate.block, systemMessage: gate.systemMessage ?? systemMessage }
     systemMessage = gate.systemMessage ?? systemMessage
@@ -2673,6 +2727,64 @@ export class QueryEngine {
         reason: claims,
       },
       systemMessage,
+    }
+  }
+
+  /**
+   * Fourth stop source (after the Stop hook, before the review gate): did the
+   * mechanical checks the project implies actually run after the last source
+   * edit? Observation only — nothing is executed here. Missing checks block
+   * once; the report then travels to the reviewer as a known gap.
+   */
+  private checkVerificationBaseline(roundsLeft: number): {
+    block: { source: string; text: string; reason: string } | null
+    systemMessage?: string
+  } {
+    const config = this.verificationConfig
+    if (!config || !config.enabled) return { block: null }
+
+    // Fail open: a deleted cwd makes `process.cwd()` throw on Node, and a
+    // broken manifest read must not crash the stop path.
+    let baseline
+    try {
+      const cwd = typeof config.cwd === 'function' ? config.cwd() : config.cwd
+      baseline = detectProjectBaseline(cwd)
+    } catch {
+      return { block: null }
+    }
+    if (!baseline) return { block: null }
+    if (
+      !hasSourceWrite(
+        baseline,
+        this.turnWriteEvents.map((e) => e.path),
+      )
+    ) {
+      return { block: null }
+    }
+
+    const sourceWrites = this.turnWriteEvents.filter((e) => hasSourceWrite(baseline, [e.path]))
+    const lastSourceWriteSeq = sourceWrites.reduce((max, e) => Math.max(max, e.seq), -1)
+    const report = evaluateBaseline(baseline, this.turnCommands, lastSourceWriteSeq)
+    this.baselineReport = report
+
+    if (report.missing.length === 0) return { block: null }
+    const missing = report.missing.join(', ')
+
+    if (roundsLeft <= 0) {
+      return {
+        block: null,
+        systemMessage: t('errors.verification_budget_spent', { missing }),
+      }
+    }
+    if (this.verificationBlocked) return { block: null }
+    this.verificationBlocked = true
+    return {
+      block: {
+        source: 'verification-baseline',
+        text: t('errors.verification_missing', { missing }),
+        reason: missing,
+      },
+      systemMessage: t('errors.verification_missing', { missing }),
     }
   }
 
@@ -2717,6 +2829,7 @@ export class QueryEngine {
         maxRounds: gate.maxRounds,
         previousFindings: this.lastReviewFindings,
         authorResponse: this.lastAssistantText(),
+        baseline: this.baselineReport,
         signal,
       })
     } catch (err) {
