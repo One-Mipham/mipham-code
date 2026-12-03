@@ -46,6 +46,23 @@ describe('parseReviewVerdict', () => {
 })
 
 describe('buildReviewPrompt', () => {
+  it('renders the baseline gaps in the review prompt', () => {
+    const prompt = buildReviewPrompt({
+      cwd: '/r',
+      userPrompt: 'x',
+      changedFiles: ['/r/a.rs'],
+      round: 1,
+      maxRounds: 2,
+      baseline: {
+        expected: ['cargo fmt --check', 'cargo test'],
+        ran: [],
+        missing: ['cargo test'],
+      },
+    })
+    expect(prompt).toContain('cargo test')
+    expect(prompt).toContain('未运行')
+  })
+
   it('carries the requirement, files, and the round-2 context', () => {
     const p = buildReviewPrompt({
       cwd: '/repo',
