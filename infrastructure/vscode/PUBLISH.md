@@ -124,6 +124,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.54 实测（2026-12-03）：`.vsix` **90,787 B** / sha256 `985dc35d…` / 9 文件 / 包内 `0.85.54`（本地 `npx --yes @vscode/vsce package` 打包，9 文件解包清单 206,046 B；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 **CC 2.1.333–335 考古两批共 26 项**，扩展本体是薄启动器、包内只随版本号变化。用户网页上传后，`04:34:57Z` 首读为**形态②：上传已登记、校验未完成** —— 公开页（cache-bust）`LastUpdatedDateString` 已跳到 `Thu, 03 Dec 2026 04:34:57 GMT`，而 `Version` 仍 `0.85.53`（`0.85.54` 命中 0）、API `versions[]` 仍 **105 条**、首位 `0.85.53`（`lastUpdated` = `2026-11-28T07:45:56.153Z`）；`04:36:52Z`–`04:39:01Z` 轮询五次仍为形态②。`04:39:33Z` 转**形态③（两读同刻一致）** —— `versions[]` 105 → **106 条**、`versions[0].version` = `0.85.54`、`flags` = `validated`、`lastUpdated` = `2026-12-03T04:39:06.677Z`；公开页（cache-bust）`Version` = `0.85.54`、`LastUpdatedDateString` = `Thu, 03 Dec 2026 04:39:06 GMT`、`0.85.54` 命中 **6** 次、内嵌 `"version":"0.85.54"`、`PublisherName` = `miphamai`。**校验窗口 ≈4 分 9 秒**（起点是公开页登记的 `04:34:57Z`，不是点击上传的时刻）。
 
+0.85.55 实测（2026-12-03）：`.vsix` **91,255 B** / sha256 `ae0262fc…` / 9 文件 / 包内 `0.85.55`（本地 `npx --yes @vscode/vsce package` 打包，9 文件解包清单 208,126 B；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为收尾评审闸门 + 观察式验证基线 + auto 自检可见，扩展本体是薄启动器、包内只随版本号变化。**待用户网页上传**，上传后按形态②→③补登。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
