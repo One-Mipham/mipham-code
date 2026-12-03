@@ -194,6 +194,20 @@ describe('verification baseline stop source', () => {
     expect(result.systemMessage).toContain('cargo test')
   })
 
+  it('reports both gates from the wired config', () => {
+    const dir = tempProject()
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine([], runner, dir)
+    expect(engine.getSelfCheckStatus()).toEqual({ reviewGate: true, verification: true })
+  })
+
+  it('reports a disabled gate as false', () => {
+    const dir = tempProject()
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine([], runner, dir, { review: false, verification: false })
+    expect(engine.getSelfCheckStatus()).toEqual({ reviewGate: false, verification: false })
+  })
+
   it('skips silently when the cwd getter throws', async () => {
     const dir = tempProject()
     const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))

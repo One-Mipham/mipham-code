@@ -2313,6 +2313,26 @@ describe('/status — Telemetry row', () => {
   })
 })
 
+describe('/status — self-check row', () => {
+  it('shows both gates when the engine can report them', async () => {
+    const ctx = mkCtx() as unknown as { engine: Record<string, unknown> }
+    ctx.engine = {
+      ...ctx.engine,
+      getRegistry: () => undefined,
+      getSelfCheckStatus: () => ({ reviewGate: true, verification: false }),
+    }
+    const { content } = await getCommand('/status')!(ctx as never, [])
+    expect(content).toMatch(/Self-check\s+review=on\s+verification=off/)
+  })
+
+  it('omits the row when the engine cannot report (remote stub)', async () => {
+    const ctx = mkCtx() as unknown as { engine: { getRegistry: () => undefined } }
+    ctx.engine.getRegistry = () => undefined
+    const { content } = await getCommand('/status')!(ctx as never, [])
+    expect(content).not.toContain('Self-check')
+  })
+})
+
 describe('/config — auto-compact row', () => {
   it('shows the threshold /autocompact last set', async () => {
     mockPrefStore.set('autocompactThreshold', '0.75')

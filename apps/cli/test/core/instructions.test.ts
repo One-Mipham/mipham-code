@@ -59,6 +59,14 @@ describe('InstructionsLoader.buildSystemPrompt', () => {
     expect(block).toContain('/permissions')
   })
 
+  it('tells the model the self-check gates are on by default and can be turned off', () => {
+    const block = new InstructionsLoader().buildPermissionBlock('auto')
+    expect(block).toContain('review gate')
+    expect(block).toContain('verification baseline')
+    expect(block).toContain('turned off')
+    expect(block).toContain('/status')
+  })
+
   it('base prompt 不含权限段 —— 它由 ContextManager 读时派生，不是两处各存一份', () => {
     // 这条是「两份拷贝会分叉」的机械防线：谁把模式重新烘回 `buildSystemPrompt`，
     // 系统提示里就会同时出现烘死的旧段与派生的新段（互相矛盾），这里立刻红。
