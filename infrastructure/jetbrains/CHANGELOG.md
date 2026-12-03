@@ -4,6 +4,16 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.56 (2026-12-03)
+
+- Version sync with Mipham Code CLI 0.85.56
+- Added: interactive approval prompt in default/acceptEdits — allow once, always allow (the
+  exact user-level rule is shown before it is written) or deny; deny rules, the structural
+  rm/chmod gates, plan/auto/bypass and headless callers are unchanged.
+- Added: the auto-mode classifier receives the user's recent messages, so an explicit request
+  can clear a soft block; hard blocks remain unclearable.
+- Changed: the classifier denial text no longer recommends a blanket `/permissions allow`.
+
 ## 0.85.55 (2026-12-03)
 
 - Version sync with Mipham Code CLI 0.85.55

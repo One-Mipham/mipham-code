@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.56] — 2026-12-03
+
+### Added
+
+- **交互式审批弹窗** —— `default` / `acceptEdits` 档不再把普通 `ask` 平拒，而是弹出
+  三选一：允许一次、总是允许（选项上直接显示将要写入的**确切**用户级规则）、拒绝。
+  `deny` 规则、`dangerous-rm` / 世界可写 `chmod` 两类结构性硬闸、`plan` / `auto` /
+  `bypassPermissions`，以及 daemon / Bot / 子代理 / attach 等无界面入口保持原行为。
+  Bash 只有简单单条命令才提供「总是允许」；组合命令不写会永远不命中的死规则。
+- **auto 分类器读到用户原话** —— 分类器现在收到最近几条真实用户消息，因此
+  「除非用户自己的消息明确要求」这条 SOFT BLOCK 规则终于可执行；HARD BLOCK 仍不被
+  任何用户文本清除。子代理 / daemon 不传，prompt 明说处于非交互上下文。
+
+### Changed
+
+- 分类器的拒绝文案不再首推 `/permissions allow "<tool>"`（那会把整个工具的永久豁免
+  打开），改为请用户在自己的消息里明确说出该动作。
+
 ## [0.85.55] — 2026-12-03
 
 ### Added
