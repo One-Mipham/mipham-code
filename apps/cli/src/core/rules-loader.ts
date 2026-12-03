@@ -273,7 +273,10 @@ export class RulesLoader {
       return { paths: [], description: '', content: raw.trim() }
     }
 
-    const frontmatter = match[1] || ''
+    // The fence regex accepts CRLF, but the line parsers below split on `\n`
+    // and anchor with `$`, so a trailing `\r` made `paths:`/`description:`
+    // silently miss. Normalize before reading keys.
+    const frontmatter = (match[1] || '').replace(/\r/g, '')
     const body = (match[2] || '').trim()
 
     const paths: string[] = []

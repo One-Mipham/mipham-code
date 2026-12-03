@@ -2,7 +2,12 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { StdioTransport, MCP_SHUTDOWN_GRACE_MS, buildProcEnv } from '../../src/mcp/transport'
+import {
+  StdioTransport,
+  MCP_SHUTDOWN_GRACE_MS,
+  buildProcEnv,
+  takeStdioLines,
+} from '../../src/mcp/transport'
 
 // 子进程环境的构造有它自己的用例：它决定 MCP 服务器看得见什么，而
 // 「显式覆盖传了空串」与「变量根本没设」在子进程里是**两种不同状态**
@@ -436,5 +441,34 @@ describe('StdioTransport.closeSync (exit path)', () => {
     const transport = new StdioTransport()
     expect(() => transport.closeSync()).not.toThrow()
     expect(transport.isConnected()).toBe(false)
+  })
+})
+
+describe('takeStdioLines', () => {
+  it('keeps complete lines and the partial tail', () => {
+    expect(takeStdioLines('', '{"a":1}\n{"b"')).toEqual({
+      lines: ['{"a":1}'],
+      rest: '{"b"',
+      overflow: false,
+    })
+  })
+
+  it('carries a partial line across chunks', () => {
+    const first = takeStdioLines('', '{"a"')
+    const second = takeStdioLines(first.rest, ':1}\n')
+    expect(second.lines).toEqual(['{"a":1}'])
+    expect(second.rest).toBe('')
+  })
+
+  it('drops a partial line over the cap instead of growing without bound', () => {
+    const result = takeStdioLines('', 'x'.repeat(11), 10)
+    expect(result.rest).toBe('')
+    expect(result.overflow).toBe(true)
+  })
+
+  it('still delivers complete lines in the chunk that overflows', () => {
+    const result = takeStdioLines('', 'ok\n' + 'x'.repeat(11), 10)
+    expect(result.lines).toEqual(['ok'])
+    expect(result.overflow).toBe(true)
   })
 })

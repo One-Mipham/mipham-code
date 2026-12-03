@@ -352,7 +352,23 @@ export class AnthropicProvider implements ProviderInstance {
 
                     let parsedInput: Record<string, unknown> = {}
                     try {
-                      parsedInput = accumulatedToolInput ? JSON.parse(accumulatedToolInput) : {}
+                      const parsed: unknown = accumulatedToolInput
+                        ? JSON.parse(accumulatedToolInput)
+                        : {}
+                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        parsedInput = parsed as Record<string, unknown>
+                      } else {
+                        // `null`, a number, a string or an array is not a tool
+                        // input. Storing it verbatim poisoned the session: every
+                        // later request re-serialized it as this call's
+                        // `arguments` (CC 2.1.334-017).
+                        parsedInput = {
+                          _parseError:
+                            `tool input must be a JSON object; received ` +
+                            `${JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed)}`,
+                          _raw: accumulatedToolInput,
+                        }
+                      }
                     } catch (err) {
                       // Same tag as the OpenAI-compatible path: a bare fragment
                       // reaches the validator as "missing required parameter",

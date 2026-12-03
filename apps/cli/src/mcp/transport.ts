@@ -35,6 +35,30 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
  */
 export const MCP_SHUTDOWN_GRACE_MS = 300
 
+/**
+ * Cap on one un-terminated stdio line. A server that keeps writing without a
+ * newline — a log line, or output without JSON-RPC framing — would otherwise
+ * grow `buffer` without bound for as long as the session runs (CC 2.1.333-085).
+ */
+export const MAX_STDIO_LINE_CHARS = 8 * 1024 * 1024
+
+/** Split a stdio chunk into complete lines, dropping an oversized partial line. */
+export function takeStdioLines(
+  buffer: string,
+  chunk: string,
+  max = MAX_STDIO_LINE_CHARS,
+): { lines: string[]; rest: string; overflow: boolean } {
+  const combined = buffer + chunk
+  const lines = combined.split('\n')
+  let rest = lines.pop() || ''
+  let overflow = false
+  if (rest.length > max) {
+    rest = ''
+    overflow = true
+  }
+  return { lines, rest, overflow }
+}
+
 /** Resolve when `proc` exits, or after `ms` — whichever comes first. */
 function waitForExit(proc: ChildProcess, ms: number): Promise<void> {
   if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve()
@@ -224,6 +248,7 @@ export class StdioTransport implements Transport {
   >()
   private notificationHandlers: NotificationHandler[] = []
   private buffer = ''
+  private oversizeWarned = false
   private closed = false
 
   async start(command: string, args: string[], env?: Record<string, string>): Promise<void> {
@@ -243,9 +268,16 @@ export class StdioTransport implements Transport {
       })
 
       child.stdout?.on('data', (data: Buffer) => {
-        this.buffer += data.toString()
-        const lines = this.buffer.split('\n')
-        this.buffer = lines.pop() || ''
+        const chunk = takeStdioLines(this.buffer, data.toString())
+        this.buffer = chunk.rest
+        if (chunk.overflow && !this.oversizeWarned) {
+          this.oversizeWarned = true
+          process.stderr.write(
+            `[mcp] dropped a stdio message longer than ${MAX_STDIO_LINE_CHARS} characters ` +
+              'without a newline\n',
+          )
+        }
+        const lines = chunk.lines
 
         for (const line of lines) {
           const trimmed = line.trim()

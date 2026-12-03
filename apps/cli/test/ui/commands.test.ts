@@ -2304,6 +2304,66 @@ describe('报告面读引擎所在的档（`config.permission` 只是其中一�
   }
 })
 
+describe('/status — Telemetry row', () => {
+  it('names the telemetry state instead of omitting the row', async () => {
+    const ctx = mkCtx() as unknown as { engine: { getRegistry: () => undefined } }
+    ctx.engine.getRegistry = () => undefined
+    const { content } = await getCommand('/status')!(ctx as never, [])
+    expect(content).toMatch(/Telemetry\s+(?:disabled|enabled)/)
+  })
+})
+
+describe('/config — auto-compact row', () => {
+  it('shows the threshold /autocompact last set', async () => {
+    mockPrefStore.set('autocompactThreshold', '0.75')
+    try {
+      const { content } = await getCommand('/config')!(mkCtx(), [])
+      expect(content).toContain('autoCompact:')
+      expect(content).toContain('75%')
+    } finally {
+      mockPrefStore.delete('autocompactThreshold')
+    }
+  })
+
+  it('says the threshold is window-derived when nothing was set', async () => {
+    mockPrefStore.delete('autocompactThreshold')
+    const { content } = await getCommand('/config')!(mkCtx(), [])
+    expect(content).toContain('window-derived')
+  })
+})
+
+describe('/prompt-audit — broad ask-first / always-delegate / settled answers', () => {
+  it('flags the three patterns and leaves stop-early guidance alone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-audit-'))
+    const previousCwd = process.cwd()
+    process.chdir(dir)
+    try {
+      writeFileSync(
+        join(dir, 'CLAUDE.md'),
+        [
+          'Always delegate to a sub-agent.',
+          'Ask the user before any action.',
+          'Treat earlier answers as done.',
+          'Stop early when the answer is clear.',
+        ].join('\n'),
+        'utf-8',
+      )
+
+      const { content } = await getCommand('/prompt-audit')!(mkCtx(), [])
+
+      expect(content).toContain('[broad-ask-first]')
+      expect(content).toContain('[always-delegate]')
+      expect(content).toContain('[earlier-answers-done]')
+      // Exactly the three: the stop-early line is guidance the model needs, not
+      // a finding.
+      expect(content).toContain('3 finding(s)')
+    } finally {
+      process.chdir(previousCwd)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 // ═══════════════════════════════════════════════════════════════
 // /rewind — 回退后屏幕必须重新装上回退到的那份历史
 //

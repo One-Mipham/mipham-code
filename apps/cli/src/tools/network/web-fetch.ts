@@ -12,6 +12,16 @@ const MAX_RETURN_CHARS = 100_000
  * real address"; a URL past it is a payload, not a page, and refusing it before
  * the permission prompt keeps a pathological string out of every layer below.
  */
+/**
+ * Header values are case-insensitive: `Text/HTML` is the same media type as
+ * `text/html`, but a case-sensitive test returned the raw markup instead of
+ * converting it (CC 2.1.334-087).
+ */
+export function isHtmlContentType(value: string | null | undefined): boolean {
+  const contentType = (value || '').toLowerCase()
+  return contentType.includes('text/html') || contentType.includes('application/xhtml')
+}
+
 const MAX_URL_CHARS = 2_000
 
 interface CacheEntry {
@@ -369,8 +379,7 @@ export const webFetchTool: ToolDefinition = {
       }
 
       // Determine content type; only convert HTML to markdown
-      const contentType = response.headers.get('content-type') || ''
-      const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml')
+      const isHtml = isHtmlContentType(response.headers.get('content-type'))
 
       // A 4xx/5xx is a statement about the site, not a failure of the tool:
       // hand the status and whatever body it returned to the model as a normal

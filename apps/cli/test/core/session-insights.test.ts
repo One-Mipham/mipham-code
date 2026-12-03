@@ -165,6 +165,36 @@ describe('formatInsightsReport', () => {
   })
 })
 
+describe('summarizeSessions — malformed tool blocks', () => {
+  it('counts a tool_use with no name instead of throwing on the tie-break sort', () => {
+    const report = summarizeSessions([
+      {
+        name: 'nameless',
+        events: [
+          ev({
+            type: 'assistant/message',
+            at: 1,
+            message: {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id: 't1' }],
+            },
+          }),
+          ev({
+            type: 'assistant/message',
+            at: 2,
+            message: {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id: 't2', name: 'Read' }],
+            },
+          }),
+        ],
+      },
+    ])
+    expect(report.toolCalls).toBe(2)
+    expect(report.topTools.map((t) => t.name)).toContain('(unnamed tool)')
+  })
+})
+
 describe('/insights registration', () => {
   it('is registered and renders either the report or the no-logs line', async () => {
     const handler = getCommand('/insights')

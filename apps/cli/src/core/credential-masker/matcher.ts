@@ -97,6 +97,26 @@ export function globToRegexSource(pattern: string): string {
       i++
       continue
     }
+    if (ch === '{') {
+      // Brace alternation, nesting included: `src/{a,b/{c,d}}/*.ts`. Escaped
+      // literally before, so a rule's `paths:` silently matched none of the
+      // files it named (CC 2.1.334-101).
+      let depth = 1
+      let j = i + 1
+      while (j < pattern.length && depth > 0) {
+        if (pattern[j] === '{') depth++
+        else if (pattern[j] === '}') depth--
+        j++
+      }
+      if (depth === 0) {
+        const inner = pattern.slice(i + 1, j - 1)
+        const alternatives = splitBraceAlternatives(inner)
+        regexStr += '(?:' + alternatives.map((p) => globToRegexSource(p)).join('|') + ')'
+        i = j
+        continue
+      }
+      // Unbalanced `{` — fall through and treat it literally.
+    }
     // Escape regex special chars
     if ('\\^$.|+()[]{}'.includes(ch)) {
       regexStr += '\\' + ch
@@ -106,6 +126,24 @@ export function globToRegexSource(pattern: string): string {
     i++
   }
   return regexStr
+}
+
+/** Split a brace alternation's body on commas that are not inside nested braces. */
+function splitBraceAlternatives(inner: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch === '{') depth++
+    else if (ch === '}') depth--
+    else if (ch === ',' && depth === 0) {
+      out.push(inner.slice(start, i))
+      start = i + 1
+    }
+  }
+  out.push(inner.slice(start))
+  return out
 }
 
 /**

@@ -15,7 +15,10 @@ interface FrontmatterResult {
 export function parseFrontmatter(raw: string): FrontmatterResult {
   // Strip a leading UTF-8 BOM — otherwise `^---` never matches and a
   // BOM-prefixed file is silently treated as body text (effectively ignored).
-  const src = raw.replace(/^\uFEFF/, '')
+  // Normalize CRLF too: a skill authored on Windows used to match none of the
+  // `\n`-anchored fence below, so its `name`/`description` were dropped and the
+  // whole file was read as body text (CC 2.1.333-097).
+  const src = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   const match = src.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   if (!match) {
     return { data: {}, content: src }
@@ -207,7 +210,11 @@ export class SkillsLoader implements Skills {
   private loadDirectory(dir: string, type: 'standard' | 'mipham'): void {
     this.scannedDirs.set(dir, type)
     try {
-      const entries = readdirSync(dir)
+      // Two skill folders with the same declared name resolve last-one-wins.
+      // Directory order is filesystem-dependent, so which one wins changed from
+      // session to session; sort first so the documented precedence is stable
+      // (CC 2.1.333-130).
+      const entries = [...readdirSync(dir)].sort()
       for (const entry of entries) {
         const fullPath = join(dir, entry)
         const isSkillFile = entry.endsWith('.SKILL.md') || entry.endsWith('.mipham-skill.md')

@@ -51,7 +51,8 @@
       {
         "command": "mipham-code.start",
         "key": "ctrl+escape",
-        "mac": "cmd+escape"
+        "mac": "cmd+escape",
+        "win": "alt+y"
       },
       {
         "command": "mipham-code.focus",

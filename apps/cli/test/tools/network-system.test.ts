@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import type { ToolContext } from '../../src/shared'
-import { webFetchTool } from '../../src/tools/network/web-fetch'
+import { webFetchTool, isHtmlContentType } from '../../src/tools/network/web-fetch'
 import { PACKAGE_VERSION } from '../../src/shared/package-info'
 import { webSearchTool } from '../../src/tools/network/web-search'
 import { createConfigTool } from '../../src/tools/system/config'
@@ -49,6 +49,13 @@ const ctx: ToolContext = {
 // ============================================================
 
 describe('WebFetch tool definition', () => {
+  it('treats a case-varied content type as HTML', () => {
+    expect(isHtmlContentType('Text/HTML; charset=utf-8')).toBe(true)
+    expect(isHtmlContentType('APPLICATION/XHTML+XML')).toBe(true)
+    expect(isHtmlContentType('application/json')).toBe(false)
+    expect(isHtmlContentType(null)).toBe(false)
+  })
+
   it('has correct metadata', () => {
     expect(webFetchTool.name).toBe('WebFetch')
     expect(webFetchTool.category).toBe('network')

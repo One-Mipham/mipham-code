@@ -801,7 +801,10 @@ export class QueryEngine {
 
     // Check compaction before processing
     if (this.context.needsCompaction()) {
-      await this.compactWithHooks('conversation summary', signal)
+      const compact = await this.compactWithHooks('conversation summary', signal)
+      if (compact.blocked) {
+        yield { type: 'warning', content: `Compaction skipped: ${compact.reason}` }
+      }
     }
 
     const systemPrompt = applyUltracodeMode(this.context.getSystemPrompt(), this.ultracode)
@@ -2037,7 +2040,8 @@ export class QueryEngine {
           restart: true,
         }
         try {
-          await this.compactWithHooks('context overflow', signal)
+          const compact = await this.compactWithHooks('context overflow', signal)
+          if (compact.blocked) throw new Error(compact.reason)
           msgs = this.context.getMessages()
           sysPrompt = this.context.getSystemPrompt()
         } catch (err) {
@@ -2455,10 +2459,27 @@ export class QueryEngine {
     )
   }
 
-  /** Wrap context compaction with PreCompact/PostCompact hooks. */
-  private async compactWithHooks(heading: string, signal?: AbortSignal): Promise<void> {
+  /**
+   * Wrap context compaction with PreCompact/PostCompact hooks.
+   *
+   * A blocking PreCompact hook MUST stop the compaction. We used to read only
+   * `additionalContext`, so a hook's `decision: block` and its reason were
+   * discarded and the compaction ran anyway (CC 2.1.334-066). The caller
+   * decides how to surface the block: the turn continues without compacting,
+   * and the 413 retry path falls through to its ordinary failure handling.
+   */
+  private async compactWithHooks(
+    heading: string,
+    signal?: AbortSignal,
+  ): Promise<{ blocked: boolean; reason?: string }> {
     if (this.hookEngine) {
       const preResult = await this.hookEngine.executePreCompact(this.sessionId)
+      if (!preResult.allowed) {
+        return {
+          blocked: true,
+          reason: preResult.reason || 'a PreCompact hook blocked compaction',
+        }
+      }
       if (preResult.additionalContext) {
         this.context.injectContext(
           'pre-compact',
@@ -2484,6 +2505,7 @@ export class QueryEngine {
         )
       }
     }
+    return { blocked: false }
   }
 
   /** Fire Stop hook. If blocked, feed the reason back to the AI and continue. */

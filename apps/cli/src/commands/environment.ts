@@ -66,40 +66,56 @@ const ideCmd: CommandHandler = async (_ctx) => {
   // (and `keybindings.json` is commonly JSONC, so an unparseable file must be
   // left alone rather than replaced).
   const { readRegularFileSync } = await import('../shared/regular-file')
-  const readJson = (path: string): unknown => {
+  // `undefined` used to mean both "no file yet" (safe to create) and "a file we
+  // could not parse" (must not be touched). The caller treated both as empty,
+  // so a JSONC `settings.json` — trailing commas or comments — was replaced
+  // with a fresh `{}` plus one profile, destroying every other key. Distinguish
+  // the two states and skip the file when we cannot parse it (CC 2.1.335-031).
+  type ReadResult =
+    { kind: 'missing' } | { kind: 'parsed'; value: unknown } | { kind: 'unparseable' }
+  const readJson = (path: string): ReadResult => {
     const raw = readRegularFileSync(path)
-    if (raw === null) return undefined
+    if (raw === null) return { kind: 'missing' }
     try {
-      return JSON.parse(raw)
+      return { kind: 'parsed', value: JSON.parse(raw) }
     } catch {
-      return undefined // JSONC / hand-edited — refuse to rewrite
+      return { kind: 'unparseable' }
     }
   }
   const isObject = (v: unknown): v is Record<string, unknown> =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
+  const skipped: string[] = []
 
   // ── settings.json: terminal profile ──
   const settingsPath = join(vscodeDir, 'settings.json')
-  const existingSettings = readJson(settingsPath)
-  const settings: Record<string, unknown> = isObject(existingSettings) ? existingSettings : {}
-  const profiles = isObject(settings['terminal.integrated.profiles.osx'])
-    ? (settings['terminal.integrated.profiles.osx'] as Record<string, unknown>)
-    : {}
-  profiles.mipham = {
-    path: bunPath,
-    args: ['run', 'mipham'],
-    cwd: '${workspaceFolder}',
+  const settingsState = readJson(settingsPath)
+  if (settingsState.kind === 'unparseable') {
+    skipped.push('.vscode/settings.json (JSONC or hand-edited — left unchanged)')
+  } else {
+    const settings: Record<string, unknown> =
+      settingsState.kind === 'parsed' && isObject(settingsState.value) ? settingsState.value : {}
+    const profiles = isObject(settings['terminal.integrated.profiles.osx'])
+      ? (settings['terminal.integrated.profiles.osx'] as Record<string, unknown>)
+      : {}
+    profiles.mipham = {
+      path: bunPath,
+      args: ['run', 'mipham'],
+      cwd: '${workspaceFolder}',
+    }
+    settings['terminal.integrated.profiles.osx'] = profiles
+    atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', { mode: 0o644 })
+    files.push('.vscode/settings.json')
   }
-  settings['terminal.integrated.profiles.osx'] = profiles
-  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', { mode: 0o644 })
-  files.push('.vscode/settings.json')
 
   // ── keybindings.json: Cmd+Esc launch ──
   const keybindingsPath = join(vscodeDir, 'keybindings.json')
-  const existingKeybindings = readJson(keybindingsPath)
-  const keybindings: Record<string, unknown>[] = Array.isArray(existingKeybindings)
-    ? (existingKeybindings as Record<string, unknown>[])
-    : []
+  const keybindingsState = readJson(keybindingsPath)
+  const keybindings: Record<string, unknown>[] = []
+  if (keybindingsState.kind === 'unparseable') {
+    skipped.push('.vscode/keybindings.json (JSONC or hand-edited — left unchanged)')
+  } else if (keybindingsState.kind === 'parsed' && Array.isArray(keybindingsState.value)) {
+    keybindings.push(...(keybindingsState.value as Record<string, unknown>[]))
+  }
   const wanted = [
     {
       key: 'cmd+escape',
@@ -111,27 +127,40 @@ const ideCmd: CommandHandler = async (_ctx) => {
       command: 'workbench.action.terminal.new',
     },
   ]
-  for (const entry of wanted) {
-    if (!keybindings.some((k) => k.key === entry.key && k.command === entry.command)) {
-      keybindings.push(entry)
+  if (keybindingsState.kind !== 'unparseable') {
+    for (const entry of wanted) {
+      if (!keybindings.some((k) => k.key === entry.key && k.command === entry.command)) {
+        keybindings.push(entry)
+      }
     }
+    atomicWriteFileSync(keybindingsPath, JSON.stringify(keybindings, null, 2) + '\n', {
+      mode: 0o644,
+    })
+    files.push('.vscode/keybindings.json')
   }
-  atomicWriteFileSync(keybindingsPath, JSON.stringify(keybindings, null, 2) + '\n', { mode: 0o644 })
-  files.push('.vscode/keybindings.json')
 
   // ── extensions.json: recommended ──
   const extensionsPath = join(vscodeDir, 'extensions.json')
-  const existingExtensions = readJson(extensionsPath)
-  const extensions: Record<string, unknown> = isObject(existingExtensions) ? existingExtensions : {}
-  const recommendations = Array.isArray(extensions.recommendations)
-    ? (extensions.recommendations as unknown[])
-    : []
-  if (!recommendations.includes('miphamai.mipham-code')) {
-    recommendations.push('miphamai.mipham-code')
+  const extensionsState = readJson(extensionsPath)
+  if (extensionsState.kind === 'unparseable') {
+    skipped.push('.vscode/extensions.json (JSONC or hand-edited — left unchanged)')
+  } else {
+    const extensions: Record<string, unknown> =
+      extensionsState.kind === 'parsed' && isObject(extensionsState.value)
+        ? extensionsState.value
+        : {}
+    const recommendations = Array.isArray(extensions.recommendations)
+      ? (extensions.recommendations as unknown[])
+      : []
+    if (!recommendations.includes('miphamai.mipham-code')) {
+      recommendations.push('miphamai.mipham-code')
+    }
+    extensions.recommendations = recommendations
+    atomicWriteFileSync(extensionsPath, JSON.stringify(extensions, null, 2) + '\n', {
+      mode: 0o644,
+    })
+    files.push('.vscode/extensions.json')
   }
-  extensions.recommendations = recommendations
-  atomicWriteFileSync(extensionsPath, JSON.stringify(extensions, null, 2) + '\n', { mode: 0o644 })
-  files.push('.vscode/extensions.json')
 
   return {
     content: [
@@ -139,6 +168,13 @@ const ideCmd: CommandHandler = async (_ctx) => {
       '',
       `Generated in ${vscodeDir}:`,
       ...files.map((f) => `  ✅ ${f}`),
+      ...(skipped.length > 0
+        ? [
+            '',
+            'Left unchanged (could not parse as JSON — comments or trailing commas):',
+            ...skipped.map((f) => `  ⚠ ${f}`),
+          ]
+        : []),
       '',
       'What was configured:',
       '  • Terminal profile "mipham" — opens Mipham Code in integrated terminal',

@@ -58,7 +58,24 @@ function display(text: string): string {
  */
 const MAX_RENDERED_LINES = 50
 
+/**
+ * Render at most this many characters of a single message body.
+ *
+ * The line cap above does not bound a *single* enormous line — a resumed
+ * message carrying a data URL or a minified blob renders whole, and Ink lays it
+ * out on every streamed chunk. Say how much was dropped rather than pretending
+ * the view is complete (CC 2.1.334-018).
+ */
+const MAX_RENDERED_CHARS = 20_000
+
 function capRenderedLines(text: string): string {
+  if (text.length > MAX_RENDERED_CHARS) {
+    const hidden = text.length - MAX_RENDERED_CHARS
+    return (
+      text.slice(0, MAX_RENDERED_CHARS) +
+      `\n… ${hidden.toLocaleString('en-US')} more character${hidden === 1 ? '' : 's'}`
+    )
+  }
   let newlines = 0
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) newlines++
   if (newlines < MAX_RENDERED_LINES) return text

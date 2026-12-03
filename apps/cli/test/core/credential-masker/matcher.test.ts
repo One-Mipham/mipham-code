@@ -61,6 +61,19 @@ describe('globToRegexSource', () => {
     expect(re.test('a.b')).toBe(true)
     expect(re.test('axb')).toBe(false)
   })
+
+  it('expands a brace alternation, nesting included', () => {
+    const re = new RegExp('^' + globToRegexSource('src/{a,b/{c,d}}/*.ts') + '$')
+    expect(re.test('src/a/x.ts')).toBe(true)
+    expect(re.test('src/b/c/x.ts')).toBe(true)
+    expect(re.test('src/b/d/x.ts')).toBe(true)
+    expect(re.test('src/b/e/x.ts')).toBe(false)
+  })
+
+  it('an unbalanced brace stays literal instead of swallowing the rest', () => {
+    const re = new RegExp(globToRegexSource('a{b'))
+    expect(re.test('a{b')).toBe(true)
+  })
 })
 
 describe('matchCredentialFile', () => {

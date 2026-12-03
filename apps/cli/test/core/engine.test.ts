@@ -2874,3 +2874,39 @@ describe('SIS fix feedback loop', () => {
     expect(db.get(sig.id)!.successCount).toBe(0)
   })
 })
+
+describe('QueryEngine — a blocking PreCompact hook stops compaction', () => {
+  const run = (engine: QueryEngine): Promise<{ blocked: boolean; reason?: string }> =>
+    (
+      engine as unknown as {
+        compactWithHooks: (heading: string) => Promise<{ blocked: boolean; reason?: string }>
+      }
+    ).compactWithHooks('test')
+
+  it('returns the block and its reason instead of compacting anyway', async () => {
+    const engine = new QueryEngine(mockProviderRegistry(), mockContext(), makeToolMap([]))
+    const hooks = new HookEngine()
+    hooks.register({
+      event: 'PreCompact',
+      handler: async () => ({ allowed: false, reason: 'keep the transcript' }),
+    })
+    engine.setHookEngine(hooks)
+
+    await expect(run(engine)).resolves.toEqual({
+      blocked: true,
+      reason: 'keep the transcript',
+    })
+  })
+
+  it('positive control: an allowing hook lets compaction run', async () => {
+    const context = mockContext()
+    const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+    const hooks = new HookEngine()
+    hooks.register({ event: 'PreCompact', handler: async () => ({ allowed: true }) })
+    engine.setHookEngine(hooks)
+    const compact = vi.spyOn(context, 'compact').mockResolvedValue({ before: 0, after: 0 })
+
+    await expect(run(engine)).resolves.toEqual({ blocked: false })
+    expect(compact).toHaveBeenCalledTimes(1)
+  })
+})

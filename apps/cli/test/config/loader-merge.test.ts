@@ -559,6 +559,19 @@ describe('loadConfig — .mcp.json keeps the full server shape', () => {
     expect(server?.auth?.scopes).toEqual(['mcp'])
   })
 
+  it('accepts a .mcp.json that starts with a UTF-8 BOM', () => {
+    writeFileSync(
+      join(CWD, '.mcp.json'),
+      '﻿' + JSON.stringify({ mcpServers: { forge: { url: 'https://forge.example/mcp' } } }),
+      'utf-8',
+    )
+
+    const server = loadConfig(CWD).skills?.mcpServers.find((s) => s.name === 'forge')
+    expect(server).toBeDefined()
+    expect(server?.url).toBe('https://forge.example/mcp')
+    expect(allStderr()).not.toContain('not valid JSON')
+  })
+
   it('坏的 .mcp.json 不再被静默跳过 —— 告警里指名那个文件', () => {
     writeFileSync(join(CWD, '.mcp.json'), '{ "mcpServers": { oops', 'utf-8')
     const config = loadConfig(CWD)

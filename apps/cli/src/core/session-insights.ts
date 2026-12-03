@@ -63,9 +63,15 @@ export function summarizeSessions(inputs: SessionInsightsInput[]): InsightsRepor
   let firstAt: number | null = null
   let lastAt: number | null = null
 
-  const bumpTool = (name: string) => {
+  const bumpTool = (name: unknown) => {
     toolCalls += 1
-    topTools.set(name, (topTools.get(name) ?? 0) + 1)
+    // A `tool_use` block with no `name` is legal on disk (the provider emits a
+    // synthetic name only later), and older logs can carry one. Keying the map
+    // with `undefined` made the tie-break sort below call `localeCompare` on it
+    // and throw — `/insights` failed on the whole log instead of counting the
+    // call (CC 2.1.334-093).
+    const key = typeof name === 'string' && name.length > 0 ? name : '(unnamed tool)'
+    topTools.set(key, (topTools.get(key) ?? 0) + 1)
   }
 
   for (const input of inputs) {

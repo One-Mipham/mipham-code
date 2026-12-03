@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createReadTool } from '../../src/tools/file/read'
+import { splitGlobList } from '../../src/tools/file/grep'
 import type { ToolContext } from '../../src/shared'
 
 let dir: string
@@ -54,5 +55,19 @@ describe('Read — 行数等于文件真实行数', () => {
     const result = await createReadTool().execute({ file_path: file }, ctx())
     expect(result.success).toBe(true)
     expect(result.content.trim()).toBe('')
+  })
+})
+
+describe('Grep — include 归一化', () => {
+  it('逗号分隔的列表拆成多个 glob', () => {
+    expect(splitGlobList('*.ts,*.tsx')).toEqual(['*.ts', '*.tsx'])
+  })
+
+  it('brace 里的逗号不拆开', () => {
+    expect(splitGlobList('*.{ts,tsx},*.js')).toEqual(['*.{ts,tsx}', '*.js'])
+  })
+
+  it('去掉开头的 ./（rg 的 --glob 不认这个前缀）', () => {
+    expect(splitGlobList('./src/**/*.ts')).toEqual(['src/**/*.ts'])
   })
 })

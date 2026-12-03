@@ -421,7 +421,10 @@ function loadMcpJson(cwd: string, warn?: (message: string) => void): McpServerCo
 
     let parsed: unknown
     try {
-      parsed = JSON.parse(raw)
+      // Editors on Windows often save a UTF-8 BOM. `JSON.parse` rejects it, and
+      // the file is then reported as malformed and skipped — every server it
+      // declared silently disappears (CC 2.1.334-074).
+      parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
     } catch (err) {
       // A malformed file used to be skipped in silence, so every server it
       // declared simply did not exist: the user saw "no such server" with no
@@ -642,7 +645,7 @@ export function loadSettingsJson(
         }
         continue
       }
-      const parsed = JSON.parse(raw) as {
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
         hooks?: Record<string, unknown>
         disableAllHooks?: unknown
         permissions?: {
@@ -909,7 +912,7 @@ export function readSettingsDoc(path: string): Record<string, unknown> {
   if (raw === null) return {}
   let parsed: unknown
   try {
-    parsed = JSON.parse(raw)
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
   } catch (err) {
     throw new Error(
       `${path} is not valid JSON — ${jsonErrorDetail(raw, err)}. Fix or remove it, then retry.`,

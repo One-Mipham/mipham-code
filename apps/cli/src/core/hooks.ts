@@ -57,6 +57,9 @@ export function mergePermissionDecision(
   return incScore > currScore ? incoming : current
 }
 
+/** Compiled hook matchers, keyed by their source string. Bounded by config size. */
+const matcherCache = new Map<string, RegExp | null>()
+
 export class HookEngine {
   private hooks: HookDefinition[] = []
   /** Health tracking per hook key (event[:toolName]) */
@@ -339,14 +342,22 @@ export class HookEngine {
    */
   private matchesMatcher(matcher: string | undefined, name: string | undefined): boolean {
     if (!matcher || !name) return true
-    try {
-      return new RegExp(matcher).test(name)
-    } catch {
-      // An uncompilable pattern cannot get this far through loadHookConfigs,
-      // which compiles every matcher when it loads. Keep such a hook running
-      // rather than dropping it silently.
-      return true
+    // Compile once per pattern. A hook whose matcher does not apply is still
+    // consulted on every call/row/key; recompiling its regex there was pure
+    // per-keystroke work (CC 2.1.333-167). `null` caches "does not compile".
+    let compiled = matcherCache.get(matcher)
+    if (compiled === undefined) {
+      try {
+        compiled = new RegExp(matcher)
+      } catch {
+        compiled = null
+      }
+      matcherCache.set(matcher, compiled)
     }
+    // An uncompilable pattern cannot get this far through loadHookConfigs,
+    // which compiles every matcher when it loads. Keep such a hook running
+    // rather than dropping it silently.
+    return compiled === null ? true : compiled.test(name)
   }
 
   private async runHooks(

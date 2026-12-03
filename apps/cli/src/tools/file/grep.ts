@@ -25,6 +25,30 @@ const KILL_GRACE_MS = 2_000
  */
 const PIPE_DRAIN_GRACE_MS = 2_000
 
+/**
+ * Normalize the `include` argument into individual `--glob` patterns.
+ *
+ * Accepts a comma-separated list (`*.ts,*.tsx`) without splitting the commas
+ * inside a brace alternation (`*.{ts,tsx}`), and strips a leading `./` — both
+ * forms were passed verbatim to ripgrep and matched nothing.
+ */
+export function splitGlobList(list: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i]
+    if (ch === '{') depth++
+    else if (ch === '}') depth = Math.max(0, depth - 1)
+    else if (ch === ',' && depth === 0) {
+      out.push(list.slice(start, i))
+      start = i + 1
+    }
+  }
+  out.push(list.slice(start))
+  return out.map((s) => s.trim().replace(/^\.\//, '')).filter((s) => s.length > 0)
+}
+
 /** Run a search command with a kill-timer; report whether the timeout fired. */
 export async function runSearch(
   cmd: string[],
@@ -190,7 +214,12 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
         '!.sl',
         pattern,
       ]
-      if (include) rgArgs.push('--glob', include)
+      // A comma-separated list is legal, and a brace alternation contains
+      // commas of its own. Passing the raw string made both forms match
+      // nothing (`*.{ts,tsx},*.js`, or any leading `./`) (CC 2.1.334-096).
+      if (include) {
+        for (const glob of splitGlobList(include)) rgArgs.push('--glob', glob)
+      }
       rgArgs.push(searchPath)
       try {
         const { stdout, stderr, timedOut, exitCode } = await runSearch(

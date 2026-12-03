@@ -496,6 +496,7 @@
       "location": "Location: {path}",
       "source_user": "user",
       "source_project": "project",
+      "source_plugin": "plugin",
       "gated": "⚠️  workspace not trusted — will not run",
       "undispatched": "⚠️  no dispatch point in this version — will not run",
       "disabled_all": "⚠️  disableAllHooks is set — will not run",

@@ -204,6 +204,18 @@ function stopBackgroundTask(
  * whichever session happened to be active would let one session's ids answer
  * for another's.
  */
+/** Ids in `ids` that name no task in this session. `null` when not an array. */
+function findMissingTaskIds(ids: unknown, tasks: Map<string, Task>): string[] | null {
+  if (!Array.isArray(ids)) return null
+  const missing = ids.map((id) => String(id)).filter((id) => !tasks.has(id))
+  return missing.length > 0 ? missing : null
+}
+
+function formatMissingTaskIds(missing: string[]): string {
+  const names = missing.map((id) => `#${id}`).join(', ')
+  return `Task ${names} not found — dependency was not recorded`
+}
+
 function isBlocked(task: Task, tasks: Map<string, Task>): boolean {
   if (task.blockedBy.length === 0) return false
   return task.blockedBy.some((depId) => {
@@ -359,6 +371,21 @@ export const taskTool: ToolDefinition = {
 
     // ── CREATE ──
     if (action === 'create') {
+      // A dependency id that names no task is recorded and later reported as
+      // "all resolved": `isBlocked` treats a missing dep as not blocking. Refuse
+      // before creating anything, so the caller can correct the id instead of
+      // getting a phantom edge back (CC 2.1.335-019).
+      const missing = [
+        ...(findMissingTaskIds(params.addBlocks, tasks) ?? []),
+        ...(findMissingTaskIds(params.addBlockedBy, tasks) ?? []),
+      ]
+      if (missing.length > 0) {
+        return {
+          success: false,
+          content: '',
+          error: formatMissingTaskIds(missing),
+        }
+      }
       const id = String(++taskCounter)
       const subject = (params.subject as string) || 'Untitled'
       const task: Task = {
@@ -442,6 +469,20 @@ export const taskTool: ToolDefinition = {
       const taskId = params.taskId as string
       const task = tasks.get(taskId)
       if (!task) return { success: false, content: '', error: `Task #${taskId} not found` }
+
+      // Validate first: a rejected update must not leave `subject`/`status`
+      // already changed (CC 2.1.335-019).
+      const missing = [
+        ...(findMissingTaskIds(params.addBlocks, tasks) ?? []),
+        ...(findMissingTaskIds(params.addBlockedBy, tasks) ?? []),
+      ]
+      if (missing.length > 0) {
+        return {
+          success: false,
+          content: '',
+          error: formatMissingTaskIds(missing),
+        }
+      }
 
       if (params.subject !== undefined) task.subject = params.subject as string
       if (params.description !== undefined) task.description = params.description as string

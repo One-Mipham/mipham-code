@@ -46,6 +46,20 @@ describe('loadSettingsJson', () => {
     expect(r.hooks.PreToolUse![0]!.matcher).toBe('Bash')
   })
 
+  it('accepts a settings.json that starts with a UTF-8 BOM', () => {
+    writeFileSync(
+      join(CWD, '.mipham', 'settings.json'),
+      String.fromCharCode(0xfeff) +
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bom.sh' }] }],
+          },
+        }),
+    )
+    const r = loadSettingsJson(CWD, { includeProjectHooks: true })
+    expect(r.hooks.PreToolUse).toHaveLength(1)
+  })
+
   it('merges project + user hooks additively (Claude convention)', () => {
     writeFileSync(
       join(CWD, '.mipham', 'settings.json'),

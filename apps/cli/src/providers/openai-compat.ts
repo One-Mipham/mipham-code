@@ -549,7 +549,19 @@ export class OpenAICompatProvider implements ProviderInstance {
   private safeParseJson(raw: string): Record<string, unknown> {
     if (!raw) return {}
     try {
-      return JSON.parse(raw)
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+      // A non-object (`null`, `5`, `"x"`, `[]`) must not reach history: it is
+      // re-serialized as this call's `arguments` on every later request and
+      // poisons the session (CC 2.1.334-017).
+      return {
+        _parseError:
+          `tool input must be a JSON object; received ` +
+          `${JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed)}`,
+        _raw: raw,
+      }
     } catch (err) {
       // Tag the failure instead of handing back a bare fragment: the tool's
       // validator would then report "missing required parameter", and the model

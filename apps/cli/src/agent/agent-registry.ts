@@ -13,13 +13,28 @@ interface FrontmatterResult {
 function parseFrontmatter(raw: string): FrontmatterResult {
   // Strip a leading UTF-8 BOM — otherwise `^---` never matches and a
   // BOM-prefixed file is silently treated as body text (effectively ignored).
-  const src = raw.replace(/^\uFEFF/, '')
+  // Normalize CRLF: a Windows-authored agent file used to match none of the
+  // `\n`-anchored fence below, so its declared name/description were dropped
+  // (CC 2.1.333-097).
+  const src = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   const match = src.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)
   if (!match) {
     return { data: {}, content: src }
   }
+  let data: Record<string, unknown> = {}
+  try {
+    const parsed = parseYaml(match[1] || '')
+    data =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+  } catch {
+    // Hand-written headers can contain an unquoted `Fix: a bug`, which strict
+    // YAML rejects. Dropping the header is better than dropping the file: the
+    // body still loads, and `name` falls back to the file name.
+  }
   return {
-    data: parseYaml(match[1] || '') as Record<string, unknown>,
+    data,
     content: (match[2] || '').trim(),
   }
 }

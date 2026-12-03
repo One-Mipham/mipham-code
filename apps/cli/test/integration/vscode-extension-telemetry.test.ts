@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { readFileSync as readPkg } from 'node:fs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -19,6 +20,18 @@ import { dirname, join } from 'node:path'
 
 const CLI_ROOT = join(dirname(import.meta.dirname), '..')
 const EXT_PATH = join(CLI_ROOT, '..', '..', 'infrastructure', 'vscode', 'extension.js')
+
+describe('VS Code keybindings — Windows does not reserve the launch key', () => {
+  it('mipham-code.start has a `win` override (Ctrl+Esc opens the Start menu)', () => {
+    const pkg = JSON.parse(readPkg(join(dirname(EXT_PATH), 'package.json'), 'utf-8')) as {
+      contributes: { keybindings: Array<{ command: string; key: string; win?: string }> }
+    }
+    const start = pkg.contributes.keybindings.find((k) => k.command === 'mipham-code.start')
+    expect(start).toBeDefined()
+    expect(start!.key).toBe('ctrl+escape')
+    expect(start!.win).toBe('alt+y')
+  })
+})
 
 interface FakeTerminal {
   opts: Record<string, unknown>

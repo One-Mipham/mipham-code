@@ -25,13 +25,27 @@ export interface FrontmatterResult {
 export function parseFrontmatter(raw: string): FrontmatterResult {
   // Strip a leading UTF-8 BOM — otherwise `^---` never matches and a
   // BOM-prefixed file is silently treated as body text (effectively ignored).
-  const src = raw.replace(/^\uFEFF/, '')
+  // Normalize CRLF: a Windows-authored instruction file used to match none of
+  // the `\n`-anchored fence below, so its header (e.g. `prompt-exclude`) was
+  // ignored (CC 2.1.333-097).
+  const src = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   const match = src.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   if (!match) {
     return { data: {}, content: src }
   }
+  let data: Record<string, unknown> = {}
+  try {
+    const parsed = parseYaml(match[1] || '')
+    data =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+  } catch {
+    // An unquoted `Fix: a bug` is invalid YAML. Keep the body rather than
+    // letting the throw drop the whole instruction file.
+  }
   return {
-    data: parseYaml(match[1] || '') as Record<string, unknown>,
+    data,
     content: match[2] || '',
   }
 }

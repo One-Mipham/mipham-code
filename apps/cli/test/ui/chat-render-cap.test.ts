@@ -52,4 +52,11 @@ describe('ChatPanel — 正文行数上限', () => {
   it('只多一行时说「1 more line」（复数形式随数量）', () => {
     expect(frameOf(numbered(51))).toContain('1 more line')
   })
+
+  it('单行超长正文按字符截断，并说明丢了多少字符', () => {
+    // 20,000 字符上限 + 1：行数上限对「一行 20k 字符」不起作用。
+    const frame = frameOf('x'.repeat(20_001))
+    expect(frame).toContain('1 more character')
+    expect(frame).not.toContain('more line')
+  })
 })

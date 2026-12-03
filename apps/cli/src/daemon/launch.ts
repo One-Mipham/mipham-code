@@ -258,9 +258,19 @@ export async function startDetachedDaemon(
     if (status) return { ok: true, pid: status.pid, port: status.port }
     if (exitCode !== null) {
       const tail = tailLog(plan.logPath)
+      // A denied folder is the macOS failure users hit most, and the log line
+      // is a bare EPERM/EACCES. Name the setting to check instead of leaving
+      // them to guess which sandbox refused (CC 2.1.333-158).
+      const privacyHint =
+        process.platform === 'darwin' &&
+        /eacces|eperm|operation not permitted|permission denied/i.test(tail)
+          ? '\nOn macOS this can mean the daemon may not read the project folder — check ' +
+            'System Settings → Privacy & Security → Files and Folders (or Full Disk Access) ' +
+            'for your terminal.'
+          : ''
       return {
         ok: false,
-        reason: `daemon exited with code ${exitCode}${tail ? `:\n${tail}` : ''}`,
+        reason: `daemon exited with code ${exitCode}${tail ? `:\n${tail}` : ''}${privacyHint}`,
       }
     }
   }

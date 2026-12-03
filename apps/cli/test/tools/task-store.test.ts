@@ -123,3 +123,47 @@ describe('Task 存储：每会话 + 落盘', () => {
     expect(getTasks().map((t) => t.subject)).toEqual(['in A'])
   })
 })
+
+describe('Task 依赖：不存在的 id 不被记录', () => {
+  beforeEach(() => {
+    rmSync(HOME, { recursive: true, force: true })
+  })
+
+  it('create 拒绝指向不存在任务的 addBlocks，且不创建那个任务', async () => {
+    const res = await taskTool.execute(
+      { action: 'create', subject: 'ghost dep', addBlocks: ['999'] },
+      ctxFor('dep-create'),
+    )
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('#999')
+    expect(getTasks('dep-create')).toHaveLength(0)
+  })
+
+  it('update 拒绝，并且不把同一请求里的其他字段改掉', async () => {
+    const created = await taskTool.execute(
+      { action: 'create', subject: 'keep me' },
+      ctxFor('dep-update'),
+    )
+    const id = created.content.match(/#(\d+)/)![1]!
+
+    const res = await taskTool.execute(
+      { action: 'update', taskId: id, subject: 'changed', addBlockedBy: ['999'] },
+      ctxFor('dep-update'),
+    )
+
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('#999')
+    expect(getTasks('dep-update')[0]!.subject).toBe('keep me')
+  })
+
+  it('正对照：指向真实任务的依赖照常记录', async () => {
+    const dep = await taskTool.execute({ action: 'create', subject: 'real dep' }, ctxFor('dep-ok'))
+    const depId = dep.content.match(/#(\d+)/)![1]!
+    const res = await taskTool.execute(
+      { action: 'create', subject: 'dependent', addBlockedBy: [depId] },
+      ctxFor('dep-ok'),
+    )
+    expect(res.success).toBe(true)
+    expect(getTasks('dep-ok').some((t) => t.blockedBy.includes(depId))).toBe(true)
+  })
+})

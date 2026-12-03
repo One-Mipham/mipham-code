@@ -194,6 +194,35 @@ describe('SkillsLoader.reload —— 会话中新写的技能不必重启', () =
     expect(loader.get('late')?.description).toBe('written mid-session')
   })
 
+  it('CRLF 头也能解析（Windows 上写的技能不会整份退化成正文）', () => {
+    const dir = tmp()
+    const p = join(dir, 'crlf.SKILL.md')
+    writeFileSync(
+      p,
+      '---\r\nname: crlf-skill\r\ndescription: Written on Windows.\r\n---\r\nbody\r\n',
+      'utf-8',
+    )
+
+    const loader = new SkillsLoader()
+    loader.loadExternal([dir])
+
+    expect(loader.get('crlf-skill')).toBeDefined()
+    expect(loader.get('crlf-skill')!.description).toBe('Written on Windows.')
+  })
+
+  it('同名技能按排序后的目录顺序解析，跨会话稳定', () => {
+    const dir = tmp()
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    writeFileSync(join(dir, 'a.SKILL.md'), '---\nname: dup\ndescription: from-a\n---\nA\n', 'utf-8')
+    writeFileSync(join(dir, 'b.SKILL.md'), '---\nname: dup\ndescription: from-b\n---\nB\n', 'utf-8')
+
+    const loader = new SkillsLoader()
+    loader.loadExternal([dir])
+
+    // 排序后 a 先、b 后 ⇒ 后加载的 b 胜出；这与 readdir 的返回顺序无关。
+    expect(loader.get('dup')!.description).toBe('from-b')
+  })
+
   it('正对照：reload 不改变已加载条目，也不虚构条目', () => {
     const dir = tmp()
     writeFileSync(

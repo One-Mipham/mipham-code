@@ -415,8 +415,14 @@ export class SessionStore {
   static getLatest(): SessionIndexEntry | null {
     const index = SessionStore.loadIndexRaw()
     if (index.length > 0) {
-      index.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      return index[0]!
+      // A session that has only `session/start` (opened, then exited without a
+      // turn) is not something `/resume last` or `--continue` can continue. It
+      // used to become the newest entry and hide the real previous turn; skip
+      // it (CC 2.1.335-067). `undefined` is kept: older indexes predate the field.
+      const resumable = index.filter((entry) => entry.messageCount !== 0)
+      if (resumable.length === 0) return null
+      resumable.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return resumable[0]!
     }
     // Fallback: scan .jsonl files directly when index is missing
     return SessionStore.scanLatestFromDisk()
@@ -425,29 +431,30 @@ export class SessionStore {
   /** Scan .jsonl files on disk by mtime — fallback when .index.json is missing. */
   private static scanLatestFromDisk(): SessionIndexEntry | null {
     ensureDir()
-    const files = readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.jsonl'))
-    if (files.length === 0) return null
-    let latest: { name: string; mtime: number } | null = null
-    for (const file of files) {
-      const stat = statSync(join(SESSIONS_DIR, file))
-      if (!latest || stat.mtimeMs > latest.mtime) {
-        latest = { name: file.replace('.jsonl', ''), mtime: stat.mtimeMs }
+    const files = readdirSync(SESSIONS_DIR)
+      .filter((f) => f.endsWith('.jsonl'))
+      .map((f) => ({
+        name: f.replace('.jsonl', ''),
+        mtime: statSync(join(SESSIONS_DIR, f)).mtimeMs,
+      }))
+      .sort((a, b) => b.mtime - a.mtime)
+    for (const candidate of files) {
+      const session = SessionStore.load(candidate.name)
+      if (!session) continue
+      // Same rule as the index path: an empty session is not resumable.
+      if (session.metadata.messageCount === 0) continue
+      return {
+        name: candidate.name,
+        createdAt: session.metadata.createdAt,
+        updatedAt: session.metadata.updatedAt,
+        provider: session.metadata.provider,
+        model: session.metadata.model,
+        messageCount: session.metadata.messageCount,
+        tokenCount: 0,
+        cwd: session.metadata.cwd,
       }
     }
-    if (!latest) return null
-    // Load the session to extract metadata
-    const session = SessionStore.load(latest.name)
-    if (!session) return null
-    return {
-      name: latest.name,
-      createdAt: session.metadata.createdAt,
-      updatedAt: session.metadata.updatedAt,
-      provider: session.metadata.provider,
-      model: session.metadata.model,
-      messageCount: session.metadata.messageCount,
-      tokenCount: 0,
-      cwd: session.metadata.cwd,
-    }
+    return null
   }
 
   /**

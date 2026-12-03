@@ -16,11 +16,28 @@ import {
   stripSections,
   stripLeadingBlockquote,
   parsePromptExclude,
+  parseFrontmatter,
   gitRoot,
   discoverDirectories,
   capInstructionContent,
   INSTRUCTION_FILE_MAX_CHARS,
 } from '../../src/core/instructions'
+
+describe('parseFrontmatter', () => {
+  it('parses a CRLF header instead of treating the file as body text', () => {
+    const { data, content } = parseFrontmatter(
+      '---\r\nprompt-exclude:\r\n  - History\r\n---\r\nbody\r\n',
+    )
+    expect(data['prompt-exclude']).toEqual(['History'])
+    expect(content).toBe('body\n')
+  })
+
+  it('keeps the body when the header is invalid YAML (unquoted colon)', () => {
+    const { data, content } = parseFrontmatter('---\ndescription: Fix: a bug\n---\nbody\n')
+    expect(data).toEqual({})
+    expect(content).toBe('body\n')
+  })
+})
 
 describe('InstructionsLoader.buildSystemPrompt', () => {
   it('injects the commit-attribution instruction (AI 署名披露)', () => {

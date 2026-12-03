@@ -67,6 +67,27 @@ You are a BOM-prefixed agent.`
     expect(agent!.systemPrompt).toContain('You are a BOM-prefixed agent.')
   })
 
+  it('loads an agent file with CRLF line endings', () => {
+    const body =
+      '---\r\n' +
+      'name: crlf-agent\r\n' +
+      'description: Written on Windows.\r\n' +
+      'tools: Read\r\n' +
+      '---\r\n' +
+      'You are a CRLF agent.\r\n'
+    mkdirSync(TEST_DIR, { recursive: true })
+    writeFileSync(join(TEST_DIR, 'crlf-agent.md'), body, 'utf-8')
+
+    const registry = new AgentRegistry()
+    registry.loadDirectory(TEST_DIR, 'project')
+
+    const agent = registry.get('crlf-agent')
+    expect(agent).toBeDefined()
+    expect(agent!.name).toBe('crlf-agent')
+    expect(agent!.description).toBe('Written on Windows.')
+    expect(agent!.systemPrompt).toContain('You are a CRLF agent.')
+  })
+
   it('returns undefined for unknown agent', () => {
     const registry = new AgentRegistry()
     expect(registry.get('nonexistent')).toBeUndefined()

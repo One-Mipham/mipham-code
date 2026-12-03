@@ -1025,6 +1025,37 @@ const promptAuditCmd: CommandHandler = async () => {
       message: 'Overly verbose constraint language',
       suggestion: 'Replace "you must ensure that" with imperative: "Ensure".',
     },
+    // These three are the patterns that make a capable model stop thinking:
+    // ask-first for everything, delegate everything, and treat any earlier
+    // answer as permanently settled. Deliberately no rule flags "stop early"
+    // or "stop when the answer is clear" — that guidance is what keeps a model
+    // from grinding past a decision it has already made (CC 2.1.335-069).
+    {
+      id: 'broad-ask-first',
+      pattern:
+        /\b(ask|check with|confirm with)\s+(the user|me|them)\b.{0,40}\b(first|before|whenever|any ?time)\b/i,
+      severity: 'medium',
+      message: 'Broad ask-first rule',
+      suggestion:
+        'Name the actions that genuinely need confirmation instead of asking before everything.',
+    },
+    {
+      id: 'always-delegate',
+      pattern:
+        /\b(always|whenever|every time)\b.{0,60}\b(delegate|spawn|use)\b.{0,30}\b(sub-?agent|agent)\b/i,
+      severity: 'medium',
+      message: 'Always-delegate instruction',
+      suggestion: 'Delegation is a judgment call. Say when it pays off, not "always".',
+    },
+    {
+      id: 'earlier-answers-done',
+      pattern:
+        /\b(treat|consider|regard|take)\b.{0,40}\b(earlier|previous|prior)\b.{0,30}\b(answer|response|reply)s?\b.{0,20}\b(as )?(done|settled|final|answered)\b/i,
+      severity: 'medium',
+      message: 'Instruction to treat earlier answers as done',
+      suggestion:
+        'An earlier answer can stop holding when facts change. Say what counts as a change.',
+    },
   ]
 
   // Files to scan

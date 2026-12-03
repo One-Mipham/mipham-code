@@ -445,4 +445,11 @@ describe('SessionStore', () => {
       SessionStore.delete('test-migrate')
     })
   })
+
+  it('getLatest skips a session with no messages (the /resume last trap)', () => {
+    SessionStore.save('test-real-turn', [{ role: 'user', content: 'hi' }])
+    // Saved last, so it is the newest entry — but it has nothing to continue.
+    SessionStore.save('test-empty-turn', [])
+    expect(SessionStore.getLatest()?.name).toBe('test-real-turn')
+  })
 })

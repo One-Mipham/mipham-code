@@ -496,6 +496,7 @@
       "location": "位置: {path}",
       "source_user": "用户级",
       "source_project": "项目级",
+      "source_plugin": "插件",
       "gated": "⚠️  工作区未受信任，不会运行",
       "undispatched": "⚠️  本版本没有派发点，不会运行",
       "disabled_all": "⚠️  已设 disableAllHooks，不会运行",

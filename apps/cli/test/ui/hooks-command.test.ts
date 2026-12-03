@@ -107,6 +107,41 @@ describe('/hooks — project hooks are marked when the gate is shut', () => {
   })
 })
 
+describe('/hooks — plugin hooks come from the engine registry', () => {
+  beforeEach(() => {
+    trusted = true
+    projectHooks = {}
+    userHooks = {}
+  })
+
+  it('lists a plugin hook even when settings.json declares none', async () => {
+    const engine = {
+      getHookEngine: () => ({
+        listHooks: () => [
+          {
+            event: 'PreToolUse',
+            toolName: 'Bash',
+            source: 'om-guard',
+            handler: async () => ({ allowed: true }),
+          },
+        ],
+      }),
+    }
+
+    const out = (await getCommand('/hooks')!({ engine } as never, [])).content
+
+    expect(out).toContain('om-guard')
+    expect(out).toContain('PreToolUse')
+    // The count must include it: "found N" is the claim that these will run.
+    expect(out).toContain('1 hook(s) found')
+  })
+
+  it('positive control: with no plugin hooks the empty message still says no hooks', async () => {
+    const out = (await getCommand('/hooks')!({} as never, [])).content
+    expect(out).toContain('No hooks configured')
+  })
+})
+
 describe('/hooks — events with no dispatch point are marked, not counted', () => {
   beforeEach(() => {
     trusted = true

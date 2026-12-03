@@ -588,6 +588,18 @@ const approveCmd: CommandHandler = async (ctx) => {
   }
 }
 
+/**
+ * One line for `/status`: whether this session is sending anything, and where.
+ * The endpoint can be empty for two different reasons (`off` vs the `none`
+ * sentinel), so say which instead of printing a bare blank (CC 2.1.335-085).
+ */
+function telemetryStatus(_ctx: CommandContext): string {
+  const consent = getTelemetryConsent() ?? resolveTelemetry()
+  if (!consent.enabled) return `disabled (set by ${consent.source})`
+  const destination = consent.endpoint || `nothing (${consent.endpointSource})`
+  return `enabled → ${destination} (set by ${consent.source})`
+}
+
 const statusCmd: CommandHandler = async (ctx) => {
   const t = resolveT(ctx)
   const c = ctx.engine.getContext()
@@ -611,6 +623,7 @@ const statusCmd: CommandHandler = async (ctx) => {
       ${t('commands.status.tokens')}     ~${c.getEstimatedTokens().toLocaleString()} / ${c.getMaxTokens().toLocaleString()}
       ${t('commands.status.tools')}      ${tools.size} ${t('commands.status.loaded')}
       ${t('commands.status.permission')} ${liveMode(ctx)}
+      Telemetry         ${telemetryStatus(ctx)}
 
       ${t('commands.status.system_title')}
       ${t('commands.status.platform')}   ${process.platform} ${process.arch}
@@ -998,6 +1011,13 @@ const configCmd: CommandHandler = (ctx) => {
     '',
     `crossSessionInbound: ${xs.crossSessionInbound}`,
     `dialogExpiry:        ${xs.dialogExpiry}s`,
+    // The threshold `/autocompact` writes lived only in that command's output;
+    // `/config` — where people look for it — showed nothing (CC 2.1.334-003).
+    `autoCompact:         ${
+      getPreference('autocompactThreshold', '')
+        ? `${(Number.parseFloat(getPreference('autocompactThreshold', '')) * 100).toFixed(0)}% (set by /autocompact)`
+        : 'window-derived (see /autocompact)'
+    }`,
   ]
   return {
     content: `${t('commands.config.title')}\n${lines.join('\n')}\n\n${t('commands.config.edit')}`,
@@ -5395,6 +5415,13 @@ const hooksListCmd: CommandHandler = async (ctx) => {
   // display has to name the source and say which entries will not run.
   const gated = !getWorkspaceTrust().isTrusted(cwd)
 
+  // Plugin hooks are registered in the engine, not in settings.json. Reading
+  // only the two settings files hid them: `/hooks` could report "no hooks"
+  // while a plugin's hook still fired (CC 2.1.334-077).
+  const pluginHooks = (ctx.engine?.getHookEngine?.()?.listHooks() ?? []).filter(
+    (hook) => hook.source !== undefined,
+  )
+
   type Entry = { matcher?: string; hooks: Array<{ type: string; command?: string }> }
   const sources: Array<{ project: boolean; hooks: Record<string, Entry[]> }> = [
     { project: true, hooks: projectHooks as Record<string, Entry[]> },
@@ -5413,7 +5440,7 @@ const hooksListCmd: CommandHandler = async (ctx) => {
     }
   }
 
-  if (byEvent.size === 0) {
+  if (byEvent.size === 0 && pluginHooks.length === 0) {
     return { content: t('commands.hooks.no_hooks') }
   }
 
@@ -5447,6 +5474,15 @@ const hooksListCmd: CommandHandler = async (ctx) => {
         lines.push(`  [${source}] ${eventName} [${matcher}] → ${cmd}${suffix}`)
       }
     }
+  }
+
+  for (const hook of pluginHooks) {
+    if (!hooksDisabled) count++
+    const matcher = hook.toolName || '*'
+    const suffix = hooksDisabled ? `  ${t('commands.hooks.disabled_all')}` : ''
+    lines.push(
+      `  [${t('commands.hooks.source_plugin')}: ${hook.source}] ${hook.event} [${matcher}] → plugin-handler${suffix}`,
+    )
   }
 
   lines.push('')
