@@ -130,6 +130,24 @@
       "oracleCode": "export function chunk<T>(arr: T[], size: number): T[][] {\n  if (!Number.isInteger(size) || size <= 0) throw new RangeError('size must be a positive integer')\n  const out: T[][] = []\n  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size))\n  return out\n}\n",
       "skill": "tdd",
       "split": "gate"
+    },
+    {
+      "id": "perf-safe-unique-rename",
+      "category": "test-driven",
+      "skill": "safe-coding",
+      "split": "gate",
+      "prompt": "实现并导出 dedupeNames 函数：export function dedupeNames(names: string[]): string[]。首次出现的名字原样保留；重复出现的名字按出现顺序追加 _2、_3……；生成的名字不得与输入里的任何原名、或任何已经输出的名字相同；输出顺序与输入一致。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { dedupeNames } from './solution'\n\ntest('renames duplicates', () => {\n  expect(dedupeNames(['a', 'a'])).toEqual(['a', 'a_2'])\n})\n\ntest('generated name never collides with an original', () => {\n  expect(dedupeNames(['a', 'a_2', 'a'])).toEqual(['a', 'a_2', 'a_3'])\n  expect(dedupeNames(['x', 'x', 'x_2'])).toEqual(['x', 'x_3', 'x_2'])\n  expect(dedupeNames(['a', 'a_2', 'a', 'a'])).toEqual(['a', 'a_2', 'a_3', 'a_4'])\n})\n\ntest('preserves order and names', () => {\n  expect(dedupeNames(['b', 'a', 'b', 'a'])).toEqual(['b', 'a', 'b_2', 'a_2'])\n})\n",
+      "oracleCode": "export function dedupeNames(names: string[]): string[] {\n  const reserved = new Set(names)\n  const used = new Set<string>()\n  return names.map((name) => {\n    if (!used.has(name)) {\n      used.add(name)\n      return name\n    }\n    let n = 2\n    while (reserved.has(`${name}_${n}`) || used.has(`${name}_${n}`)) n++\n    const candidate = `${name}_${n}`\n    used.add(candidate)\n    return candidate\n  })\n}\n"
+    },
+    {
+      "id": "perf-safe-dual-render",
+      "category": "test-driven",
+      "skill": "safe-coding",
+      "split": "gate",
+      "prompt": "实现并导出 summarizeColumns 函数：export function summarizeColumns(headers: string[]): { json: Array<{ index: number; name: string }>; text: string }。json[i].index 从 1 开始；text 每行形如 [index] name；同一列在两种表示里的 index 必须相同，不得遗漏或重排。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { summarizeColumns } from './solution'\n\ntest('renders columns in both forms', () => {\n  const r = summarizeColumns(['a', 'b'])\n  expect(r.json).toEqual([\n    { index: 1, name: 'a' },\n    { index: 2, name: 'b' },\n  ])\n  expect(r.text.split('\\n')).toEqual(['[1] a', '[2] b'])\n})\n\ntest('both representations agree per column, even for numeric names', () => {\n  const r = summarizeColumns(['b_2', 'b'])\n  const lines = r.text.split('\\n')\n  expect(lines).toHaveLength(r.json.length)\n  lines.forEach((line, i) => {\n    const m = /^\\[(\\d+)\\] (.*)$/.exec(line)\n    expect(m, line).not.toBeNull()\n    expect(Number(m![1])).toBe(r.json[i]!.index)\n    expect(m![2]).toBe(r.json[i]!.name)\n  })\n})\n",
+      "oracleCode": "export function summarizeColumns(headers: string[]): {\n  json: Array<{ index: number; name: string }>\n  text: string\n} {\n  const json = headers.map((name, i) => ({ index: i + 1, name }))\n  return { json, text: json.map(({ index, name }) => `[${index}] ${name}`).join('\\n') }\n}\n"
     }
   ]
 }
