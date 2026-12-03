@@ -620,6 +620,13 @@ const statusCmd: CommandHandler = async (ctx) => {
     .filter((p) => p.status !== 'upcoming')
     .map((p) => `${p.id} ${health.get(p.id) ? '🟢' : '🔴'}`)
     .join('  ')
+  // Only the engine knows what it actually wired. A remote stub without the
+  // accessor omits the row instead of showing a guess.
+  const selfCheck = (
+    ctx.engine as QueryEngine & {
+      getSelfCheckStatus?: () => { reviewGate: boolean; verification: boolean }
+    }
+  ).getSelfCheckStatus?.()
 
   return {
     content: stripIndent`
@@ -630,6 +637,7 @@ const statusCmd: CommandHandler = async (ctx) => {
       ${t('commands.status.tokens')}     ~${c.getEstimatedTokens().toLocaleString()} / ${c.getMaxTokens().toLocaleString()}
       ${t('commands.status.tools')}      ${tools.size} ${t('commands.status.loaded')}
       ${t('commands.status.permission')} ${liveMode(ctx)}
+      ${selfCheck ? `Self-check        review=${selfCheck.reviewGate ? 'on' : 'off'}  verification=${selfCheck.verification ? 'on' : 'off'}` : ''}
       Telemetry         ${telemetryStatus(ctx)}
 
       ${t('commands.status.system_title')}

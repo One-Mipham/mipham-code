@@ -2426,6 +2426,14 @@ export class QueryEngine {
     }
   }
 
+  /** Read-only: are the review gate / verification baseline actually wired on? */
+  getSelfCheckStatus(): { reviewGate: boolean; verification: boolean } {
+    return {
+      reviewGate: Boolean(this.reviewGate?.enabled),
+      verification: Boolean(this.verificationConfig?.enabled),
+    }
+  }
+
   /**
    * Tool context for sub-agents spawned outside `executeTool` (workflow
    * agents). Only the review gate's write tap is shared; the rest of that
