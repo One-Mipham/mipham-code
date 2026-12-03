@@ -31,7 +31,13 @@ function createMockProvider(chunks: StreamChunk[]): ProviderInstance {
   }
 }
 
-function createMockEngine(provider: ProviderInstance): QueryEngine {
+function createMockEngine(
+  provider: ProviderInstance,
+  opts: {
+    tools?: Map<string, ToolDefinition>
+    toolContext?: { onFileWrite?: (path: string) => void }
+  } = {},
+): QueryEngine {
   const registry = {
     getActive: () => provider,
     getActiveModel: () => 'mock-model',
@@ -42,7 +48,7 @@ function createMockEngine(provider: ProviderInstance): QueryEngine {
     },
   } as unknown as ProviderRegistry
 
-  const toolRegistry = new Map<string, ToolDefinition>()
+  const toolRegistry = opts.tools ?? new Map<string, ToolDefinition>()
 
   return {
     getRegistry: () => registry,
@@ -50,6 +56,7 @@ function createMockEngine(provider: ProviderInstance): QueryEngine {
     getPermission: () => new PermissionSystem('self'),
     getLlm: () => undefined,
     getSubAgentServices: () => undefined,
+    getToolContext: () => opts.toolContext,
   } as unknown as QueryEngine
 }
 
@@ -96,6 +103,58 @@ describe('Runtime', () => {
     const result = await runWorkflow(script, engine, {}, null)
     expect(result.runId).toMatch(/^run-/)
     expect(result.result).toBe('Hello from agent!')
+  })
+
+  it('reports writes from workflow agents to the engine tool context', async () => {
+    let call = 0
+    const provider: ProviderInstance = {
+      config: { id: 'mock', name: 'Mock', protocol: 'openai-compatible', apiKey: '', models: [] },
+      async *chat(_req: ChatRequest): AsyncGenerator<StreamChunk> {
+        const chunks =
+          call++ === 0
+            ? [
+                {
+                  type: 'tool_use' as const,
+                  toolUse: {
+                    type: 'tool_use' as const,
+                    id: 'w1',
+                    name: 'Write',
+                    input: { file_path: '/tmp/wf.txt' },
+                  },
+                },
+                { type: 'stop' as const },
+              ]
+            : [{ type: 'text' as const, content: 'done' }, { type: 'stop' as const }]
+        for (const chunk of chunks) yield chunk
+      },
+      async listModels() {
+        return []
+      },
+      async healthCheck() {
+        return true
+      },
+    }
+    const written: string[] = []
+    const engine = createMockEngine(provider, {
+      tools: new Map<string, ToolDefinition>([
+        [
+          'Write',
+          {
+            name: 'Write',
+            description: 'stub write',
+            category: 'file',
+            permission: 'self',
+            parameters: { type: 'object', properties: {} },
+            execute: async () => ({ success: true, content: 'ok' }),
+          },
+        ],
+      ]),
+      toolContext: { onFileWrite: (p) => written.push(p) },
+    })
+
+    const result = await runWorkflow(`return await agent("write it")`, engine, {}, null)
+    expect(result.result).toBe('done')
+    expect(written).toEqual(['/tmp/wf.txt'])
   })
 
   it('passes args into the workflow script', async () => {

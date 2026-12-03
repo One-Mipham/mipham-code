@@ -1,0 +1,155 @@
+import { describe, it, expect } from 'vitest'
+import {
+  buildReviewPrompt,
+  createReviewRunner,
+  parseReviewVerdict,
+  writtenPathsFor,
+} from '../../src/core/review-gate'
+import type { ChatRequest, ProviderInstance, ProviderRegistry } from '../../src/providers/registry'
+import type { StreamChunk } from '../../src/shared/index.ts'
+
+describe('writtenPathsFor', () => {
+  it('extracts Write/Edit paths', () => {
+    expect(writtenPathsFor('Write', { file_path: '/a.txt' })).toEqual(['/a.txt'])
+    expect(writtenPathsFor('Edit', { file_path: '/b.txt' })).toEqual(['/b.txt'])
+  })
+
+  it('extracts Bash write redirects', () => {
+    expect(writtenPathsFor('Bash', { command: 'echo hi > /tmp/x.txt' })).toContain('/tmp/x.txt')
+  })
+
+  it('ignores read-only tools', () => {
+    expect(writtenPathsFor('Read', { file_path: '/a.txt' })).toEqual([])
+    expect(writtenPathsFor('Bash', { command: 'cat /tmp/x.txt' })).toEqual([])
+  })
+})
+
+describe('parseReviewVerdict', () => {
+  it('parses PASS case-insensitively', () => {
+    expect(parseReviewVerdict('notes\nverdict: pass')?.verdict).toBe('pass')
+  })
+
+  it('keeps FAIL findings written before the verdict line (the prompt convention)', () => {
+    const v = parseReviewVerdict('- a.ts:1 wrong\n\nVERDICT: FAIL')
+    expect(v?.verdict).toBe('fail')
+    expect(v && v.verdict === 'fail' ? v.findings : '').toContain('a.ts:1')
+  })
+
+  it('also accepts findings after the verdict line', () => {
+    const v = parseReviewVerdict('VERDICT: FAIL\n- a.ts:1 wrong')
+    expect(v && v.verdict === 'fail' ? v.findings : '').toContain('a.ts:1')
+  })
+
+  it('returns null without a verdict', () => {
+    expect(parseReviewVerdict('looks fine')).toBeNull()
+  })
+})
+
+describe('buildReviewPrompt', () => {
+  it('carries the requirement, files, and the round-2 context', () => {
+    const p = buildReviewPrompt({
+      cwd: '/repo',
+      userPrompt: 'write csvstat',
+      changedFiles: ['/repo/src/main.rs'],
+      round: 2,
+      maxRounds: 2,
+      previousFindings: 'P1 collision',
+      authorResponse: 'fixed in main.rs',
+    })
+    expect(p).toContain('write csvstat')
+    expect(p).toContain('/repo/src/main.rs')
+    expect(p).toContain('P1 collision')
+    expect(p).toContain('fixed in main.rs')
+    expect(p).toContain('VERDICT: PASS')
+  })
+})
+
+function runnerRegistry(provider: ProviderInstance): ProviderRegistry {
+  const models = [
+    {
+      id: 'mock-model',
+      name: 'Mock Model',
+      providerId: 'mock',
+      contextWindow: 128000,
+      maxOutput: 4096,
+    },
+  ]
+  return {
+    getActive: () => provider,
+    getActiveModel: () => 'mock-model',
+    listModels: () => models,
+    findModel: (id: string) => models.find((m) => m.id === id),
+    async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
+      yield* provider.chat(req)
+    },
+  } as unknown as ProviderRegistry
+}
+
+function mockProvider(behaviour: StreamChunk[] | 'throw'): ProviderInstance {
+  return {
+    config: { id: 'mock', name: 'Mock', protocol: 'openai-compatible', apiKey: '', models: [] },
+    async *chat(_req: ChatRequest): AsyncGenerator<StreamChunk> {
+      if (behaviour === 'throw') throw new Error('boom')
+      for (const chunk of behaviour) yield chunk
+    },
+    async listModels() {
+      return []
+    },
+    async healthCheck() {
+      return true
+    },
+  }
+}
+
+const request = {
+  cwd: '/repo',
+  userPrompt: 'build it',
+  changedFiles: ['/repo/a.ts'],
+  round: 1,
+  maxRounds: 2,
+}
+
+describe('createReviewRunner', () => {
+  it('maps provider output to a verdict', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([{ type: 'text', content: 'VERDICT: PASS' }, { type: 'stop' }]),
+      ),
+      toolRegistry: new Map(),
+    })
+    await expect(runner(request)).resolves.toEqual({ status: 'pass' })
+  })
+
+  it('maps a thrown provider error to status error', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(mockProvider('throw')),
+      toolRegistry: new Map(),
+    })
+    await expect(runner(request)).resolves.toMatchObject({ status: 'error' })
+  })
+
+  it('returns non-empty findings for a prompt-shaped FAIL review', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([
+          { type: 'text', content: '- a.ts:1 collision\n- b.ts:2 silent clamp\n\nVERDICT: FAIL' },
+          { type: 'stop' },
+        ]),
+      ),
+      toolRegistry: new Map(),
+    })
+    const result = await runner(request)
+    expect(result.status).toBe('fail')
+    expect(result.status === 'fail' ? result.findings : '').toContain('collision')
+  })
+
+  it('maps an output without a verdict to status error', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([{ type: 'text', content: 'looks fine to me' }, { type: 'stop' }]),
+      ),
+      toolRegistry: new Map(),
+    })
+    await expect(runner(request)).resolves.toMatchObject({ status: 'error' })
+  })
+})
