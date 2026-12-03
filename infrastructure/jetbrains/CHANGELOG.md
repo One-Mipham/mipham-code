@@ -4,6 +4,18 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.55 (2026-12-03)
+
+- Version sync with Mipham Code CLI 0.85.55
+- Added: end-of-turn review gate (default on) — an independent read-only reviewer checks the
+  turn's changes and its findings come back for fixing; configurable in user settings.
+- Added: observation-only verification baseline (default on) — detects the project type and
+  reports whether the expected fmt/check/lint commands ran after the last source write.
+- Added: `/status` shows a `Self-check` row, and the permission prompt says both gates are on
+  by default, can be turned off, and are reported by `/status`.
+- Added: two CRSI gate tasks pinning identifier-uniqueness and cross-representation agreement.
+- Fixed: `cross-spawn` and `ws` transitive dependencies raised to patched versions.
+
 ## 0.85.54 (2026-12-03)
 
 - Version sync with Mipham Code CLI 0.85.54

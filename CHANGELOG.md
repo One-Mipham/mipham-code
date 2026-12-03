@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.55] — 2026-12-03
+
+### Added
+
+- **收尾评审闸门（默认开启）** —— 写文件的轮次结束时，一个只读的独立评审子代理复核本轮
+  改动（文件、命令、用户需求），给出的 findings 会阻断收尾、作为上下文交回模型修复，
+  最多若干轮；用户级 `settings.json` 的 `reviewGate` 可关闭或调整轮数。写入/命令采集覆盖
+  子代理、fork 技能与 workflow 代理，跨轮迟到的回调按代次丢弃。
+- **观察式项目验证基线（默认开启）** —— 识别项目类型（Cargo.toml / package.json /
+  pyproject.toml / go.mod），检查本轮是否在最后一次源码写入之后真的跑过 fmt / check /
+  typecheck / lint 一类的命令；没跑或跑在写入之前都会作为读数交给评审闸门，并要求模型按
+  「已验证 / 未验证」报告。只观察，不代为执行；用户级 `verification` 可关闭。
+- **auto 的自检可见** —— 权限段提示词说明评审闸门与验证基线默认开启、可关闭、`/status`
+  报告实际状态；`/status` 新增 `Self-check` 行（引擎不提供读数时整行省略）。
+- **CRSI 正确性契约** —— 任务电池新增两条 gate 任务（生成标识不与已有集合相交；同一事实
+  的两种表示交叉一致），绑定 `safe-coding` 技能；评审提示词新增三条对应不变量。
+
+### Fixed
+
+- `cross-spawn` 与 `ws` 的传递依赖经 pnpm `overrides` 提升到已修复版本。
+
 ## [0.85.54] — 2026-12-03
 
 ### Added
