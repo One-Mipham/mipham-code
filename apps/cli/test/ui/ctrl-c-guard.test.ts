@@ -461,6 +461,22 @@ function ctrlCBranchOf(source: string): string | null {
 }
 
 /**
+ * **每一处** Ctrl+C 分支。批准弹窗开着时也有一条（它只取消这次调用，
+ * 不退出会话），只取第一处会让守卫量错对象 —— 弹窗那条没有
+ * `dismissTopmost()`，判据会当场红，而主分支其实仍然是对的。
+ */
+function ctrlCBranchesOf(source: string): string[] {
+  const branches: string[] = []
+  for (let at = source.indexOf("key.ctrl && input === 'c'"); at >= 0;) {
+    const brace = source.indexOf('{', at)
+    const block = brace < 0 ? null : sliceBlock(source, brace)
+    if (block) branches.push(block)
+    at = source.indexOf("key.ctrl && input === 'c'", at + 1)
+  }
+  return branches
+}
+
+/**
  * 这一支的顺序必须是：**先关最上面一层 → 再判 isArmed() → 最后才 process.exit**。
  *
  * 顺序就是缺陷本身：修复前是「上来就退」，于是对话框里一次误按带走整个会话。
@@ -527,8 +543,21 @@ describe('src/ui/app.tsx 的 Ctrl+C 分支顺序', () => {
   })
 
   it('真分支：关最上面一层 → 判 isArmed → 才退进程', () => {
-    const branch = ctrlCBranchOf(source)
-    expect(branch).not.toBeNull()
+    // The main branch is the one that owns `dismissTopmost()`; the approval
+    // modal adds a second Ctrl+C branch that must never reach the exit path.
+    const branch = ctrlCBranchesOf(source).find((b) => b.includes('dismissTopmost()'))
+    expect(branch).toBeDefined()
     expect(ctrlCBranchIsSafe(branch!)).toBe(true)
+  })
+
+  it('审批弹窗的 Ctrl+C：只拒绝这次调用，绝不退出会话', () => {
+    const branch = ctrlCBranchesOf(source).find((b) => !b.includes('dismissTopmost()'))
+    expect(branch).toBeDefined()
+    // A human pressing Ctrl+C at a permission prompt means "stop this call",
+    // not "kill the session" — and with the modal open the main branch is
+    // deliberately unreachable.
+    expect(branch).toContain("pendingApproval.resolve('deny')")
+    expect(branch).not.toContain('exitSession(')
+    expect(branch).not.toContain('process.exit')
   })
 })

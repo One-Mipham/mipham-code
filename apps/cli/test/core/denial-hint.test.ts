@@ -76,6 +76,27 @@ describe('permission denial hints name the resolving command', () => {
     },
   )
 
+  const classifierRemedy: Array<[string, TranslationMap, string]> = [
+    ['en-US', en as TranslationMap, 'explicitly'],
+    ['zh-CN', zh as TranslationMap, '明确'],
+  ]
+
+  it.each(classifierRemedy)(
+    '%s: a classifier denial points at an explicit user request, not a blanket allow',
+    (_name, locale, needle) => {
+      // v2: the classifier now sees the user's messages, so the remedy for a
+      // soft block is "have the user say it", not "allow the whole tool". The
+      // broad `/permissions allow` warning stays — it is still true.
+      const t = createT(locale, en as TranslationMap)
+      const msg = t('errors.tool_denied_classifier', {
+        name: 'Edit',
+        reason: 'Persistent Configuration',
+      })
+      expect(msg).toContain(needle)
+      expect(msg).toContain('/permissions allow')
+    },
+  )
+
   it.each(locales)(
     '%s: a world-writable-chmod denial points at no liftable rule',
     (_name, locale) => {

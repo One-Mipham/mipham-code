@@ -236,6 +236,14 @@ const EXEMPT: Record<string, Exemption> = {
       '唤醒入队回调是 TUI 用来刷新界面的（qe.setOnWakeupEnqueued），daemon 没有常驻界面要刷；调度本身走 schedule-manager，不依赖这个回调',
     anchor: { file: 'src/ui/app.tsx', contains: '.setOnWakeupEnqueued(' },
   },
+  'daemon:setApprovalPrompter': {
+    reason:
+      '交互式审批弹窗需要屏幕前的人回答：daemon / 飞书 / Telegram / 企业微信 / 钉钉与 attach 客户端都没有可渲染的提示面，接上只会把一个 ask 变成永远等不到答案的挂起（子代理同样明确拒绝，见 anchor）',
+    anchor: {
+      file: 'src/agent/sub-agent.ts',
+      contains: 'Cannot execute in non-interactive sub-agent context',
+    },
+  },
   'cli:setCrsiConfig': {
     reason:
       '与 daemon 侧同一件事：全仓库零调用点。缺的不是「daemon 没接」，是「谁都没接」，两条入口各记一条以免其中一条被误当成已决',

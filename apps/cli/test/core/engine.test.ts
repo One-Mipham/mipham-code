@@ -9,6 +9,7 @@ import {
 } from '../../src/agent/message-bus'
 import { ContextManager } from '../../src/core/context'
 import { PermissionSystem } from '../../src/core/permission'
+import type { ClassifierRequest } from '../../src/core/permission-classifier'
 import { HookEngine } from '../../src/core/hooks'
 import { ProviderRegistry, type ChatRequest } from '../../src/providers/registry'
 import { Context } from '../../src/vajra'
@@ -1868,6 +1869,29 @@ describe('QueryEngine', () => {
         expect(result?.isError).toBe(false)
         expect(ran).toBe(1)
         expect(asked).toBe(1)
+      })
+
+      it('把用户最近的原话交给分类器（引擎接线，不是只有分类器单测）', async () => {
+        const seen: ClassifierRequest[] = []
+        const permission = new PermissionSystem('auto')
+        permission.setClassifier({
+          version: 'test',
+          classify: async (req) => {
+            seen.push(req)
+            return { allow: true }
+          },
+        })
+        const engine = new QueryEngine(
+          oneBashCall(),
+          mockContext(),
+          makeToolMap([bashTool(() => {})]),
+          permission,
+        )
+
+        await run(engine)
+
+        expect(seen).toHaveLength(1)
+        expect(seen[0]!.userIntent).toContain('run command')
       })
 
       it('分类器拒绝 ⇒ 工具没执行，且错误串带上它的理由', async () => {

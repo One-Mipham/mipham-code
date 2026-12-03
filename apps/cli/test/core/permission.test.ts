@@ -9,7 +9,7 @@ import type {
   ToolDefinition,
 } from '../../src/shared'
 import { PermissionSystem } from '../../src/core/permission'
-import type { PermissionClassifier } from '../../src/core/permission-classifier'
+import type { ClassifierRequest, PermissionClassifier } from '../../src/core/permission-classifier'
 import {
   ALL_MODES,
   MODE_CYCLE,
@@ -1236,6 +1236,43 @@ describe('PermissionSystem', () => {
       // 同一次调用再问一遍不再命中分类器（裁决已缓存）。
       expect((await ps.resolveApproval(bash(), BASH_INPUT)).level).toBe('bypass')
       expect(asked).toHaveLength(1)
+    })
+
+    it('把用户原话原样交给分类器 —— SOFT BLOCK 唯一能被人清掉的通道', async () => {
+      const ps = new PermissionSystem('auto')
+      const seen: ClassifierRequest[] = []
+      ps.setClassifier({
+        version: 'test',
+        classify: async (req) => {
+          seen.push(req)
+          return { allow: true }
+        },
+      })
+
+      await ps.resolveApproval(bash(), BASH_INPUT, {
+        userIntent: ['I chose A: switch figma-genable to node and edit ~/.mcp.json'],
+      })
+
+      expect(seen).toHaveLength(1)
+      expect(seen[0]!.userIntent).toEqual([
+        'I chose A: switch figma-genable to node and edit ~/.mcp.json',
+      ])
+    })
+
+    it('没有用户原话时不伪造一条（None ≠ "user said nothing"）', async () => {
+      const ps = new PermissionSystem('auto')
+      const seen: ClassifierRequest[] = []
+      ps.setClassifier({
+        version: 'test',
+        classify: async (req) => {
+          seen.push(req)
+          return { allow: true }
+        },
+      })
+
+      await ps.resolveApproval(bash(), BASH_INPUT)
+
+      expect(seen[0]!.userIntent).toBeUndefined()
     })
 
     it('静态已放行的调用一次都不问分类器（非 ask 判定逐字节不变）', async () => {

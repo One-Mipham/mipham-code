@@ -15,6 +15,14 @@ import { createAwakeTimer } from '../providers/fetch-utils'
 import type { ChatRequest } from '../providers/registry'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
+import { collectUserIntent } from './user-intent'
+import {
+  deriveAllowRule,
+  isPromptable,
+  type ApprovalChoice,
+  type ApprovalPrompter,
+  type ApprovalRequest,
+} from './approval-prompt'
 import { PermissionSystem } from './permission'
 import type { ApprovalDecision } from './permission'
 import type { HookEngine } from './hooks'
@@ -202,6 +210,16 @@ export class QueryEngine {
 
   /** 注入的 LLM chat 缝。未设置时回退 this.registry（strangler-fig）。 */
   private llm?: Llm
+
+  /**
+   * The CLI's interactive approval channel.
+   *
+   * Absent in every headless caller (daemon, bots, sub-agents, attach mode):
+   * there is nobody to ask, so `ask` keeps its old meaning — a flat refusal.
+   * The CLI hands this in from the Ink layer; see `core/approval-prompt.ts` for
+   * which asks may become a prompt.
+   */
+  private approvalPrompter?: ApprovalPrompter
 
   /** Pending /loop re-invocation prompts, enqueued by the ScheduleWakeup timer. */
   private wakeupQueue: Array<{ prompt: string; noop: boolean }> = []
@@ -1666,24 +1684,33 @@ export class QueryEngine {
     // `needsApproval(...)` check would have been a *second* gate, and a second gate
     // is how a call refused here gets allowed there. The signal is the caller's, so
     // an interrupt cancels a ruling in flight (the classifier denies on abort).
-    const decision = await this.permission.resolveApproval(tool, params, { signal })
+    //
+    // The user's own recent messages travel with the call: `auto` mode's SOFT
+    // BLOCK rules are defined in terms of "did the user explicitly ask for
+    // this", and without the transcript the classifier could only answer "no"
+    // (see `core/user-intent.ts`).
+    const userIntent = collectUserIntent(this.context.getMessages())
+    const decision = await this.permission.resolveApproval(tool, params, { signal, userIntent })
     if (decision.level === 'ask') {
-      // P1-4: Increment consecutive block counter; if limit exceeded,
-      // tell the model to move on instead of retrying.
-      const limitExceeded = this.permission.incrementBlockCounter()
-      const baseError = this.buildDenialError(name, tool, params, decision)
-      const moveOnHint = limitExceeded
-        ? '\n(Consecutive block limit reached. Please try a different approach or ask the user for guidance.)'
-        : ''
-      return {
-        success: false,
-        content: '',
-        error: baseError + moveOnHint,
-        // It did not run. Whatever refused it — a deny rule, the mode, or the
-        // auto-mode classifier with no usable answer — the text below is a
-        // *reason*, not output, and a collapsed tool group otherwise renders it
-        // as a result line (296-056, 314-031).
-        notRun: true,
+      const approval = await this.requestApproval(tool, params, decision, signal)
+      if (!approval.allowed) {
+        // P1-4: Increment consecutive block counter; if limit exceeded,
+        // tell the model to move on instead of retrying.
+        const limitExceeded = this.permission.incrementBlockCounter()
+        const moveOnHint = limitExceeded
+          ? '\n(Consecutive block limit reached. Please try a different approach or ask the user for guidance.)'
+          : ''
+        return {
+          success: false,
+          content: '',
+          error:
+            (approval.denial ?? this.buildDenialError(name, tool, params, decision)) + moveOnHint,
+          // It did not run. Whatever refused it — a deny rule, the mode, the
+          // auto-mode classifier with no usable answer, or the user at the
+          // prompt — the text below is a *reason*, not output, and a collapsed
+          // tool group otherwise renders it as a result line (296-056, 314-031).
+          notRun: true,
+        }
       }
     }
     // P1-4: Tool allowed — reset block counter
@@ -1721,13 +1748,22 @@ export class QueryEngine {
     // (This mirrors the correct order in `agent/sub-agent.ts`: hook → apply
     // `modifiedInput` → resolve approval on the effective input.)
     if (effectiveParams !== params) {
-      const recheck = await this.permission.resolveApproval(tool, effectiveParams, { signal })
+      const recheck = await this.permission.resolveApproval(tool, effectiveParams, {
+        signal,
+        userIntent,
+      })
       if (recheck.level === 'ask') {
-        return {
-          success: false,
-          content: '',
-          error: this.buildDenialError(name, tool, effectiveParams, recheck),
-          notRun: true,
+        // The gate must judge what will actually run: if a hook swapped the
+        // params, the user is asked about the swapped call, not the one they
+        // saw first.
+        const approval = await this.requestApproval(tool, effectiveParams, recheck, signal)
+        if (!approval.allowed) {
+          return {
+            success: false,
+            content: '',
+            error: approval.denial ?? this.buildDenialError(name, tool, effectiveParams, recheck),
+            notRun: true,
+          }
         }
       }
     }
@@ -1958,6 +1994,15 @@ export class QueryEngine {
    */
   setLlm(llm: Llm): void {
     this.llm = llm
+  }
+
+  /**
+   * Hand in the CLI's interactive approval channel (or `undefined` to remove
+   * it). Only the TUI sets this: a headless engine that did would wait forever
+   * on a question nobody can see, so the absence is the safe default.
+   */
+  setApprovalPrompter(prompter: ApprovalPrompter | undefined): void {
+    this.approvalPrompter = prompter
   }
 
   /**
@@ -2286,6 +2331,124 @@ export class QueryEngine {
 
   getTools(): Map<string, ToolDefinition> {
     return this.tools
+  }
+
+  /**
+   * Ask the human when — and only when — there is a channel and the ask is
+   * negotiable.
+   *
+   * Returns a `denial` when the call must not run: either no prompt is possible
+   * (headless caller, a deny rule, a structural gate, or a non-prompting mode),
+   * or the human declined. The distinction matters in the text the model reads:
+   * a refusal by a person present is final for this call and must not be
+   * answered with "run `/permissions allow`".
+   */
+  private async requestApproval(
+    tool: ToolDefinition,
+    params: Record<string, unknown>,
+    decision: ApprovalDecision,
+    signal?: AbortSignal,
+  ): Promise<{ allowed: boolean; denial?: string }> {
+    const mode = this.permission.getMode()
+    const prompter = this.approvalPrompter
+    if (
+      !prompter ||
+      decision.source === 'classifier' ||
+      !isPromptable(mode, decision.denialReason)
+    ) {
+      return { allowed: false, denial: this.buildDenialError(tool.name, tool, params, decision) }
+    }
+
+    // `isPromptable` guarantees a reason; an `'ask'` decision always carries one.
+    const reason = decision.denialReason!
+    const rule = deriveAllowRule(tool, params, this.permission.getKnownTools())
+    const request: ApprovalRequest = {
+      tool: tool.name,
+      input: params,
+      mode,
+      reason,
+      ...(rule ? { rule } : {}),
+    }
+
+    let choice: ApprovalChoice
+    try {
+      choice = await this.awaitApproval(prompter, request, signal)
+    } catch {
+      // A prompt that throws is a channel failure, not an approval. Fail closed.
+      choice = 'deny'
+    }
+
+    if (choice === 'deny') {
+      return {
+        allowed: false,
+        denial: t('errors.tool_denied_by_user', { name: tool.name }),
+      }
+    }
+
+    if (choice === 'allow-always' && rule) {
+      await this.persistAllowRule(tool, params, rule)
+    }
+    return { allowed: true }
+  }
+
+  /**
+   * Wait for a choice, but never longer than the turn itself.
+   *
+   * A UI that unmounts mid-prompt leaves the promise unresolved; the abort
+   * signal is what turns that into a denial instead of a hung turn.
+   */
+  private awaitApproval(
+    prompter: ApprovalPrompter,
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+  ): Promise<ApprovalChoice> {
+    if (!signal) return prompter(request)
+    if (signal.aborted) return Promise.resolve('deny')
+    return new Promise<ApprovalChoice>((resolve, reject) => {
+      let settled = false
+      const finish = (choice: ApprovalChoice): void => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        resolve(choice)
+      }
+      const onAbort = (): void => finish('deny')
+      signal.addEventListener('abort', onAbort, { once: true })
+      prompter(request).then(finish, (error: unknown) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      })
+    })
+  }
+
+  /**
+   * Make "always allow" true for the rest of this session and the next ones.
+   *
+   * The rule is added in memory **first** and the gate is asked again: an org
+   * ceiling (`maxAllowedMode`) can cap what an allow rule grants, and a rule
+   * the gate will not honour must not be persisted as if it were protection.
+   * A disk failure leaves the in-session grant in place — the user's approval
+   * must not become a denial — and degrades "always" to "this session", which
+   * the next prompt makes visible.
+   */
+  private async persistAllowRule(
+    tool: ToolDefinition,
+    params: Record<string, unknown>,
+    rule: string,
+  ): Promise<void> {
+    this.permission.allow(rule)
+    if (this.permission.check(tool, params) === 'ask') {
+      this.permission.removeRule(rule)
+      return
+    }
+    try {
+      const { addSettingsRule } = await import('../config/loader')
+      addSettingsRule('allow', rule, 'user')
+    } catch {
+      /* in-memory grant stands; see the method comment */
+    }
   }
 
   /**

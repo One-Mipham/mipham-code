@@ -31,6 +31,8 @@ import { InputBar } from './input'
 import { recordKeyEvent, recordRenderCommit } from './input-debug'
 import { ModelPicker } from './picker'
 import { CopyPicker, type CopyPickerItem } from './copy-picker'
+import { ApprovalPrompt } from './approval-prompt'
+import type { ApprovalChoice, ApprovalRequest } from '../core/approval-prompt'
 import { AgentFooter, type AgentEntry } from './agent-footer'
 import { GraftStatusLine } from './graft-status'
 import { checkForUpdatesAsync, type UpdateStatus } from '../shared/update'
@@ -386,6 +388,17 @@ export function App({
     [messages],
   )
   const [isLoading, setIsLoading] = useState(false)
+  /**
+   * An open permission prompt. The engine is awaiting `resolve` for this entry,
+   * so the turn is paused until the user answers (or aborts).
+   *
+   * Only `QueryEngine` can produce one — attach mode's `RemoteEngine` never
+   * hands in a prompter, so its denial path is unchanged.
+   */
+  const [pendingApproval, setPendingApproval] = useState<{
+    request: ApprovalRequest
+    resolve: (choice: ApprovalChoice) => void
+  } | null>(null)
   /** Idle-drain tick — bumped by the engine's onEnqueue callback whenever the
    *  ScheduleWakeup timer fires while the engine is idle. Drives the idle-drain
    *  effect so a queued /loop wakeup re-invokes without waiting for user input. */
@@ -1425,8 +1438,35 @@ export function App({
     recordRenderCommit()
   })
 
+  // The engine's approval channel: it awaits this promise while the tool call
+  // is held, and the modal resolves it. Attach mode (`RemoteEngine`) has no
+  // setter — the daemon has no UI to ask — so the guard keeps its denial path
+  // exactly as it was.
+  useEffect(() => {
+    if (!('setApprovalPrompter' in engine)) return
+    engine.setApprovalPrompter(
+      (request) =>
+        new Promise<ApprovalChoice>((resolve) => {
+          setPendingApproval({ request, resolve })
+        }),
+    )
+    return () => engine.setApprovalPrompter(undefined)
+  }, [engine])
+
   useInput((input, key) => {
     recordKeyEvent(input, key)
+    // A permission prompt is modal: every other key belongs to
+    // `ApprovalPrompt`, and Escape must deny the call rather than abort the
+    // whole turn. Ctrl+C still cancels — a human present wants to stop, not to
+    // exit — so it resolves the prompt as a denial in place.
+    if (pendingApproval) {
+      if (key.ctrl && input === 'c') {
+        pendingApproval.resolve('deny')
+        setPendingApproval(null)
+        ctrlC.reset()
+      }
+      return
+    }
     // Ctrl+C：先关最上面那一层；没得关时**不退出**，只提示「再按一次」。
     //
     // 从前这里没有这个分支，而 Ink 自己的 Ctrl+C 处理（`exitOnCtrlC`，默认
@@ -1571,7 +1611,15 @@ export function App({
             })()}
 
             {/* Input with separator lines */}
-            {copyPicker ? (
+            {pendingApproval ? (
+              <ApprovalPrompt
+                request={pendingApproval.request}
+                onChoose={(choice) => {
+                  pendingApproval.resolve(choice)
+                  setPendingApproval(null)
+                }}
+              />
+            ) : copyPicker ? (
               <CopyPicker
                 items={copyPicker.items}
                 onSelect={(item) => {

@@ -855,7 +855,7 @@ export class PermissionSystem {
   async resolveApproval(
     tool: ToolDefinition,
     input: Record<string, unknown>,
-    opts: { signal?: AbortSignal } = {},
+    opts: { signal?: AbortSignal; userIntent?: string[] } = {},
   ): Promise<ApprovalDecision> {
     // 1. The static chain decides everything it can decide without asking.
     const level = this.check(tool, input)
@@ -879,6 +879,7 @@ export class PermissionSystem {
       input,
       mode: this.mode,
       reason,
+      userIntent: opts.userIntent,
       signal: opts.signal,
     })
 
