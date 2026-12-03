@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.54] — 2026-12-03
+
+### Added
+
+- **`/model` 搜索框** —— 模型面板超过 25 行时可输入筛选，匹配模型 id 与显示名（大小写
+  无关）；Esc 先清搜索词、再按一次关闭。粘贴或远端把「文字 + Enter」作为一整块送达时
+  按字符逐个处理，尾部回车照样确认。
+- **`/code-review` 读取 `REVIEW.md`** —— 改动文件祖先目录里的 `REVIEW.md`（仓库根 → 内层，
+  内层更具体）随评审提示词一起交给模型；单份 8k、合计 32k 字符上限；无关目录不收。
+- **`/mcp enable|disable <name|all>`** —— 关闭的服务器在用户级 `settings.json`
+  （`disabledMcpServers`）里持久化，启动时不再拉起；`/mcp connect` 拒绝绕过、
+  `/mcp reload` 跳过、状态页标 `⏸`。
+- **workflow `stopAgent(id)`** —— 工作流脚本可按 `label` 停掉一个正在运行的子代理，其余
+  继续；被停的调用以 `AbortError` 拒绝并记入 journal，返回值区分「停掉了」与「早跑完了」。
+- **`/cd` 重建指令链** —— 切换目录后重新装载 `CLAUDE.md` 链并重刷系统提示（会话级上下文
+  保留）；attach 到 daemon 的会话会说明指令链属于宿主，不在本地重放。
+
+### Fixed
+
+- skills / agents / instructions / rules 四处 frontmatter 解析器正确处理 CRLF 与 UTF-8 BOM。
+- `.mcp.json` 与 `settings.json` 的 BOM 不再让整份文件被当作格式错误跳过。
+- `/ide` 写 VS Code 设置时，JSONC 解析失败不再被当成 `{}` 覆盖用户文件（数据丢失）。
+- `/insights` 遇到无名工具调用不再崩溃；`/hooks` 列出插件钩子；`/config` 显示
+  auto-compact 阈值；`/status` 显示遥测目的地。
+- `PreCompact` 钩子返回 block 时真正阻断压缩；钩子 matcher 只编译一次并缓存。
+- Task 工具拒绝记录不存在的依赖 id；WebFetch 大小写无关地匹配 content-type。
+- Anthropic 与 OpenAI 兼容 provider 遇到非对象工具参数不再污染对话历史。
+- `paths:` 支持嵌套 brace；Grep `include` 支持 `./` 前缀与逗号列表。
+- MCP stdio 无换行输出有缓冲上限，不再无限增长。
+- `/resume last` 跳过空会话。
+- 同名技能按确定性顺序解析；超长单行渲染截断到 20k 字符。
+- daemon 在 macOS 目录权限被拒时提示「隐私与安全性」；VS Code Windows 启动键改为 `Alt+Y`
+  （`Ctrl+Esc` 被系统占用）。
+- prompt-audit 新增三类规则（宽泛问询、无条件委派、已回答问题重复）。
+
 ## [0.85.53] — 2026-11-28
 
 ### Added

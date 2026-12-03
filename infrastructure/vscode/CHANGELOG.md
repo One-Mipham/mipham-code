@@ -3,6 +3,26 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.54 (2026-12-03)
+
+- Version sync with Mipham Code CLI 0.85.54
+- Added: `/model` search box once the model panel exceeds 25 rows (matches id and name;
+  Esc clears the query first). Pasted "text + Enter" chunks are handled per character.
+- Added: `/code-review` reads ancestor-folder `REVIEW.md` files for the changed paths
+  (root to inner folder, 8k per file / 32k total).
+- Added: `/mcp enable|disable <name|all>` — persisted in user settings, filtered before
+  startup, refused by `/mcp connect`, skipped by `/mcp reload`, marked in `/mcp status`.
+- Added: workflow `stopAgent(id)` aborts one labeled subagent; the others keep running.
+- Added: `/cd` re-roots the `CLAUDE.md` chain and rebuilds the system prompt.
+- Fixed: CRLF/BOM frontmatter in skills, agents, instructions and rules; `.mcp.json` and
+  `settings.json` BOM; `/ide` overwriting a JSONC settings file with `{}` (data loss);
+  `/insights` crashing on a nameless tool call; `PreCompact` blocks not stopping
+  compaction; Task dependencies on nonexistent ids; WebFetch content-type casing;
+  non-object tool input from both provider families; nested braces in `paths:`;
+  Grep `include` with `./` and comma lists; MCP stdio line buffering; `/resume last`
+  picking an empty session; same-name skill ordering; hook matcher recompilation;
+  macOS daemon permission hint; prompt-audit rule coverage.
+
 ## 0.85.53 (2026-11-28)
 
 - Version sync with Mipham Code CLI 0.85.53
