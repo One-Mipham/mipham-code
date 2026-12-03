@@ -21,7 +21,7 @@
 The new section goes between the current §一 (交互人格) end marker and §二 (技术栈). Insert at the exact location:
 
 ```markdown
----
+***
 
 ## 二、安全红线（强制性）
 
@@ -89,7 +89,7 @@ Expected: Clean insertion of the new security section, section numbers increment
 Insert after the 编码规则 section (after line `- 只改被要求修改的内容，不顺手改进相邻代码`):
 
 ```markdown
----
+***
 
 ## 五、任务执行规范
 
@@ -135,7 +135,7 @@ Expected: Task Process section inserted after 编码规则.
 Insert after the 任务执行规范 section:
 
 ```markdown
----
+***
 
 ## 六、工具使用规则
 
