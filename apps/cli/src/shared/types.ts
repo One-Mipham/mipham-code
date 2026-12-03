@@ -701,6 +701,15 @@ export interface ToolContext {
    */
   parentMessages?: Message[]
   /**
+   * Called after a tool successfully wrote a file.
+   *
+   * The review gate has two write paths: `Engine.executeTool` (which tracks its
+   * own calls) and sub-agent loops (which call `tool.execute` directly and never
+   * pass through the engine). Without this callback a delegated implementation
+   * leaves the gate's counter at zero and the gate silently never fires.
+   */
+  onFileWrite?: (path: string) => void
+  /**
    * Cancellation for the turn this tool call belongs to.
    *
    * Carried on the context, not on `execute`'s signature, so every tool can reach it

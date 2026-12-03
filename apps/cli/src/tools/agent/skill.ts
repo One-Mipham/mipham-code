@@ -103,6 +103,7 @@ export const skillTool: ToolDefinition = {
             ctx.permissionSystem,
             ctx.llm,
             ctx.subAgentServices,
+            ctx,
           )
           // Return to AI as internal context
           recordSkillUsage(skillName)

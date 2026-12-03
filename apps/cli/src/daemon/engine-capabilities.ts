@@ -33,7 +33,8 @@ import { HookEngine } from '../core/hooks'
 import { registerBuiltinHooks } from '../core/merge-gate'
 import { loadHookConfigs } from '../core/hooks-config'
 import { isSafeMode } from '../core/safe-mode'
-import { loadSettingsJson } from '../config/loader'
+import { loadReviewGateConfig, loadSettingsJson } from '../config/loader'
+import { createReviewRunner } from '../core/review-gate'
 import { getWorkspaceTrust, warnProjectHooksSkipped } from '../core/workspace-trust'
 import { AgentRegistry } from '../agent/agent-registry'
 import { InstructionsLoader } from '../core/instructions'
@@ -223,6 +224,20 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // 语义等价于不接（`llmChat` 本就是 `this.llm ?? this.registry`），接上是为了让
   // 两个入口的能力集合真的相等；D2 靠它证明「先修语义再对等」这条顺序约束。
   engine.setLlm(opts.registry)
+
+  // Review gate: same factory as the interactive CLI. `cwd` is the **session's**,
+  // not the daemon process's — reviewing the wrong tree is worse than not
+  // reviewing, and passing it as `worktreePath` would also write a trust entry.
+  engine.setReviewGate({
+    ...loadReviewGateConfig(),
+    cwd: opts.cwd,
+    runner: createReviewRunner({
+      registry: opts.registry,
+      toolRegistry: engine.getTools(),
+      permission: engine.getPermission(),
+      services: engine.getSubAgentServices(),
+    }),
+  })
 }
 
 /**

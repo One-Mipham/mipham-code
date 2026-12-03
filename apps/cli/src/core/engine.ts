@@ -2,6 +2,7 @@ import type {
   StreamChunk,
   ToolDefinition,
   ToolResult,
+  ToolContext,
   InferenceHookConfig,
   CrsiConfig,
   CrossSessionConfig,
@@ -28,6 +29,7 @@ import type { Skills } from '../skills/seam'
 import { getBackgroundAgentRegistry } from '../agent/background-registry'
 import { RulesLoader } from './rules-loader'
 import { extractBashFileAccess } from './permission-rules'
+import { writtenPathsFor, type ReviewGateConfig } from './review-gate'
 import { noteToolOutcome, reviewLedger } from './merge-gate'
 import { unprovenCountClaims } from './number-provenance'
 import type { InstructionsLoader } from './instructions'
@@ -461,6 +463,27 @@ export class QueryEngine {
   private instructionsLoader?: InstructionsLoader
   /** Files touched in the current turn (for rules matching). */
   private touchedFiles: Set<string> = new Set()
+  /** Review gate: successful file-write operations this turn (two write paths feed this). */
+  private reviewWriteOps = 0
+  /** Review gate: the paths written this turn, for the reviewer's brief. */
+  private turnWrites: Set<string> = new Set()
+  /**
+   * Review gate: increments at the start of every turn. A write callback
+   * captured by a background/delegated tool keeps the generation it was
+   * created in, so a late write from a finished turn cannot open this turn's
+   * gate.
+   */
+  private reviewTurnGeneration = 0
+  /** Review gate: config + runner. Absent means the gate is off. */
+  private reviewGate?: ReviewGateConfig
+  /** Review gate: reviews spent this turn. */
+  private reviewRounds = 0
+  /** Review gate: write generation already passed. -1 = nothing passed yet. */
+  private reviewedAtOps = -1
+  /** Review gate: this turn's user input (the reviewer's requirement). */
+  private turnPrompt = ''
+  /** Review gate: last FAIL findings, carried into the next review round. */
+  private lastReviewFindings?: string
   /** A tool call failed since the last nudge check. */
   private pendingToolFailure = false
   /** 本轮用户输入 —— 数字出处判定里它是合法的出处之一。 */
@@ -545,6 +568,17 @@ export class QueryEngine {
     if (filePath && typeof filePath === 'string') {
       this.touchedFiles.add(filePath)
     }
+  }
+
+  /** Count a successful file write for the review gate. */
+  private recordWrite(path: string): void {
+    this.reviewWriteOps++
+    this.turnWrites.add(path)
+  }
+
+  /** Wire the review gate. Absent/disabled means the gate never runs. */
+  setReviewGate(config: ReviewGateConfig): void {
+    this.reviewGate = config
   }
 
   /**
@@ -773,6 +807,17 @@ export class QueryEngine {
     // v2.1.229 alignment: reject whitespace-only messages before they reach the
     // provider API (which would otherwise 400 on an empty/blank message).
     if (!userInput.trim()) return
+
+    // Review gate state is per turn: a new user message starts a new write
+    // generation, so a gate that passed the previous turn runs again if this
+    // one writes files.
+    this.reviewTurnGeneration++
+    this.reviewWriteOps = 0
+    this.turnWrites.clear()
+    this.reviewRounds = 0
+    this.reviewedAtOps = -1
+    this.turnPrompt = userInput
+    this.lastReviewFindings = undefined
 
     // Poll for cross-session messages before each turn
     await this.pollCrossSessionInbox()
@@ -1669,6 +1714,7 @@ export class QueryEngine {
         return { success: false, content: reason, error: reason }
       }
 
+      const writeGeneration = this.reviewTurnGeneration
       const result = await tool.execute(effectiveParams, {
         cwd,
         sessionId: this.sessionId,
@@ -1690,7 +1736,18 @@ export class QueryEngine {
         // A copy: the sub-agent seeds its own context from this prefix while the
         // parent turn keeps appending to its list.
         parentMessages: this.context.getMessages().slice(),
+        // Ignore a callback that belongs to an earlier turn: a background
+        // agent holding this function can write after its turn ended.
+        onFileWrite: (p) => {
+          if (writeGeneration === this.reviewTurnGeneration) this.recordWrite(p)
+        },
       })
+
+      // Review gate: count writes on the main tool funnel (the sub-agent loop
+      // reports its own through `onFileWrite`).
+      if (result.success && writeGeneration === this.reviewTurnGeneration) {
+        for (const p of writtenPathsFor(name, effectiveParams)) this.recordWrite(p)
+      }
 
       // Track touched files for rules matching
       this.trackTouchedFile(name, effectiveParams)
@@ -2325,6 +2382,21 @@ export class QueryEngine {
   }
 
   /**
+   * Tool context for sub-agents spawned outside `executeTool` (workflow
+   * agents). Only the review gate's write tap is shared; the rest of that
+   * context is built per tool call. The generation is captured here so a
+   * callback outliving this turn does not open the next turn's gate.
+   */
+  getToolContext(): Partial<ToolContext> {
+    const generation = this.reviewTurnGeneration
+    return {
+      onFileWrite: (p) => {
+        if (generation === this.reviewTurnGeneration) this.recordWrite(p)
+      },
+    }
+  }
+
+  /**
    * SIS Phase 0: Lazily-initialized PreFlightChecker singleton.
    * Checks tool calls against ErrorSignatureDB + ExperienceRuleEngine
    * before execution, enabling preventive error interception.
@@ -2532,7 +2604,7 @@ export class QueryEngine {
     signal?: AbortSignal,
     roundsLeft: number = MAX_TOOL_TURNS,
   ): AsyncGenerator<StreamChunk> {
-    const { block, systemMessage } = await this.stopCheck()
+    const { block, systemMessage } = await this.stopCheck(roundsLeft, signal)
     if (systemMessage) yield { type: 'warning', content: systemMessage }
     if (!block) return
 
@@ -2562,7 +2634,10 @@ export class QueryEngine {
    * 两条来源，同一个后果：用户配置的 Stop 钩子（它先说话，先到先得），以及内置的
    * 数字出处判定。后者不需要钩子引擎 —— 它是产品行为，不是可配置项。
    */
-  private async stopCheck(): Promise<{
+  private async stopCheck(
+    roundsLeft: number = MAX_TOOL_TURNS,
+    signal?: AbortSignal,
+  ): Promise<{
     block: { source: string; text: string; reason: string } | null
     systemMessage?: string
   }> {
@@ -2583,6 +2658,10 @@ export class QueryEngine {
       }
     }
 
+    const gate = await this.checkReviewGate(roundsLeft, signal)
+    if (gate.block) return { block: gate.block, systemMessage: gate.systemMessage ?? systemMessage }
+    systemMessage = gate.systemMessage ?? systemMessage
+
     const claims = this.unprovenNumbers()
     if (!claims) return { block: null, systemMessage }
     // 提示语给模型，`reason` 只留数字本身 —— 预算用完时那条告警是给**人**看的，
@@ -2595,6 +2674,110 @@ export class QueryEngine {
       },
       systemMessage,
     }
+  }
+
+  /**
+   * Third stop source: after a turn that wrote files, run one independent
+   * review. FAIL blocks and feeds the findings back; a broken reviewer is
+   * fail-open (a bad gate must not trap the turn).
+   *
+   * `roundsLeft` is checked here rather than in the caller: the caller's budget
+   * warning would throw a FAIL away, and the longest turns are exactly where
+   * files were written.
+   */
+  private async checkReviewGate(
+    roundsLeft: number,
+    signal?: AbortSignal,
+  ): Promise<{
+    block: { source: string; text: string; reason: string } | null
+    systemMessage?: string
+  }> {
+    const gate = this.reviewGate
+    if (!gate || !gate.enabled) return { block: null }
+    if (this.reviewWriteOps === 0 || this.reviewedAtOps === this.reviewWriteOps) {
+      return { block: null }
+    }
+
+    if (this.reviewRounds >= gate.maxRounds) {
+      this.reviewedAtOps = this.reviewWriteOps
+      return {
+        block: null,
+        systemMessage: t('errors.review_gate_budget_spent', { max: String(gate.maxRounds) }),
+      }
+    }
+
+    this.reviewRounds++
+    let result
+    try {
+      result = await gate.runner({
+        cwd: typeof gate.cwd === 'function' ? gate.cwd() : gate.cwd,
+        userPrompt: this.turnPrompt,
+        changedFiles: [...this.turnWrites],
+        round: this.reviewRounds,
+        maxRounds: gate.maxRounds,
+        previousFindings: this.lastReviewFindings,
+        authorResponse: this.lastAssistantText(),
+        signal,
+      })
+    } catch (err) {
+      result = {
+        status: 'error' as const,
+        message: err instanceof Error ? err.message : String(err),
+      }
+    }
+
+    if (result.status === 'pass') {
+      this.reviewedAtOps = this.reviewWriteOps
+      this.lastReviewFindings = undefined
+      return { block: null }
+    }
+
+    if (result.status === 'error') {
+      this.reviewedAtOps = this.reviewWriteOps
+      return {
+        block: null,
+        systemMessage: t('errors.review_gate_error', { message: result.message }),
+      }
+    }
+
+    this.lastReviewFindings = result.findings
+    // No budget left: blocking would be discarded by the caller, but the
+    // findings still reach the operator as a warning.
+    if (roundsLeft <= 0) {
+      this.reviewedAtOps = this.reviewWriteOps
+      return {
+        block: null,
+        systemMessage: this.capHookContext(`[review gate] ${result.findings}`),
+      }
+    }
+
+    const firstLine = result.findings.split('\n', 1)[0]?.trim() || 'issues found'
+    return {
+      block: {
+        source: 'review-gate',
+        text: `[review gate ${this.reviewRounds}/${gate.maxRounds}]\n${result.findings}`,
+        reason: `review gate round ${this.reviewRounds}/${gate.maxRounds}: ${firstLine}`,
+      },
+    }
+  }
+
+  /** The author's last assistant text, for a round-2 review's rebuttal context. */
+  private lastAssistantText(): string | undefined {
+    const messages = this.context.getMessages()
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!
+      if (message.role !== 'assistant') continue
+      const text =
+        typeof message.content === 'string'
+          ? message.content
+          : (message.content as Array<{ type: string; text?: string }>)
+              .filter((block) => block.type === 'text')
+              .map((block) => block.text ?? '')
+              .join('\n')
+      const trimmed = text.trim()
+      return trimmed ? this.capHookContext(trimmed) : undefined
+    }
+    return undefined
   }
 
   /**

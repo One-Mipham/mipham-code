@@ -107,6 +107,7 @@ export const workflowTool: ToolDefinition = {
       getPermission: () => ctx.permissionSystem,
       getLlm: () => ctx.llm,
       getSubAgentServices: () => ctx.subAgentServices,
+      getToolContext: () => ctx,
     } as unknown as QueryEngine
 
     try {

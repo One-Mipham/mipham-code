@@ -16,6 +16,7 @@ import { getWorkspaceTrust } from '../core/workspace-trust'
 import { recordToolCall } from '../telemetry/index'
 import type { ExperienceRuleEngine } from '../core/rule-engine.js'
 import { runPreToolGate } from '../core/tool-gate'
+import { writtenPathsFor } from '../core/write-paths'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from '../core/inference-hook'
 import type { SubAgentServices } from './services'
 
@@ -320,8 +321,8 @@ export class SubAgent {
     // The cap is never silent: say which agent asked for what and what it got instead.
     reportAgentCapWarnings(gate, agentDef?.name)
 
-    // Resolve execution directory: worktree isolation or process cwd
-    const execCwd = options.worktreePath || process.cwd()
+    // Resolve execution directory: explicit cwd, worktree isolation, or process cwd
+    const execCwd = options.cwd || options.worktreePath || process.cwd()
 
     // Check workspace trust for the execution directory.
     // For worktree-isolated agents, auto-trust the worktree if the parent is trusted.
@@ -839,6 +840,14 @@ export class SubAgent {
 
           try {
             const result = await tool.execute(effectiveInput, toolContext)
+
+            // Second write path for the review gate: this loop bypasses
+            // `Engine.executeTool`, so the engine's own tracker never sees it.
+            if (result.success) {
+              for (const p of writtenPathsFor(tu.name, effectiveInput)) {
+                toolContext.onFileWrite?.(p)
+              }
+            }
 
             if (sisFixSignature) {
               this.services?.gate.preflight?.()?.recordOutcome(sisFixSignature, result.success)

@@ -10,6 +10,7 @@ import {
   loadCredentialMaskingConfig,
   loadCrossSessionConfig,
   loadSettingsJson,
+  loadReviewGateConfig,
   settingsPathFor,
   loadDisabledMcpServers,
 } from './config/loader'
@@ -43,6 +44,7 @@ import { SkillsLoader } from './skills/loader'
 import { PluginManager } from './plugin/plugin-manager'
 import { loadPlugins } from './plugin/plugin-loader'
 import { createToolRegistry } from './tools'
+import { createReviewRunner } from './core/review-gate'
 import { Context } from './vajra'
 import { mountSkills, SKILLS_KEY } from './skills/seam'
 import { mountLlm, LLM_KEY } from './providers/llm'
@@ -873,6 +875,23 @@ export async function runApp(options: RunOptions): Promise<void> {
   // Wire inference hooks (DLP) configuration
   const inferenceHookConfig = loadInferenceHookConfig()
   engine.setInferenceHookConfig(inferenceHookConfig)
+
+  // Review gate: after a turn that wrote files, a fresh-context reviewer checks
+  // the artifact before the turn is allowed to end. The runner is the same
+  // factory the daemon uses, so both entry points carry the same capability.
+  // Must come **after** `setInferenceHookConfig`: `getSubAgentServices()` is a
+  // snapshot, and wiring earlier would give the reviewer a DLP-free services
+  // object — a second uninspected inference path.
+  engine.setReviewGate({
+    ...loadReviewGateConfig(),
+    cwd: () => process.cwd(),
+    runner: createReviewRunner({
+      registry,
+      toolRegistry: tools,
+      permission,
+      services: engine.getSubAgentServices(),
+    }),
+  })
 
   // `config.permission` / `permissionRestrictions` are applied up top, on the instance
   // handed to `new QueryEngine(...)` — the same one whose mode the system prompt reads.

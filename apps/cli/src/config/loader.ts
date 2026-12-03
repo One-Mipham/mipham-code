@@ -1023,6 +1023,39 @@ export function loadDisabledMcpServers(): Set<string> {
   }
 }
 
+export interface ReviewGateSettings {
+  enabled: boolean
+  maxRounds: number
+}
+
+/** Review gate defaults: on, at most two reviews per turn. */
+export const DEFAULT_REVIEW_GATE: ReviewGateSettings = { enabled: true, maxRounds: 2 }
+
+/**
+ * Review gate config, read from the **user-level** settings.json.
+ *
+ * User level only, same reason as `loadDisabledMcpServers`: a project file must
+ * not be able to silently turn the self-check off (that would be a widening).
+ * A malformed file yields the defaults rather than throwing — this runs on the
+ * startup path, where a throw takes the session down before it can be fixed.
+ */
+export function loadReviewGateConfig(): ReviewGateSettings {
+  try {
+    const doc = readSettingsDoc(settingsPathFor('user'))
+    const raw = doc.reviewGate
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_REVIEW_GATE }
+    const obj = raw as Record<string, unknown>
+    const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_REVIEW_GATE.enabled
+    const maxRounds =
+      typeof obj.maxRounds === 'number' && Number.isFinite(obj.maxRounds)
+        ? Math.min(5, Math.max(1, Math.trunc(obj.maxRounds)))
+        : DEFAULT_REVIEW_GATE.maxRounds
+    return { enabled, maxRounds }
+  } catch {
+    return { ...DEFAULT_REVIEW_GATE }
+  }
+}
+
 /**
  * Persist the full disabled-server set (sorted, deduped). An empty set removes
  * the key entirely, so "never disabled anything" and "edited it back" look the

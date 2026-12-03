@@ -71,6 +71,15 @@ export interface SubAgentOptions {
   onTokenUsage?: (totalTokens: number) => void
   /** When set, tool executions use this path as cwd (git worktree isolation). */
   worktreePath?: string
+  /**
+   * Tool-execution cwd.
+   *
+   * Unlike `worktreePath` this does NOT enter the worktree branch and does NOT
+   * write a workspace-trust entry. Daemon sessions need it: their session cwd is
+   * not `process.cwd()`, and passing `worktreePath` there would persist a trust
+   * record for the session directory as a side effect of reviewing it.
+   */
+  cwd?: string
   /** Seed the sub-agent with a parent conversation prefix (e.g., fork inheritance). */
   inheritContext?: { messages: Message[] }
   /**

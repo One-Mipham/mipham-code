@@ -152,6 +152,10 @@ export async function runWorkflow(
           ...(opts || {}),
           permissionSystem: permission,
           services: engine.getSubAgentServices(),
+          // Stub engines (the Workflow tool's, older tests) may predate this
+          // accessor; a missing write tap must not fail the whole run.
+          toolContext:
+            typeof engine.getToolContext === 'function' ? engine.getToolContext() : undefined,
           signal: controller.signal,
         } as Record<string, unknown>,
         llm,

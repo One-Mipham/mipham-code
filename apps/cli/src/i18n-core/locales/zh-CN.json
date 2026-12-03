@@ -1017,6 +1017,8 @@
     "turn_refused": "模型拒绝了这次请求，没有作答。这不是故障：重发给同一个模型通常还是会被拒。",
     "turn_refused_reason": "模型拒绝了这次请求：{reason}",
     "stop_hook_budget_spent": "Stop 钩子要求继续（{reason}），但本轮 {max} 轮工具调用已用尽 —— 就此停下。再发一条消息即可继续。",
+    "review_gate_error": "评审闸门无法运行：{message}。本次未评审，继续。",
+    "review_gate_budget_spent": "评审闸门本轮已达 {max} 次上限，不再评审，继续。",
     "mcp_not_connected": "错误：MCP 服务器 \"{server}\" 未连接",
     "mcp_tool_error": "MCP 工具错误：{error}",
     "mcp_auth_required": "MCP 服务器 \"{server}\" 需要为该工具授权（服务器要求更多 OAuth 作用域）。请重新认证：/mcp connect {server}",

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { SubAgent } from '../../agent/sub-agent'
 import type { ProviderRegistry } from '../../providers/registry'
 import type { Llm } from '../../providers/llm'
-import type { ToolDefinition } from '../../shared/index.ts'
+import type { ToolDefinition, ToolContext } from '../../shared/index.ts'
 import type { PermissionSystem } from '../../core/permission'
 import type { SubAgentServices } from '../../agent/services'
 import { worktreeRoot } from '../../core/paths.ts'
@@ -40,6 +40,8 @@ export interface WorkflowAgentOpts {
   permissionSystem?: PermissionSystem
   /** Hooks, gates and DLP handed down by the engine running the workflow. */
   services?: SubAgentServices
+  /** Write tracking handed down by the engine (the review gate is one consumer). */
+  toolContext?: Partial<ToolContext>
   /** Run the agent in an isolated git worktree (optional). */
   isolation?: 'worktree'
   /**
@@ -173,6 +175,7 @@ export async function workflowAgent(
         effort: opts.effort,
         allowedTools: undefined, // use all tools by default
         worktreePath,
+        toolContext: opts.toolContext,
         signal: opts.signal,
         // The prompt is computed by the script, not typed by the user — say so,
         // so text the script relayed from a file or another agent cannot pass
