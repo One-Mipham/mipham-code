@@ -3,6 +3,16 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.60 (2026-12-04)
+
+- Version sync with Mipham Code CLI 0.85.60
+- Added: `mipham plugin validate <dir> [--strict]`, with a warning for a non-empty `bin/` folder.
+- Fixed: UTF-8 BOM in plugin JSON (`plugin.json`, `mcp-servers/*.json`, the plugin's `.mcp.json`).
+- Fixed: automatic compaction now says when it gives up instead of resending a request that cannot fit.
+- Fixed: ExitWorktree's git calls are bounded (10s query / 60s remove) and refuse to destroy work they could not inspect.
+- Fixed: the terminal strips whole ANSI sequences, including one truncated mid-sequence.
+- Changed: Glob scans only the folder a pattern names.
+
 ## 0.85.59 (2026-12-04)
 
 - Version sync with Mipham Code CLI 0.85.59
