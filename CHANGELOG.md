@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.59] — 2026-12-04
+
+### Fixed
+
+- **缓存启动提示重复版本号** —— 例 `using cached @scope/pkg@4.13.0 (4.13.0)`：spec 已带版本时不再追加括号里的版本；
+  只有 spec 是裸包名时才补 `(version)`。
+
 ## [0.85.58] — 2026-12-04
 
 ### Added

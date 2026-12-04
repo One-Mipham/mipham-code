@@ -4,6 +4,12 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.59 (2026-12-04)
+
+- Version sync with Mipham Code CLI 0.85.59
+- Fixed: the npx cache hit line no longer repeats the version when the package spec
+  already carries it (`@scope/pkg@4.13.0 (4.13.0)` → `@scope/pkg@4.13.0`).
+
 ## 0.85.58 (2026-12-04)
 
 - Version sync with Mipham Code CLI 0.85.58
