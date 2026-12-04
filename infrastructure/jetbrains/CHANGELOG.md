@@ -4,6 +4,14 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.58 (2026-12-04)
+
+- Version sync with Mipham Code CLI 0.85.58
+- Added: MCP launches from npx now reuse the npx cache — a cached package starts
+  as `node <absolute bin>` with no registry resolution in the handshake budget.
+- Added: on a cache miss, a failed connect warms the package in the background
+  so the next start takes the absolute path; both outcomes print one line.
+
 ## 0.85.57 (2026-12-04)
 
 - Version sync with Mipham Code CLI 0.85.57

@@ -51,7 +51,7 @@ import { mountSkills, SKILLS_KEY } from './skills/seam'
 import { mountLlm, LLM_KEY } from './providers/llm'
 import { mountConstitution, createConstitution } from './core/constitution-seam'
 import { ConstitutionLoader } from './core/constitution-loader'
-import { McpClient, describeSlowConnect } from './mcp/client'
+import { McpClient, describeNpxCacheNotice, describeSlowConnect } from './mcp/client'
 import { buildMcpInstructionsBlock } from './mcp/instructions'
 import { registerMcpServerTools, syncMcpToolsOnChange } from './mcp/registry'
 import { formatMcpConnectFailures, type McpConnectFailure } from './mcp/connect-failures'
@@ -334,6 +334,7 @@ async function connectMcpServers(
   // A package-manager launch can spend the whole budget inside npx. Say which
   // package is being resolved instead of staying silent until the timeout.
   mcp.setSlowConnectReporter((notice) => console.error(describeSlowConnect(notice)))
+  mcp.setNpxCacheReporter((notice) => console.error(describeNpxCacheNotice(notice)))
   // Wire runtime tool-list changes before connect so mid-connect updates land.
   syncMcpToolsOnChange(mcp, tools)
   const results = await Promise.allSettled(

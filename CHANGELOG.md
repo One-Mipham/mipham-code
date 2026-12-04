@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.58] — 2026-12-04
+
+### Added
+
+- **npx 启动自动缓存** —— 包管理器启动的 MCP 服务器若已在 npx 缓存里，客户端直接用 `node <绝对 bin>` 启动，
+  握手预算不再支付 registry 解析；缓存未命中时，连接失败后自动在后台预解析
+  （`npm exec --yes --package=<spec> -- node -e …`），下次启动即走绝对路径。只在包里只有一个 bin（或 bin 名与包同名）
+  且 bin 是 node 可执行的 JS 时替换；多 bin、shell / 原生二进制一律留给 npx，不猜。
+- **缓存提示** —— 使用缓存启动或后台预热完成时各打印一行，点名包与「下次是否已可直接启动」。
+
+### Changed
+
+- 解析只覆盖 `npx` / `npm exec` 一族；`pnpm dlx` / `yarn dlx` / `bunx` 的缓存布局不同，保持原启动方式与超时提示。
+
 ## [0.85.57] — 2026-12-04
 
 ### Added

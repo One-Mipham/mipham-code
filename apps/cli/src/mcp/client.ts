@@ -11,6 +11,7 @@ import { HttpTransport, McpHttpError } from './http-transport'
 import { McpProtocol } from './protocol'
 import { OAuthClient } from './oauth'
 import { TokenStore } from './token-store'
+import { planServerLaunch, warmNpxCache } from './npx-resolve'
 import { basename } from 'node:path'
 import { createAwakeTimer } from '../providers/fetch-utils'
 import { createT } from '../i18n-core/t'
@@ -139,6 +140,22 @@ export function describeSlowConnect(notice: SlowConnectNotice): string {
   return `[mcp] "${notice.name}" is still starting (${elapsed} elapsed, ${budget} budget)`
 }
 
+export interface NpxCacheNotice {
+  name: string
+  spec: string
+  kind: 'used' | 'warmed'
+  version?: string
+}
+
+/** One line about the npx cache: a cached launch was used, or a warm-up landed. */
+export function describeNpxCacheNotice(notice: NpxCacheNotice): string {
+  if (notice.kind === 'used') {
+    const version = notice.version ? ` (${notice.version})` : ''
+    return `[mcp] "${notice.name}": using cached ${notice.spec}${version} — starting without npx resolution`
+  }
+  return `[mcp] "${notice.name}": cached ${notice.spec} in the npx cache; the next start uses its absolute path`
+}
+
 /**
  * Will retrying this connect failure change the answer?
  *
@@ -240,6 +257,10 @@ export class McpClient {
   private autoReconnect = false
   /** Reports a handshake that is still running after `SLOW_CONNECT_NOTICE_MS`. */
   private slowConnectReporter?: (notice: SlowConnectNotice) => void
+  /** Reports an npx-cache hit or a completed warm-up. */
+  private npxCacheReporter?: (notice: NpxCacheNotice) => void
+  /** Warm-ups in flight, keyed by package spec (one per spec per process). */
+  private warmingNpx = new Set<string>()
   /** Servers with an auto-reconnect in flight — one at a time per name. */
   private reconnecting = new Set<string>()
   /** Set by `closeAll` so a teardown is never undone by an in-flight reconnect. */
@@ -295,6 +316,11 @@ export class McpClient {
    */
   setSlowConnectReporter(reporter?: (notice: SlowConnectNotice) => void): void {
     this.slowConnectReporter = reporter
+  }
+
+  /** Where to report an npx-cache hit or a completed warm-up. */
+  setNpxCacheReporter(reporter?: (notice: NpxCacheNotice) => void): void {
+    this.npxCacheReporter = reporter
   }
 
   /**
@@ -557,6 +583,11 @@ export class McpClient {
   }
 
   private async connectOnce(config: McpServerConfig): Promise<void> {
+    // A package that is already in the npx cache can be started as
+    // `node <bin>`; that removes registry resolution from the handshake. A
+    // miss keeps the original launch and asks for a background warm-up.
+    const plan = planServerLaunch(config)
+    const launch = { name: config.name, command: plan.command, args: plan.args }
     const transport: StdioTransport | HttpTransport = config.url
       ? new HttpTransport(undefined, config.request_timeout_ms)
       : new StdioTransport(config.request_timeout_ms)
@@ -577,12 +608,12 @@ export class McpClient {
       // is what an unauthenticated request gets rejected on.
       const env = await this.envWithAuth(config)
 
-      await this.withConnectTimeout(config, async () => {
+      await this.withConnectTimeout(launch, async () => {
         // Start the transport (transport-specific), then perform the handshake.
         if (transport instanceof HttpTransport) {
           await transport.start(config.url ?? '', config.headers, env)
         } else {
-          await transport.start(config.command ?? '', config.args ?? [], env)
+          await transport.start(launch.command ?? '', launch.args ?? [], env)
         }
         const initResult: InitializeResult = await protocol.initialize()
 
@@ -606,9 +637,20 @@ export class McpClient {
         // landed. The `connecting` promise covers this window instead.
         connection.status = 'connected'
       })
+      if (plan.resolved) {
+        this.npxCacheReporter?.({
+          name: config.name,
+          spec: `${plan.resolved.packageName}@${plan.resolved.version}`,
+          kind: 'used',
+          version: plan.resolved.version,
+        })
+      }
     } catch (err) {
       connection.status = 'error'
       connection.error = describeMcpError(err, config.name)
+      // The npx child was killed with the transport; resolving the package in
+      // the background is what makes the *next* start skip npx entirely.
+      if (plan.warmSpec) this.warmNpxPackage(config.name, plan.warmSpec)
       try {
         await transport.close()
       } catch {
@@ -627,8 +669,21 @@ export class McpClient {
    * server registers no tools — never give `markIfTransportLost` a chance to
    * reconnect. The server is fine; only the clock moved.
    */
-  private async withConnectTimeout<T>(config: McpServerConfig, fn: () => Promise<T>): Promise<T> {
-    const timeoutMs = connectTimeoutMs(config.command)
+  private warmNpxPackage(name: string, spec: string): void {
+    if (this.warmingNpx.has(spec)) return
+    this.warmingNpx.add(spec)
+    void warmNpxCache(spec)
+      .then((ok) => {
+        if (ok) this.npxCacheReporter?.({ name, spec, kind: 'warmed' })
+      })
+      .finally(() => this.warmingNpx.delete(spec))
+  }
+
+  private async withConnectTimeout<T>(
+    launch: { name: string; command?: string; args?: string[] },
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const timeoutMs = connectTimeoutMs(launch.command)
     // Held in an object, not a `let`: the timer is armed inside the Promise
     // executor, and assignments made there are invisible to control-flow
     // narrowing — TS keeps the variable typed `null` and the cleanup call below
@@ -645,9 +700,9 @@ export class McpClient {
     const noticeDelay = Math.min(SLOW_CONNECT_NOTICE_MS, Math.max(1, Math.floor(timeoutMs / 3)))
     timer.notice = setTimeout(() => {
       this.slowConnectReporter?.({
-        name: config.name,
-        command: config.command,
-        args: config.args ?? [],
+        name: launch.name,
+        command: launch.command,
+        args: launch.args ?? [],
         elapsedMs: Date.now() - startedAt,
         timeoutMs,
       })
@@ -660,7 +715,7 @@ export class McpClient {
           timer.cancel = createAwakeTimer(timeoutMs, () =>
             reject(
               new Error(
-                describeConnectTimeout(config.name, timeoutMs, config.command, config.args ?? []),
+                describeConnectTimeout(launch.name, timeoutMs, launch.command, launch.args ?? []),
               ),
             ),
           )
