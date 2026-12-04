@@ -77,6 +77,27 @@ describe('cache hit', () => {
     expect(used).toContain('without npx resolution')
   })
 
+  it('does not repeat a version the spec already carries', () => {
+    const used = describeNpxCacheNotice({
+      name: 'cached',
+      spec: '@scope/pkg@4.13.0',
+      kind: 'used',
+      version: '4.13.0',
+    })
+    expect(used).toContain('using cached @scope/pkg@4.13.0 —')
+    expect(used.match(/4\.13\.0/g)).toHaveLength(1)
+  })
+
+  it('still reports the version when the spec names only the package', () => {
+    const used = describeNpxCacheNotice({
+      name: 'cached',
+      spec: '@scope/pkg',
+      kind: 'used',
+      version: '4.13.0',
+    })
+    expect(used).toContain('using cached @scope/pkg (4.13.0) —')
+  })
+
   it('describes a completed warm-up', () => {
     const warmed = describeNpxCacheNotice({ name: 'cold', spec: 'pkg@1.0.0', kind: 'warmed' })
     expect(warmed).toContain('"cold"')

@@ -150,7 +150,11 @@ export interface NpxCacheNotice {
 /** One line about the npx cache: a cached launch was used, or a warm-up landed. */
 export function describeNpxCacheNotice(notice: NpxCacheNotice): string {
   if (notice.kind === 'used') {
-    const version = notice.version ? ` (${notice.version})` : ''
+    // The caller passes `pkg@version` when it knows the version, so only add the
+    // parenthetical for a bare package name — otherwise the line reads
+    // "pkg@1.0.0 (1.0.0)".
+    const version =
+      notice.version && !notice.spec.endsWith(`@${notice.version}`) ? ` (${notice.version})` : ''
     return `[mcp] "${notice.name}": using cached ${notice.spec}${version} — starting without npx resolution`
   }
   return `[mcp] "${notice.name}": cached ${notice.spec} in the npx cache; the next start uses its absolute path`
