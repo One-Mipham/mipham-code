@@ -68,6 +68,77 @@ export function connectTimeoutMs(command?: string): number {
     : DEFAULT_CONNECT_TIMEOUT_MS
 }
 
+/** How long a handshake may run before the client says what it is waiting on. */
+export const SLOW_CONNECT_NOTICE_MS = 3_000
+
+/** Subcommands that sit between `npm`/`pnpm` and the package word. */
+const PACKAGE_MANAGER_SUBCOMMANDS = new Set(['exec', 'x', 'dlx', 'run', 'run-script'])
+
+/**
+ * The package a package-manager launch is resolving — the first word that is
+ * neither a flag nor a subcommand. Used only in messages; `undefined` when the
+ * args carry no package word (then the message simply omits it).
+ */
+export function packageSpecOf(args: string[] = []): string | undefined {
+  for (const arg of args) {
+    if (!arg || arg.startsWith('-')) continue
+    if (PACKAGE_MANAGER_SUBCOMMANDS.has(arg)) continue
+    return arg
+  }
+  return undefined
+}
+
+/**
+ * Timeout message with the one thing the bare text cannot carry: that the
+ * budget may have been spent in package resolution, not in the server.
+ *
+ * A pinned absolute path removes that cost entirely; the env override is the
+ * escape hatch when the user wants to keep `npx`.
+ */
+export function describeConnectTimeout(
+  name: string,
+  timeoutMs: number,
+  command?: string,
+  args: string[] = [],
+): string {
+  const base = `MCP connect timed out for "${name}" after ${timeoutMs}ms`
+  if (!isPackageManagerCommand(command)) return base
+  const pm = basename(command!).replace(/\.(cmd|exe|ps1)$/i, '')
+  const pkg = packageSpecOf(args)
+  const target = pkg ? ` (${pkg})` : ''
+  return (
+    `${base} — it was started via ${pm}${target}, whose package resolution runs before the ` +
+    `handshake and can exceed this budget even when the server is fine. Pin an absolute path ` +
+    `(e.g. command "node" with the server's dist entry) or raise MIPHAM_MCP_CONNECT_TIMEOUT_MS.`
+  )
+}
+
+export interface SlowConnectNotice {
+  name: string
+  command?: string
+  args: string[]
+  elapsedMs: number
+  timeoutMs: number
+}
+
+/**
+ * One line while the budget is still running: which server, which package (if a
+ * package manager is resolving one), how long so far, and how long it is
+ * allowed. Without it a 45 s npx download looks exactly like a hang, and the
+ * only message the user ever sees is the failure.
+ */
+export function describeSlowConnect(notice: SlowConnectNotice): string {
+  const elapsed = `${Math.max(1, Math.round(notice.elapsedMs / 1000))}s`
+  const budget = `${Math.round(notice.timeoutMs / 1000)}s`
+  if (isPackageManagerCommand(notice.command)) {
+    const pm = basename(notice.command!).replace(/\.(cmd|exe|ps1)$/i, '')
+    const pkg = packageSpecOf(notice.args)
+    const target = pkg ? ` ${pkg}` : ''
+    return `[mcp] "${notice.name}" is still starting — resolving ${pm} package${target} (${elapsed} elapsed, ${budget} budget)`
+  }
+  return `[mcp] "${notice.name}" is still starting (${elapsed} elapsed, ${budget} budget)`
+}
+
 /**
  * Will retrying this connect failure change the answer?
  *
@@ -167,6 +238,8 @@ export class McpClient {
    * is only about *when* it is called — not how it behaves.
    */
   private autoReconnect = false
+  /** Reports a handshake that is still running after `SLOW_CONNECT_NOTICE_MS`. */
+  private slowConnectReporter?: (notice: SlowConnectNotice) => void
   /** Servers with an auto-reconnect in flight — one at a time per name. */
   private reconnecting = new Set<string>()
   /** Set by `closeAll` so a teardown is never undone by an in-flight reconnect. */
@@ -214,6 +287,14 @@ export class McpClient {
   /** Turn automatic reconnect-after-loss on or off (see `autoReconnect`). */
   setAutoReconnect(enabled: boolean): void {
     this.autoReconnect = enabled
+  }
+
+  /**
+   * Where to say "still starting" while a handshake is inside its budget.
+   * Installed by the CLI entry point; unset in tests and headless callers.
+   */
+  setSlowConnectReporter(reporter?: (notice: SlowConnectNotice) => void): void {
+    this.slowConnectReporter = reporter
   }
 
   /**
@@ -496,7 +577,7 @@ export class McpClient {
       // is what an unauthenticated request gets rejected on.
       const env = await this.envWithAuth(config)
 
-      await this.withConnectTimeout(config.name, config.command, async () => {
+      await this.withConnectTimeout(config, async () => {
         // Start the transport (transport-specific), then perform the handshake.
         if (transport instanceof HttpTransport) {
           await transport.start(config.url ?? '', config.headers, env)
@@ -546,32 +627,48 @@ export class McpClient {
    * server registers no tools — never give `markIfTransportLost` a chance to
    * reconnect. The server is fine; only the clock moved.
    */
-  private async withConnectTimeout<T>(
-    name: string,
-    command: string | undefined,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    const timeoutMs = connectTimeoutMs(command)
+  private async withConnectTimeout<T>(config: McpServerConfig, fn: () => Promise<T>): Promise<T> {
+    const timeoutMs = connectTimeoutMs(config.command)
     // Held in an object, not a `let`: the timer is armed inside the Promise
     // executor, and assignments made there are invisible to control-flow
     // narrowing — TS keeps the variable typed `null` and the cleanup call below
     // is a type error rather than code.
-    const timer: { cancel?: () => void } = {}
+    const timer: { cancel?: () => void; notice?: ReturnType<typeof setTimeout> } = {}
     // Swallow a late rejection: if the timeout wins, transport.close() in the
     // caller's catch makes fn()'s pending request reject after we've moved on.
     const work = fn()
     work.catch(() => {})
+    // Say what is being waited on while the budget is still running. The delay
+    // scales down with the budget, so a test-sized timeout still gets a notice
+    // and a 45 s npx budget is not narrowed by the progress line itself.
+    const startedAt = Date.now()
+    const noticeDelay = Math.min(SLOW_CONNECT_NOTICE_MS, Math.max(1, Math.floor(timeoutMs / 3)))
+    timer.notice = setTimeout(() => {
+      this.slowConnectReporter?.({
+        name: config.name,
+        command: config.command,
+        args: config.args ?? [],
+        elapsedMs: Date.now() - startedAt,
+        timeoutMs,
+      })
+    }, noticeDelay)
+    timer.notice.unref?.()
     try {
       return await Promise.race([
         work,
         new Promise<never>((_, reject) => {
           timer.cancel = createAwakeTimer(timeoutMs, () =>
-            reject(new Error(`MCP connect timed out for "${name}" after ${timeoutMs}ms`)),
+            reject(
+              new Error(
+                describeConnectTimeout(config.name, timeoutMs, config.command, config.args ?? []),
+              ),
+            ),
           )
         }),
       ])
     } finally {
       timer.cancel?.()
+      if (timer.notice) clearTimeout(timer.notice)
     }
   }
 

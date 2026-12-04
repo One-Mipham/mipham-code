@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.57] — 2026-12-04
+
+### Added
+
+- **MCP 启动进度可见** —— 握手仍在预算内时打印一行「still starting」：包管理器启动的服务器会点名正在解析的包（如
+  `@pan-sec/notebooklm-mcp@latest`）、已用时与预算。此前 45 秒的包解析和挂死在用户眼里没有区别，只有失败时才看得到。
+- **超时错误给出可操作出路** —— 包管理器启动的超时消息点明「包解析可能先耗尽预算」，并给出两条路：固定绝对路径
+  （`node <dist>`），或调高 `MIPHAM_MCP_CONNECT_TIMEOUT_MS`。
+
+### Changed
+
+- `MIPHAM_MCP_CONNECT_TIMEOUT_MS` 行为不变（本版只补可见性）；直连可执行文件的超时文案保持原样。
+
 ## [0.85.56] — 2026-12-03
 
 ### Added

@@ -51,7 +51,7 @@ import { mountSkills, SKILLS_KEY } from './skills/seam'
 import { mountLlm, LLM_KEY } from './providers/llm'
 import { mountConstitution, createConstitution } from './core/constitution-seam'
 import { ConstitutionLoader } from './core/constitution-loader'
-import { McpClient } from './mcp/client'
+import { McpClient, describeSlowConnect } from './mcp/client'
 import { buildMcpInstructionsBlock } from './mcp/instructions'
 import { registerMcpServerTools, syncMcpToolsOnChange } from './mcp/registry'
 import { formatMcpConnectFailures, type McpConnectFailure } from './mcp/connect-failures'
@@ -331,6 +331,9 @@ async function connectMcpServers(
   // bounded and stops early on a definitive refusal. `MIPHAM_MCP_AUTO_RECONNECT=0`
   // turns it off (e.g. for a scripted session that must not spawn processes).
   mcp.setAutoReconnect(process.env.MIPHAM_MCP_AUTO_RECONNECT !== '0')
+  // A package-manager launch can spend the whole budget inside npx. Say which
+  // package is being resolved instead of staying silent until the timeout.
+  mcp.setSlowConnectReporter((notice) => console.error(describeSlowConnect(notice)))
   // Wire runtime tool-list changes before connect so mid-connect updates land.
   syncMcpToolsOnChange(mcp, tools)
   const results = await Promise.allSettled(

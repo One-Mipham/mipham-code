@@ -4,6 +4,14 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.57 (2026-12-04)
+
+- Version sync with Mipham Code CLI 0.85.57
+- Added: MCP startup progress — a handshake still inside its budget prints which package a
+  package-manager launch is resolving, with elapsed time and budget.
+- Changed: MCP timeout errors from npx/npm launches explain that package resolution can spend
+  the budget, and point at pinning an absolute path or raising MIPHAM_MCP_CONNECT_TIMEOUT_MS.
+
 ## 0.85.56 (2026-12-03)
 
 - Version sync with Mipham Code CLI 0.85.56
