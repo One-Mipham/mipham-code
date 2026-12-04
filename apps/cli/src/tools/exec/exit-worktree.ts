@@ -1,6 +1,58 @@
 import type { ToolDefinition } from '../../shared/index.ts'
 import { listsWorktree, worktreeRoots } from '../../core/paths.ts'
 
+/** Queries (`status`, `rev-parse`, `rev-list`, `worktree list`) must answer fast. */
+const GIT_QUERY_TIMEOUT_MS = 10_000
+/** Removing a large worktree can take a while; it still must not hang forever. */
+const GIT_MUTATE_TIMEOUT_MS = 60_000
+
+interface GitRun {
+  code: number
+  stdout: string
+  stderr: string
+  timedOut: boolean
+}
+
+/**
+ * Run git with a wall-clock bound.
+ *
+ * Exiting a worktree used to `await` these calls with no limit: a git that was
+ * slow or stuck (a network mount, a lock, an index being rewritten) left the
+ * session on a blank prompt for as long as git took. The kill is SIGKILL on the
+ * direct child; a descendant holding a pipe is the caller's problem, which is
+ * why the timed-out branch reads what it can instead of awaiting `exited` again.
+ */
+export async function runGit(
+  args: string[],
+  cwd: string,
+  timeoutMs: number = GIT_QUERY_TIMEOUT_MS,
+): Promise<GitRun> {
+  const proc = Bun.spawn(args, { cwd, stdout: 'pipe', stderr: 'pipe' })
+  const stdoutPromise = new Response(proc.stdout).text()
+  const stderrPromise = new Response(proc.stderr).text()
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = await new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), timeoutMs)
+    void proc.exited.then(() => resolve(false))
+  })
+  clearTimeout(timer)
+
+  if (timedOut) {
+    try {
+      proc.kill('SIGKILL')
+    } catch {
+      // Already gone.
+    }
+    const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise])
+    return { code: -1, stdout, stderr, timedOut: true }
+  }
+
+  const code = await proc.exited
+  const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise])
+  return { code, stdout, stderr, timedOut: false }
+}
+
 export const exitWorktreeTool: ToolDefinition = {
   name: 'ExitWorktree',
   description:
@@ -60,12 +112,17 @@ export const exitWorktreeTool: ToolDefinition = {
 
     try {
       // Verify the worktree exists in git's worktree list
-      const listProc = Bun.spawn(['git', 'worktree', 'list', '--porcelain'], {
-        cwd,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-      const listOutput = await new Response(listProc.stdout).text()
+      const list = await runGit(['git', 'worktree', 'list', '--porcelain'], cwd)
+      if (list.timedOut) {
+        return {
+          success: false,
+          content: '',
+          error:
+            `git worktree list did not answer within ${GIT_QUERY_TIMEOUT_MS / 1000}s — ` +
+            `cannot verify that "${worktreePath}" is a worktree. Nothing was removed.`,
+        }
+      }
+      const listOutput = list.stdout
 
       if (!listsWorktree(listOutput, resolvedPath)) {
         return {
@@ -92,12 +149,19 @@ export const exitWorktreeTool: ToolDefinition = {
 
       // action === 'remove' — check for uncommitted changes
       if (!discardChanges) {
-        const statusProc = Bun.spawn(['git', '-C', worktreePath, 'status', '--porcelain'], {
-          cwd,
-          stdout: 'pipe',
-          stderr: 'pipe',
-        })
-        const statusOutput = await new Response(statusProc.stdout).text()
+        const status = await runGit(['git', '-C', worktreePath, 'status', '--porcelain'], cwd)
+        if (status.timedOut) {
+          // We could not prove the worktree is clean, so we do not destroy it.
+          return {
+            success: false,
+            content: '',
+            error:
+              `git status did not answer within ${GIT_QUERY_TIMEOUT_MS / 1000}s — ` +
+              `cannot prove this worktree is clean, so nothing was removed.\n\n` +
+              `Set discard_changes: true to force removal.`,
+          }
+        }
+        const statusOutput = status.stdout
         const changedFiles = statusOutput.trim().split('\n').filter(Boolean)
 
         if (changedFiles.length > 0) {
@@ -119,11 +183,11 @@ export const exitWorktreeTool: ToolDefinition = {
       // Get the branch name from worktree metadata
       let branchName = ''
       try {
-        const branchProc = Bun.spawn(
+        const branch = await runGit(
           ['git', '-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-          { cwd, stdout: 'pipe', stderr: 'pipe' },
+          cwd,
         )
-        branchName = (await new Response(branchProc.stdout).text()).trim()
+        branchName = branch.timedOut ? '' : branch.stdout.trim()
       } catch {
         // Branch detection is best-effort
       }
@@ -136,12 +200,12 @@ export const exitWorktreeTool: ToolDefinition = {
       let branchSafeToDelete = true
       if (!discardChanges && branchName && branchName !== 'HEAD') {
         try {
-          const countProc = Bun.spawn(
+          const count = await runGit(
             ['git', 'rev-list', '--count', branchName, '--not', 'HEAD', '--remotes'],
-            { cwd, stdout: 'pipe', stderr: 'pipe' },
+            cwd,
           )
-          const countText = (await new Response(countProc.stdout).text()).trim()
-          const countExit = await countProc.exited
+          const countText = count.stdout.trim()
+          const countExit = count.timedOut ? -1 : count.code
           if (countExit !== 0) {
             // Can't prove it is safe ⇒ keep the branch (never delete blind).
             branchSafeToDelete = false
@@ -169,19 +233,22 @@ export const exitWorktreeTool: ToolDefinition = {
         ? ['git', 'worktree', 'remove', '--force', worktreePath]
         : ['git', 'worktree', 'remove', worktreePath]
 
-      const removeProc = Bun.spawn(removeArgs, {
-        cwd,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-      const removeExit = await removeProc.exited
+      const remove = await runGit(removeArgs, cwd, GIT_MUTATE_TIMEOUT_MS)
 
-      if (removeExit !== 0) {
-        const stderr = await new Response(removeProc.stderr).text()
+      if (remove.timedOut) {
         return {
           success: false,
           content: '',
-          error: `Failed to remove worktree: ${stderr.slice(0, 1000)}`,
+          error:
+            `git worktree remove did not finish within ${GIT_MUTATE_TIMEOUT_MS / 1000}s. ` +
+            `The command was killed; the worktree may be partially removed.`,
+        }
+      }
+      if (remove.code !== 0) {
+        return {
+          success: false,
+          content: '',
+          error: `Failed to remove worktree: ${remove.stderr.slice(0, 1000)}`,
         }
       }
 
@@ -189,12 +256,8 @@ export const exitWorktreeTool: ToolDefinition = {
       let branchDeleted = false
       if (branchSafeToDelete && branchName && branchName !== 'HEAD') {
         try {
-          const branchProc = Bun.spawn(['git', 'branch', '-D', branchName], {
-            cwd,
-            stdout: 'pipe',
-            stderr: 'pipe',
-          })
-          branchDeleted = (await branchProc.exited) === 0
+          const deletion = await runGit(['git', 'branch', '-D', branchName], cwd)
+          branchDeleted = !deletion.timedOut && deletion.code === 0
           // Best-effort — branch cleanup failure is not fatal
         } catch {
           // Ignore branch cleanup failures

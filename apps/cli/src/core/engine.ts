@@ -527,6 +527,8 @@ export class QueryEngine {
   private currentTurnInput = ''
   /** 数字出处质疑每轮至多一次。 */
   private numberNudgeSent = false
+  /** Auto-compaction's give-up notice is shown once per over-budget streak. */
+  private autoCompactGaveUp = false
   /** The recall nudge is offered at most once per engine (session). */
   private lessonNudgeOffered = false
   private usageTracker = new UsageTracker()
@@ -917,10 +919,29 @@ export class QueryEngine {
     this.context.saveCheckpoint('pre-turn')
 
     // Check compaction before processing
-    if (this.context.needsCompaction()) {
+    const overBudget = this.context.needsCompaction()
+    if (!overBudget) {
+      // The streak is over; a later overflow may warn again.
+      this.autoCompactGaveUp = false
+    }
+    if (overBudget) {
       const compact = await this.compactWithHooks('conversation summary', signal)
       if (compact.blocked) {
         yield { type: 'warning', content: `Compaction skipped: ${compact.reason}` }
+      } else if (this.context.needsCompaction() && !this.autoCompactGaveUp) {
+        // Compaction ran every pass and the conversation is still over: the prompt
+        // half or one huge message is the oversized part, and no further automatic
+        // pass can fix it. Say so once instead of resending a request the provider
+        // will reject, turn after turn (CC 2.1.336 "says when automatic compaction
+        // gives up").
+        this.autoCompactGaveUp = true
+        yield {
+          type: 'warning',
+          content:
+            'Auto-compaction could not bring this conversation under its context budget — ' +
+            'the system prompt alone may exceed it, or one message is larger than the ' +
+            'remaining room. Start a new session (/clear) or remove large attachments.',
+        }
       }
     }
 

@@ -86,7 +86,7 @@ export function loadPlugins(
           if (!entry.endsWith('.json')) continue
           try {
             const raw = readFileSync(join(mcpDir, entry), 'utf-8')
-            const cfg = JSON.parse(raw) as McpServerConfig
+            const cfg = JSON.parse(raw.replace(/^\uFEFF/, '')) as McpServerConfig
             // Both transports, not just the local one. Requiring `command` here used
             // to drop every server declared by `url` — a remote server carries no
             // command — and dropping it in silence, so the plugin looked installed
@@ -135,7 +135,7 @@ export function loadPlugins(
     try {
       const manifestPath = join(plugin.path, 'plugin.json')
       if (existsSync(manifestPath)) {
-        const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'))
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8').replace(/^\uFEFF/, ''))
         if (manifest.hooks && Array.isArray(manifest.hooks)) {
           for (const hookCfg of manifest.hooks as HookConfig[]) {
             if (hookCfg.type && hookCfg) {

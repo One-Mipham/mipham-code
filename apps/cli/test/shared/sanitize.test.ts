@@ -276,6 +276,18 @@ describe('stripControlCharsForDisplay', () => {
     }
   })
 
+  it('整条 ANSI 序列都走掉 —— 参数不留成 `[31m` 这样的正文', () => {
+    // 剥掉 ESC 却留下 `[31m`，屏幕上就是字面的 `[31mred[0m`（工具输出带颜色时）。
+    expect(stripControlCharsForDisplay(`${cp(0x1b)}[31mred${cp(0x1b)}[0m`)).toBe('red')
+    expect(stripControlCharsForDisplay(`${cp(0x1b)}[1;38;2;10;20;30mB`)).toBe('B')
+  })
+
+  it('截断在半条序列上 —— 残缺的 CSI/OSC 尾巴不留成正文（336-048）', () => {
+    // `output.slice(0, N)` 恰好切在 SGR 中间时，尾部的 `[38;2;105;120` 曾是屏幕上的正文。
+    expect(stripControlCharsForDisplay(`ok ${cp(0x1b)}[38;2;105;120`)).toBe('ok ')
+    expect(stripControlCharsForDisplay(`ok ${cp(0x1b)}]0;title`)).toBe('ok ')
+  })
+
   it('其余 C0 与 DEL、以及 C1 都走掉（BEL/BS/VT/FF/NUL/DEL/CSI-8bit）', () => {
     for (const n of [0x00, 0x07, 0x08, 0x0b, 0x0c, 0x1b, 0x7f, 0x9b]) {
       expect(stripControlCharsForDisplay(`a${cp(n)}b`), `U+${n.toString(16)}`).toBe('ab')

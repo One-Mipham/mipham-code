@@ -910,3 +910,27 @@ describe('compaction threshold override', () => {
     expect(cm.getCompactionThreshold()).toBe(0.75)
   })
 })
+
+describe('compact() reports whether it actually fits (336-010)', () => {
+  it('stillOverBudget = true when the prompt half alone exceeds the budget', async () => {
+    // Compaction may only shrink messages; the system prompt is re-derived each
+    // turn. If that half is already over, every pass is guaranteed to fail and the
+    // caller must say so instead of resending the request.
+    const cm = new ContextManager({ maxTokens: 100, compactionThreshold: 0.9 })
+    cm.setSystemPrompt('x'.repeat(2_000))
+    cm.addMessage(makeTextMessage('user', 'hi'))
+
+    const result = await cm.compact('summary')
+
+    expect(result.stillOverBudget).toBe(true)
+  })
+
+  it('stillOverBudget = false for a conversation that the passes bring under budget', async () => {
+    const cm = new ContextManager({ maxTokens: 100_000, compactionThreshold: 0.9 })
+    for (let i = 0; i < 60; i++) cm.addMessage(makeTextMessage('user', `m${i} ${'z'.repeat(80)}`))
+
+    const result = await cm.compact('summary')
+
+    expect(result.stillOverBudget).toBe(false)
+  })
+})

@@ -1,5 +1,6 @@
 import { Glob } from 'bun'
 import { spawnSync } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import type { Service } from '../../vajra'
@@ -55,6 +56,45 @@ export function filterGitIgnored(paths: string[], cwd: string): string[] {
   return paths.filter((p) => !ignored.has(p))
 }
 
+/**
+ * Split a pattern at its first metacharacter when the literal head names a path.
+ *
+ * A pattern that starts with a folder name means "under that folder" — so the
+ * walk can start there instead of visiting every file in the repository and
+ * matching each path. Returns `null` whenever pruning would change the meaning
+ * (nothing literal to prune, a fully literal pattern, or a rooted/absolute
+ * pattern whose base is not the tool's cwd).
+ */
+export function splitStaticGlobPrefix(pattern: string): { dir: string; rest: string } | null {
+  if (!pattern) return null
+  if (pattern.startsWith('/') || /^[A-Za-z]:[\\/]/.test(pattern)) return null
+
+  const parts = pattern.split('/')
+  const literal: string[] = []
+  for (const part of parts) {
+    // An empty segment is a leading/trailing/double slash — leave those untouched
+    // rather than guess which directory the caller meant.
+    if (part === '') return null
+    if (/[*?[\]{}]/.test(part)) break
+    literal.push(part)
+  }
+  if (literal.length === 0 || literal.length === parts.length) return null
+  return { dir: literal.join('/'), rest: parts.slice(literal.length).join('/') }
+}
+
+/** Pick the narrowest cwd that provably answers the same pattern. */
+function resolveScanBase(pattern: string, basePath: string): { cwd: string; pattern: string } {
+  const split = splitStaticGlobPrefix(pattern)
+  if (!split) return { cwd: basePath, pattern }
+  try {
+    const dir = resolveSafe(basePath, split.dir)
+    if (existsSync(dir) && statSync(dir).isDirectory()) return { cwd: dir, pattern: split.rest }
+  } catch {
+    // The prefix escapes the sandbox or cannot be resolved — scan as before.
+  }
+  return { cwd: basePath, pattern }
+}
+
 export function createGlobTool(credentialConfig?: CredentialMaskingConfig): ToolDefinition {
   return {
     name: 'Glob',
@@ -73,7 +113,8 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
     async execute(params, ctx) {
       const pattern = params.pattern as string
       const basePath = resolveSafe(ctx.cwd, (params.path as string) || '.')
-      const glob = new Glob(pattern)
+      const scan = resolveScanBase(pattern, basePath)
+      const glob = new Glob(scan.pattern)
       const results: string[] = []
       let truncated = false
       let pending: string[] = []
@@ -84,7 +125,7 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
         const visible = batch.filter((p) => !isVcsMetadataPath(p))
         for (const p of filterGitIgnored(visible, basePath)) results.push(p)
       }
-      for await (const file of glob.scan({ cwd: basePath, absolute: true })) {
+      for await (const file of glob.scan({ cwd: scan.cwd, absolute: true })) {
         pending.push(file)
         if (pending.length >= GLOB_IGNORE_BATCH) {
           keep(pending)

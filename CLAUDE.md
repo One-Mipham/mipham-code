@@ -28,9 +28,9 @@ prompt-exclude-header: true
 > **仓库**: One-Mipham/mipham-code
 > **公司**: One Mipham Corporation | 品牌: MiphamAI
 > **产品**: 多模型开源智能编程终端
-> **版本**: 2.95.9
-> **最后更新**: 2026-12-04 — **0.85.59 发布：npx 缓存提示不再重复版本号（2.95.9）** —— 命中 npx 缓存时那行提示原为 `using cached @scope/pkg@4.13.0 (4.13.0) — starting without npx resolution`：spec 已带版本时不再追加括号里的版本，只有 spec 是裸包名时才补 `(version)`（`using cached @scope/pkg (4.13.0)`）。缓存命中 / 失败后台预热 / 超时文案与启动路径均未变动。套件 5,675 → **5,677**（5,675 passed + 2 skipped / **427** 文件），0 失败；命令 150 不变。 **发布读数（2026-12-04）**：tag **`v0.85.59`** → `de92b18a`（GPG `verified`，`verified_at 04:09:50Z`）；release `47263812278` **success**（4 分 45 秒，6 资产、非 draft、`published_at 04:09:07Z`：DMG 2,268,257 B / JetBrains zip 1,648,635 B / 四平台二进制）；JetBrains 真输出 @ `04:08:32Z`；npm 真输出 `+ @miphamai/cli@0.85.59` @ `04:06:47Z`、`time` = `04:09:54.731Z`（≈3 分 8 秒传播）、`latest` = 0.85.59、231 → **232** 版、unpacked 5,811,104 B、shasum `1aec8096…`；`.vsix` **92,475 B** / sha256 `fa09e880…` / 9 文件 / 包内 `0.85.59` / 内层 `changelog.md` 与仓库逐字节相同（**已上架 Marketplace** —— `04:29:03Z` 形态② → `04:29:47Z` 形态③：`versions[]` 110 → **111 条**、`validated`、`lastUpdated` = `2026-12-04T04:29:14.307Z`、公开页同读 `Fri, 04 Dec 2026 04:29:14 GMT` / 命中 6 次，窗口 ≈5 分 18 秒）。两站已部署：`websites` `05f4c3a` → **`6b2415f`**（两站 package-info 0.85.59 / 5677）；国内 `deploy-cn.sh` 全链 exit 0（PM2 三服务 online、三处 HTTP 200、`Commit: 6b2415f`）；国际 `deploy.sh` → `dpl_4B7Ejo9Cxfi69sZx4UbZB9em9Buq` READY / production（`mipham-af2hfm99t-mipham-ai.vercel.app`，30s；脚本在打印「部署成功 → https://mipham.ai」**之后**报 `Error: Worker timed out after 10 seconds` —— 部署与验证均已 200，独立复核见下）；独立复核两站 `/mipham-code` 各 **3×0.85.59 / 0×0.85.58、2×5677**（94,750 / 87,887 B）。
-> **前一条（2.95.8）**: 2026-12-04 — **0.85.58 发布：npx 启动复用缓存 + 失败后台预热（2.95.8）** —— 包管理器启动的 MCP 服务器若已在 npx 缓存里，直接用 `node <绝对 bin>` 启动，握手预算不再支付 registry 解析；缓存未命中时，连接失败后自动 `npm exec --yes --package=<spec> -- node -e "process.exit(0)"` 在后台预热，下次启动即走绝对路径；使用缓存与预热完成各打印一行。只在包里只有一个 bin（或 bin 名与包同名）且 bin 是 node 可执行的 JS 时替换，多 bin / shell / 原生二进制留给 npx；解析只覆盖 `npx` / `npm exec`，`pnpm dlx` / `yarn dlx` / `bunx` 保持原样。套件 5,658 → **5,675**（5,673 passed + 2 skipped / **427** 文件），0 失败；命令 150 不变。**发布读数（2026-12-04）**：tag **`v0.85.58`** → `b6228484`（GPG `verified`）；release `47258520317` **success**（6 分 38 秒，6 资产、非 draft、`published_at 03:27:44Z`：DMG 2,268,261 B / JetBrains zip 1,648,632 B / 四平台二进制）；JetBrains 真输出 @ `03:25:25Z`；npm 真输出 `+ @miphamai/cli@0.85.58` @ `03:23:14Z`、`time` = `03:28:23.190Z`（≈5 分 9 秒传播）、`latest` = 0.85.58、230 → **231** 版、unpacked 5,810,867 B、shasum `cda0dd80…`；`.vsix` **92,228 B** / sha256 `e183f942…` / 9 文件 / 包内 `0.85.58` / 内层 `changelog.md` 与仓库逐字节相同（**已上架 Marketplace** —— `03:39:29Z` 形态② → `03:40:30Z` 形态③：`versions[]` 109 → **110 条**、`validated`、`lastUpdated` = `2026-12-04T03:40:22.14Z`、公开页同读 `Fri, 04 Dec 2026 03:40:22 GMT` / 命中 6 次，窗口 ≈9 分 27 秒）。两站已部署：`websites` `b896812` → **`05f4c3a`**（两站 package-info 0.85.58 / 5675）；国内 `deploy-cn.sh` 全链 exit 0（PM2 三服务 online、三处 HTTP 200、`Commit: 05f4c3a`）；国际 `deploy.sh` → `dpl_8mqiN9QqLrqNiLnCGhDjtR4AUQ13` READY / production / HTTP 200；独立复核两站 `/mipham-code` 各 **3×0.85.58 / 0×0.85.57、2×5675**（94,750 / 87,887 B）。
+> **版本**: 2.95.10
+> **最后更新**: 2026-12-04 — **CC 2.1.336 对标考古（第 44 档）：6 个修复单元（2.95.10）** —— 上游 `latest`/`next` = **2.1.336**（2026-12-03T18:09Z），**2.1.337 未发布**；CHANGELOG 一节 **182 条**（正对照：2.1.335=125 / 334=283 / 333=268 / 332=150 逐版复现）。裁决 **182/182**：ABSENT 158 / ALREADY 9 / GAP 3 / DEFECT 2 / SEMI 6 / UNVERIFIED 4，归档 `~/.mipham/cc-archaeology/336-337/`。**落地 6 个单元**：① 插件 JSON 五处读取剥 UTF-8 BOM（`plugin.json` / `mcp-servers/*.json` / 插件 `.mcp.json`；2.1.335 修 settings 时漏了这一族）；② 新增 `mipham plugin validate <dir> [--strict]` + `bin/` 告警；③ 自动压缩仍超预算时明确说一次「放弃」，不再逐轮重发必被上游拒收的请求；④ ExitWorktree 的 git 查询/删除加墙钟上限（10s / 60s，超时拒绝销毁）；⑤ 终端展示剥整条 ANSI 序列（含截断在半条 CSI 上的尾巴，`[38;2;105;120` 不再显示成正文）；⑥ Glob 对 `src/**` 这类点名目录的图案只扫该目录。5 项负控均改源见红、`cp` 还原后 sha256 逐字相符。套件 5,677 → **5,698**（5,696 passed + 2 skipped / 427 文件），0 失败；命令 150 不变。**未发布未部署**。
+> **前一条（2.95.9）**: 2026-12-04 — **0.85.59 发布：npx 缓存提示不再重复版本号（2.95.9）** —— 命中 npx 缓存时那行提示原为 `using cached @scope/pkg@4.13.0 (4.13.0) — starting without npx resolution`：spec 已带版本时不再追加括号里的版本，只有 spec 是裸包名时才补 `(version)`（`using cached @scope/pkg (4.13.0)`）。缓存命中 / 失败后台预热 / 超时文案与启动路径均未变动。套件 5,675 → **5,677**（5,675 passed + 2 skipped / **427** 文件），0 失败；命令 150 不变。 **发布读数（2026-12-04）**：tag **`v0.85.59`** → `de92b18a`（GPG `verified`，`verified_at 04:09:50Z`）；release `47263812278` **success**（4 分 45 秒，6 资产、非 draft、`published_at 04:09:07Z`：DMG 2,268,257 B / JetBrains zip 1,648,635 B / 四平台二进制）；JetBrains 真输出 @ `04:08:32Z`；npm 真输出 `+ @miphamai/cli@0.85.59` @ `04:06:47Z`、`time` = `04:09:54.731Z`（≈3 分 8 秒传播）、`latest` = 0.85.59、231 → **232** 版、unpacked 5,811,104 B、shasum `1aec8096…`；`.vsix` **92,475 B** / sha256 `fa09e880…` / 9 文件 / 包内 `0.85.59` / 内层 `changelog.md` 与仓库逐字节相同（**已上架 Marketplace** —— `04:29:03Z` 形态② → `04:29:47Z` 形态③：`versions[]` 110 → **111 条**、`validated`、`lastUpdated` = `2026-12-04T04:29:14.307Z`、公开页同读 `Fri, 04 Dec 2026 04:29:14 GMT` / 命中 6 次，窗口 ≈5 分 18 秒）。两站已部署：`websites` `05f4c3a` → **`6b2415f`**（两站 package-info 0.85.59 / 5677）；国内 `deploy-cn.sh` 全链 exit 0（PM2 三服务 online、三处 HTTP 200、`Commit: 6b2415f`）；国际 `deploy.sh` → `dpl_4B7Ejo9Cxfi69sZx4UbZB9em9Buq` READY / production（`mipham-af2hfm99t-mipham-ai.vercel.app`，30s；脚本在打印「部署成功 → https://mipham.ai」**之后**报 `Error: Worker timed out after 10 seconds` —— 部署与验证均已 200，独立复核见下）；独立复核两站 `/mipham-code` 各 **3×0.85.59 / 0×0.85.58、2×5677**（94,750 / 87,887 B）。
 
 > **维护人**: One Mipham Corporation 技术委员会
 
@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：5,677 测试（5,675 passed + 2 skipped，427 文件）
+测试：5,698 测试（5,696 passed + 2 skipped，427 文件）
 
 ---
 
@@ -109,7 +109,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 427 个测试文件，5677 个测试
+│   │   ├── test/               # 427 个测试文件，5698 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -135,7 +135,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（5677 个测试）
+pnpm test         # vitest run（5698 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -325,8 +325,8 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 126     | 2214     | engine / context / permission / hooks / crsi / memory / instructions / paths 等                                                                                                                                                      |
-| tools           | 35      | 697      | bash / file / exec / skill / agent / scheduling / seam                                                                                                                                                                               |
+| core            | 126     | 2217     | engine / context / permission / hooks / crsi / memory / instructions / paths 等                                                                                                                                                      |
+| tools           | 35      | 704      | bash / file / exec / skill / agent / scheduling / seam                                                                                                                                                                               |
 | daemon          | 39      | 294      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`）                                                                                        |
 | ui              | 62      | 648      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
@@ -335,18 +335,18 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | mcp             | 16      | 228      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve（含 2 skipped）                                                                                                              |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
-| shared          | 12      | 155      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
+| shared          | 12      | 157      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 16      | 130      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags                                                                                                                           |
 | skills          | 8       | 82       | sanitizer / marketplace / fork-executor / skill-assets                                                                                                                                                                               |
 | config          | 13      | 155      | credential-crypto / loader-encryption / defaults / settings-json / preferences / model-context-window                                                                                                                                |
-| plugin          | 4       | 67       | claude-plugin / plugin-manager                                                                                                                                                                                                       |
+| plugin          | 4       | 76       | claude-plugin / plugin-manager                                                                                                                                                                                                       |
 | artifacts       | 1       | 6        | manifest                                                                                                                                                                                                                             |
 | agent-view      | 4       | 42       | agent-view-manager / dashboard-keys / session-view                                                                                                                                                                                   |
 | e2e             | 1       | 8        | full-pipeline                                                                                                                                                                                                                        |
 | integration     | 1       | 4        | 跨仓接线：`vscode-extension-telemetry`（VS Code 遥测关闭 ⇒ 终端拿到 `MIPHAM_TELEMETRY=off`）                                                                                                                                         |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **427** | **5677** | 0 失败（5,675 passed + 2 skipped，427 文件）                                                                                                                                                                                         |
+| **合计**        | **427** | **5698** | 0 失败（5,696 passed + 2 skipped，427 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

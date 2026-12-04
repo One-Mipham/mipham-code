@@ -19,7 +19,7 @@ import { collectTools } from '../../src/tools/seam'
 import { createReadTool, readToolService } from '../../src/tools/file/read'
 import { writeTool } from '../../src/tools/file/write'
 import { editTool } from '../../src/tools/file/edit'
-import { createGlobTool } from '../../src/tools/file/glob'
+import { createGlobTool, splitStaticGlobPrefix } from '../../src/tools/file/glob'
 import {
   createGrepTool,
   runSearch,
@@ -718,6 +718,42 @@ describe('Glob tool definition', () => {
   it('has path as optional parameter', () => {
     const params = globTool.parameters as { properties: Record<string, unknown> }
     expect(params.properties).toHaveProperty('path')
+  })
+})
+
+describe('splitStaticGlobPrefix — a folder-named pattern scans only that folder (336-083)', () => {
+  it('splits at the first metacharacter when the literal head is a path', () => {
+    expect(splitStaticGlobPrefix('src/**/*.ts')).toEqual({ dir: 'src', rest: '**/*.ts' })
+    expect(splitStaticGlobPrefix('src/lib/*.ts')).toEqual({ dir: 'src/lib', rest: '*.ts' })
+    expect(splitStaticGlobPrefix('./src/[ab]/x.ts')).toEqual({ dir: './src', rest: '[ab]/x.ts' })
+  })
+
+  it('returns null when pruning would change what the pattern means', () => {
+    // Nothing literal to prune, a fully literal pattern, or a rooted one.
+    for (const p of ['**/*.ts', '*.ts', 'src', 'src/', '/abs/**', 'C:/x/**', '{a,b}/**']) {
+      expect(splitStaticGlobPrefix(p), p).toBeNull()
+    }
+  })
+
+  it('still finds the same files under a named folder', async () => {
+    const src = join(tmpDir, 'src')
+    mkdirSync(src)
+    writeFileSync(join(src, 'a.ts'), '// a')
+    const other = join(tmpDir, 'other')
+    mkdirSync(other)
+    writeFileSync(join(other, 'b.ts'), '// b')
+
+    const result = await globTool.execute({ pattern: 'src/**/*.ts', path: tmpDir }, ctx)
+
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('a.ts')
+    expect(result.content).not.toContain('b.ts')
+  })
+
+  it('falls back to the full scan when the literal head is not a directory', async () => {
+    const result = await globTool.execute({ pattern: 'nope/**/*.ts', path: tmpDir }, ctx)
+    expect(result.success).toBe(true)
+    expect(result.content).toBe('(no matches)')
   })
 })
 

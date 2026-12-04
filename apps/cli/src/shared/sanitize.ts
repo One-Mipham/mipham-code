@@ -251,6 +251,26 @@ export function sanitizeInlineField(input: string): string {
 }
 
 /**
+ * A CSI/OSC sequence cut off at the end of a truncated string.
+ *
+ * `bash.ts` truncates output with `slice(0, N)`, which can land in the middle of
+ * an SGR sequence: the ESC is removed by the control strip below, but its
+ * parameter bytes (`[38;2;105;120`) are ordinary printable text and would be
+ * shown. Drop the whole dangling introducer+parameters. An *unterminated* OSC
+ * (title string) gets the same treatment.
+ */
+const DANGLING_ANSI_AT_END = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*)$/
+
+/** Complete ANSI escape sequences: CSI, OSC, and two-character escapes. */
+const ANSI_ESCAPE_SEQUENCES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])/g
+
+/** Remove ANSI sequences whole, including one truncated mid-sequence at the end. */
+function stripAnsiForDisplay(input: string): string {
+  if (!input.includes('\x1b')) return input
+  return input.replace(DANGLING_ANSI_AT_END, '').replace(ANSI_ESCAPE_SEQUENCES, '')
+}
+
+/**
  * Control-character stripping for **multi-line** display text — tool output, tool
  * arguments, model prose.
  *
@@ -283,7 +303,7 @@ export function sanitizeInlineField(input: string): string {
 export function stripControlCharsForDisplay(input: string): string {
   if (!input) return input
   return (
-    stripDangerousUnicode(input)
+    stripDangerousUnicode(stripAnsiForDisplay(input))
       // `\t` first (→ space), so it cannot reach the terminal as a tab stop jump.
       .replace(/\t/g, ' ')
       .replace(/[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]/g, '')

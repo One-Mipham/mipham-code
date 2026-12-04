@@ -142,7 +142,10 @@ function checkClaudeMcp(
     const text = readFileSync(mcpJsonPath, 'utf-8')
     texts.push(text)
     try {
-      inspect('`.mcp.json`', (JSON.parse(text) as { mcpServers?: unknown }).mcpServers)
+      inspect(
+        '`.mcp.json`',
+        (JSON.parse(text.replace(/^\uFEFF/, '')) as { mcpServers?: unknown }).mcpServers,
+      )
     } catch (err) {
       warnings.push(`\`.mcp.json\` could not be parsed and is skipped at load: ${describe(err)}`)
     }
@@ -185,7 +188,7 @@ function checkMiphamMcp(dir: string, texts: string[], warnings: string[]): void 
 
     let cfg: Record<string, unknown>
     try {
-      cfg = JSON.parse(text) as Record<string, unknown>
+      cfg = JSON.parse(text.replace(/^\uFEFF/, '')) as Record<string, unknown>
     } catch (err) {
       warnings.push(`${label} could not be parsed and is skipped at load: ${describe(err)}`)
       continue
@@ -249,6 +252,25 @@ export function validatePlugin(dir: string): PluginValidation {
       )
     }
 
+    // A plugin's `bin/` folder is a declaration this loader never honours: no
+    // code path executes plugin binaries, and claude.ai refuses such a plugin
+    // outright. Say so at validate time rather than let the operator discover it
+    // when the command they expected simply does not exist.
+    const binDir = join(dir, 'bin')
+    if (existsSync(binDir)) {
+      try {
+        const bins = readdirSync(binDir).filter((entry) => !entry.startsWith('.'))
+        if (bins.length > 0) {
+          warnings.push(
+            `bin/ contains ${bins.length} file(s) — this loader never runs plugin binaries, ` +
+              `and claude.ai refuses a plugin with a bin/ folder`,
+          )
+        }
+      } catch {
+        // An unreadable bin/ holds nothing we could load either; not a finding.
+      }
+    }
+
     return {
       valid: errors.length === 0,
       errors,
@@ -267,4 +289,15 @@ export function validatePlugin(dir: string): PluginValidation {
       manifestPath: resolved.path,
     }
   }
+}
+
+/**
+ * Exit code for `mipham plugin validate`.
+ *
+ * Warnings are findings, not failures — unless `--strict` asked for exactly that
+ * (the same split `validatePlugin` makes between an uninstallable plugin and a
+ * declaration that would be dropped).
+ */
+export function pluginValidationExitCode(validation: PluginValidation, strict: boolean): number {
+  return validation.valid && (!strict || validation.warnings.length === 0) ? 0 : 1
 }

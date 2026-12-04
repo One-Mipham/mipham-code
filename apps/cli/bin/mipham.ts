@@ -189,6 +189,33 @@ async function runPluginCLI(): Promise<boolean> {
       process.exit(result.success ? 0 : 1)
     })
 
+  program
+    .command('validate <path>')
+    .description('Validate a plugin directory (use --strict to fail on warnings)')
+    .option('--strict', 'exit non-zero when there are warnings')
+    .action(async (dirPath: string, opts: { strict?: boolean }) => {
+      const { validatePlugin, pluginValidationExitCode } =
+        await import('../src/plugin/plugin-validator')
+      const validation = validatePlugin(dirPath)
+      const strict = opts.strict === true
+
+      console.log(`Format: ${validation.format}`)
+      if (validation.manifestPath) console.log(`Manifest: ${validation.manifestPath}`)
+      for (const error of validation.errors) console.log(`  ✗ ${error}`)
+      for (const warning of validation.warnings) console.log(`  ! ${warning}`)
+
+      if (!validation.valid) {
+        console.log('\nPlugin is not valid.')
+      } else if (strict && validation.warnings.length > 0) {
+        console.log('\nPlugin has warnings, and --strict treats them as failures.')
+      } else if (validation.warnings.length > 0) {
+        console.log('\nPlugin is valid, with warnings.')
+      } else {
+        console.log('\nPlugin is valid.')
+      }
+      process.exit(pluginValidationExitCode(validation, strict))
+    })
+
   // Skip node + script + the leading `plugin` keyword (already matched by the
   // caller); `from: 'user'` stops commander from stripping two more elements.
   await program.parseAsync(process.argv.slice(3), { from: 'user' })

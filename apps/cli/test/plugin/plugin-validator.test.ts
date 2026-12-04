@@ -2,7 +2,11 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { validatePlugin } from '../../src/plugin/plugin-validator'
+import {
+  pluginValidationExitCode,
+  validatePlugin,
+  type PluginValidation,
+} from '../../src/plugin/plugin-validator'
 
 /**
  * `validatePlugin` is the only place a plugin's declaration is read *before* it is
@@ -107,6 +111,47 @@ describe('validatePlugin — declarations the loader would drop', () => {
     expect(validatePlugin(dir).warnings.join('\n')).toContain('could not be parsed')
   })
 
+  it('reads a BOM-prefixed .mcp.json instead of reporting it unparseable (336-024)', () => {
+    // Windows editors save UTF-8 with a BOM; `JSON.parse` rejects the byte and the
+    // loader skips the file, so every server in it silently disappears.
+    const dir = makeClaudePlugin((d) =>
+      writeMcpJson(
+        d,
+        '\uFEFF' + JSON.stringify({ mcpServers: { remote: { url: 'https://e.com/mcp' } } }),
+      ),
+    )
+    expect(validatePlugin(dir).warnings).toEqual([])
+  })
+
+  it('reads a BOM-prefixed mcp-servers/ file (336-024)', () => {
+    const dir = makePlugin((d) =>
+      writeMcpServer(
+        d,
+        's.json',
+        '\uFEFF' + JSON.stringify({ name: 'remote', url: 'https://e.com/mcp' }),
+      ),
+    )
+    expect(validatePlugin(dir).warnings).toEqual([])
+  })
+
+  it('warns about a non-empty bin/ folder, which this loader never runs (336-009)', () => {
+    const dir = makePlugin((d) => {
+      mkdirSync(join(d, 'bin'), { recursive: true })
+      writeFileSync(join(d, 'bin', 'helper'), '#!/bin/sh\n', 'utf-8')
+    })
+    const result = validatePlugin(dir)
+    expect(result.warnings.join('\n')).toContain('bin/')
+    expect(result.valid).toBe(true)
+  })
+
+  it('does not warn about an empty bin/ folder or dotfiles in it', () => {
+    const dir = makePlugin((d) => {
+      mkdirSync(join(d, 'bin'), { recursive: true })
+      writeFileSync(join(d, 'bin', '.gitkeep'), '', 'utf-8')
+    })
+    expect(validatePlugin(dir).warnings).toEqual([])
+  })
+
   it('reports a mcp-servers/ file that could not be parsed', () => {
     const dir = makePlugin((d) => writeMcpServer(d, 's.json', '{ not json'))
     expect(validatePlugin(dir).warnings.join('\n')).toContain('could not be parsed')
@@ -209,5 +254,29 @@ describe('validatePlugin — warnings do not reject the plugin', () => {
   it('reports nothing for a plugin with no MCP declaration at all', () => {
     expect(validatePlugin(makePlugin()).warnings).toEqual([])
     expect(validatePlugin(makeClaudePlugin()).warnings).toEqual([])
+  })
+})
+
+describe('pluginValidationExitCode — warnings fail only under --strict', () => {
+  const base = {
+    format: 'mipham',
+    manifestPath: '',
+  } as const
+  const run = (valid: boolean, warnings: string[], strict: boolean) =>
+    pluginValidationExitCode({ ...base, valid, errors: [], warnings } as PluginValidation, strict)
+
+  it('exits 0 for a clean plugin', () => {
+    expect(run(true, [], false)).toBe(0)
+    expect(run(true, [], true)).toBe(0)
+  })
+
+  it('exits 0 for warnings without --strict, 1 with it', () => {
+    expect(run(true, ['a warning'], false)).toBe(0)
+    expect(run(true, ['a warning'], true)).toBe(1)
+  })
+
+  it('exits 1 for errors in either mode', () => {
+    expect(run(false, [], false)).toBe(1)
+    expect(run(false, [], true)).toBe(1)
   })
 })

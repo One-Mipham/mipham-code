@@ -187,6 +187,27 @@ describe('loadClaudePlugin', () => {
     expect(connected[0]!.args).toEqual(['--root', join(dir, 'data')])
   })
 
+  it('loads a .mcp.json that starts with a UTF-8 BOM (336-024)', () => {
+    const dir = createClaudePlugin('bom-mcp', (d) => {
+      writeFileSync(
+        join(d, '.mcp.json'),
+        '\uFEFF' +
+          JSON.stringify({ mcpServers: { 'bom-server': { type: 'stdio', command: 'node' } } }),
+        'utf-8',
+      )
+    })
+
+    const connected: McpServerConfig[] = []
+    const deps = stubDeps()
+    deps.mcpClient.connect = async (config: McpServerConfig) => {
+      connected.push(config)
+    }
+
+    expect(loadClaudePlugin(dir, deps)).toEqual(['bom-server'])
+    expect(connected).toHaveLength(1)
+    expect(connected[0]!.command).toBe('node')
+  })
+
   it('returns no MCP servers when a Claude plugin has none', () => {
     const dir = createClaudePlugin('no-mcp')
     const deps = stubDeps()

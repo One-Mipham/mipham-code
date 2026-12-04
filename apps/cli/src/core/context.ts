@@ -442,7 +442,10 @@ export class ContextManager {
     return this.getEstimatedTokens() > this.config.maxTokens * this.config.compactionThreshold
   }
 
-  async compact(heading: string, signal?: AbortSignal): Promise<{ before: number; after: number }> {
+  async compact(
+    heading: string,
+    signal?: AbortSignal,
+  ): Promise<{ before: number; after: number; stillOverBudget: boolean }> {
     const beforeTokens = this.getEstimatedTokens()
 
     for (let i = 0; i < COMPACTION_PASSES.length; i++) {
@@ -462,7 +465,16 @@ export class ContextManager {
     // 这里按预算从尾部往前留，留不下的**数清楚**再丢掉，并把这件事写进上下文。
     if (this.needsCompaction()) this.enforceBudget()
 
-    return { before: beforeTokens, after: this.getEstimatedTokens() }
+    // `stillOverBudget` is what lets the caller say so. Compaction can run to its
+    // last, most aggressive pass and still be over: the prompt half (system
+    // prompt, permissions, MCP instructions) is not ours to shrink, and a single
+    // enormous message can exceed everything left. Silence here is how a session
+    // keeps sending a request the provider will reject, turn after turn.
+    return {
+      before: beforeTokens,
+      after: this.getEstimatedTokens(),
+      stillOverBudget: this.needsCompaction(),
+    }
   }
 
   /**

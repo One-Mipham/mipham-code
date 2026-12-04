@@ -2928,9 +2928,31 @@ describe('QueryEngine — a blocking PreCompact hook stops compaction', () => {
     const hooks = new HookEngine()
     hooks.register({ event: 'PreCompact', handler: async () => ({ allowed: true }) })
     engine.setHookEngine(hooks)
-    const compact = vi.spyOn(context, 'compact').mockResolvedValue({ before: 0, after: 0 })
+    const compact = vi.spyOn(context, 'compact').mockResolvedValue({
+      before: 0,
+      after: 0,
+      stillOverBudget: false,
+    })
 
     await expect(run(engine)).resolves.toEqual({ blocked: false })
     expect(compact).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('auto-compaction gives up out loud (336-010)', () => {
+  it('yields a warning when compaction cannot bring the conversation under budget', async () => {
+    const context = new ContextManager({ maxTokens: 100, compactionThreshold: 0.9 })
+    context.setSystemPrompt('x'.repeat(2_000))
+    const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+
+    const warnings: string[] = []
+    for await (const chunk of engine.process('hi')) {
+      if (chunk.type === 'warning') warnings.push(String(chunk.content))
+      if (warnings.length > 0) break
+    }
+
+    expect(warnings.join('\n')).toContain(
+      'Auto-compaction could not bring this conversation under its context budget',
+    )
   })
 })

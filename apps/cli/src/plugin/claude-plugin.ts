@@ -117,7 +117,7 @@ function loadClaudeMcp(
   const mcpJsonPath = join(dir, '.mcp.json')
   if (existsSync(mcpJsonPath)) {
     try {
-      collect(JSON.parse(readFileSync(mcpJsonPath, 'utf-8')).mcpServers)
+      collect(JSON.parse(readFileSync(mcpJsonPath, 'utf-8').replace(/^\uFEFF/, '')).mcpServers)
     } catch {
       /* skip unparseable .mcp.json */
     }

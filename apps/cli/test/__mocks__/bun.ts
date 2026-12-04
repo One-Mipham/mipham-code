@@ -9,11 +9,17 @@ import { execSync } from 'node:child_process'
 // ── Glob matching ──
 function matchGlob(filepath: string, glob: string): boolean {
   let regexStr = glob
+    // `**/` in Bun means zero or more directories, so it matches a file directly
+    // under the scan root as well as a nested one. Protect that pair before the
+    // generic `**` rule, or `**/*.ts` becomes `.*/[^/]*\.ts` and misses `a.ts`.
+    .replace(/\*\*\//g, '<<GLOBSTAR_SLASH>>')
     .replace(/\*\*/g, '<<GLOBSTAR>>') // protect ** from * replacement
     .replace(/\*/g, '[^/]*') // * → any non-slash chars
+    .replace(/<<GLOBSTAR_SLASH>>/g, '<<PROTECT_GLOBSTAR_SLASH>>')
     .replace(/<<GLOBSTAR>>/g, '<<PROTECT_DOT_STAR>>') // avoid . being escaped
     .replace(/\?/g, '<<PROTECT_DOT>>') // protect ? → . from escaping
     .replace(/\./g, '\\.') // escape literal dots
+    .replace(/<<PROTECT_GLOBSTAR_SLASH>>/g, '(?:.*/)?')
     .replace(/<<PROTECT_DOT_STAR>>/g, '.*') // restore globstar regex
     .replace(/<<PROTECT_DOT>>/g, '.') // restore ? regex
   if (!regexStr.startsWith('^')) regexStr = '^' + regexStr

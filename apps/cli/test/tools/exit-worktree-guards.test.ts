@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ToolContext } from '../../src/shared'
-import { exitWorktreeTool } from '../../src/tools/exec/exit-worktree'
+import { exitWorktreeTool, runGit } from '../../src/tools/exec/exit-worktree'
 import { enterWorktreeTool } from '../../src/tools/exec/enter-worktree'
 
 // ============================================================
@@ -253,5 +253,65 @@ describe('ExitWorktree 未合并提交闸', () => {
     expect(result.success).toBe(true)
     expect(result.content).toContain('(deleted)')
     expect(argvCalls(spawn).some((argv) => argv.includes('branch'))).toBe(true)
+  })
+})
+
+// ============================================================
+// A stuck git must not hold the session hostage (336-016).
+//
+// Exiting a worktree used to await `status` / `rev-list` / `worktree remove`
+// with no bound. On a slow or wedged git (network mount, index lock) the prompt
+// simply stopped, with nothing on screen to say why.
+// ============================================================
+
+describe('runGit — every worktree query has a wall-clock bound', () => {
+  it('returns stdout and the exit code when git answers', async () => {
+    mockSpawn('feat\n', 0)
+    const result = await runGit(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], '/tmp', 1_000)
+    expect(result).toEqual({ code: 0, stdout: 'feat\n', stderr: '', timedOut: false })
+  })
+
+  it('kills and reports a timeout instead of awaiting forever', async () => {
+    const hang = {
+      stdout: streamOf('partial'),
+      stderr: streamOf(''),
+      exited: new Promise<number>(() => {}),
+      kill: vi.fn(),
+    }
+    vi.spyOn(Bun, 'spawn').mockReturnValue(hang as never)
+
+    const result = await runGit(['git', 'status', '--porcelain'], '/tmp', 20)
+
+    expect(result.timedOut).toBe(true)
+    expect(result.code).toBe(-1)
+    expect(result.stdout).toBe('partial')
+    expect(hang.kill).toHaveBeenCalled()
+  })
+
+  it('ExitWorktree refuses to remove when status cannot prove the tree is clean', async () => {
+    const { root, wt } = makeProject()
+    const target = wt('w1')
+    let call = 0
+    vi.spyOn(Bun, 'spawn').mockImplementation((() => {
+      call++
+      if (call === 1) return mockProc(porcelain([target]))
+      return {
+        stdout: streamOf(''),
+        stderr: streamOf(''),
+        exited: new Promise<number>(() => {}),
+        kill: vi.fn(),
+      }
+    }) as never)
+
+    vi.useFakeTimers()
+    try {
+      const promise = exitWorktreeTool.execute({ path: target, action: 'remove' }, ctx(root))
+      await vi.advanceTimersByTimeAsync(10_000)
+      const result = await promise
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('git status did not answer')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

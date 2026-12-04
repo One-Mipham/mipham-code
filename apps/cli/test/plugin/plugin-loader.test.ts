@@ -180,6 +180,22 @@ describe('loadPlugins — MCP declarations reach the client', () => {
     expect(connected[0]!.url).toBe('https://example.com/mcp')
   })
 
+  it('connects a server whose file starts with a UTF-8 BOM (336-024)', async () => {
+    // Windows editors write the BOM by default; `JSON.parse` rejects it, and the
+    // loader used to skip the whole file in silence.
+    const dir = makePluginDir({ name: 'bom', command: 'node' })
+    writeFileSync(
+      join(dir, 'mcp-servers', 'server.json'),
+      '\uFEFF' + JSON.stringify({ name: 'bom', command: 'node' }),
+      'utf-8',
+    )
+
+    const connected = await loadWith(dir)
+
+    expect(connected).toHaveLength(1)
+    expect(connected[0]!.name).toBe('bom')
+  })
+
   it('says why a server it cannot load was skipped, naming it', async () => {
     // The half that matters for a *broken* declaration: staying quiet is what made
     // the `url` case invisible for so long. A skipped server the operator is told
