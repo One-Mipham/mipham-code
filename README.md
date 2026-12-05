@@ -14,7 +14,7 @@ Mipham Code is an open-core, multi-model intelligent coding terminal built with 
 
 - **Multi-Model**: Connect to Claude, GPT, DeepSeek, Qwen, and MiphamAI models
 - **Open-Core**: Apache 2.0 licensed — free and open-source
-- **31 Built-in Tools**: File ops, shell commands, git, web search, MCP protocol, agents
+- **32 Built-in Tools**: File ops, shell commands, git, web search, MCP protocol, agents
 - **Skills System**: 28 built-in skills (22 standard + 6 Mipham exclusive) + marketplace
 - **Streaming**: Real-time SSE streaming with tool use support
 - **Fast**: Built on Bun runtime, sub-millisecond tool execution
@@ -97,7 +97,7 @@ pnpm monorepo
 ├── apps/cli/            # @miphamai/cli — Bun + Ink CLI
 │   ├── src/core/        # Engine, context, permission, hooks, instructions
 │   ├── src/providers/   # Anthropic, OpenAI-compat, provider registry
-│   ├── src/tools/       # 31 tools: file, exec, agent, network, system, scheduling, artifact, computer
+│   ├── src/tools/       # 32 tools: file, exec, agent, network, system, scheduling, artifact, computer
 │   ├── src/skills/      # Skills loader + marketplace
 │   ├── src/mcp/         # MCP stdio client
 │   └── src/ui/          # React/Ink chat UI

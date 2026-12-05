@@ -81,7 +81,7 @@ export const SLASH_COMMAND_COUNT = 150 as const
 export const PROVIDER_COUNT = 12 as const
 
 /** 已注册工具总数（真源：`createToolRegistry().size`，`apps/cli/src/tools/index.ts`） */
-export const TOOL_COUNT = 31 as const
+export const TOOL_COUNT = 32 as const
 
 /**
  * 测试总数（真源：**一次真套件跑**的自报总数）。
@@ -90,4 +90,4 @@ export const TOOL_COUNT = 31 as const
  * —— `test/e2e/full-pipeline.test.ts` 在 Linux 上整文件 skip、在 macOS 上跑 ——
  * 但**总数相同**（两边都把被 skip 的算进去）。
  */
-export const TEST_COUNT = 5776 as const
+export const TEST_COUNT = 5795 as const

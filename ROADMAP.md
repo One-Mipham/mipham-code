@@ -1387,7 +1387,7 @@ agents 真解析、provider 回退仍活着）。
       两站的 `src/config/package-info.json` 各补四个键（16 → 20），因为 deploy 脚本在子模块未初始化时
       走 `warn` 回退到仓库里那份，不给就会印 `undefined`。
       **判据取两个真构建**（不是推断）：国内站 `next build` exit 0 → 渲染出「12 家 AI 模型」/「137 条斜杠命令」/
-      「31 个工具」/ 页脚「137 命令 · 3494 测试」；国际站 → `12 AI Providers` / `137 Slash Commands` /
+      「`31` 个工具」/ 页脚「137 命令 · 3494 测试」；国际站 → `12 AI Providers` / `137 Slash Commands` /
       `137 commands · 3494 tests`；两页源码再扫硬编码计数**零命中**；两份 config 键数各 20。
       两站生成 HTML 里各有 **1 处 `undefined`** —— 核过是 RSC flight 载荷的 `$undefined` 哨兵
       （`"error":"$undefined"`），与本次改动无关。**这一条核了才算验完**：不核就分不清

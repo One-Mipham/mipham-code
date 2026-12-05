@@ -3,7 +3,7 @@ prompt-exclude:
   - 终极愿景：CRSI
   - 技术栈
   - Provider 层（12 家，按字母序）
-  - 工具层（31 个工具）
+  - 工具层（32 个工具）
   - Skills 系统（28 个内置技能）
   - Slash 命令系统（150 个）
   - 记忆系统
@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：5,776 测试（5,774 passed + 2 skipped，433 文件）
+测试：5,795 测试（5,793 passed + 2 skipped，437 文件）
 
 ---
 
@@ -100,16 +100,17 @@ mipham-code/
 │   │   │   ├── core/           # engine, context, permission, hooks, instructions, rules-loader, session-log
 │   │   │   ├── vajra/          # Vajra-Hṛdaya 自建内核（context/service/events/compose/leaf）
 │   │   │   ├── providers/      # anthropic, openai-compat, registry, bootstrap
-│   │   │   ├── tools/          # 31 个工具（file/exec/agent/network/system/scheduling/artifact/computer）
+│   │   │   ├── tools/          # 32 个工具（file/exec/agent/network/system/scheduling/artifact/computer）
 │   │   │   ├── skills/         # loader（Skills 唯一接线路径）
 │   │   │   ├── mcp/            # MCP 客户端 + Tool Search
+│   │   │   ├── lsp/            # LSP 客户端（Diagnostics 工具：initialize/didOpen/publishDiagnostics）
 │   │   │   ├── agent/          # 后台 Agent、消息总线、类型定义
 │   │   │   ├── agent-view/     # Agent 会话管理 UI
 │   │   │   ├── workflow/       # Workflow 运行时 + Schema 验证
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 433 个测试文件，5776 个测试
+│   │   ├── test/               # 437 个测试文件，5795 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -135,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（5776 个测试）
+pnpm test         # vitest run（5795 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -182,11 +183,11 @@ pnpm format       # Prettier
 
 模型按能力等级排序（Ultra → Pro → Plus → Flash → Lite），Ctrl+P 调用两级选择器。
 
-### 工具层（31 个工具）
+### 工具层（32 个工具）
 
 | 分类            | 工具                                                                                                       |
 | --------------- | ---------------------------------------------------------------------------------------------------------- |
-| File（5）       | read, write, edit, glob, grep                                                                              |
+| File（6）       | read, write, edit, glob, grep, diagnostics                                                                 |
 | Exec（5）       | bash, git, task, EnterWorktree, ExitWorktree                                                               |
 | Agent（10）     | agent, skill, plan, memory, workflow, EnterPlanMode, ExitPlanMode, ReportFindings, SendMessage, listAgents |
 | Network（2）    | web-fetch, web-search                                                                                      |
@@ -326,7 +327,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | core            | 129     | 2232     | engine / context / permission / hooks / crsi / memory / instructions / paths 等                                                                                                                                                      |
-| tools           | 36      | 728      | bash / file / exec / skill / agent / scheduling / seam                                                                                                                                                                               |
+| tools           | 36      | 733      | bash / file / exec / skill / agent / scheduling / seam                                                                                                                                                                               |
 | daemon          | 39      | 297      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`）                                                                                        |
 | ui              | 62      | 648      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
@@ -334,6 +335,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | providers       | 11      | 219      | anthropic / openai-compat / registry / llm-replay / bootstrap                                                                                                                                                                        |
 | mcp             | 17      | 237      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
+| lsp             | 3       | 14       | protocol / config / client（`Diagnostics` 工具的支持层）                                                                                                                                                                             |
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
 | shared          | 12      | 169      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 17      | 139      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags / **print-mode（非交互）**                                                                                                |
@@ -346,7 +348,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | integration     | 1       | 4        | 跨仓接线：`vscode-extension-telemetry`（VS Code 遥测关闭 ⇒ 终端拿到 `MIPHAM_TELEMETRY=off`）                                                                                                                                         |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **433** | **5776** | 0 失败（5,774 passed + 2 skipped，433 文件）                                                                                                                                                                                         |
+| **合计**        | **437** | **5795** | 0 失败（5,793 passed + 2 skipped，437 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

@@ -165,6 +165,7 @@
       "CronCreate",
       "CronDelete",
       "CronList",
+      "Diagnostics",
       "Edit",
       "EnterPlanMode",
       "EnterWorktree",

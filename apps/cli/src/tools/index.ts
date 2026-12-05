@@ -5,6 +5,7 @@ import { toolService, collectTools } from './seam'
 import { readToolService } from './file/read'
 import { writeTool } from './file/write'
 import { editTool } from './file/edit'
+import { diagnosticsTool } from './file/diagnostics'
 import { globToolService } from './file/glob'
 import { grepToolService } from './file/grep'
 import { bashToolService } from './exec/bash'
@@ -57,6 +58,7 @@ export function createToolRegistry(
     // File tools
     writeTool,
     editTool,
+    diagnosticsTool,
     // Exec tools
     taskTool,
     enterWorktreeTool,

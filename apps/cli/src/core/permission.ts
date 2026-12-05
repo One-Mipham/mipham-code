@@ -40,7 +40,7 @@ import { recordClassifierRuling } from './permission-audit'
  * future non-file tool that happens to be called `Read` out of the carve-out.
  */
 function isReadOnlyTool(tool: ToolDefinition): boolean {
-  return tool.category === 'file' && ['Read', 'Grep', 'Glob'].includes(tool.name)
+  return tool.category === 'file' && ['Read', 'Grep', 'Glob', 'Diagnostics'].includes(tool.name)
 }
 
 /**

@@ -34,11 +34,11 @@ afterEach(() => {
 })
 
 describe('createToolRegistry (seam)', () => {
-  it('returns all 31 built-in tools by default (incl. Read/Bash)', () => {
+  it('returns all 32 built-in tools by default (incl. Read/Bash)', () => {
     const registry = createToolRegistry()
     expect(registry.has('Read')).toBe(true)
     expect(registry.has('Bash')).toBe(true)
-    expect(registry.size).toBe(31)
+    expect(registry.size).toBe(32)
   })
 
   it('mounts into a caller-provided context so plugins can add tools', () => {
@@ -85,11 +85,11 @@ describe('MIPHAM_DISABLE_WEB_FETCH', () => {
     process.env[KEY] = '1'
     const registry = createToolRegistry()
     expect(registry.has('WebFetch')).toBe(false)
-    expect(registry.size).toBe(30)
+    expect(registry.size).toBe(31)
     expect(registry.has('WebSearch')).toBe(true) // 只拿掉这一个
   })
 
-  it('反方向：不设、或设成别的值，都保持 31 个', () => {
+  it('反方向：不设、或设成别的值，都保持 32 个', () => {
     delete process.env[KEY]
     expect(createToolRegistry().has('WebFetch')).toBe(true)
     // 只有字面 `'1'` 算数 —— 与其它 env 开关同一把尺，没写「truthy 即可」。
