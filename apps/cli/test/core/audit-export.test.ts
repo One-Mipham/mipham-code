@@ -1,0 +1,235 @@
+import { describe, it, expect } from 'vitest'
+import type { SessionEvent } from '../../src/core/session-log'
+import { interruptedCallNotice } from '../../src/core/session-log'
+import type { ClassifierRulingRecord } from '../../src/core/permission-audit'
+import type { UsageSummary } from '../../src/core/usage-tracker'
+import { formatAuditSummary, rulingsInWindow, summarizeAudit } from '../../src/core/audit-export'
+
+/**
+ * `/audit export` 的报告体。纯函数：会话说它记了什么，就写什么 —— 不补、不猜。
+ *
+ * 计数规则与 `session-insights` 相同：`messageToEvents` 只在消息里**只有一个**
+ * tool 块时才拆成 `tool/call` / `tool/result`，多块的一轮留在 message 里。
+ * 只数事件类型会漏掉一半工具调用；两种形状都要数。
+ */
+
+const T0 = 1_700_000_000_000
+
+const usage = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
+  apiInputTokens: 1000,
+  apiOutputTokens: 500,
+  apiCacheReadTokens: 2000,
+  apiCacheWriteTokens: 100,
+  estimatedTokens: 0,
+  tools: {},
+  ...overrides,
+})
+
+const meta = () => ({
+  id: 'sess-1',
+  name: 'demo',
+  provider: 'test',
+  model: 'model',
+  cwd: '/work/proj',
+  version: '0.0.0',
+  generatedAt: '2026-12-05T10:00:00.000Z',
+})
+
+const ruling = (at: string, verdict: 'allow' | 'deny' = 'allow'): ClassifierRulingRecord => ({
+  at,
+  mode: 'auto',
+  tool: 'Bash',
+  verdict,
+  // The classifier's verdict and the level that finally took effect are two
+  // different fields; the fixtures only care about the verdict.
+  level: 'ask',
+})
+
+describe('summarizeAudit — 工具统计', () => {
+  const events: SessionEvent[] = [
+    {
+      type: 'session/start',
+      at: T0,
+      sessionId: 'sess-1',
+      provider: 'test',
+      model: 'model',
+      permissionMode: 'acceptEdits',
+    },
+    { type: 'tool/call', at: T0 + 10, id: 'a', name: 'Read', input: { file_path: '/x' } },
+    {
+      type: 'tool/result',
+      at: T0 + 20,
+      id: 'a',
+      result: { success: false, content: '', error: 'denied' },
+    },
+    {
+      type: 'assistant/message',
+      at: T0 + 30,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: {} }],
+      },
+    },
+    {
+      type: 'user/message',
+      at: T0 + 40,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'b', content: 'boom', is_error: true }],
+      },
+    },
+    {
+      type: 'tool/result',
+      at: T0 + 50,
+      id: 'c',
+      result: { success: false, content: interruptedCallNotice() },
+    },
+  ]
+
+  it('两种事件形状都数；失败按 id 归到工具名', () => {
+    const report = summarizeAudit({
+      events,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+
+    expect(report.session.events).toBe(events.length)
+    expect(report.messages).toEqual({ user: 1, assistant: 1 })
+    expect(report.tools.calls).toBe(2)
+    expect(report.tools.failures).toBe(2)
+    expect(report.tools.unknownOutcome).toBe(1)
+    expect(report.tools.byName).toEqual([
+      { name: 'Bash', calls: 1, failures: 1 },
+      { name: 'Read', calls: 1, failures: 1 },
+    ])
+  })
+
+  it('起止时间取首个/末个有效时间戳', () => {
+    const report = summarizeAudit({
+      events,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+    expect(report.session.startedAt).toBe(new Date(T0).toISOString())
+    expect(report.session.endedAt).toBe(new Date(T0 + 50).toISOString())
+  })
+
+  it('无会话日志时如实给空集，不编造 0 之外的结论', () => {
+    const report = summarizeAudit({
+      events: [],
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+    expect(report.session.startedAt).toBeNull()
+    expect(report.session.endedAt).toBeNull()
+    expect(report.tools.calls).toBe(0)
+    expect(report.tools.byName).toEqual([])
+  })
+})
+
+describe('summarizeAudit — 权限裁决与成本原样带出', () => {
+  it('裁决列表原样带上（含 reason），不做二次解释', () => {
+    const rulings = [
+      ruling('2026-12-05T09:00:00.000Z', 'allow'),
+      ruling('2026-12-05T09:00:01.000Z', 'deny'),
+    ]
+    const report = summarizeAudit({
+      events: [],
+      rulings,
+      usage: usage(),
+      cost: { kind: 'ok', amount: 0.5, currency: 'USD' },
+      meta: meta(),
+    })
+    expect(report.permission.rulings).toEqual(rulings)
+  })
+
+  it('成本结果原样带出（ok / no-price / incomplete 不折叠成同一个值）', () => {
+    const base = { events: [], rulings: [], usage: usage(), meta: meta() }
+    expect(
+      summarizeAudit({ ...base, cost: { kind: 'ok', amount: 0.5, currency: 'USD' } }).cost,
+    ).toEqual({ kind: 'ok', amount: 0.5, currency: 'USD' })
+    expect(summarizeAudit({ ...base, cost: { kind: 'no-price' } }).cost).toEqual({
+      kind: 'no-price',
+    })
+    expect(
+      summarizeAudit({ ...base, cost: { kind: 'incomplete', missing: ['cacheReadPerM'] } }).cost,
+    ).toEqual({ kind: 'incomplete', missing: ['cacheReadPerM'] })
+  })
+})
+
+describe('rulingsInWindow — 只带出本次会话窗口内的裁决', () => {
+  const at = (iso: string) => ruling(iso, 'allow')
+
+  it('两端都含（会话第一秒与最后一秒的裁决不掉）', () => {
+    const from = Date.parse('2026-12-05T09:00:00.000Z')
+    const to = Date.parse('2026-12-05T10:00:00.000Z')
+    const inWindow = rulingsInWindow(
+      [
+        at('2026-12-05T08:59:59.999Z'),
+        at('2026-12-05T09:00:00.000Z'),
+        at('2026-12-05T10:00:00.000Z'),
+        at('2026-12-05T10:00:00.001Z'),
+      ],
+      from,
+      to,
+    )
+    expect(inWindow.map((r) => r.at)).toEqual([
+      '2026-12-05T09:00:00.000Z',
+      '2026-12-05T10:00:00.000Z',
+    ])
+  })
+
+  it('时间戳无法解析的裁决不带出（说不清它属于哪次会话）', () => {
+    expect(rulingsInWindow([at('not-a-date')], 0, Date.now())).toEqual([])
+  })
+})
+
+describe('formatAuditSummary', () => {
+  const report = summarizeAudit({
+    events: [
+      { type: 'session/start', at: T0, sessionId: 'sess-1', provider: 'test', model: 'model' },
+    ],
+    rulings: [
+      ruling('2026-12-05T09:00:00.000Z', 'allow'),
+      ruling('2026-12-05T09:00:01.000Z', 'allow'),
+      ruling('2026-12-05T09:00:02.000Z', 'deny'),
+    ],
+    usage: usage(),
+    cost: { kind: 'ok', amount: 0.5, currency: 'USD' },
+    meta: meta(),
+  })
+
+  it('给出会话、工具、裁决计数、用量、费用与文件路径', () => {
+    const out = formatAuditSummary(report, '/tmp/audit.json')
+    expect(out).toContain('demo')
+    expect(out).toContain('test/model')
+    expect(out).toContain('0 calls')
+    expect(out).toContain('2 allowed')
+    expect(out).toContain('1 denied')
+    expect(out).toContain('$0.5')
+    expect(out).toContain('/tmp/audit.json')
+  })
+
+  it('成本算不出来时说清是哪种“算不出”，不印 0', () => {
+    const noPrice = summarizeAudit({
+      events: [],
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+    expect(formatAuditSummary(noPrice, '/tmp/a.json')).toContain('no prices configured')
+    expect(formatAuditSummary(noPrice, '/tmp/a.json')).not.toContain('$0')
+  })
+
+  it('点名裁决台账只覆盖分类器裁决（手动批准不在其中）', () => {
+    const out = formatAuditSummary(report, '/tmp/audit.json')
+    expect(out).toContain('classifier')
+  })
+})

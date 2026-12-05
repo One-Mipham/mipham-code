@@ -8247,7 +8247,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/add-dir': 'Add workspace directory',
   '/recommend': 'Analyze project + recommend skills & setup',
   '/security': 'Security review checklist',
-  '/audit': 'Same as /security',
+  '/audit': 'Security checklist; `/audit export [path]` writes a session audit JSON',
   '/trust': 'Show and manage trusted workspaces',
   '/prompt-audit': 'Audit prompts for modern model optimization',
   '/ide': 'IDE integration guide',

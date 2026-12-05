@@ -14,6 +14,7 @@ import { MODE_CYCLE, PERMISSION_MODE_HIERARCHY } from '../core/permission-config
 import { homedir } from 'node:os'
 import { miphamHome } from '../core/paths.ts'
 import { MIPHAM_DIR } from '../shared/constants.ts'
+import { auditExportCmd } from './audit'
 
 export {
   initCmd,
@@ -1193,7 +1194,11 @@ const promptAuditCmd: CommandHandler = async () => {
   return { content: output.join('\n') }
 }
 
-const securityCmd: CommandHandler = async () => {
+const securityCmd: CommandHandler = async (ctx, args) => {
+  // `/audit export` writes this session's trail; bare `/audit` and `/security`
+  // keep the project checklist they have always run.
+  if (args[0] === 'export') return auditExportCmd(ctx, args.slice(1))
+
   const findings: string[] = []
   const ok: string[] = []
 
@@ -1310,6 +1315,7 @@ const securityCmd: CommandHandler = async () => {
   }
   lines.push('')
   lines.push('For a full audit: type "audit my project for security issues" in chat.')
+  lines.push('Export this session’s audit trail: /audit export [path]')
 
   return { content: lines.join('\n') }
 }
