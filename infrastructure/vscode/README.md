@@ -6,6 +6,9 @@ Multi-model AI coding terminal integrated into VS Code. 33 tools, 12 AI provider
 
 - **Integrated Terminal** — `Cmd+Esc` launches Mipham Code in the VS Code terminal
 - **Status Bar** — Shows active provider/model, click to focus terminal
+- **Editor Context** — "Ask About Selection" / "Fix Diagnostics" write the code or
+  the file's errors to `.mipham/editor-context/` and prefill one line in the
+  terminal (the file is git-ignored; nothing is submitted for you)
 - **Quick Config** — "Mipham Code: Open Config" opens your `.mipham/config.yml`
 - **Keybindings** — `Cmd+Esc` (start), `Cmd+Shift+M` (focus terminal)
 - **Auto-Detection** — Finds Bun runtime and Mipham Code installation automatically
@@ -59,11 +62,13 @@ All settings are optional — Mipham Code auto-detects everything.
 
 ## Commands
 
-| Command                         | Shortcut                       | Description                    |
-| ------------------------------- | ------------------------------ | ------------------------------ |
-| **Mipham Code: Start**          | `Cmd+Esc` / `Ctrl+Esc`         | Open terminal with Mipham Code |
-| **Mipham Code: Focus Terminal** | `Cmd+Shift+M` / `Ctrl+Shift+M` | Focus existing terminal        |
-| **Mipham Code: Open Config**    | —                              | Open `.mipham/config.yml`      |
+| Command                              | Shortcut                       | Description                          |
+| ------------------------------------ | ------------------------------ | ------------------------------------ |
+| **Mipham Code: Start**               | `Cmd+Esc` / `Ctrl+Esc`         | Open terminal with Mipham Code       |
+| **Mipham Code: Focus Terminal**      | `Cmd+Shift+M` / `Ctrl+Shift+M` | Focus existing terminal              |
+| **Mipham Code: Open Config**         | —                              | Open `.mipham/config.yml`            |
+| **Mipham Code: Ask About Selection** | Editor context menu            | Ask about the selected code          |
+| **Mipham Code: Fix Diagnostics**     | Editor context menu            | Send this file's errors and warnings |
 
 ## Supported Providers
 

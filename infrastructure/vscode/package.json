@@ -45,8 +45,40 @@
       {
         "command": "mipham-code.openConfig",
         "title": "Mipham Code: Open Config"
+      },
+      {
+        "command": "mipham-code.askSelection",
+        "title": "Mipham Code: Ask About Selection"
+      },
+      {
+        "command": "mipham-code.fixDiagnostics",
+        "title": "Mipham Code: Fix Diagnostics"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "mipham-code.askSelection",
+          "when": "editorHasSelection",
+          "group": "mipham@1"
+        },
+        {
+          "command": "mipham-code.fixDiagnostics",
+          "when": "editorIsOpen",
+          "group": "mipham@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "mipham-code.askSelection",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "mipham-code.fixDiagnostics",
+          "when": "editorIsOpen"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "mipham-code.start",

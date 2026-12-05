@@ -98,10 +98,11 @@ function loadExtension(opts: { telemetryEnabled?: boolean; homeDir: string }): {
     },
   }
 
+  // 相对 require（如 `./editor-context`）必须按**扩展文件**解析，不是按本测试文件。
+  const extRequire = createRequire(EXT_PATH)
   const sandboxRequire = (id: string): unknown => {
     if (id === 'vscode') return fakeVscode
-    // `extension.js` 只 require 了 `vscode` 与 node 内置模块
-    return createRequire(import.meta.url)(id)
+    return extRequire(id)
   }
 
   const mod = { exports: {} as { activate?: (ctx: unknown) => void } }

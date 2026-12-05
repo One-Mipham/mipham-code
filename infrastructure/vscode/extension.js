@@ -9,6 +9,7 @@
  */
 
 const vscode = require('vscode')
+const editorContext = require('./editor-context')
 
 // ── i18n ──
 const LOCALE = (process.env.LANG || '').startsWith('zh') ? 'zh-CN' : 'en-US'
@@ -24,6 +25,14 @@ const MSGS = {
     terminalName: 'Mipham Code',
     notFound:
       'Mipham Code was not found on your PATH. Install it with "npm install -g @miphamai/cli", or set "mipham-code.bunPath" in settings.',
+    askPrompt: 'What should Mipham Code do with this selection?',
+    askPlaceholder: 'e.g. explain this, find the bug, refactor',
+    noSelection: 'Select some code first.',
+    noActiveEditor: 'Open a file first.',
+    noDiagnostics: 'No errors or warnings in this file.',
+    contextPending:
+      'Editor context saved to {0}. Run the command again once the Mipham Code terminal is ready.',
+    contextWriteFailed: 'Could not write the editor context: {0}',
   },
   'zh-CN': {
     statusBar: 'Mipham Code',
@@ -35,6 +44,13 @@ const MSGS = {
     terminalName: 'Mipham Code',
     notFound:
       '未在 PATH 上找到 Mipham Code。请安装：npm install -g @miphamai/cli，或在设置中配置 "mipham-code.bunPath"。',
+    askPrompt: '要让 Mipham Code 对这段选区做什么？',
+    askPlaceholder: '例如：解释这段代码、找 bug、重构',
+    noSelection: '请先选中一些代码。',
+    noActiveEditor: '请先打开一个文件。',
+    noDiagnostics: '当前文件没有错误或警告。',
+    contextPending: '编辑器上下文已保存到 {0}。等 Mipham Code 终端就绪后重新运行该命令即可。',
+    contextWriteFailed: '无法写入编辑器上下文：{0}',
   },
 }
 
@@ -214,6 +230,48 @@ function openMiphamTerminal() {
   return miphamTerminal
 }
 
+function currentWorkspaceRoot() {
+  return vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || process.cwd()
+}
+
+/** A terminal we created, still alive (not exited / disposed). */
+function isTerminalLive() {
+  return Boolean(miphamTerminal && miphamTerminal.exitStatus === undefined)
+}
+
+/**
+ * Write `content` under `.mipham/editor-context/`, then hand the model a
+ * **single-line** `Read <file>` prompt.
+ *
+ * The line goes in as a prefill only (`sendText(prompt, false)` — no Enter):
+ * the user still gets to edit it, and nothing is submitted on their behalf.
+ * A terminal we just created is skipped on purpose — the CLI is still starting
+ * up, but the shell is reading stdin, so the prompt would land there instead.
+ * The context file is written either way; the message tells the user how to
+ * pick it up once the terminal is ready.
+ */
+function deliverEditorContext(kind, content, promptFor) {
+  const workspaceRoot = currentWorkspaceRoot()
+  let written
+  try {
+    written = editorContext.writeEditorContext(workspaceRoot, content, { kind })
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    vscode.window.showErrorMessage(t('contextWriteFailed').replace('{0}', reason))
+    return
+  }
+
+  const live = isTerminalLive()
+  const terminal = openMiphamTerminal()
+  if (!terminal) return
+  if (!live) {
+    vscode.window.showInformationMessage(t('contextPending').replace('{0}', written.relPath))
+    return
+  }
+  terminal.show()
+  terminal.sendText(promptFor(written.relPath), false)
+}
+
 /**
  * Update status bar with current provider/model info.
  */
@@ -269,6 +327,90 @@ function activate(context) {
     )
   })
 
+  const askSelectionCmd = vscode.commands.registerCommand('mipham-code.askSelection', async () => {
+    const editor = vscode.window.activeTextEditor
+    if (!editor) {
+      vscode.window.showWarningMessage(t('noActiveEditor'))
+      return
+    }
+    if (editor.selection.isEmpty) {
+      vscode.window.showWarningMessage(t('noSelection'))
+      return
+    }
+    const text = editor.document.getText(editor.selection)
+    if (!text.trim()) {
+      vscode.window.showWarningMessage(t('noSelection'))
+      return
+    }
+
+    const workspaceRoot = currentWorkspaceRoot()
+    const filePath = editor.document.uri.fsPath
+    const startLine = editor.selection.start.line + 1
+    const endLine = editor.selection.end.line + 1
+    const target = editorContext.displayPath(filePath, workspaceRoot)
+    const detail = startLine === endLine ? `line ${startLine}` : `lines ${startLine}-${endLine}`
+
+    const question = await vscode.window.showInputBox({
+      prompt: t('askPrompt'),
+      placeHolder: t('askPlaceholder'),
+    })
+    if (question === undefined) return // cancelled
+
+    deliverEditorContext(
+      'selection',
+      editorContext.formatSelectionContext({
+        filePath,
+        workspaceRoot,
+        languageId: editor.document.languageId,
+        text,
+        startLine,
+        endLine,
+      }),
+      (relPath) =>
+        editorContext.buildEditorPrompt({ contextRelPath: relPath, target, detail, question }),
+    )
+  })
+
+  const fixDiagnosticsCmd = vscode.commands.registerCommand('mipham-code.fixDiagnostics', () => {
+    const editor = vscode.window.activeTextEditor
+    if (!editor) {
+      vscode.window.showWarningMessage(t('noActiveEditor'))
+      return
+    }
+
+    // DiagnosticSeverity: Error=0, Warning=1, Information=2, Hint=3 — "at most
+    // Warning" is what a user means by "the squiggles".
+    const diagnostics = vscode.languages
+      .getDiagnostics(editor.document.uri)
+      .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning)
+    if (diagnostics.length === 0) {
+      vscode.window.showInformationMessage(t('noDiagnostics'))
+      return
+    }
+
+    const workspaceRoot = currentWorkspaceRoot()
+    const filePath = editor.document.uri.fsPath
+    const target = editorContext.displayPath(filePath, workspaceRoot)
+    const rows = diagnostics.map((d) => ({
+      severity: d.severity,
+      line: d.range.start.line + 1,
+      message: d.message,
+      source: d.source,
+    }))
+
+    deliverEditorContext(
+      'diagnostics',
+      editorContext.formatDiagnosticsContext({ filePath, workspaceRoot, diagnostics: rows }),
+      (relPath) =>
+        editorContext.buildEditorPrompt({
+          contextRelPath: relPath,
+          target,
+          detail: `${rows.length} diagnostics from VS Code`,
+          question: 'Fix these diagnostics.',
+        }),
+    )
+  })
+
   // Status bar
   updateStatusBar()
 
@@ -288,7 +430,14 @@ function activate(context) {
     context.globalState.update('miphamCode.welcomeShown', true)
   }
 
-  context.subscriptions.push(startCmd, focusCmd, configCmd, statusBarItem)
+  context.subscriptions.push(
+    startCmd,
+    focusCmd,
+    configCmd,
+    askSelectionCmd,
+    fixDiagnosticsCmd,
+    statusBarItem,
+  )
 }
 
 /**
