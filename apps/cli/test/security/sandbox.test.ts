@@ -84,7 +84,9 @@ describe('wrapCommand — darwin', () => {
     expect(profile).toContain('(deny file-write*)')
     expect(profile).toContain('(allow default)')
     expect(profile).toContain(`(subpath "${cwd}")`)
-    expect(profile).toContain('"/private/tmp"')
+    // Temp root is platform-specific (`/private/tmp` on macOS); `/tmp` is the
+    // spelling both platforms carry, and the profile is built on the CI host too.
+    expect(profile).toContain('"/tmp"')
     expect(profile).toContain('"/dev/null"')
     expect(profile).not.toContain('(deny network*)')
     rmdirSync(cwd)
