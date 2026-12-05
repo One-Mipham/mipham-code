@@ -1312,10 +1312,14 @@ Usage:
 Flags:
   -p, --print [prompt]       Non-interactive prompt (stdin when omitted)
   --output-format <fmt>      With -p: text | json | stream-json (default: text)
+  --input-format <fmt>       With -p: text | stream-json (NDJSON messages on stdin)
+  --max-turns <n>            Tool-round budget per turn (1..1000, default: 100)
   --dump-config              Print the assembled profile tree
   --profile <name>           Profile for --dump-config (default: default)
   --safe-mode                Skip custom agents, skills, hooks, plugins
   --resume <name>            Open a saved session (see /resume for names)
+  --continue                 Resume the most recently updated saved session
+  --cwd <dir>                Run the session in this directory (not with --resume/--continue)
   --permission <mode>        Start in this mode: ${ALL_MODES.join('|')}
                              (also accepted by 'mipham attach'; the daemon may clamp it)
   --provider <id>            Start on this provider (overrides config.yml)
@@ -1454,6 +1458,26 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
     }
   }
 
+  // Parse --continue: resume the most recently updated saved session. The name is
+  // resolved here because the session store is the only thing that knows it —
+  // a CI script that has not run /resume cannot name the session it wants.
+  const { parseContinueFlag } = await import('../src/shared/arg-validation')
+  const continueFlag = parseContinueFlag(process.argv.slice(2))
+  if (continueFlag.kind === 'error') {
+    console.error(continueFlag.message)
+    process.exit(1)
+  }
+  if (continueFlag.kind === 'ok') {
+    const { SessionStore } = await import('../src/core/session-store')
+    const latest = SessionStore.getLatest()
+    if (!latest || SessionStore.loadLog(latest.name).events().length === 0) {
+      console.error('No saved sessions to continue.')
+      console.error('Run `mipham` and use /resume to list saved sessions.')
+      process.exit(1)
+    }
+    resumeName = latest.name
+  }
+
   // Parse --permission <mode>: the session's starting mode. `runApp` has accepted
   // `options.permission` all along — the system prompt and the engine both read the live
   // permission system it is applied to — but **nothing ever passed it**, so the only ways
@@ -1495,7 +1519,8 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   // The prompt may be an argument or stdin. `--output-format` without `-p` is
   // refused rather than ignored: a flag that silently does nothing is the shape
   // this file keeps removing (`--profile` without `--dump-config`).
-  const { parsePrintFlag, parseOutputFormat } = await import('../src/shared/arg-validation')
+  const { parsePrintFlag, parseOutputFormat, parseInputFormat, parseMaxTurnsFlag } =
+    await import('../src/shared/arg-validation')
   const printFlag = parsePrintFlag(process.argv.slice(2))
   const formatFlag = parseOutputFormat(process.argv.slice(2))
   if (formatFlag.kind === 'error') {
@@ -1508,11 +1533,47 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
     )
     process.exit(1)
   }
+  const inputFlag = parseInputFormat(process.argv.slice(2))
+  if (inputFlag.kind === 'error') {
+    console.error(inputFlag.message)
+    process.exit(1)
+  }
+  if (inputFlag.kind === 'ok' && printFlag.kind === 'none') {
+    console.error(
+      '--input-format only applies to -p/--print.\nUsage: mipham -p --input-format <text|stream-json>',
+    )
+    process.exit(1)
+  }
 
-  let print: { prompt: string; format: 'text' | 'json' | 'stream-json' } | undefined
+  // `--max-turns`: a per-turn tool-round cap. Parsed even when not in print
+  // mode — the same budget bounds an interactive turn.
+  const maxTurnsFlag = parseMaxTurnsFlag(process.argv.slice(2))
+  if (maxTurnsFlag.kind === 'error') {
+    console.error(maxTurnsFlag.message)
+    process.exit(1)
+  }
+
+  let print:
+    | {
+        prompt: string
+        format: 'text' | 'json' | 'stream-json'
+        inputFormat: 'text' | 'stream-json'
+      }
+    | undefined
   if (printFlag.kind !== 'none') {
+    const inputFormat = inputFlag.kind === 'ok' ? inputFlag.format : 'text'
     let prompt: string
-    if (printFlag.kind === 'prompt') {
+    if (inputFormat === 'stream-json') {
+      // stdin is a stream of messages, not one prompt. An inline prompt would
+      // be silently ignored — refuse instead.
+      if (printFlag.kind === 'prompt') {
+        console.error(
+          '--input-format stream-json reads messages from stdin; do not pass a prompt argument.',
+        )
+        process.exit(1)
+      }
+      prompt = '' // filled per line by the reader in runApp
+    } else if (printFlag.kind === 'prompt') {
       prompt = printFlag.prompt
     } else {
       if (process.stdin.isTTY) {
@@ -1521,7 +1582,35 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       }
       prompt = await readStdinPrompt()
     }
-    print = { prompt, format: formatFlag.kind === 'ok' ? formatFlag.format : 'text' }
+    print = {
+      prompt,
+      format: formatFlag.kind === 'ok' ? formatFlag.format : 'text',
+      inputFormat,
+    }
+  }
+
+  // Parse --cwd: run the session in another directory. Done last, after every
+  // flag has been validated, and before runApp loads config or records the
+  // session cwd — so the config, the trust check, and the tools all see the
+  // directory the operator named.
+  const { parseCwdFlag } = await import('../src/shared/arg-validation')
+  const cwdFlag = parseCwdFlag(process.argv.slice(2))
+  if (cwdFlag.kind === 'error') {
+    console.error(cwdFlag.message)
+    process.exit(1)
+  }
+  if (cwdFlag.kind === 'ok') {
+    const { resolve } = await import('node:path')
+    const { statSync } = await import('node:fs')
+    const { homedir } = await import('node:os')
+    const resolvedCwd = resolve(cwdFlag.path.replace(/^~/, homedir()))
+    try {
+      if (!statSync(resolvedCwd).isDirectory()) throw new Error('not a directory')
+    } catch {
+      console.error(`--cwd is not a directory: ${resolvedCwd}`)
+      process.exit(1)
+    }
+    process.chdir(resolvedCwd)
   }
 
   try {
@@ -1533,6 +1622,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       provider: providerFlag,
       model: modelFlag,
       print,
+      maxTurns: maxTurnsFlag.kind === 'ok' ? maxTurnsFlag.turns : undefined,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)

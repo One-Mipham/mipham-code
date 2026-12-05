@@ -7,6 +7,10 @@ import type { OutputFormat } from '../shared/arg-validation'
  * 与 Ink 完全无关：这里只消费 `engine.process()` 的 chunk，把同一份流分别渲染成
  * text / 单个 JSON 结果 / NDJSON 事件流。engine 的权限语义原样保留 —— 本模块从不
  * 调用 `setApprovalPrompter`，所以 `ask` 级调用在无 TTY 时仍是拒绝（不是挂起等输入）。
+ *
+ * 两种输入共用同一套回合渲染：
+ * - `runPrint`：一条 prompt（参数或 stdin 全文）。
+ * - `runPrintStream`：一串 prompt（`--input-format stream-json`），在同一会话里顺序执行。
  */
 
 export type { OutputFormat }
@@ -29,10 +33,25 @@ export interface PrintOptions {
   signal?: AbortSignal
 }
 
+export interface PrintStreamOptions {
+  prompts: AsyncIterable<string>
+  format: OutputFormat
+  sessionId: string
+  io?: PrintIo
+  signal?: AbortSignal
+}
+
 export interface PrintOutcome {
   exitCode: number
   /** 会话产出的全部文本（json 模式 `result` 的同一个值）。 */
   text: string
+  error?: string
+}
+
+export interface PrintStreamOutcome {
+  exitCode: number
+  /** 实际执行的回合数（不含解析失败、尚未开始的那些）。 */
+  turns: number
   error?: string
 }
 
@@ -48,6 +67,89 @@ interface UsageTotals {
   cacheWrite: number
 }
 
+interface TurnResult {
+  text: string
+  error?: string
+  warnings: string[]
+  usage: UsageTotals
+}
+
+/** 跑一个回合，并按输出格式渲染；不写 JSON 汇总（由调用方按单轮/多轮决定）。 */
+async function consumeTurn(
+  engine: PrintEngine,
+  prompt: string,
+  format: OutputFormat,
+  io: PrintIo,
+  signal?: AbortSignal,
+): Promise<TurnResult> {
+  let text = ''
+  let error: string | undefined
+  const warnings: string[] = []
+  const usage: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+  const absorb = (chunk: StreamChunk): void => {
+    if (chunk.type === 'text') {
+      const content = chunk.content ?? ''
+      text += content
+      if (format === 'text') io.stdout(content)
+    } else if (chunk.type === 'warning') {
+      const content = chunk.content ?? ''
+      warnings.push(content)
+      if (format === 'text') io.stderr(`⚠ ${content}\n`)
+    } else if (chunk.type === 'error') {
+      error = chunk.error ?? 'unknown error'
+      if (format === 'text') io.stderr(`✗ ${error}\n`)
+    } else if (chunk.type === 'usage') {
+      usage.input += chunk.inputTokens ?? 0
+      usage.output += chunk.outputTokens ?? 0
+      usage.cacheRead += chunk.cacheReadTokens ?? 0
+      usage.cacheWrite += chunk.cacheWriteTokens ?? 0
+    }
+  }
+
+  try {
+    for await (const chunk of engine.process(prompt, signal)) {
+      absorb(chunk)
+      if (format === 'stream-json') io.stdout(`${JSON.stringify(chunk)}\n`)
+    }
+  } catch (err) {
+    // 未捕获的拒绝会让脚本看到一条 stack 而不是一个可判定的退出码；
+    // 收敛成与 provider error 同一种结果。
+    error = err instanceof Error ? err.message : String(err)
+    if (format === 'text') io.stderr(`✗ ${error}\n`)
+  }
+
+  if (format === 'text') {
+    if (text && !text.endsWith('\n')) io.stdout('\n')
+  }
+
+  return { text, error, warnings, usage }
+}
+
+function jsonResult(
+  sessionId: string,
+  turn: TurnResult,
+  extra: Record<string, unknown> = {},
+): string {
+  const payload: Record<string, unknown> = {
+    type: 'result',
+    subtype: turn.error ? 'error' : 'success',
+    is_error: turn.error !== undefined,
+    result: turn.text,
+    session_id: sessionId,
+    usage: {
+      input_tokens: turn.usage.input,
+      output_tokens: turn.usage.output,
+      cache_read_input_tokens: turn.usage.cacheRead,
+      cache_creation_input_tokens: turn.usage.cacheWrite,
+    },
+    ...extra,
+  }
+  if (turn.error) payload.error = turn.error
+  if (turn.warnings.length > 0) payload.warnings = turn.warnings
+  return `${JSON.stringify(payload)}\n`
+}
+
 /** 把一次会话的 chunk 流渲染到 stdout/stderr，并给出进程退出码。 */
 export async function runPrint(engine: PrintEngine, opts: PrintOptions): Promise<PrintOutcome> {
   const io = opts.io ?? defaultIo
@@ -61,63 +163,53 @@ export async function runPrint(engine: PrintEngine, opts: PrintOptions): Promise
     return { exitCode: 1, text: '', error: message }
   }
 
-  let text = ''
-  let error: string | undefined
-  const warnings: string[] = []
-  const usage: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const turn = await consumeTurn(engine, prompt, opts.format, io, opts.signal)
+  if (opts.format === 'json') io.stdout(jsonResult(opts.sessionId, turn))
 
-  const absorb = (chunk: StreamChunk): void => {
-    if (chunk.type === 'text') {
-      const content = chunk.content ?? ''
-      text += content
-      if (opts.format === 'text') io.stdout(content)
-    } else if (chunk.type === 'warning') {
-      const content = chunk.content ?? ''
-      warnings.push(content)
-      if (opts.format === 'text') io.stderr(`⚠ ${content}\n`)
-    } else if (chunk.type === 'error') {
-      error = chunk.error ?? 'unknown error'
-      if (opts.format === 'text') io.stderr(`✗ ${error}\n`)
-    } else if (chunk.type === 'usage') {
-      usage.input += chunk.inputTokens ?? 0
-      usage.output += chunk.outputTokens ?? 0
-      usage.cacheRead += chunk.cacheReadTokens ?? 0
-      usage.cacheWrite += chunk.cacheWriteTokens ?? 0
-    }
-  }
+  return { exitCode: turn.error ? 1 : 0, text: turn.text, error: turn.error }
+}
+
+/**
+ * 多轮非交互：每个 prompt 走一个回合，同一引擎/会话。
+ *
+ * 某轮出错即停 —— 后续 prompt 可能依赖这一轮的产出，继续跑等于把错误往下传。
+ * json 输出是 **NDJSON**：每轮一行 `type:"result"`，脚本按行读。
+ */
+export async function runPrintStream(
+  engine: PrintEngine,
+  opts: PrintStreamOptions,
+): Promise<PrintStreamOutcome> {
+  const io = opts.io ?? defaultIo
+  let turns = 0
 
   try {
-    for await (const chunk of engine.process(prompt, opts.signal)) {
-      absorb(chunk)
-      if (opts.format === 'stream-json') io.stdout(`${JSON.stringify(chunk)}\n`)
+    for await (const prompt of opts.prompts) {
+      if (opts.signal?.aborted) return { exitCode: 0, turns }
+
+      if (!prompt.trim()) {
+        const message = 'No prompt provided. Usage: mipham -p --input-format stream-json'
+        io.stderr(`✗ ${message}\n`)
+        return { exitCode: 1, turns, error: message }
+      }
+
+      const turn = await consumeTurn(engine, prompt, opts.format, io, opts.signal)
+      turns++
+      if (opts.format === 'json') io.stdout(jsonResult(opts.sessionId, turn, { turn: turns }))
+      if (turn.error) return { exitCode: 1, turns, error: turn.error }
     }
   } catch (err) {
-    // 未捕获的拒绝会让脚本看到一条 stack 而不是一个可判定的退出码；
-    // 收敛成与 provider error 同一种结果。
-    error = err instanceof Error ? err.message : String(err)
-    if (opts.format === 'text') io.stderr(`✗ ${error}\n`)
+    const message = err instanceof Error ? err.message : String(err)
+    io.stderr(`✗ ${message}\n`)
+    return { exitCode: 1, turns, error: message }
   }
 
-  if (opts.format === 'text') {
-    if (text && !text.endsWith('\n')) io.stdout('\n')
-  } else if (opts.format === 'json') {
-    const payload: Record<string, unknown> = {
-      type: 'result',
-      subtype: error ? 'error' : 'success',
-      is_error: error !== undefined,
-      result: text,
-      session_id: opts.sessionId,
-      usage: {
-        input_tokens: usage.input,
-        output_tokens: usage.output,
-        cache_read_input_tokens: usage.cacheRead,
-        cache_creation_input_tokens: usage.cacheWrite,
-      },
-    }
-    if (error) payload.error = error
-    if (warnings.length > 0) payload.warnings = warnings
-    io.stdout(`${JSON.stringify(payload)}\n`)
+  // An empty stream ran nothing. Reporting that as success is the shape this
+  // repo keeps removing: the caller sees rc=0 and concludes work happened.
+  if (turns === 0) {
+    const message = 'No user messages on stdin. Usage: mipham -p --input-format stream-json'
+    io.stderr(`✗ ${message}\n`)
+    return { exitCode: 1, turns: 0, error: message }
   }
 
-  return { exitCode: error ? 1 : 0, text, error }
+  return { exitCode: 0, turns }
 }

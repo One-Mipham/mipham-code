@@ -101,6 +101,8 @@ const t = createT(bundles['en-US'] || (enUS as TranslationMap), enUS as Translat
  * kept the turn running until the process died.
  */
 const MAX_TOOL_TURNS = 100
+/** `--max-turns` upper bound — one turn asking for more than this is a runaway. */
+const MAX_MAX_TOOL_TURNS = 1_000
 
 /**
  * How long a turn may go without producing anything it can act on (a text
@@ -173,6 +175,8 @@ export class QueryEngine {
   private agentViewManager?: AgentViewManager
   private skillsProvider?: Skills
   private ruleEngine?: ExperienceRuleEngine
+  /** Per-turn tool-round budget, set once in the constructor (`--max-turns`). */
+  private maxToolTurns: number
   private _patternAnalyzer?: PatternAnalyzer
   private _effectivenessTracker?: EffectivenessTracker
   private _autoMemory?: AutoMemoryEngine
@@ -237,8 +241,17 @@ export class QueryEngine {
     private tools: Map<string, ToolDefinition>,
     private permission: PermissionSystem = new PermissionSystem('default'),
     ruleEngine?: ExperienceRuleEngine,
+    /** Tool-round budget for one user turn (`--max-turns`); see {@link MAX_TOOL_TURNS}. */
+    maxToolTurns: number = MAX_TOOL_TURNS,
   ) {
     this.ruleEngine = ruleEngine
+    // A programmatic caller cannot widen the bound past what `--max-turns`
+    // accepts; an invalid value falls back to the default rather than silently
+    // becoming "unbounded".
+    this.maxToolTurns =
+      Number.isInteger(maxToolTurns) && maxToolTurns > 0 && maxToolTurns <= MAX_MAX_TOOL_TURNS
+        ? maxToolTurns
+        : MAX_TOOL_TURNS
     // ScheduleWakeup 的 timer 到期后，把 loop prompt 交回本引擎 re-invoke。
     this.bindWakeupHandler()
   }
@@ -1284,12 +1297,12 @@ export class QueryEngine {
     // If tools were executed, recursively continue the conversation — with what
     // is left of the turn's budget after the round just spent here.
     if (toolUses.length > 0) {
-      yield* this.continueWithTools(signal, MAX_TOOL_TURNS - 1)
+      yield* this.continueWithTools(signal, this.maxToolTurns - 1)
       return
     }
 
     // Fire Stop hooks when AI finishes with no tool calls
-    yield* this.checkStopHook(signal, MAX_TOOL_TURNS - 1)
+    yield* this.checkStopHook(signal, this.maxToolTurns - 1)
 
     // Final drain of task notifications
     for (const chunk of this.drainTaskNotifications()) {
@@ -1449,7 +1462,7 @@ export class QueryEngine {
 
   private async *continueWithTools(
     signal?: AbortSignal,
-    roundsLeft: number = MAX_TOOL_TURNS,
+    roundsLeft: number = this.maxToolTurns,
   ): AsyncGenerator<StreamChunk> {
     // No rounds left: the turn ends here. `Stop` means "the agent finished
     // responding", and a turn whose tool-round budget ran out finished too. It
@@ -1621,7 +1634,7 @@ export class QueryEngine {
         this.context.addMessage({
           role: 'user',
           content: t('errors.max_tool_turns_warning', {
-            max: String(MAX_TOOL_TURNS),
+            max: String(this.maxToolTurns),
             pending: String(toolUses.length),
           }),
         })
@@ -1641,7 +1654,7 @@ export class QueryEngine {
         } catch {
           yield {
             type: 'error',
-            error: t('errors.max_tool_turns', { max: String(MAX_TOOL_TURNS) }),
+            error: t('errors.max_tool_turns', { max: String(this.maxToolTurns) }),
           }
         }
         // The forced summary *is* the final answer for this turn, so Stop fires
@@ -2882,7 +2895,7 @@ export class QueryEngine {
   /** Fire Stop hook. If blocked, feed the reason back to the AI and continue. */
   private async *checkStopHook(
     signal?: AbortSignal,
-    roundsLeft: number = MAX_TOOL_TURNS,
+    roundsLeft: number = this.maxToolTurns,
   ): AsyncGenerator<StreamChunk> {
     const { block, systemMessage } = await this.stopCheck(roundsLeft, signal)
     if (systemMessage) yield { type: 'warning', content: systemMessage }
@@ -2895,7 +2908,7 @@ export class QueryEngine {
       yield {
         type: 'warning',
         content: t('errors.stop_hook_budget_spent', {
-          max: String(MAX_TOOL_TURNS),
+          max: String(this.maxToolTurns),
           reason: block.reason,
         }),
       }
@@ -2915,7 +2928,7 @@ export class QueryEngine {
    * 数字出处判定。后者不需要钩子引擎 —— 它是产品行为，不是可配置项。
    */
   private async stopCheck(
-    roundsLeft: number = MAX_TOOL_TURNS,
+    roundsLeft: number = this.maxToolTurns,
     signal?: AbortSignal,
   ): Promise<{
     block: { source: string; text: string; reason: string } | null

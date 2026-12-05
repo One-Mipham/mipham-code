@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest'
 import {
   detectUnknownArgument,
   firstPositional,
+  parseContinueFlag,
+  parseCwdFlag,
+  parseInputFormat,
+  parseMaxTurnsFlag,
   parsePermissionFlag,
   parseOutputFormat,
   parsePrintFlag,
@@ -302,5 +306,109 @@ describe('parseOutputFormat', () => {
 
   it('未出现时返回 none', () => {
     expect(parseOutputFormat(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+})
+
+// ── CI 编排：`--continue` / `--max-turns` / `--input-format` / `--cwd` ──
+
+describe('parseContinueFlag', () => {
+  it('没有 --continue 时返回 absent', () => {
+    expect(parseContinueFlag(['--safe-mode'])).toEqual({ kind: 'absent' })
+  })
+
+  it('--continue 不带值', () => {
+    expect(parseContinueFlag(['--continue', '-p', 'hi'])).toEqual({ kind: 'ok' })
+  })
+
+  it('与 --resume 同时出现是错误，不静默二选一', () => {
+    const result = parseContinueFlag(['--continue', '--resume', 'old'])
+    expect(result.kind).toBe('error')
+    expect(result.kind === 'error' ? result.message : '').toMatch(/--continue.*--resume/)
+  })
+
+  it('不会被当成未知选项', () => {
+    expect(detectUnknownArgument(['--continue'])).toBeNull()
+  })
+})
+
+describe('parseMaxTurnsFlag', () => {
+  it('接受 1..1000 的整数', () => {
+    expect(parseMaxTurnsFlag(['--max-turns', '1'])).toEqual({ kind: 'ok', turns: 1 })
+    expect(parseMaxTurnsFlag(['--max-turns', '1000'])).toEqual({ kind: 'ok', turns: 1000 })
+  })
+
+  it('0 / 负数 / 非整数 / 超上限都是错误', () => {
+    for (const bad of ['0', '-1', '2.5', '1001', 'lots']) {
+      const result = parseMaxTurnsFlag(['--max-turns', bad])
+      expect(result.kind, bad).toBe('error')
+    }
+  })
+
+  it('缺值是错误', () => {
+    expect(parseMaxTurnsFlag(['--max-turns']).kind).toBe('error')
+  })
+
+  it('= 形式是错误（与 --permission 一致）', () => {
+    const result = parseMaxTurnsFlag(['--max-turns=5'])
+    expect(result.kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseMaxTurnsFlag(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+
+  it('值不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['--max-turns', '5', '-p', 'hi'])).toBeNull()
+    expect(firstPositional(['--max-turns', '5', '-p', 'hi'])).toBeNull()
+  })
+})
+
+describe('parseInputFormat', () => {
+  it('接受 text 与 stream-json', () => {
+    expect(parseInputFormat(['--input-format', 'text'])).toEqual({ kind: 'ok', format: 'text' })
+    expect(parseInputFormat(['--input-format', 'stream-json'])).toEqual({
+      kind: 'ok',
+      format: 'stream-json',
+    })
+  })
+
+  it('未知格式 / 缺值 是错误', () => {
+    expect(parseInputFormat(['--input-format', 'yaml']).kind).toBe('error')
+    expect(parseInputFormat(['--input-format']).kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseInputFormat(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+
+  it('值不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['-p', '--input-format', 'stream-json'])).toBeNull()
+  })
+})
+
+describe('parseCwdFlag', () => {
+  it('接受一个路径值', () => {
+    expect(parseCwdFlag(['--cwd', '/tmp/repo'])).toEqual({
+      kind: 'ok',
+      path: '/tmp/repo',
+    })
+  })
+
+  it('缺值 / = 形式是错误', () => {
+    expect(parseCwdFlag(['--cwd']).kind).toBe('error')
+    expect(parseCwdFlag(['--cwd=/tmp/repo']).kind).toBe('error')
+  })
+
+  it('与 --resume / --continue 同时出现是错误（会话自带 cwd）', () => {
+    expect(parseCwdFlag(['--cwd', '/tmp/repo', '--resume', 'old']).kind).toBe('error')
+    expect(parseCwdFlag(['--cwd', '/tmp/repo', '--continue']).kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseCwdFlag(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+
+  it('值不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['--cwd', '/tmp/repo', '-p', 'hi'])).toBeNull()
   })
 })

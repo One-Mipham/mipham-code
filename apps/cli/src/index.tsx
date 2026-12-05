@@ -118,7 +118,13 @@ interface RunOptions {
    * same union the renderer accepts — an unknown format is refused, never mapped
    * to `text`.
    */
-  print?: { prompt: string; format: import('./commands/print-mode').OutputFormat }
+  print?: {
+    prompt: string
+    format: import('./commands/print-mode').OutputFormat
+    inputFormat: 'text' | 'stream-json'
+  }
+  /** Tool-round budget per turn, from `--max-turns <n>`. */
+  maxTurns?: number
   /** When set, launch TUI in remote mode connected to a daemon session. */
   remoteSession?: { sessionId: string; port: number; token: string }
 }
@@ -887,7 +893,7 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Create query engine
   const ruleEngine = new ExperienceRuleEngine()
-  const engine = new QueryEngine(registry, context, tools, permission, ruleEngine)
+  const engine = new QueryEngine(registry, context, tools, permission, ruleEngine, options.maxTurns)
 
   // `/autocompact` persists a user override; apply it before the first turn.
   const savedAutocompact = Number.parseFloat(getPreference('autocompactThreshold', ''))
@@ -1210,7 +1216,6 @@ export async function runApp(options: RunOptions): Promise<void> {
   // than in a second bootstrap is that print mode cannot drift into a weaker
   // copy of the interactive tool.
   if (options.print) {
-    const { runPrint } = await import('./commands/print-mode')
     // Ctrl+C must not be reported as success. The generic handlers registered
     // above exit 0 (right for the TUI's "quit"), so print mode swaps its own in:
     // abort the stream, close out, and exit 130 — the shell convention for
@@ -1222,12 +1227,34 @@ export async function runApp(options: RunOptions): Promise<void> {
     process.on('SIGINT', onSignal)
     process.on('SIGTERM', onSignal)
 
-    const outcome = await runPrint(engine, {
-      prompt: options.print.prompt,
-      format: options.print.format,
-      sessionId: sessionName,
-      signal: controller.signal,
-    })
+    let outcome: { exitCode: number }
+    if (options.print.inputFormat === 'stream-json') {
+      // stdin is NDJSON: one user message per line, executed in order in this
+      // same session. The reader throws on a malformed line; runPrintStream
+      // reports it with the line number and stops, keeping earlier results.
+      const { runPrintStream } = await import('./commands/print-mode')
+      const { readStreamJsonPrompts } = await import('./commands/stream-input')
+      const { createInterface } = await import('node:readline')
+      const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+      try {
+        outcome = await runPrintStream(engine, {
+          prompts: readStreamJsonPrompts(rl),
+          format: options.print.format,
+          sessionId: sessionName,
+          signal: controller.signal,
+        })
+      } finally {
+        rl.close()
+      }
+    } else {
+      const { runPrint } = await import('./commands/print-mode')
+      outcome = await runPrint(engine, {
+        prompt: options.print.prompt,
+        format: options.print.format,
+        sessionId: sessionName,
+        signal: controller.signal,
+      })
+    }
     // Same closeout as the TUI: SessionEnd hooks, MCP children, session persist,
     // CRSI finalize. `process.exit` after it so hooks are not cut off mid-flush.
     await shutdown()

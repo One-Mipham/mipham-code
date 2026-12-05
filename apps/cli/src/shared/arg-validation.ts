@@ -47,12 +47,16 @@ const KNOWN_FLAGS = [
   '--profile',
   '--safe-mode',
   '--resume',
+  '--continue',
   '--permission',
   '--provider',
   '--model',
   '-p',
   '--print',
   '--output-format',
+  '--input-format',
+  '--max-turns',
+  '--cwd',
 ]
 
 /**
@@ -84,6 +88,9 @@ const VALUE_FLAGS = [
   '-p',
   '--print',
   '--output-format',
+  '--input-format',
+  '--max-turns',
+  '--cwd',
 ]
 
 /**
@@ -259,4 +266,142 @@ export function parseOutputFormat(args: string[]): ParsedOutputFormat {
     }
   }
   return { kind: 'ok', format: raw as OutputFormat }
+}
+
+// ── CI 编排（`--continue` / `--max-turns` / `--input-format` / `--cwd`）──
+//
+// 四个 flag 有同一个要求：值域闭合、错误必说、互斥关系在**解析阶段**就拒绝。
+// 「静默选一个」在脚本里等于把一个错误的编排当成成功的编排。
+
+export type ContinueFlag = { kind: 'absent' } | { kind: 'ok' } | { kind: 'error'; message: string }
+
+/**
+ * `--continue`：续最近更新的会话。
+ *
+ * 与 `--resume <name>` 互斥 —— 两个都给了而静默让其中一个赢，脚本会以为
+ * 续的是自己想要的那个会话。名字由调用方从 `SessionStore.getLatest()` 取。
+ */
+export function parseContinueFlag(args: string[]): ContinueFlag {
+  if (!args.includes('--continue')) return { kind: 'absent' }
+  if (args.includes('--resume')) {
+    return {
+      kind: 'error',
+      message:
+        'Use either --continue or --resume, not both.\n' +
+        '--continue resumes the most recently updated session; --resume names one.',
+    }
+  }
+  return { kind: 'ok' }
+}
+
+const MIN_MAX_TURNS = 1
+const MAX_MAX_TURNS = 1_000
+
+export type ParsedMaxTurns =
+  { kind: 'none' } | { kind: 'ok'; turns: number } | { kind: 'error'; message: string }
+
+/** `--max-turns <1..1000>`：一次用户回合内最多执行多少轮工具调用。 */
+export function parseMaxTurnsFlag(args: string[]): ParsedMaxTurns {
+  const eqForm = args.find((a) => a.startsWith('--max-turns='))
+  if (eqForm) {
+    return {
+      kind: 'error',
+      message: `--max-turns takes its value as a separate argument: mipham --max-turns <n> (got "${eqForm}")`,
+    }
+  }
+
+  const at = args.indexOf('--max-turns')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) {
+    return {
+      kind: 'error',
+      message: `Usage: mipham --max-turns <${MIN_MAX_TURNS}..${MAX_MAX_TURNS}>`,
+    }
+  }
+  const turns = Number(raw)
+  if (!Number.isInteger(turns) || turns < MIN_MAX_TURNS || turns > MAX_MAX_TURNS) {
+    return {
+      kind: 'error',
+      message: `--max-turns must be an integer between ${MIN_MAX_TURNS} and ${MAX_MAX_TURNS} (got "${raw}")`,
+    }
+  }
+  return { kind: 'ok', turns }
+}
+
+export type InputFormat = 'text' | 'stream-json'
+
+export type ParsedInputFormat =
+  { kind: 'none' } | { kind: 'ok'; format: InputFormat } | { kind: 'error'; message: string }
+
+const INPUT_FORMATS: InputFormat[] = ['text', 'stream-json']
+
+/** `--input-format text|stream-json`：`-p` 的输入是整段文本还是一行一条消息的 NDJSON。 */
+export function parseInputFormat(args: string[]): ParsedInputFormat {
+  const eqForm = args.find((a) => a.startsWith('--input-format='))
+  if (eqForm) {
+    return {
+      kind: 'error',
+      message: `--input-format takes its value as a separate argument: mipham --input-format <${INPUT_FORMATS.join('|')}> (got "${eqForm}")`,
+    }
+  }
+
+  const at = args.indexOf('--input-format')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) {
+    return {
+      kind: 'error',
+      message: `Usage: mipham -p --input-format <${INPUT_FORMATS.join('|')}>`,
+    }
+  }
+  if (!INPUT_FORMATS.includes(raw as InputFormat)) {
+    return {
+      kind: 'error',
+      message: `Unknown input format: ${raw}\nValid formats: ${INPUT_FORMATS.join(', ')}`,
+    }
+  }
+  return { kind: 'ok', format: raw as InputFormat }
+}
+
+export type ParsedCwd =
+  { kind: 'none' } | { kind: 'ok'; path: string } | { kind: 'error'; message: string }
+
+/**
+ * `--cwd <dir>`：在启动前切换会话目录。
+ *
+ * 它与 `--resume` / `--continue` 互斥：恢复会把记录的 cwd 装回去，两个都收下
+ * 就只能静默让一个赢 —— 而用户无从知道赢的是哪个。
+ *
+ * 注意这里**不是**上游的 `--add-dir`：本构建的读取边界就是**一个**工作区目录
+ * （`security/path.ts` 的 `resolveSafe`），没有多根白名单。加多根是安全模型的
+ * 改动，不是一个 flag 的事；`--cwd` 解决的是「换一个 checkout 跑」这个真实需求。
+ */
+export function parseCwdFlag(args: string[]): ParsedCwd {
+  const eqForm = args.find((a) => a.startsWith('--cwd='))
+  if (eqForm) {
+    return {
+      kind: 'error',
+      message: `--cwd takes its value as a separate argument: mipham --cwd <dir> (got "${eqForm}")`,
+    }
+  }
+
+  const at = args.indexOf('--cwd')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) {
+    return { kind: 'error', message: 'Usage: mipham --cwd <dir>' }
+  }
+  if (args.includes('--resume') || args.includes('--continue')) {
+    return {
+      kind: 'error',
+      message:
+        'Use either --cwd or --resume/--continue, not both.\n' +
+        'A resumed session restores the working directory recorded in its log.',
+    }
+  }
+  return { kind: 'ok', path: raw }
 }
