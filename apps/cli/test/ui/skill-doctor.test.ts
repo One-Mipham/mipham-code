@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 
 // Isolate the provenance read from the real ~/.mipham/skills.
 vi.mock('node:os', async (importOriginal) => {
@@ -129,5 +129,83 @@ describe('/skill-doctor 安装完整性', () => {
     setup()
     const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
     expect(result.content).not.toContain('Install integrity')
+  })
+})
+
+describe('/skill-doctor --check-upstream', () => {
+  const SKILLS = join(homedir(), '.mipham', 'skills')
+
+  const setup = (): void => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(SKILLS, { recursive: true })
+  }
+
+  const treeResponse = (sha: string) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ tree: [{ path: 'skills/alpha/SKILL.md', type: 'blob', sha }] }),
+    text: async () => '',
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('摘要不同 → 点名 upstream changed，带出两个摘要与来源', async () => {
+    setup()
+    const installed = '---\nname: alpha\n---\n'
+    writeFileSync(join(SKILLS, 'alpha.SKILL.md'), installed)
+    recordProvenance('alpha', {
+      source: 'owner/repo',
+      path: 'skills/alpha/SKILL.md',
+      blobSha: blobShaOf(installed),
+      installedAt: 't',
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => treeResponse(blobShaOf('---\nname: alpha\n---\nnew\n'))),
+    )
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [
+      '--check-upstream',
+    ])
+
+    expect(result.content).toContain('Upstream check')
+    expect(result.content).toContain('changed since install')
+    expect(result.content).toContain('owner/repo')
+  })
+
+  it('摘要相同 → up to date', async () => {
+    setup()
+    const installed = '---\nname: alpha\n---\n'
+    writeFileSync(join(SKILLS, 'alpha.SKILL.md'), installed)
+    recordProvenance('alpha', {
+      source: 'owner/repo',
+      path: 'skills/alpha/SKILL.md',
+      blobSha: blobShaOf(installed),
+      installedAt: 't',
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => treeResponse(blobShaOf(installed))),
+    )
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [
+      '--check-upstream',
+    ])
+    expect(result.content).toContain('up to date')
+    expect(result.content).not.toContain('changed since install')
+  })
+
+  it('不给 flag 时不联网（doctor 的默认路径保持离线）', async () => {
+    setup()
+    const fetchMock = vi.fn(async () => {
+      throw new Error('must not be called')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(result.content).not.toContain('Upstream check')
   })
 })

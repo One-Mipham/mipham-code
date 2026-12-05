@@ -551,7 +551,14 @@
       "integrity_ok": "{count} installed skill(s) match their recorded digest",
       "integrity_modified": "  ! {name} — modified since install ({source})",
       "integrity_missing": "  ! {name} — recorded but not installed ({source})",
-      "integrity_error": "Could not read the install provenance — {error}"
+      "integrity_error": "Could not read the install provenance — {error}",
+      "upstream_header": "Upstream check:",
+      "upstream_none": "  (no recorded marketplace installs to check upstream)",
+      "upstream_current": "  ✓ {name} — up to date with {source}",
+      "upstream_changed": "  ↑ {name} — changed since install (installed {installed}, upstream {upstream}) — remove and reinstall to update ({source})",
+      "upstream_gone": "  ! {name} — not found in {source} any more (deleted or renamed upstream)",
+      "upstream_unreachable": "  ? {name} — could not check: {detail}",
+      "upstream_not_checkable": "  – {name} — {detail}"
     },
     "fix": {
       "title": "── Fix ──",

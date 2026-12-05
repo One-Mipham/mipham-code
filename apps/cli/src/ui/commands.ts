@@ -4742,7 +4742,7 @@ const doctorCmd: CommandHandler = async (ctx) => {
   return { content: lines.join('\n') }
 }
 
-const skillDoctorCmd: CommandHandler = async (ctx) => {
+const skillDoctorCmd: CommandHandler = async (ctx, args) => {
   const t = resolveT(ctx)
   const lines: string[] = [t('commands.skillDoctor.title'), '']
 
@@ -4833,6 +4833,67 @@ const skillDoctorCmd: CommandHandler = async (ctx) => {
             source: check.source,
           }),
         )
+      }
+    }
+  }
+
+  // Opt-in: the default doctor path stays offline. The listing is the tip of
+  // the default branch, so "current" means "matches what GitHub lists now",
+  // not "matches the release you installed from".
+  if (args.includes('--check-upstream')) {
+    const { loadProvenance } = await import('../skills/provenance')
+    const { checkUpstream } = await import('../skills/upstream')
+    const provenance = loadProvenance()
+    if (provenance.error !== undefined) {
+      lines.push('', t('commands.skillDoctor.integrity_error', { error: provenance.error }))
+    }
+    const checks = await checkUpstream(provenance.file.skills, globalThis.fetch)
+    lines.push('', t('commands.skillDoctor.upstream_header'))
+    if (checks.length === 0) {
+      lines.push(t('commands.skillDoctor.upstream_none'))
+    }
+    const short = (sha: string): string => sha.slice(0, 7)
+    for (const check of checks) {
+      switch (check.status) {
+        case 'current':
+          lines.push(
+            t('commands.skillDoctor.upstream_current', {
+              name: check.name,
+              source: check.source,
+            }),
+          )
+          break
+        case 'changed':
+          lines.push(
+            t('commands.skillDoctor.upstream_changed', {
+              name: check.name,
+              installed: short(check.installedSha),
+              upstream: short(check.upstreamSha ?? ''),
+              source: check.source,
+            }),
+          )
+          break
+        case 'gone':
+          lines.push(
+            t('commands.skillDoctor.upstream_gone', { name: check.name, source: check.source }),
+          )
+          break
+        case 'unreachable':
+          lines.push(
+            t('commands.skillDoctor.upstream_unreachable', {
+              name: check.name,
+              detail: check.detail ?? '',
+            }),
+          )
+          break
+        case 'not-checkable':
+          lines.push(
+            t('commands.skillDoctor.upstream_not_checkable', {
+              name: check.name,
+              detail: check.detail ?? '',
+            }),
+          )
+          break
       }
     }
   }
@@ -8159,7 +8220,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/save': 'Save conversation to Obsidian wiki (skill: save-to-wiki)',
   '/export': 'Export conversation to file',
   '/doctor': 'System diagnostics',
-  '/skill-doctor': 'Show unused skills and their context cost',
+  '/skill-doctor':
+    'Show unused skills and their context cost; --check-upstream compares installs with GitHub',
   '/fix': 'Deterministic self-repair: doctor/config/cache',
   '/dream': 'Background memory consolidation',
   '/constitution': 'View or reload constitutional principles',

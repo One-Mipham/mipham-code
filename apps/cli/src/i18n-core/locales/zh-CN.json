@@ -551,7 +551,14 @@
       "integrity_ok": "{count} 个已安装技能与记录的摘要一致",
       "integrity_modified": "  ! {name} —— 安装后被修改过（{source}）",
       "integrity_missing": "  ! {name} —— 有安装记录但文件已不在（{source}）",
-      "integrity_error": "无法读取安装溯源记录 —— {error}"
+      "integrity_error": "无法读取安装溯源记录 —— {error}",
+      "upstream_header": "上游复核：",
+      "upstream_none": "  （没有可复核的市场安装记录）",
+      "upstream_current": "  ✓ {name} —— 与 {source} 当前版本一致",
+      "upstream_changed": "  ↑ {name} —— 安装后上游已变（已装 {installed}，上游 {upstream}）—— 先 remove 再 install 以更新（{source}）",
+      "upstream_gone": "  ! {name} —— 在 {source} 中已找不到（上游删除或改名）",
+      "upstream_unreachable": "  ? {name} —— 无法复核：{detail}",
+      "upstream_not_checkable": "  – {name} —— {detail}"
     },
     "fix": {
       "title": "── 修复 ──",
