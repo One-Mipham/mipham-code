@@ -41,7 +41,18 @@ export interface DaemonAuditMeta {
 }
 
 export type DaemonSessionAudit =
-  { available: false; reason: string } | { available: true; scope: string; audit: AuditReport }
+  | { available: false; reason: string }
+  | {
+      available: true
+      scope: string
+      audit: AuditReport
+      /**
+       * What the report had to leave out (e.g. unparseable lines in a torn
+       * log). Present only when it happened — a report that silently got
+       * shorter is worse than one that says so.
+       */
+      warnings?: string[]
+    }
 
 /** The slice of `QueryEngine` this module reads (structural, so tests need none). */
 export interface AuditSource {
@@ -201,6 +212,14 @@ export function sessionAudit(
     return {
       available: true,
       scope: DISK_SCOPE,
+      ...(disk.skippedLines > 0
+        ? {
+            warnings: [
+              `${disk.skippedLines} malformed line(s) in the daemon session log were skipped ` +
+                `— the report covers only the lines that parsed`,
+            ],
+          }
+        : {}),
       audit: summarizeAudit({
         events: disk.events,
         // Window ends at the last logged event, not "now": this session has no

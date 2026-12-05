@@ -224,3 +224,25 @@ describe('readDaemonSessionLog', () => {
     expect(read.error).toContain('cap')
   })
 })
+
+describe('损坏日志的可见性', () => {
+  it('坏行被跳过时报告带 warnings，而不是静默变短', () => {
+    mkdirSync(LOG_DIR, { recursive: true })
+    writeFileSync(
+      join(LOG_DIR, 'daemon-sess-1.jsonl'),
+      ['not json', JSON.stringify(EVENTS[0])].join('\n') + '\n',
+    )
+
+    const result = sessionAudit(undefined, META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.session.events).toBe(1)
+    expect(result.warnings).toEqual([expect.stringContaining('1 malformed line')])
+  })
+
+  it('没有坏行时不制造 warnings 噪音', () => {
+    writeDiskLog('sess-1', EVENTS)
+    const result = sessionAudit(undefined, META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.warnings).toBeUndefined()
+  })
+})
