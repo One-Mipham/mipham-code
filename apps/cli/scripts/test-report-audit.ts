@@ -39,6 +39,10 @@ export const KNOWN_SKIP_SOURCES: Readonly<Record<string, SkipRule>> = {
     allowed: [0, 3],
     reason: 'it.skipIf(win32) —— 平台条件跳过',
   },
+  'test/security/sandbox-integration.test.ts': {
+    allowed: [0, 3],
+    reason: 'describe.skipIf(非 darwin/无 sandbox-exec) —— 真跑 sandbox-exec 的集成用例',
+  },
   'test/integrity/crsi-sandbox-root.test.ts': {
     allowed: [0],
     reason: 'skipIf(stryker) —— 只应出现在变异运行里；干净报告不该跳过',
