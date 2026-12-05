@@ -21,6 +21,7 @@ import { getCommand } from '../../src/ui/commands'
 import type { SessionEvent } from '../../src/core/session-log'
 import type { CommandContext } from '../../src/ui/commands'
 import type { AuditReport } from '../../src/core/audit-export'
+import { summarizeAudit } from '../../src/core/audit-export'
 
 /**
  * `/audit export` —— 把这次会话的本地日志落成一份 JSON。
@@ -189,5 +190,86 @@ describe('/audit export', () => {
       join(auditPath, 'remote.json'),
     ])
     expect(content).toContain('Attached to a daemon')
+  })
+})
+
+// ============================================================
+// attached 到 daemon：审计在 daemon 进程里
+//
+// 从前的行为是谎报 —— RemoteEngine 没有本地会话日志，命令据此说
+// 「No session log yet. Start a conversation first」，而会话可能已经有上百轮。
+// 现在走 daemon 的 `GET /sessions/:id/audit`，把**它的**报告落盘，并写明来源；
+// 读不到时说的是「读不到」，不是「没有」。
+// ============================================================
+
+function remoteReport(): AuditReport {
+  return summarizeAudit({
+    events,
+    rulings: [],
+    usage,
+    cost: { kind: 'ok', currency: 'USD', amount: 0.5 },
+    meta: {
+      id: 'sess-1',
+      provider: 'test',
+      model: 'model',
+      cwd: '/work/proj',
+      version: '0.0.0',
+      generatedAt: '2026-12-05T10:00:00.000Z',
+    },
+  })
+}
+
+function remoteCtx(fetchAuditReport?: () => Promise<unknown>) {
+  const ctx = makeCtx({ isRemote: true }) as unknown as Record<string, any>
+  if (fetchAuditReport) ctx.engine.fetchAuditReport = fetchAuditReport
+  return ctx as unknown as CommandContext
+}
+
+describe('/audit export — attached 到 daemon', () => {
+  it('daemon 有审计：把它的报告原样落盘并写明来源', async () => {
+    const outPath = join(auditPath, 'remote-ok.json')
+    const report = remoteReport()
+    const { content } = await getCommand('/audit')!(
+      remoteCtx(async () => ({
+        ok: true,
+        data: {
+          available: true,
+          scope: 'on-disk daemon session log',
+          audit: report,
+          warnings: ['1 malformed line(s) were skipped'],
+        },
+      })),
+      ['export', outPath],
+    )
+
+    const written = JSON.parse(readFileSync(outPath, 'utf-8')) as AuditReport
+    expect(written.session.id).toBe('sess-1')
+    expect(content).toContain('on-disk daemon session log')
+    expect(content).toContain('1 malformed line(s) were skipped')
+    expect(content).toContain('Wrote ' + outPath)
+    expect(content).not.toContain('No session log yet')
+  })
+
+  it('daemon 说没有审计：转述原因，不写空文件', async () => {
+    const outPath = join(auditPath, 'remote-none.json')
+    const { content } = await getCommand('/audit')!(
+      remoteCtx(async () => ({
+        ok: true,
+        data: { available: false, reason: 'no engine is live' },
+      })),
+      ['export', outPath],
+    )
+    expect(content).toContain('no engine is live')
+    expect(existsSync(outPath)).toBe(false)
+  })
+
+  it('读 daemon 失败：说「读不到」，不冒充「没有日志」', async () => {
+    const { content } = await getCommand('/audit')!(
+      remoteCtx(async () => ({ ok: false, error: 'daemon answered 500' })),
+      ['export', join(auditPath, 'remote-fail.json')],
+    )
+    expect(content).toContain('daemon answered 500')
+    expect(content).toContain('Could not')
+    expect(content).not.toContain('No session log yet')
   })
 })

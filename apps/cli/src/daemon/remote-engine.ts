@@ -26,6 +26,7 @@ import type {
 } from './attach-protocol'
 import { ALL_MODES } from '../core/permission-config'
 import type { PermissionMode, StreamChunk } from '../shared/types'
+import type { DaemonSessionAudit } from './session-audit'
 
 /**
  * Flatten a message's content (string, or the provider block array) into the
@@ -475,6 +476,49 @@ export class RemoteEngine {
   /** Remote mode has no local usage tracker. */
   getUsageTracker(): { getStats(): Record<string, number> } {
     return { getStats: () => ({}) }
+  }
+
+  /**
+   * Read this session's audit trail from the daemon
+   * (`GET /api/v1/sessions/:id/audit`).
+   *
+   * The trail lives in the daemon process (its live engine's log, or the
+   * on-disk session log); an attached CLI has neither. Fetched over REST with
+   * the same bearer token as the WebSocket — loopback is not an identity.
+   *
+   * Never throws: a network failure, a non-200, or a body without a report are
+   * all `ok: false` with a reason, so the caller can say "could not read"
+   * instead of "there is nothing".
+   */
+  async fetchAuditReport(): Promise<
+    { ok: true; data: DaemonSessionAudit } | { ok: false; error: string }
+  > {
+    let res: Response
+    try {
+      res = await fetch(`http://127.0.0.1:${this.port}/api/v1/sessions/${this.sessionId}/audit`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+      })
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    if (!res.ok) return { ok: false, error: `daemon answered ${res.status}` }
+
+    // The body comes over the network: shape-check before trusting it.
+    let body: unknown
+    try {
+      body = await res.json()
+    } catch {
+      return { ok: false, error: 'daemon answered with a non-JSON body' }
+    }
+    const data = (body as { data?: unknown } | null)?.data
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      typeof (data as { available?: unknown }).available !== 'boolean'
+    ) {
+      return { ok: false, error: 'daemon audit response carries no report' }
+    }
+    return { ok: true, data: data as DaemonSessionAudit }
   }
 
   /** Remote mode has no local agent view manager. */

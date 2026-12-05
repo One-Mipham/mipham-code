@@ -377,3 +377,63 @@ describe('RemoteEngine — 会话进程没了', () => {
     engine.close()
   })
 })
+
+// ============================================================
+// fetchAuditReport —— `/audit export` 在 attach 模式下读 daemon 留下的审计
+//
+// 传输是 REST（审计是只读快照，不需要 WS）；Authorization 是唯一鉴权，
+// 本机回环也不例外。响应是**网络上来的数据**：形状不对就报「没有报告」，
+// 不能把 {} 当报告拿去写盘。
+// ============================================================
+
+describe('RemoteEngine.fetchAuditReport', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('请求本会话的 audit 端点并带上 token', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          data: { available: true, scope: 'disk', audit: { format: 'x' } },
+        }),
+        { status: 200 },
+      )
+    })
+
+    const res = await makeEngine().fetchAuditReport()
+    expect(res.ok).toBe(true)
+    if (!res.ok) throw new Error('unreachable')
+    expect(res.data).toMatchObject({ available: true, scope: 'disk' })
+    expect(calls[0]!.url).toBe(`http://127.0.0.1:${PORT}/api/v1/sessions/sess-1/audit`)
+    expect(new Headers(calls[0]!.init?.headers).get('authorization')).toBe('Bearer tok')
+  })
+
+  it('非 200：ok=false 带状态码', async () => {
+    vi.stubGlobal('fetch', async () => new Response('nope', { status: 404 }))
+    const res = await makeEngine().fetchAuditReport()
+    expect(res.ok).toBe(false)
+    if (res.ok) throw new Error('unreachable')
+    expect(res.error).toContain('404')
+  })
+
+  it('网络失败：ok=false 带原因，不抛', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('boom')
+    })
+    const res = await makeEngine().fetchAuditReport()
+    expect(res).toEqual({ ok: false, error: 'boom' })
+  })
+
+  it('形状不对（没有 data.available）：报「没有报告」', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response(JSON.stringify({ ok: true, data: {} }), { status: 200 }),
+    )
+    const res = await makeEngine().fetchAuditReport()
+    expect(res.ok).toBe(false)
+  })
+})
