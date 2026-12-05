@@ -41,6 +41,7 @@ import { InstructionsLoader } from '../core/instructions'
 import { loadSessionMemories } from '../core/memory/memory-loader'
 import { SessionLog } from '../core/session-log'
 import { miphamHome } from '../core/paths'
+import { spentBeforeThisProcess } from './session-budget'
 import { CostBudget } from '../core/budget'
 import { loadPriceBook } from '../providers/pricing'
 
@@ -110,6 +111,11 @@ export function sessionBudgetFor(
   if (existing) return existing
   const prices = loadPriceBook()
   const budget = new CostBudget(limit, prices.book, prices.error)
+  // The ledger starts empty in every process; the session's on-disk snapshots
+  // remember earlier processes' spend. Carrying it keeps the cap a bound on the
+  // session, not on the process (see session-budget.ts for what is refused).
+  const carried = spentBeforeThisProcess(sessionId, prices.book, limit.currency)
+  if (carried !== undefined) budget.seed(carried)
   sessionBudgets.set(sessionId, budget)
   return budget
 }

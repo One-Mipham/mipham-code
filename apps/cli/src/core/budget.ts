@@ -65,6 +65,19 @@ export class CostBudget {
   ) {}
 
   /**
+   * Carry spend recorded by an earlier process into this ledger.
+   *
+   * The ledger is in memory and every process starts at zero, but a session's
+   * on-disk usage snapshots remember what previous processes spent. Without
+   * carrying that over, restarting the daemon — or waiting for it to restart —
+   * reset a cap that is supposed to bound the whole session. Only finite
+   * positive amounts: a bad carry must neither inflate nor credit the cap.
+   */
+  seed(spent: number): void {
+    if (Number.isFinite(spent) && spent > 0) this.spent += spent
+  }
+
+  /**
    * `null` = the request may run. Otherwise a message explaining exactly why it
    * may not — this string reaches the user as the turn's error.
    */

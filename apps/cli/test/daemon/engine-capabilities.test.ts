@@ -834,6 +834,56 @@ describe('daemon 会话费用帽（共享 registry 下的按会话账）', () =>
     expect(rebuilt.getBudgetStatus()!.spent, '引擎重建不得重置已花金额').toBe(spent)
   })
 
+  it('上一个进程的花费结转进帽子；本进程内重建引擎不重复结转', async () => {
+    writeUserSettings({ limits: { maxCost: { amount: 5, currency: 'USD' } } })
+    writePricing()
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' } as StreamChunk
+      },
+    ])
+
+    // 磁盘上留一代快照：1M input × $1/M = $1（上一个 daemon 进程花的）
+    mkdirSync(daemonSessionLogDir(), { recursive: true })
+    const T = Date.now()
+    writeFileSync(
+      join(daemonSessionLogDir(), 'daemon-sess-seed.jsonl'),
+      [
+        {
+          type: 'session/start',
+          at: T,
+          sessionId: 'sess-seed',
+          provider: 'test',
+          model: 'test-model',
+        },
+        {
+          type: 'usage/snapshot',
+          at: T + 1,
+          usage: {
+            apiInputTokens: 1_000_000,
+            apiOutputTokens: 0,
+            apiCacheReadTokens: 0,
+            apiCacheWriteTokens: 0,
+            estimatedTokens: 0,
+            tools: {},
+          },
+        },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n',
+    )
+
+    const engine = newEngine(registry)
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'sess-seed' })
+    expect(engine.getBudgetStatus()!.spent, '重启 daemon 不得把帽子清零').toBeCloseTo(1, 9)
+
+    // 同进程重建：预算按 session 记忆化，不得把磁盘上的同一笔再结转一次。
+    const rebuilt = newEngine(registry)
+    wireDaemonEngine(rebuilt, { cwd, registry, sessionId: 'sess-seed' })
+    expect(rebuilt.getBudgetStatus()!.spent).toBeCloseTo(1, 9)
+  })
+
   it('没有 limits → 不装会话预算（不凭空造状态）', () => {
     const cwd = makeWorkspace()
     const registry = scriptedRegistry([

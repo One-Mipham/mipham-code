@@ -120,3 +120,34 @@ describe('CostBudget.record / status', () => {
     expect(budget.status().spent).toBe(0)
   })
 })
+
+describe('CostBudget 结转（上一个 daemon 进程的花费）', () => {
+  it('结转金额进 status 并参与闸门：跨进程的帽子不是从 0 开始', () => {
+    const budget = new CostBudget(cap(5), BOOK)
+    budget.seed(4)
+    expect(budget.status()).toMatchObject({ spent: 4, remaining: 1, exceeded: false })
+
+    budget.record('test', 'model', {
+      inputTokens: 100_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+    // 结转 4 + 本轮 1（10 USD/M × 0.1M）= 5 ⇒ 到达帽子
+    expect(budget.status().exceeded).toBe(true)
+    expect(budget.check('test', 'model')).not.toBeNull()
+  })
+
+  it('负数 / 非数不结转（坏账本不许给帽子注水或减负）', () => {
+    const budget = new CostBudget(cap(5), BOOK)
+    budget.seed(Number.NaN)
+    budget.seed(-3)
+    expect(budget.status().spent).toBe(0)
+  })
+
+  it('正对照：不结转时 spent 仍是 0（上述断言不是恒真）', () => {
+    const budget = new CostBudget(cap(5), BOOK)
+    budget.seed(0)
+    expect(budget.status()).toMatchObject({ spent: 0, exceeded: false })
+  })
+})
