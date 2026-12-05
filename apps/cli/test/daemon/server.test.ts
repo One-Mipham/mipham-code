@@ -1,5 +1,12 @@
 // apps/cli/test/daemon/server.test.ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+
+// 磁盘回读读的是 ~/.mipham/daemon-sessions —— 与真 home 隔离。
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, homedir: () => `${actual.tmpdir()}/mipham-test-server-home` }
+})
+
 import { createServer } from '../../src/daemon/server'
 import { DaemonDatabase } from '../../src/daemon/database'
 import { SessionManager } from '../../src/daemon/session-manager'
@@ -9,7 +16,10 @@ import { ScheduleManager } from '../../src/daemon/schedule-manager'
 import { WorkerPool } from '../../src/daemon/worker-pool'
 import { generateToken } from '../../src/daemon/auth'
 import { RateLimiter } from '../../src/daemon/rate-limiter'
-import { unlinkSync } from 'node:fs'
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { SessionEvent } from '../../src/core/session-log'
 import { Socket } from 'node:net'
 import type { Server } from 'bun'
 
@@ -121,6 +131,7 @@ describe('Daemon HTTP Server', () => {
     await server.stop()
     db.close()
     cleanDb()
+    rmSync(homedir(), { recursive: true, force: true })
   })
 
   it('serves in production mode, not Bun development mode', () => {
@@ -189,6 +200,41 @@ describe('Daemon HTTP Server', () => {
 
     const missing = await fetchApi('/api/v1/sessions/does-not-exist/audit')
     expect(missing.status).toBe(404)
+  })
+
+  it('GET /api/v1/sessions/:id falls back to the on-disk usage snapshots', async () => {
+    // 引擎被驱逐后，用量快照仍在日志里 —— 这一格验的是路由**真的把 session id
+    // 传下去**了：漏传时路由会停在「没有活引擎」的诚实拒绝上，测试必须能红。
+    const session = sm.createSession('usage-disk', process.cwd(), 'test', 'test')
+    const dir = join(homedir(), '.mipham', 'daemon-sessions')
+    mkdirSync(dir, { recursive: true })
+    const T = Date.parse('2026-12-05T09:00:00.000Z')
+    const events: SessionEvent[] = [
+      { type: 'session/start', at: T, sessionId: session.id, provider: 'test', model: 'test' },
+      {
+        type: 'usage/snapshot',
+        at: T + 1,
+        usage: {
+          apiInputTokens: 42,
+          apiOutputTokens: 7,
+          apiCacheReadTokens: 3,
+          apiCacheWriteTokens: 0,
+          estimatedTokens: 0,
+          tools: {},
+        },
+      },
+    ]
+    writeFileSync(
+      join(dir, `daemon-${session.id}.jsonl`),
+      events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+    )
+
+    const res = await fetchApi(`/api/v1/sessions/${session.id}`)
+    const body = await res.json()
+    expect(body.data.usage.available).toBe(true)
+    expect(String(body.data.usage.scope)).toContain('on-disk')
+    expect(body.data.usage.tokens).toMatchObject({ input: 42, output: 7, cacheRead: 3 })
+    expect(body.data.usage.budget).toBeUndefined()
   })
 
   it('GET /api/v1/sessions/:id reports usage honestly when no engine is live', async () => {

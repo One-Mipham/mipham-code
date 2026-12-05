@@ -595,7 +595,10 @@ export function createServer(config: ServerConfig): Server<WsData> {
         // false` with the reason, not as zeroes.
         return json({
           ok: true,
-          data: { session, usage: sessionUsage(engineCache.get(sessionId)) },
+          // With no live engine the read falls back to the on-disk usage
+          // snapshots (`sessionUsage`), so an evicted session can still answer
+          // "what has it spent" without this GET building one.
+          data: { session, usage: sessionUsage(engineCache.get(sessionId), sessionId) },
         })
       }
 
