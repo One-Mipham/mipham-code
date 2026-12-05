@@ -6,13 +6,13 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, homedir: () => `${actual.tmpdir()}/mipham-test-session-usage` }
 })
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionEvent } from '../../src/core/session-log'
 import type { UsageSummary } from '../../src/core/usage-tracker'
 import type { BudgetStatus } from '../../src/core/budget'
-import { sessionUsage } from '../../src/daemon/session-usage'
+import { attachListUsage, sessionUsage, sessionUsageFromDisk } from '../../src/daemon/session-usage'
 
 /**
  * 远程运维要能回答「这个会话花了多少、离帽子还有多远」。数据只在活引擎的内存
@@ -170,5 +170,77 @@ describe('sessionUsage — 没有活引擎时回读磁盘', () => {
     const usage = sessionUsage(engine(), 'sess-disk')
     expect(usage.scope).toContain('in-memory')
     expect(usage.tokens?.input).toBe(SUMMARY.apiInputTokens)
+  })
+})
+
+describe('sessionUsageFromDisk — 调用方共享的扫描预算', () => {
+  beforeEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(LOG_DIR, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+  })
+
+  it('成功读取时报告字节数（列表用它累计预算）', () => {
+    writeLog('sess-disk', [start(T0), snapshot(T0 + 1, 10, 5)])
+    const read = sessionUsageFromDisk('sess-disk')
+    expect(read.snapshot.available).toBe(true)
+    expect(read.bytesRead).toBeGreaterThan(0)
+  })
+
+  it('日志超过给定预算：不读、bytesRead=0（预算不被无谓扣掉），原因指向审计帽', () => {
+    writeLog('sess-disk', [start(T0), snapshot(T0 + 1, 10, 5)])
+    const read = sessionUsageFromDisk('sess-disk', 10)
+    expect(read.snapshot.available).toBe(false)
+    expect(String(read.snapshot.reason)).toContain('cap')
+    expect(read.bytesRead).toBe(0)
+  })
+})
+
+describe('attachListUsage — 列表的共享扫描预算', () => {
+  beforeEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(LOG_DIR, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+  })
+
+  it('活引擎与磁盘各走各的：前者不读盘，后者在预算内读', () => {
+    writeLog('sess-disk', [start(T0), snapshot(T0 + 1, 7, 3)])
+    const rows = attachListUsage([{ id: 'sess-disk' }, { id: 'sess-live' }], {
+      engineFor: (id) => (id === 'sess-live' ? engine() : undefined),
+      budgetBytes: 1024 * 1024,
+    })
+    expect(rows[0]!.usage.available).toBe(true)
+    expect(rows[0]!.usage.tokens?.input).toBe(7)
+    expect(rows[1]!.usage.scope).toContain('in-memory')
+  })
+
+  it('预算恰好被第一份日志用完：后面的会话报「未读+预算原因」，而不是冒充 0', () => {
+    writeLog('sess-a', [start(T0), snapshot(T0 + 1, 7, 3)])
+    writeLog('sess-b', [start(T0), snapshot(T0 + 1, 7, 3)])
+    const budget = statSync(join(LOG_DIR, 'daemon-sess-a.jsonl')).size
+
+    const rows = attachListUsage([{ id: 'sess-a' }, { id: 'sess-b' }], {
+      engineFor: () => undefined,
+      budgetBytes: budget,
+    })
+    expect(rows[0]!.usage.available).toBe(true)
+    expect(rows[1]!.usage.available).toBe(false)
+    expect(String(rows[1]!.usage.reason)).toContain('budget')
+    expect(String(rows[1]!.usage.reason)).toContain('detail')
+  })
+
+  it('没有磁盘日志的会话：available=false，且不扣预算', () => {
+    const rows = attachListUsage([{ id: 'sess-missing' }], {
+      engineFor: () => undefined,
+      budgetBytes: 10,
+    })
+    expect(rows[0]!.usage.available).toBe(false)
+    expect(rows[0]!.usage.reason).not.toContain('budget')
   })
 })

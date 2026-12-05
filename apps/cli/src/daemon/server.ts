@@ -39,7 +39,7 @@ import type { DingtalkConfig } from './dingtalk/types.js'
 import { startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
-import { sessionUsage } from './session-usage'
+import { attachListUsage, LIST_USAGE_DISK_BUDGET_BYTES, sessionUsage } from './session-usage'
 import { sessionAudit } from './session-audit'
 import { resumeDaemonWakeups, wakeupHandlerFor, type WakeupTarget } from './wakeup-resume'
 import {
@@ -70,6 +70,12 @@ interface ServerConfig {
    * discard — the developer's real `~/.mipham/wakeups`.
    */
   resumeWakeupsOnBoot?: boolean
+  /**
+   * Shared byte budget for the `?usage=1` disk scan on the list endpoint.
+   * Defaults to `LIST_USAGE_DISK_BUDGET_BYTES` (8 MiB); a test passes 0 to pin
+   * the "budget spent" row without writing an 8 MiB fixture.
+   */
+  listUsageDiskBudgetBytes?: number
 }
 
 interface WsData {
@@ -647,6 +653,19 @@ export function createServer(config: ServerConfig): Server<WsData> {
       if (method === 'GET' && path === '/api/v1/sessions') {
         const status = url.searchParams.get('status') || undefined
         const sessions = sm.listSessions(status)
+        // `?usage=1` opts into per-session usage. Without it, no log is read at
+        // all — the flag is what bounds this endpoint's cost.
+        if (url.searchParams.get('usage') === '1') {
+          return json({
+            ok: true,
+            data: {
+              sessions: attachListUsage(sessions, {
+                engineFor: (sessionId) => engineCache.get(sessionId),
+                budgetBytes: config.listUsageDiskBudgetBytes ?? LIST_USAGE_DISK_BUDGET_BYTES,
+              }),
+            },
+          })
+        }
         return json({ ok: true, data: { sessions } })
       }
 

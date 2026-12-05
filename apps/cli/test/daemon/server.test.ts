@@ -164,6 +164,50 @@ describe('Daemon HTTP Server', () => {
     expect(typeof pool.onSessionClosed).toBe('function')
   })
 
+  it('GET /api/v1/sessions?usage=1 attaches per-session usage, budgeted and honest', async () => {
+    const withLog = sm.createSession('list-with-log', process.cwd(), 'test', 'test')
+    const noLog = sm.createSession('list-no-log', process.cwd(), 'test', 'test')
+    const dir = join(homedir(), '.mipham', 'daemon-sessions')
+    mkdirSync(dir, { recursive: true })
+    const T = Date.parse('2026-12-05T09:00:00.000Z')
+    const events: SessionEvent[] = [
+      { type: 'session/start', at: T, sessionId: withLog.id, provider: 'test', model: 'test' },
+      {
+        type: 'usage/snapshot',
+        at: T + 1,
+        usage: {
+          apiInputTokens: 7,
+          apiOutputTokens: 3,
+          apiCacheReadTokens: 1,
+          apiCacheWriteTokens: 0,
+          estimatedTokens: 0,
+          tools: {},
+        },
+      },
+    ]
+    writeFileSync(
+      join(dir, `daemon-${withLog.id}.jsonl`),
+      events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+    )
+
+    const res = await fetchApi('/api/v1/sessions?usage=1')
+    const body = await res.json()
+    const rows = body.data.sessions as Array<Record<string, unknown>>
+    const logged = rows.find((r) => r.id === withLog.id)!
+    const bare = rows.find((r) => r.id === noLog.id)!
+    expect((logged.usage as Record<string, unknown>).available).toBe(true)
+    expect((logged.usage as { tokens?: unknown }).tokens).toMatchObject({ input: 7, output: 3 })
+    // 没有日志的会话是诚实的「没有」，不是 0。
+    expect((bare.usage as Record<string, unknown>).available).toBe(false)
+
+    // 不带参数：不读任何日志，行保持原样（老客户端的行为不变）。
+    const plain = await (await fetchApi('/api/v1/sessions')).json()
+    const plainRow = (plain.data.sessions as Array<Record<string, unknown>>).find(
+      (r) => r.id === withLog.id,
+    )!
+    expect(plainRow).not.toHaveProperty('usage')
+  })
+
   it('drops persisted wakeups whose session does not exist (no ghost timers)', () => {
     // 上一单留下的装配点：`resumeWakeupsOnBoot` 真的在启动时跑了，并且先查会话。
     expect(readPersistedWakeups().some((e) => e.sessionId === 'ghost-session')).toBe(false)

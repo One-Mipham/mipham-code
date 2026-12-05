@@ -86,6 +86,13 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/
 export interface DiskLogInspection {
   events: SessionEvent[]
   skippedLines: number
+  /**
+   * Bytes actually read from disk (both generations), 0 when nothing was read.
+   * A caller scanning many sessions (the list endpoint) subtracts this from a
+   * shared budget — counting a file that was refused as "read" would starve the
+   * sessions behind it.
+   */
+  bytesRead: number
   /** Unreadable / oversized / unsafe id — distinct from "the file does not exist". */
   error?: string
 }
@@ -113,6 +120,7 @@ export function readDaemonSessionLog(
     return {
       events: [],
       skippedLines: 0,
+      bytesRead: 0,
       error: 'session id contains characters that cannot name a log file',
     }
   }
@@ -123,7 +131,7 @@ export function readDaemonSessionLog(
     join(dir, `daemon-${sessionId}.1.jsonl`),
     join(dir, `daemon-${sessionId}.jsonl`),
   ].filter((path) => existsSync(path))
-  if (paths.length === 0) return { events: [], skippedLines: 0 }
+  if (paths.length === 0) return { events: [], skippedLines: 0, bytesRead: 0 }
 
   let total = 0
   for (const path of paths) {
@@ -133,6 +141,7 @@ export function readDaemonSessionLog(
       return {
         events: [],
         skippedLines: 0,
+        bytesRead: 0,
         error: err instanceof Error ? err.message : String(err),
       }
     }
@@ -141,6 +150,7 @@ export function readDaemonSessionLog(
     return {
       events: [],
       skippedLines: 0,
+      bytesRead: 0,
       error: `log is ${total} bytes, above the ${maxBytes}-byte audit cap`,
     }
   }
@@ -149,7 +159,8 @@ export function readDaemonSessionLog(
   let skippedLines = 0
   for (const path of paths) {
     const raw = readRegularFileSync(path)
-    if (raw === null) return { events: [], skippedLines: 0, error: `${path}: not a readable file` }
+    if (raw === null)
+      return { events: [], skippedLines: 0, bytesRead: 0, error: `${path}: not a readable file` }
     for (const line of raw.split('\n')) {
       const text = line.trim()
       if (!text) continue
@@ -162,7 +173,7 @@ export function readDaemonSessionLog(
       }
     }
   }
-  return { events, skippedLines }
+  return { events, skippedLines, bytesRead: total }
 }
 
 function reportMeta(meta: DaemonAuditMeta, now: number): AuditSessionMeta {

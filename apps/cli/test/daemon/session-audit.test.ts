@@ -197,7 +197,11 @@ describe('无活引擎时的磁盘回读', () => {
 
 describe('readDaemonSessionLog', () => {
   it('缺文件是「没有」，不是错误', () => {
-    expect(readDaemonSessionLog('missing-session')).toEqual({ events: [], skippedLines: 0 })
+    expect(readDaemonSessionLog('missing-session')).toEqual({
+      events: [],
+      skippedLines: 0,
+      bytesRead: 0,
+    })
   })
 
   it('坏行跳过并计数，好行保留', () => {
@@ -215,6 +219,12 @@ describe('readDaemonSessionLog', () => {
     const read = readDaemonSessionLog('../../etc/passwd')
     expect(read.events).toEqual([])
     expect(read.error).toBeDefined()
+  })
+
+  it('报告实际读了多少字节（列表扫描据此扣共享预算）', () => {
+    writeDiskLog('sess-1', EVENTS)
+    const read = readDaemonSessionLog('sess-1')
+    expect(read.bytesRead).toBeGreaterThan(0)
   })
 
   it('超过上限报错，不截断后冒充完整', () => {
