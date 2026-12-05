@@ -23,6 +23,7 @@ import type { QueryEngine } from '../core/engine'
 import type { DaemonDatabase } from './database'
 import type { DaemonSession, MessageRecord } from './types'
 import type { PermissionMode, StreamChunk } from '../shared/types'
+import { logger } from './logger'
 import type {
   ClientInterruptMessage,
   ServerMessage,
@@ -75,10 +76,66 @@ export class SessionWorker {
   private currentController: AbortController | null = null
   private processing = false
 
+  /**
+   * The latest scheduled wakeup that could not run yet (a turn was in flight).
+   * Keep-latest, matching the engine's own queue: a second wakeup replaces the
+   * first rather than piling up.
+   */
+  private pendingWakePrompt: string | null = null
+
   constructor(engine: QueryEngine, db: DaemonDatabase, session: DaemonSession) {
     this.engine = engine
     this.db = db
     this.session = session
+
+    // The daemon has no UI to drain the engine's wakeup queue: the TUI subscribes
+    // in `app.tsx`, but here the worker *is* the loop driver. Without this, a
+    // `ScheduleWakeup` timer fired, enqueued its prompt, and nothing ever ran it.
+    // Guarded: test engines implement only the surface a test needs.
+    const wakeupEngine = this.engine as QueryEngine & {
+      setOnWakeupEnqueued?: (cb: (() => void) | null) => void
+    }
+    wakeupEngine.setOnWakeupEnqueued?.(() => this.pumpWakeups())
+  }
+
+  /**
+   * Hand a scheduled wakeup to this worker.
+   *
+   * Called by the daemon's session wakeup handler (the one that survives engine
+   * eviction), so it must work whether or not a turn is currently running: the
+   * prompt is kept and the turn's end drains it — rejecting it as `busy` would
+   * drop the only copy.
+   */
+  requestWake(prompt: string): void {
+    this.pendingWakePrompt = prompt
+    this.pumpWakeups()
+  }
+
+  /**
+   * Run the next pending wakeup if the worker is idle.
+   *
+   * Two sources, one at a time: a prompt handed straight to the worker
+   * (`requestWake`, used after an engine was evicted) or one the engine queued
+   * (`ScheduleWakeup` while this engine is live). A running turn returns early —
+   * `processPrompt` calls this again when it finishes.
+   */
+  private pumpWakeups(): void {
+    if (this.processing) return
+    const engine = this.engine as QueryEngine & {
+      hasPendingWakeup?: () => boolean
+      dequeueWakeup?: () => { prompt: string } | null
+    }
+    const queued =
+      typeof engine.hasPendingWakeup === 'function' && engine.hasPendingWakeup()
+        ? (engine.dequeueWakeup?.() ?? null)
+        : null
+    const prompt = this.pendingWakePrompt ?? queued?.prompt ?? null
+    this.pendingWakePrompt = null
+    if (prompt === null) return
+
+    void this.processPrompt(prompt).catch((err: unknown) => {
+      logger.error('error processing wakeup prompt', { sessionId: this.session.id, error: err })
+    })
   }
 
   // ── Client Management ──────────────────────────────────────────────────
@@ -261,6 +318,9 @@ export class SessionWorker {
 
     this.currentController = null
     this.processing = false
+
+    // A wakeup that landed mid-turn was kept, not refused; run it now.
+    this.pumpWakeups()
 
     return { ok: true }
   }

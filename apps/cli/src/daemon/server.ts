@@ -43,6 +43,7 @@ import { sessionUsage } from './session-usage'
 import { sessionAudit } from './session-audit'
 import {
   cancelAllSessionTimers,
+  registerWakeupHandler,
   unregisterWakeupHandler,
 } from '../tools/scheduling/schedule-wakeup'
 
@@ -171,6 +172,33 @@ export function releaseSessionEngine(sessionId: string, engines: Map<string, unk
   unregisterWakeupHandler(sessionId)
 }
 
+/** What a wakeup needs from a worker, structurally (tests need no daemon). */
+export interface WakeupTarget {
+  requestWake(prompt: string): void
+}
+
+/**
+ * The pool's `onSessionClosed`: release the engine, but **keep scheduled work**.
+ *
+ * An idle eviction is not the end of the session — a wakeup armed for an hour
+ * out must still fire. The engine's own handler captured the engine we are
+ * dropping, so it is replaced by one that closes over the session id only and
+ * asks the pool to rebuild the worker on demand. The DELETE route calls
+ * `releaseSessionEngine` again afterwards, which removes this handler for a
+ * session that is actually closed.
+ */
+export function makeSessionClosedHandler(
+  engines: Map<string, unknown>,
+  spawnWorker: (sessionId: string) => WakeupTarget | null,
+): (sessionId: string) => void {
+  return (sessionId) => {
+    releaseSessionEngine(sessionId, engines)
+    registerWakeupHandler(sessionId, (_sessionId, prompt) => {
+      spawnWorker(sessionId)?.requestWake(prompt)
+    })
+  }
+}
+
 export function createServer(config: ServerConfig): Server<WsData> {
   const {
     db,
@@ -230,7 +258,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
   const engineCache = new Map<string, QueryEngine>()
   // Idle eviction stops the worker but owns no cache entry — without this the
   // engine (with its context and log buffer) outlives every eviction.
-  pool.onSessionClosed = (sessionId) => releaseSessionEngine(sessionId, engineCache)
+  pool.onSessionClosed = makeSessionClosedHandler(engineCache, getOrCreateWorker)
   let templateRegistry: ProviderRegistry | null = null
   let sharedTools: Map<string, ToolDefinition> | null = null
 

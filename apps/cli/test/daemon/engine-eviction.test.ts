@@ -9,7 +9,7 @@ vi.mock('node:os', async (importOriginal) => {
 import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { WorkerPool } from '../../src/daemon/worker-pool'
-import { releaseSessionEngine } from '../../src/daemon/server'
+import { makeSessionClosedHandler } from '../../src/daemon/server'
 import {
   cancelAllSessionTimers,
   registerWakeupHandler,
@@ -69,25 +69,32 @@ afterEach(() => {
 })
 
 describe('空闲驱逐的释放范围', () => {
-  it('驱逐时丢掉引擎缓存项，并摘掉捕获了它的唤醒处理器', async () => {
+  it('驱逐时丢掉引擎缓存项；晚到的唤醒改走 worker 池，而不是叫醒僵尸引擎', async () => {
     const pool = new WorkerPool(makeDb() as any, 60_000)
     const engines = new Map<string, unknown>()
-    pool.onSessionClosed = (sessionId) => releaseSessionEngine(sessionId, engines)
+    const spawned: string[] = []
+    pool.onSessionClosed = makeSessionClosedHandler(engines, (sessionId) => {
+      spawned.push(sessionId)
+      return { requestWake: (prompt: string) => spawned.push(prompt) } as any
+    })
 
     const engine = makeEngine()
     engines.set('s1', engine)
-    const handler = vi.fn()
-    registerWakeupHandler('s1', handler)
+    // 引擎构造时注册的那个处理器**捕获了引擎**；驱逐必须把它换掉。
+    const staleHandler = vi.fn()
+    registerWakeupHandler('s1', staleHandler)
     pool.createWorker('s1', engine, undefined as any, undefined as any)
 
-    // 一个比空闲阈值更晚到期的唤醒：驱逐之后它不该再叫醒那个引擎。
+    // 一个比空闲阈值更晚到期的唤醒。
     await scheduleWakeupTool.execute({ delaySeconds: 120, reason: 'later', prompt: 'loop-1' }, ctx)
 
     vi.advanceTimersByTime(60_000)
     expect(pool.hasWorker('s1')).toBe(false)
     expect(engines.has('s1')).toBe(false)
 
+    // 唤醒到期：不再进那个被丢弃的引擎，而是交给池去重建 worker。
     vi.advanceTimersByTime(60_000)
-    expect(handler).not.toHaveBeenCalled()
+    expect(staleHandler).not.toHaveBeenCalled()
+    expect(spawned).toEqual(['s1', 'loop-1'])
   })
 })

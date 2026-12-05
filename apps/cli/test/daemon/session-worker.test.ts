@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { SessionWorker } from '../../src/daemon/session-worker'
 import { PermissionSystem } from '../../src/core/permission'
 import type { StreamChunk } from '../../src/shared/types'
@@ -455,5 +455,76 @@ describe('SessionWorker — 用量快照', () => {
     )
     expect(snap?.usage).toEqual(summary)
     expect(Number.isFinite(snap?.at)).toBe(true)
+  })
+})
+
+// ============================================================
+// 唤醒入队 → worker 是 daemon 的循环驱动者
+//
+// CLI 的 TUI 订阅 `onWakeupEnqueued` 再排空队列；daemon 里没有任何 UI，
+// 从前的唤醒只是进了引擎的队列然后**永远待在那里** —— 调度器说「稍后回来」，
+// 而没有任何东西会回来。worker 现在订阅同一回调，并在每轮结束时再查一次，
+// 保证回合进行中到达的唤醒不会被 busy 拒掉。
+// ============================================================
+
+/** 带唤醒队列的假引擎：enqueueWakeup 触发订阅回调，dequeue 按 FIFO 取。 */
+function wakeupEngine(gate?: Promise<void>) {
+  const calls: string[] = []
+  let queue: Array<{ prompt: string; noop: boolean }> = []
+  let onEnqueued: (() => void) | null = null
+  const permission = new PermissionSystem('default')
+  return {
+    calls,
+    enqueueWakeup(prompt: string) {
+      queue = [{ prompt, noop: false }] // keep-latest，与引擎一致
+      onEnqueued?.()
+    },
+    async *process(prompt: string) {
+      calls.push(prompt)
+      if (gate) await gate
+      yield { type: 'text', content: 'ok' }
+      yield { type: 'stop' }
+    },
+    getLastAssistantContent: () => undefined,
+    getContext: () => ({ getMessages: () => [] }),
+    getPermission: () => permission,
+    hasPendingWakeup: () => queue.length > 0,
+    dequeueWakeup: () => queue.shift() ?? null,
+    setOnWakeupEnqueued: (cb: (() => void) | null) => {
+      onEnqueued = cb
+    },
+  }
+}
+
+describe('SessionWorker — 调度唤醒', () => {
+  it('空闲时唤醒到达：当场用那条 prompt 起一轮', async () => {
+    const engine = wakeupEngine()
+    const db = makeDb()
+    new SessionWorker(engine as any, db as any, { ...SESSION })
+
+    engine.enqueueWakeup('loop-1')
+
+    await vi.waitFor(() => expect(engine.calls).toContain('loop-1'))
+    // 正对照：是**引擎**真的跑完了一轮，而不是队列被静默排空。
+    await vi.waitFor(() => expect(db.savedMessages.some((m) => m.role === 'assistant')).toBe(true))
+  })
+
+  it('回合进行中到达：等本轮结束再跑，不被 busy 丢掉', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const engine = wakeupEngine(gate)
+    const db = makeDb()
+    const worker = new SessionWorker(engine as any, db as any, { ...SESSION })
+
+    const first = worker.processPrompt('user-turn')
+    engine.enqueueWakeup('loop-1')
+    // 此刻还在第一轮里：唤醒被保留，而不是撞上 busy 后消失。
+    expect(engine.calls).toEqual(['user-turn'])
+
+    release()
+    expect(await first).toEqual({ ok: true })
+    await vi.waitFor(() => expect(engine.calls).toEqual(['user-turn', 'loop-1']))
   })
 })
