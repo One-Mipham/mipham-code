@@ -160,6 +160,7 @@
       "Agent",
       "Artifact",
       "Bash",
+      "BashOutput",
       "ComputerUse",
       "Config",
       "CronCreate",

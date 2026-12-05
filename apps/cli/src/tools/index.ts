@@ -9,6 +9,7 @@ import { diagnosticsTool } from './file/diagnostics'
 import { globToolService } from './file/glob'
 import { grepToolService } from './file/grep'
 import { bashToolService } from './exec/bash'
+import { bashOutputToolService } from './exec/bash-output'
 import { gitToolService } from './exec/git'
 import { taskTool } from './exec/task'
 import { enterWorktreeTool } from './exec/enter-worktree'
@@ -104,6 +105,7 @@ export function createToolRegistry(
   // provider 的 apiKey、MCP server 的 env、inference hook 的 signing_secret。
   ctx.mount(readToolService)
   ctx.mount(bashToolService)
+  ctx.mount(bashOutputToolService)
   ctx.mount(gitToolService)
   ctx.mount(grepToolService)
   ctx.mount(globToolService)

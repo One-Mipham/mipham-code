@@ -7,6 +7,7 @@ import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
 import { getSandboxCommand } from '../../security/sandbox'
+import { startBackgroundShell } from './background-shells'
 import { splitShellSegments, expandKnownPathVars } from '../../core/permission-rules'
 import type { Service } from '../../vajra'
 import { toolKey } from '../seam'
@@ -857,7 +858,9 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
   return {
     name: 'Bash',
     description:
-      'Execute a bash command. Returns stdout and stderr. Timeout: 120s. Use with caution.',
+      'Execute a bash command. Returns stdout and stderr. Timeout: 120s (max 600000ms). ' +
+      'Set run_in_background for servers or long runs: it returns immediately with an id; ' +
+      'read incremental output with BashOutput and stop it there with kill:true.',
     category: 'exec',
     permission: 'ask',
     parameters: {
@@ -870,7 +873,13 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         },
         timeout: {
           type: 'integer',
-          description: 'Timeout in milliseconds (max 600000)',
+          description: 'Timeout in milliseconds (max 600000; not valid with run_in_background)',
+        },
+        run_in_background: {
+          type: 'boolean',
+          description:
+            'Start the command in the background and return an id immediately. ' +
+            'Read with BashOutput; stop with BashOutput kill:true.',
         },
       },
       required: ['command'],
@@ -890,6 +899,17 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
           error:
             `timeout must not be negative (got ${requestedTimeout}ms). ` +
             `Omit it for the 120000ms default.`,
+        }
+      }
+      const runInBackground = params.run_in_background === true
+      if (runInBackground && requestedTimeout !== undefined) {
+        // Accepting a timeout here would advertise a bound that never fires:
+        // background shells run until they exit or are stopped.
+        return {
+          success: false,
+          content: '',
+          error:
+            'timeout cannot be used with run_in_background (background shells run until stopped).',
         }
       }
       const timeout = Math.min(requestedTimeout || 120_000, 600_000)
@@ -963,6 +983,29 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         const sandboxed = getSandboxCommand('bash', ['-c', command], ctx.cwd)
         if (!sandboxed.ok) {
           return { success: false, content: '', error: sandboxed.error }
+        }
+
+        if (runInBackground) {
+          // Same wrapper and the same filtered environment as a foreground
+          // command — only the lifecycle differs. No turn signal, no timeout:
+          // BashOutput owns stopping it, and process exit kills the group.
+          const started = startBackgroundShell({
+            file: sandboxed.file,
+            args: sandboxed.args,
+            cwd: ctx.cwd,
+            env: spawnEnv,
+            owner: ctx.sessionId,
+          })
+          if (!started.ok) {
+            return { success: false, content: '', error: started.error }
+          }
+          return {
+            success: true,
+            content:
+              `Background shell started: ${started.id}` +
+              `${started.pid !== undefined ? ` (pid ${started.pid})` : ''}\n` +
+              `Read with BashOutput { "task_id": "${started.id}" }; stop with kill: true.`,
+          }
         }
 
         const proc = Bun.spawn([sandboxed.file, ...sandboxed.args], {
