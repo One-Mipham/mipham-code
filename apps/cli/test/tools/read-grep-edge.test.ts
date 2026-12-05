@@ -4,12 +4,12 @@
  * - Grep must report a rejected pattern instead of guessing "permission denied".
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createReadTool } from '../../src/tools/file/read'
-import { splitGlobList } from '../../src/tools/file/grep'
+import { createGrepTool, splitGlobList } from '../../src/tools/file/grep'
 import type { ToolContext } from '../../src/shared'
 
 let dir: string
@@ -69,5 +69,45 @@ describe('Grep — include 归一化', () => {
 
   it('去掉开头的 ./（rg 的 --glob 不认这个前缀）', () => {
     expect(splitGlobList('./src/**/*.ts')).toEqual(['src/**/*.ts'])
+  })
+
+  it('rg 缺失时 find 回退也遵守 include', async () => {
+    // The fallback used to drop `include` entirely, so `include: "*.ts"`
+    // returned matches from every file. The find invocation stays broad; the
+    // result is filtered by the same globs the rg path would have passed.
+    let call = 0
+    vi.spyOn(Bun, 'spawn').mockImplementation((() => {
+      call++
+      if (call === 1) {
+        throw Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' })
+      }
+      const stdout = 'src/a.ts:1:TODO one\nnotes.md:2:TODO two\nsrc/b.js:3:TODO three\n'
+      return {
+        stdout: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(stdout))
+            c.close()
+          },
+        }),
+        stderr: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.close()
+          },
+        }),
+        exited: Promise.resolve(0),
+        exitCode: 0,
+        kill: vi.fn(),
+      }
+    }) as never)
+
+    try {
+      const result = await createGrepTool().execute({ pattern: 'TODO', include: '*.ts' }, ctx())
+      expect(result.success).toBe(true)
+      expect(result.content).toContain('src/a.ts')
+      expect(result.content).not.toContain('notes.md')
+      expect(result.content).not.toContain('src/b.js')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

@@ -239,6 +239,43 @@ describe('WebFetch tool execution', () => {
     expect(result.content.length).toBeLessThanOrEqual(110_000) // 100K + header overhead
   })
 
+  it('caps a body that streams faster than the 30s abort', async () => {
+    // `response.text()` grows the heap until the abort fires; a fast endless
+    // body could reach gigabytes inside the budget. Read with a byte cap and
+    // say that the page was cut.
+    const MB = 1024 * 1024
+    const chunk = new Uint8Array(MB).fill(65) // 'A'
+    let pulled = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled++ >= 8) {
+          controller.close()
+          return
+        }
+        controller.enqueue(chunk)
+      },
+    })
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(body, {
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'text/plain' },
+      })
+    }) as unknown as typeof fetch
+
+    const result = await webFetchTool.execute(
+      { url: 'https://example.com/endless-body-1', prompt: 'x' },
+      ctx,
+    )
+
+    expect(result.success).toBe(true)
+    // `metadata` is returned by the tool but is not part of `ToolResult`, so the
+    // test reads it through an explicit projection.
+    const metadata = (result as unknown as { metadata?: Record<string, unknown> }).metadata
+    expect(metadata?.truncated).toBe(true)
+    expect(result.content).toContain('truncated')
+  })
+
   it('caches responses for subsequent requests', async () => {
     const mockHtml = '<html><body><p>cached content</p></body></html>'
     globalThis.fetch = vi.fn().mockResolvedValue({

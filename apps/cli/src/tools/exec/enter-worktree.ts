@@ -5,6 +5,48 @@ import { listsWorktree, worktreeRoot } from '../../core/paths.ts'
 /** Upper bound for `git worktree add` — a hung fetch must not hang the tool. */
 const WORKTREE_ADD_TIMEOUT_MS = 60_000
 
+/**
+ * How long a pipe may stay open after the child exited (or was killed) before
+ * the read is abandoned. SIGKILL ends the direct child, but a descendant that
+ * inherited stdout/stderr keeps EOF from arriving; without this bound the
+ * wall-clock timeout would be defeated by the pipe.
+ */
+const PIPE_DRAIN_GRACE_MS = 2_000
+
+/** Await a drain, but never longer than `ms`; resolves to `fallback` on timeout. */
+async function boundedDrain<T>(
+  promise: Promise<T>,
+  fallback: T,
+  ms: number = PIPE_DRAIN_GRACE_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Read a pipe, but never wait longer than `ms`; `null` means "did not answer". */
+async function boundedText(
+  stream: ReadableStream<Uint8Array>,
+  ms: number = PIPE_DRAIN_GRACE_MS,
+): Promise<string | null> {
+  const text = new Response(stream).text().catch(() => '')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  try {
+    return await Promise.race([text, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const enterWorktreeTool: ToolDefinition = {
   name: 'EnterWorktree',
   description:
@@ -100,7 +142,15 @@ export const enterWorktreeTool: ToolDefinition = {
         stderr: 'pipe',
         env: internalGitEnv(),
       })
-      const existingWorktrees = await new Response(checkProc.stdout).text()
+      const existingWorktrees = await boundedText(checkProc.stdout)
+      if (existingWorktrees === null) {
+        return {
+          success: false,
+          content: '',
+          error:
+            'git worktree list did not answer — cannot tell whether this worktree already exists.',
+        }
+      }
       if (listsWorktree(existingWorktrees, worktreePath)) {
         return {
           success: true,
@@ -124,8 +174,8 @@ export const enterWorktreeTool: ToolDefinition = {
             stderr: 'pipe',
             env: internalGitEnv(),
           })
-          const branch = (await new Response(branchProc.stdout).text()).trim()
-          resolvedBaseRef = branch || 'HEAD'
+          const branch = (await boundedText(branchProc.stdout)) ?? ''
+          resolvedBaseRef = branch.trim() || 'HEAD'
         } catch {
           resolvedBaseRef = 'HEAD'
         }
@@ -143,7 +193,11 @@ export const enterWorktreeTool: ToolDefinition = {
         ['git', 'worktree', 'add', '-b', branchName, worktreePath, '--', resolvedBaseRef],
         { cwd, stdout: 'pipe', stderr: 'pipe', env: internalGitEnv() },
       )
-      const _stdout = await new Response(proc.stdout).text()
+      // Drain both pipes concurrently, but never *wait* on them to decide the
+      // outcome: a hung git keeps stdout open and `Response.text()` would never
+      // resolve — arming the timeout after that await made it unreachable.
+      const stdoutPromise = new Response(proc.stdout).text().catch(() => '')
+      const stderrPromise = new Response(proc.stderr).text().catch(() => '')
       // A worktree that cannot be created (a promisor remote that is gone, a
       // lock from a crashed run) otherwise hangs this tool with no answer at all.
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -163,8 +217,11 @@ export const enterWorktreeTool: ToolDefinition = {
         }
       }
 
+      // stdout is not used below; drain it so a grandchild cannot keep the pipe
+      // (and the event loop) open.
+      await boundedDrain(stdoutPromise, '')
       if (exitCode !== 0) {
-        const stderr = await new Response(proc.stderr).text()
+        const stderr = await boundedDrain(stderrPromise, '')
         return {
           success: false,
           content: '',

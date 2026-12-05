@@ -288,6 +288,13 @@ describe('stripControlCharsForDisplay', () => {
     expect(stripControlCharsForDisplay(`ok ${cp(0x1b)}]0;title`)).toBe('ok ')
   })
 
+  it('零宽字符不能把 ANSI 序列劈成可见残片', () => {
+    // 先剥 ANSI 再剥不可见字符时，`ESC[2<ZWSP>J` 两边都不匹配：ANSI 正则被
+    // ZWSP 打断，随后 ZWSP 被删、ESC 被删，屏幕上留下字面的 `[2J`。
+    expect(stripControlCharsForDisplay(`${cp(0x1b)}[2${ZWSP}J`)).toBe('')
+    expect(stripControlCharsForDisplay(`${cp(0x1b)}[38;2;105;${ZWSP}120`)).toBe('')
+  })
+
   it('其余 C0 与 DEL、以及 C1 都走掉（BEL/BS/VT/FF/NUL/DEL/CSI-8bit）', () => {
     for (const n of [0x00, 0x07, 0x08, 0x0b, 0x0c, 0x1b, 0x7f, 0x9b]) {
       expect(stripControlCharsForDisplay(`a${cp(n)}b`), `U+${n.toString(16)}`).toBe('ab')

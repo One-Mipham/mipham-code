@@ -24,6 +24,69 @@ export function isHtmlContentType(value: string | null | undefined): boolean {
 
 const MAX_URL_CHARS = 2_000
 
+/**
+ * Most response-body bytes read into memory.
+ *
+ * `response.text()` grows the heap until the 30s abort fires, so a fast endless
+ * body can reach gigabytes inside that budget — the wall clock bounds *time*,
+ * not *size*. The cap bounds the size; `truncated` says the page was cut, so a
+ * partial body is never reported as the whole one.
+ */
+const MAX_BODY_BYTES = 5 * 1024 * 1024
+
+interface CappedBody {
+  text: string
+  truncated: boolean
+}
+
+/**
+ * Read a response body up to `maxBytes`.
+ *
+ * Uses the stream when there is one; mock `Response`-like objects without a
+ * `body` fall back to `text()` (they are bounded by construction).
+ */
+async function readBodyCapped(response: Response, maxBytes = MAX_BODY_BYTES): Promise<CappedBody> {
+  const body = response.body
+  if (!body) {
+    return { text: await response.text(), truncated: false }
+  }
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let truncated = false
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      const room = maxBytes - total
+      if (value.byteLength > room) {
+        chunks.push(value.subarray(0, room))
+        total += room
+        truncated = true
+        break
+      }
+      chunks.push(value)
+      total += value.byteLength
+      if (total >= maxBytes) {
+        truncated = true
+        break
+      }
+    }
+  } finally {
+    // The stream has more (or we are done); release it either way so the
+    // connection is not held open.
+    void reader.cancel().catch(() => {})
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { text: new TextDecoder().decode(bytes), truncated }
+}
+
 interface CacheEntry {
   content: string
   timestamp: number
@@ -386,7 +449,9 @@ export const webFetchTool: ToolDefinition = {
       // result, so it can re-aim the request instead of treating the fetch as
       // broken. Deliberately not cached — a 404 today may be a 200 tomorrow.
       if (!response.ok) {
-        const body = await response.text().catch(() => '')
+        const body = await readBodyCapped(response)
+          .then((b) => b.text)
+          .catch(() => '')
         const text = isHtml ? htmlToMarkdown(body, response.url || url) : body
         return {
           success: true,
@@ -397,28 +462,37 @@ export const webFetchTool: ToolDefinition = {
         }
       }
 
+      const raw = await readBodyCapped(response)
       let content: string
 
       if (isHtml) {
-        const html = await response.text()
         const baseUrl = response.url || url
-        content = htmlToMarkdown(html, baseUrl)
+        content = htmlToMarkdown(raw.text, baseUrl)
       } else {
         // Plain text / JSON / etc. — return as-is
-        content = await response.text()
+        content = raw.text
       }
 
       // Cache the first window. The cache stays the size it always was (one
       // `MAX_RETURN_CHARS` per URL) — `complete` is what lets a later `offset`
       // tell "this is the whole page" apart from "this is the first slice of it",
-      // and re-fetch when it needs more.
-      const complete = content.length <= MAX_RETURN_CHARS
+      // and re-fetch when it needs more. A body cut at the byte cap is *not*
+      // complete even if it happens to be short after decoding.
+      const complete = !raw.truncated && content.length <= MAX_RETURN_CHARS
       setCache(url, content.slice(0, MAX_RETURN_CHARS), complete)
 
+      const rendered = withOffsetNotice(content, offset, prompt, url, complete)
       return {
         success: true,
-        content: withOffsetNotice(content, offset, prompt, url, complete),
-        metadata: { url, offset, totalSize: content.length },
+        content: raw.truncated
+          ? `${rendered}\n\n... (truncated: response body exceeded ${MAX_BODY_BYTES / (1024 * 1024)} MB and was not read further)`
+          : rendered,
+        metadata: {
+          url,
+          offset,
+          totalSize: content.length,
+          ...(raw.truncated ? { truncated: true } : {}),
+        },
       }
     } catch (err) {
       const message =

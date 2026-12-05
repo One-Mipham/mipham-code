@@ -107,6 +107,24 @@ describe('OpenAICompatProvider', () => {
     expect(chunks.some((c) => c.type === 'stop')).toBe(true)
   })
 
+  it('accepts SSE data: lines without the optional space', async () => {
+    // The SSE spec makes the space after `data:` optional. A gateway that omits
+    // it used to have every chunk silently skipped, ending as an empty answer.
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse(['data:{"choices":[{"delta":{"content":"Hi"},"index":0}]}', 'data:[DONE]']),
+      ) as unknown as typeof fetch
+
+    const provider = new OpenAICompatProvider(makeConfig())
+    const chunks = await collectChunks(
+      provider.chat({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }] }),
+    )
+
+    expect(chunks.filter((c) => c.type === 'text').map((c) => c.content)).toEqual(['Hi'])
+    expect(chunks.some((c) => c.type === 'stop')).toBe(true)
+  })
+
   it('should send system prompt as system message', async () => {
     let capturedBody: Record<string, unknown> = {}
     const fetchMock = vi.fn().mockImplementation(async (_url, opts) => {

@@ -303,7 +303,12 @@ function stripAnsiForDisplay(input: string): string {
 export function stripControlCharsForDisplay(input: string): string {
   if (!input) return input
   return (
-    stripDangerousUnicode(stripAnsiForDisplay(input))
+    // Invisible characters go **first**: a ZWSP wedged into a sequence
+    // (`ESC[2<ZWSP>J`) makes the ANSI pattern miss, and stripping it afterwards
+    // leaves the printable parameter bytes (`2J`) on screen as text. Removing
+    // them first lets the sequence form again, so the ANSI pass can consume it
+    // whole.
+    stripAnsiForDisplay(stripDangerousUnicode(input))
       // `\t` first (→ space), so it cannot reach the terminal as a tab stop jump.
       .replace(/\t/g, ' ')
       .replace(/[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]/g, '')

@@ -3,6 +3,30 @@ import { listsWorktree, worktreeRoots } from '../../core/paths.ts'
 
 /** Queries (`status`, `rev-parse`, `rev-list`, `worktree list`) must answer fast. */
 const GIT_QUERY_TIMEOUT_MS = 10_000
+
+/**
+ * How long a pipe may stay open after the child exited (or was killed) before
+ * the read is abandoned. SIGKILL ends the direct child, but a descendant that
+ * inherited stdout/stderr keeps EOF from arriving — without this the timeout
+ * is defeated by the pipe it was meant to escape.
+ */
+const PIPE_DRAIN_GRACE_MS = 2_000
+
+async function boundedDrain<T>(
+  promise: Promise<T>,
+  fallback: T,
+  ms: number = PIPE_DRAIN_GRACE_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 /** Removing a large worktree can take a while; it still must not hang forever. */
 const GIT_MUTATE_TIMEOUT_MS = 60_000
 
@@ -44,12 +68,18 @@ export async function runGit(
     } catch {
       // Already gone.
     }
-    const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise])
+    const [stdout, stderr] = await Promise.all([
+      boundedDrain(stdoutPromise, ''),
+      boundedDrain(stderrPromise, ''),
+    ])
     return { code: -1, stdout, stderr, timedOut: true }
   }
 
   const code = await proc.exited
-  const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise])
+  const [stdout, stderr] = await Promise.all([
+    boundedDrain(stdoutPromise, ''),
+    boundedDrain(stderrPromise, ''),
+  ])
   return { code, stdout, stderr, timedOut: false }
 }
 
@@ -150,14 +180,19 @@ export const exitWorktreeTool: ToolDefinition = {
       // action === 'remove' — check for uncommitted changes
       if (!discardChanges) {
         const status = await runGit(['git', '-C', worktreePath, 'status', '--porcelain'], cwd)
-        if (status.timedOut) {
+        if (status.timedOut || status.code !== 0) {
           // We could not prove the worktree is clean, so we do not destroy it.
+          // A non-zero exit (corrupt index, permission denied, vanished tree)
+          // leaves stdout empty — reading that as "zero changed files" would
+          // remove a tree whose cleanliness was never established.
           return {
             success: false,
             content: '',
             error:
-              `git status did not answer within ${GIT_QUERY_TIMEOUT_MS / 1000}s — ` +
-              `cannot prove this worktree is clean, so nothing was removed.\n\n` +
+              (status.timedOut
+                ? `git status did not answer within ${GIT_QUERY_TIMEOUT_MS / 1000}s`
+                : `git status failed (exit ${status.code})`) +
+              ` — cannot prove this worktree is clean, so nothing was removed.\n\n` +
               `Set discard_changes: true to force removal.`,
           }
         }

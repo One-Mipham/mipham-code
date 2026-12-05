@@ -41,9 +41,15 @@ export async function validateUrl(urlStr: string): Promise<string | null> {
     return `URL hostname "${hostname}" resolves to a blocked IPv6 address.`
   }
 
-  // 4. DNS rebinding protection: resolve hostname and check resolved IPs.
+  // 4. Hostname resolution check (pre-flight only, NOT a rebinding pin).
   //    Uses async dns.promises.lookup — the old sync `dns.lookupSync` never existed,
   //    so this check was previously dead code (always threw → swallowed → "safe").
+  //    Honest scope: this resolves the name once and rejects blocked answers. It
+  //    does not pin the connection to the address it checked — `fetch` resolves
+  //    again and may get a different answer (classic DNS rebinding). Closing that
+  //    needs the address pinned at connect time (custom dispatcher), which this
+  //    function cannot do. Treat it as raising the cost of a rebinding attempt,
+  //    not as making one impossible.
   try {
     const addresses = await dns.promises.lookup(ipv6Host, { all: true })
     for (const addr of addresses) {

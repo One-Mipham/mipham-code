@@ -6,6 +6,7 @@ import type { Service } from '../../vajra'
 import { toolKey } from '../seam'
 import { withValidation } from '../validation'
 import { maskSearchOutput } from '../../core/credential-masker'
+import { matchPath } from '../../core/credential-masker/matcher'
 import { internalProcessEnv } from '../../shared/git-env'
 
 /** Grep stall guard: a search over a huge tree (or a pathological regex) must
@@ -329,9 +330,26 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
           return { success: true, content: '(no matches)' }
         }
         if (exitCode === 0) {
+          // `find` cannot take ripgrep's `--glob`, so the fallback used to
+          // ignore `include` entirely and report matches from files the caller
+          // had excluded. Filter the `path:line:text` lines by the same globs.
+          let text = stdout
+          if (include) {
+            const globs = splitGlobList(include)
+            text = stdout
+              .split('\n')
+              .filter((line) => {
+                if (!line) return false
+                const m = /^(.+?):\d+:/.exec(line)
+                if (!m) return true
+                return globs.some((glob) => matchPath(m[1]!, glob))
+              })
+              .join('\n')
+          }
+          if (!text.trim()) return { success: true, content: '(no matches)' }
           return {
             success: true,
-            content: truncateGrepOutput(maskSearchOutput(stdout, credentialConfig, 'filename')),
+            content: truncateGrepOutput(maskSearchOutput(text, credentialConfig, 'filename')),
           }
         }
         return {

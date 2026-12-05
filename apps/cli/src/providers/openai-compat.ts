@@ -160,8 +160,11 @@ export class OpenAICompatProvider implements ProviderInstance {
 
         for (const line of lines) {
           const trimmed = line.trim()
-          if (!trimmed || !trimmed.startsWith('data: ')) continue
-          const data = trimmed.slice(6)
+          // The space after `data:` is optional per the SSE framing grammar
+          // (`data:payload` and `data: payload` are both valid). Requiring it
+          // dropped every chunk from servers that omit it.
+          if (!trimmed || !trimmed.startsWith('data:')) continue
+          const data = trimmed.slice(5).replace(/^ /, '')
           if (data === '[DONE]') {
             // Emit any pending tool calls before stopping
             for (const [idx, tc] of pendingToolCalls) {

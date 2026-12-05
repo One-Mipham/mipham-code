@@ -288,6 +288,47 @@ describe('runGit — every worktree query has a wall-clock bound', () => {
     expect(hang.kill).toHaveBeenCalled()
   })
 
+  it('a grandchild holding the pipes cannot keep a timed-out runGit waiting', async () => {
+    // SIGKILL ends the direct child, but a descendant that inherited stdout /
+    // stderr keeps EOF from arriving. The drain after the kill must therefore
+    // have its own bound, or the wall-clock limit is defeated by the pipe.
+    const hang = {
+      stdout: new ReadableStream<Uint8Array>({ start() {} }),
+      stderr: new ReadableStream<Uint8Array>({ start() {} }),
+      exited: new Promise<number>(() => {}),
+      kill: vi.fn(),
+    }
+    vi.spyOn(Bun, 'spawn').mockReturnValue(hang as never)
+
+    vi.useFakeTimers()
+    try {
+      const promise = runGit(['git', 'status', '--porcelain'], '/tmp', 20)
+      await vi.advanceTimersByTimeAsync(30)
+      await vi.advanceTimersByTimeAsync(3_000)
+      const result = await promise
+      expect(result.timedOut).toBe(true)
+      expect(result.code).toBe(-1)
+      expect(hang.kill).toHaveBeenCalledWith('SIGKILL')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a non-zero git status is "cannot prove clean", not "zero changes"', async () => {
+    const { root, wt } = makeProject()
+    const target = wt('w1')
+    mkdirSync(target)
+    mockSpawnSequence([
+      { stdout: porcelain([target]) }, // worktree list
+      { stdout: '', exitCode: 128 }, // status fails with empty stdout
+    ])
+
+    const result = await exitWorktreeTool.execute({ path: target, action: 'remove' }, ctx(root))
+
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('cannot prove')
+  })
+
   it('ExitWorktree refuses to remove when status cannot prove the tree is clean', async () => {
     const { root, wt } = makeProject()
     const target = wt('w1')

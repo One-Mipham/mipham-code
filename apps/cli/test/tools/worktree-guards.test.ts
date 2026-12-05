@@ -113,3 +113,38 @@ describe('EnterWorktree 的参数闸门', () => {
     expect(argv[5]!.startsWith(resolve(worktreeRoot(ctx.cwd)))).toBe(true)
   })
 })
+
+// ============================================================
+// `git worktree add` 的墙钟上限必须覆盖「stdout 一直不关」的挂法。
+// ============================================================
+
+describe('EnterWorktree — 超时不依赖管道 EOF', () => {
+  it('git 挂住且 stdout 不关闭时仍按超时返回', async () => {
+    vi.useFakeTimers()
+    try {
+      let call = 0
+      const stuckKill = vi.fn()
+      vi.spyOn(Bun, 'spawn').mockImplementation((() => {
+        call++
+        // 1: rev-parse --git-dir, 2: worktree list, 3: worktree add.
+        if (call < 3) return mockProc(0)
+        return {
+          stdout: new ReadableStream<Uint8Array>({ start() {} }),
+          stderr: new ReadableStream<Uint8Array>({ start() {} }),
+          exited: new Promise<number>(() => {}),
+          kill: stuckKill,
+        }
+      }) as never)
+
+      const promise = enterWorktreeTool.execute({ name: 'feature', baseRef: 'origin/main' }, ctx)
+      await vi.advanceTimersByTimeAsync(61_000)
+      const result = await promise
+
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('did not finish')
+      expect(stuckKill).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 4000)
+})
