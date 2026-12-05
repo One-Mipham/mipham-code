@@ -1,5 +1,6 @@
 import { existsSync, copyFileSync, mkdirSync, readdirSync, unlinkSync, chmodSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { atomicWriteFileSync } from '../shared/atomic-write'
 import { isRegularFile, readRegularFileSync } from '../shared/regular-file'
@@ -403,13 +404,17 @@ export function tryRestoreFromBackup(configPath: string): boolean {
  */
 function loadMcpJson(cwd: string, warn?: (message: string) => void): McpServerConfig[] {
   const servers: McpServerConfig[] = []
-  const searchPaths = [
-    join(cwd, MIPHAM_DIR, 'mcp.json'),
-    join(cwd, '.mcp.json'),
-    join(MIPHAM_HOME, 'mcp.json'),
+  // Starting in the home directory makes the two "project" candidates the
+  // user's own files (`~/.mipham/mcp.json` *is* MIPHAM_HOME's) — labelling them
+  // `project` would make the trust gate silently drop the user's own servers.
+  const cwdIsHome = resolve(cwd) === resolve(homedir())
+  const searchPaths: Array<{ path: string; source: 'user' | 'project' }> = [
+    { path: join(cwd, MIPHAM_DIR, 'mcp.json'), source: cwdIsHome ? 'user' : 'project' },
+    { path: join(cwd, '.mcp.json'), source: cwdIsHome ? 'user' : 'project' },
+    { path: join(MIPHAM_HOME, 'mcp.json'), source: 'user' },
   ]
 
-  for (const path of searchPaths) {
+  for (const { path, source } of searchPaths) {
     let raw: string | null
     try {
       raw = readRegularFileSync(path)
@@ -452,7 +457,8 @@ function loadMcpJson(cwd: string, warn?: (message: string) => void): McpServerCo
       // Spread the whole entry rather than re-listing fields: hand-rebuilding
       // the object silently dropped request_timeout_ms and auth.
       const entry = cfg as Partial<McpServerConfig>
-      servers.push({ ...entry, name, args: entry.args || [] })
+      // `source` is last so a config file cannot label itself `user`.
+      servers.push({ ...entry, name, args: entry.args || [], source })
     }
   }
 
@@ -1099,6 +1105,25 @@ export function saveDisabledMcpServers(names: Iterable<string>): string {
   return path
 }
 
+/**
+ * Mark every MCP server currently in `cfg` with where it entered from. The
+ * startup path refuses repository-supplied servers in an untrusted workspace
+ * (and every server in `--safe-mode`), so the tag has to be applied at the
+ * same point the source is merged: arrays replace (see `mergeObjects`), which
+ * means after a merge the array holds exactly that source's entries.
+ */
+function tagMcpServers(cfg: MiphamConfig, source: 'user' | 'project'): MiphamConfig {
+  const servers = cfg.skills?.mcpServers
+  if (!servers?.length) return cfg
+  return {
+    ...cfg,
+    skills: {
+      ...cfg.skills!,
+      mcpServers: servers.map((s) => ({ ...s, source })),
+    },
+  }
+}
+
 export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
   // `null` when cwd is the home directory, where the "project" config *is* the user
   // config read further down (`MIPHAM_HOME` and `join(cwd, MIPHAM_DIR)` coincide) —
@@ -1118,7 +1143,10 @@ export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
     // file, and "corrupt it once, get the setting honored" would be a bypass of the
     // one key that is refused.
     const applyProjectConfig = (parsed: Partial<MiphamConfig>): void => {
-      config = mergeConfig(config, stripProjectPermission(parsed, configPath), false)
+      config = tagMcpServers(
+        mergeConfig(config, stripProjectPermission(parsed, configPath), false),
+        'project',
+      )
     }
 
     const projectConfig = safeParseYaml(configPath, 'project config')
@@ -1142,9 +1170,15 @@ export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
   }
 
   // ── Load user-level config ──
+  // Arrays replace, so when the user file names `skills.mcpServers` every
+  // server left in the array came from it; otherwise the project tags survive.
+  const applyUserConfig = (parsed: Partial<MiphamConfig>): void => {
+    config = mergeConfig(config, parsed, true)
+    if (parsed.skills?.mcpServers) config = tagMcpServers(config, 'user')
+  }
   const userConfig = safeParseYaml(userConfigPath, 'user config')
   if (userConfig) {
-    config = mergeConfig(config, userConfig, true)
+    applyUserConfig(userConfig)
   } else if (isRegularFile(userConfigPath)) {
     // 用户的 config.yml 是真文件但解析不了 —— 才谈得上「恢复」。判据同上：
     // 非普通文件不是损坏的配置。
@@ -1155,7 +1189,7 @@ export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
       // Retry parsing after restore
       const restored = safeParseYaml(userConfigPath, 'restored user config')
       if (restored) {
-        config = mergeConfig(config, restored, true)
+        applyUserConfig(restored)
       }
     }
   } else {
@@ -1171,7 +1205,7 @@ export function loadConfig(cwd: string = process.cwd()): MiphamConfig {
     } else {
       const restored = safeParseYaml(userConfigPath, 'restored user config')
       if (restored) {
-        config = mergeConfig(config, restored, true)
+        applyUserConfig(restored)
       }
     }
   }

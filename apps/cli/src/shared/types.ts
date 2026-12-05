@@ -294,6 +294,14 @@ export interface AutocompleteConfig {
 
 export interface McpServerConfig {
   name: string
+  /**
+   * Where this entry came from. `.mcp.json` / project `config.yml` entries are
+   * `project`; `~/.mipham` entries are `user`. The startup path refuses to spawn
+   * `project` servers unless the workspace is trusted, and refuses all of them
+   * in `--safe-mode` — a repository must not get code execution just by being
+   * cloned. Untagged entries are treated as `project` (fail-closed).
+   */
+  source?: 'user' | 'project'
   /** stdio: executable to spawn (mutually exclusive with `url`). */
   command?: string
   /** stdio: args passed to `command`. */

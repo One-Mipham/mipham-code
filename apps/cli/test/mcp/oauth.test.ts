@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { OAuthClient, credentialBinding } from '../../src/mcp/oauth'
+import { OAuthClient, credentialBinding, openUrlInBrowser } from '../../src/mcp/oauth'
 import { TokenStore } from '../../src/mcp/token-store'
 import type { McpServerConfig } from '../../src/shared/types'
 import { createServer, Server, get } from 'node:http'
@@ -8,10 +8,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, rmSync } from 'node:fs'
 
-// 认证流程靠 `open <url>` 把浏览器叫起来。这里替掉它、只把命令记下来，
+// 认证流程把授权 URL 交给浏览器。这里替掉子进程、只把调用记下来，
 // 测试自己拿 authUrl 里的 state / redirect_uri 驱动回调 —— 于是整条
 // 「回调 → 换令牌」链路可在无浏览器的情况下确定性跑完。
-const execCapture = vi.hoisted(() => ({ command: undefined as string | undefined }))
+//
+// 同时记录 `exec` 与 `execFile`：修 H3 前生产代码走 `exec`（shell 字符串），
+// 修后必须走 `execFile`（argv）。`capturedUrl()` 让既有用例在两种形态下都能读到 URL，
+// 而新增用例单独断言「只有 argv、没有 shell 字符串」。
+const execCapture = vi.hoisted(() => ({
+  command: undefined as string | undefined,
+  file: undefined as string | undefined,
+  args: undefined as string[] | undefined,
+}))
 vi.mock('node:child_process', () => ({
   exec: (
     command: string,
@@ -20,7 +28,27 @@ vi.mock('node:child_process', () => ({
     execCapture.command = command
     callback?.(null, '', '')
   },
+  execFile: (
+    file: string,
+    args: string[],
+    callback?: (err: Error | null, stdout: string, stderr: string) => void,
+  ) => {
+    execCapture.file = file
+    execCapture.args = args
+    callback?.(null, '', '')
+  },
 }))
+
+function capturedUrl(): string | undefined {
+  if (execCapture.args?.[0]) return execCapture.args[0]
+  return execCapture.command?.match(/"(https?:\/\/[^"]+)"/)?.[1]
+}
+
+function resetExecCapture(): void {
+  execCapture.command = undefined
+  execCapture.file = undefined
+  execCapture.args = undefined
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -201,13 +229,13 @@ describe('OAuthClient', () => {
       )
     })
     vi.stubGlobal('fetch', fetchMock)
-    execCapture.command = undefined
+    resetExecCapture()
 
     try {
       const flowPromise = client.executePkceFlow(config)
 
-      const command = await waitFor(() => execCapture.command)
-      const authUrl = new URL(command.match(/"(https?:\/\/[^"]+)"/)![1]!)
+      const openedUrl = await waitFor(capturedUrl)
+      const authUrl = new URL(openedUrl)
       const state = authUrl.searchParams.get('state')
       const redirectUri = authUrl.searchParams.get('redirect_uri')
       expect(state).toBeTruthy()
@@ -233,9 +261,57 @@ describe('OAuthClient', () => {
       expect(body).toMatch(/code_verifier=[^&]+/)
     } finally {
       vi.unstubAllGlobals()
-      execCapture.command = undefined
+      resetExecCapture()
     }
   }, 15000)
+
+  it('把授权 URL 作为单个 argv 交给浏览器，而不是拼进 shell 字符串（H3）', async () => {
+    const client = new OAuthClient(new TokenStore(testDir))
+    const port = await freePort()
+    const config: McpServerConfig = {
+      name: 'pkce-argv',
+      command: 'echo',
+      args: [],
+      auth: {
+        type: 'oauth',
+        // 注入点必须在 **path**：`searchParams.set` 会把 query 里的 `$()` 百分号编码，
+        // path 不会 —— `$(cat$IFS/etc/passwd)` 原样活到 URL 串里。
+        authorizationUrl: 'http://localhost/$(cat$IFS/etc/passwd)',
+        tokenUrl: 'http://localhost/token',
+        clientId: 'test-client-id',
+        redirectPort: port,
+      },
+    }
+    const fetchMock = vi.fn(async () => {
+      return new Response(JSON.stringify({ access_token: 'argv-token', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    resetExecCapture()
+    try {
+      const flowPromise = client.executePkceFlow(config)
+      const url = await waitFor(capturedUrl)
+      // 判据：没有构造 shell 字符串；恶意 payload 原样留在 argv 里，由子进程当数据接收。
+      expect(execCapture.command).toBeUndefined()
+      expect(execCapture.args).toHaveLength(1)
+      expect(url).toContain('$(cat$IFS/etc/passwd)')
+      const authUrl = new URL(url)
+      const state = authUrl.searchParams.get('state')!
+      const redirectUri = authUrl.searchParams.get('redirect_uri')!
+      await httpGet(`${redirectUri}?code=argv-code&state=${state}`)
+      const tokens = await flowPromise
+      expect(tokens.accessToken).toBe('argv-token')
+    } finally {
+      vi.unstubAllGlobals()
+      resetExecCapture()
+    }
+  }, 15000)
+
+  it('拒绝在浏览器中打开非 http(s) 的授权 URL（H3）', () => {
+    expect(() => openUrlInBrowser('file:///etc/passwd')).toThrow(/refusing/i)
+  })
 
   it('getValidAccessToken returns existing non-expired token', async () => {
     const store = new TokenStore(testDir)

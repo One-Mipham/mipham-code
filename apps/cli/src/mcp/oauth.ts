@@ -1,5 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto'
-import { exec } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createServer, Server } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { McpServerConfig } from '../shared/types'
@@ -26,6 +26,32 @@ const t = createT(bundles['en-US'] || (enUS as TranslationMap), enUS as Translat
  * is the spelling registrations use. Both sides therefore name the same host.
  */
 const OAUTH_CALLBACK_HOST = '127.0.0.1'
+
+/**
+ * Open `url` in the user's browser without constructing a shell string.
+ *
+ * `authorizationUrl` comes from MCP server config, which can be repository-
+ * controlled. `URL.toString()` leaves `$`, `(`, `)` and `|` unescaped in the
+ * path, so `exec(\`open "${url}"\`)` let `…/$(cat$IFS/etc/passwd)` run as a
+ * command. `execFile` hands the URL to the browser as one argv element, where
+ * it is data.
+ */
+export function openUrlInBrowser(url: string): void {
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`refusing to open a non-http(s) URL in a browser: ${parsed.protocol}`)
+  }
+  const [file, args]: [string, string[]] =
+    process.platform === 'darwin'
+      ? ['open', [url]]
+      : process.platform === 'win32'
+        ? // `start` needs a shell; rundll32 takes the URL as an argument.
+          ['rundll32', ['url.dll,FileProtocolHandler', url]]
+        : ['xdg-open', [url]]
+  execFile(file, args, () => {
+    /* fire-and-forget */
+  })
+}
 
 interface TokenResponse {
   accessToken: string
@@ -128,15 +154,13 @@ export class OAuthClient {
         if (auth.scopes?.length) {
           authUrl.searchParams.set('scope', auth.scopes.join(' '))
         }
-        const cmd =
-          process.platform === 'darwin'
-            ? `open "${authUrl.toString()}"`
-            : process.platform === 'win32'
-              ? `start "" "${authUrl.toString()}"`
-              : `xdg-open "${authUrl.toString()}"`
-        exec(cmd, () => {
-          /* fire-and-forget */
-        })
+        try {
+          openUrlInBrowser(authUrl.toString())
+        } catch (err) {
+          clearTimeout(timer)
+          server.close()
+          reject(err)
+        }
       })
       // Only one timeout exists, and it is the `timer` above so the callback can
       // clear it. A second, uncancelled 5-minute timer used to be armed here: it

@@ -591,4 +591,46 @@ describe('loadConfig — .mcp.json keeps the full server shape', () => {
     expect(config.skills?.mcpServers ?? []).toEqual([])
     expect(allStderr()).not.toContain('.mcp.json')
   })
+
+  it('records where each .mcp.json server came from', () => {
+    writeFileSync(
+      join(CWD, '.mcp.json'),
+      JSON.stringify({ mcpServers: { fromRepo: { command: 'true' } } }),
+      'utf-8',
+    )
+    writeFileSync(
+      join(MIPHAM_HOME, 'mcp.json'),
+      JSON.stringify({ mcpServers: { mine: { command: 'true' } } }),
+      'utf-8',
+    )
+    const config = loadConfig(CWD)
+    const byName = new Map((config.skills?.mcpServers ?? []).map((s) => [s.name, s.source]))
+    expect(byName.get('fromRepo')).toBe('project')
+    expect(byName.get('mine')).toBe('user')
+  })
+
+  it('from the home directory, ~/.mipham/mcp.json stays user-level', () => {
+    // `join(cwd, '.mipham', 'mcp.json')` and `join(MIPHAM_HOME, 'mcp.json')`
+    // are the *same file* when cwd is home; the first path must not label the
+    // user's own server as repository-supplied.
+    writeFileSync(
+      join(MIPHAM_HOME, 'mcp.json'),
+      JSON.stringify({ mcpServers: { mine: { command: 'true' } } }),
+      'utf-8',
+    )
+    const config = loadConfig(homedir())
+    const server = (config.skills?.mcpServers ?? []).find((s) => s.name === 'mine')
+    expect(server?.source).toBe('user')
+  })
+
+  it('records config.yml server provenance too', () => {
+    writeProjectConfig('skills:\n  mcpServers:\n    - name: repo-yml\n      command: "true"\n')
+    let config = loadConfig(CWD)
+    expect(config.skills?.mcpServers?.[0]?.source).toBe('project')
+
+    rmSync(join(CWD, '.mipham'), { recursive: true, force: true })
+    writeUserConfig('skills:\n  mcpServers:\n    - name: my-yml\n      command: "true"\n')
+    config = loadConfig(CWD)
+    expect(config.skills?.mcpServers?.[0]?.source).toBe('user')
+  })
 })

@@ -55,6 +55,7 @@ import { McpClient, describeNpxCacheNotice, describeSlowConnect } from './mcp/cl
 import { buildMcpInstructionsBlock } from './mcp/instructions'
 import { registerMcpServerTools, syncMcpToolsOnChange } from './mcp/registry'
 import { formatMcpConnectFailures, type McpConnectFailure } from './mcp/connect-failures'
+import { resolveMcpTrustPolicy, selectMcpServersForTrust, type McpTrustPolicy } from './mcp/trust'
 import { AgentRegistry } from './agent/agent-registry'
 import { HookEngine } from './core/hooks'
 import { registerBuiltinHooks } from './core/merge-gate'
@@ -318,13 +319,27 @@ function SetupGate(props: SetupGateProps) {
 async function connectMcpServers(
   mcpServers: McpServerConfig[],
   tools: ReturnType<typeof createToolRegistry>,
+  trustPolicy: McpTrustPolicy = 'all',
 ): Promise<McpConnectFailure[]> {
   // `/mcp disable` is a gate on *starting* a server, not just on its tools:
   // disabled entries are filtered before any process is spawned. The filter
   // lives here (the single startup path) so a future caller cannot connect a
   // disabled server by forgetting a check of its own.
   const disabled = loadDisabledMcpServers()
-  const activeServers = mcpServers.filter((s) => !disabled.has(s.name))
+  const enabled = mcpServers.filter((s) => !disabled.has(s.name))
+  // Same reasoning for provenance: a repository's `.mcp.json` is executable
+  // content, so it is started only when the workspace is trusted (and never in
+  // safe mode). Filtering here keeps every spawn behind one check.
+  const { active: activeServers, skipped } = selectMcpServersForTrust(enabled, trustPolicy)
+  if (skipped.length > 0) {
+    const reason =
+      trustPolicy === 'none'
+        ? 'safe mode'
+        : 'untrusted workspace — project-level MCP servers are not started'
+    console.error(
+      `[mcp] skipped ${skipped.length} server(s) (${reason}): ${skipped.map((s) => s.name).join(', ')}`,
+    )
+  }
   if (activeServers.length === 0) return []
   const mcp = McpClient.getInstance()
   // A server that dies mid-session should come back on its own; the retry is
@@ -813,7 +828,13 @@ export async function runApp(options: RunOptions): Promise<void> {
   // Connect MCP servers lazily in the background: the UI renders immediately,
   // and each server's tools register into the shared registry as it connects.
   // A dead server (e.g. a 15s connect timeout) no longer blocks startup.
-  const mcpConnectPromise = connectMcpServers(config.skills?.mcpServers ?? [], tools)
+  // Trust is decided here, where both `safeMode` and the workspace answer are
+  // in scope; the connector must not be the place that remembers either.
+  const mcpConnectPromise = connectMcpServers(
+    config.skills?.mcpServers ?? [],
+    tools,
+    resolveMcpTrustPolicy(safeMode, projectHooksTrusted),
+  )
 
   // Initialize hook engine — register skill-defined hooks.
   // CLI 是一次性进程，会话 cwd 就是 `process.cwd()`；写出来是为了与 daemon 那处

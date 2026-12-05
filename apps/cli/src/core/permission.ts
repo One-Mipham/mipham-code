@@ -50,14 +50,20 @@ function isReadOnlyTool(tool: ToolDefinition): boolean {
  */
 function isVerificationCommand(input: Record<string, unknown>): boolean {
   const cmd = (input.command as string) || ''
-  // A verification command must be a single simple command — any shell
-  // metacharacter (&&, ;, |, >, <, backtick, $) means it can chain a destructive
-  // action (e.g. `cat x && rm -rf ~`), so never auto-approve it. A shell
-  // wildcard (`*`, `?`, `[`, `]`) is refused for the same reason: the shell
+  // A verification command must be a single simple command — anything that lets
+  // the shell reinterpret the string makes the whitelist a statement about a
+  // different command than the one bash runs. Two classes:
+  //  - control characters (`\n`, `\r`, NUL, …) are *command separators* to bash
+  //    even though they are not punctuation: `cat README.md\nrm -rf src` reads as
+  //    one `cat` command to this line-oriented whitelist and as two to bash.
+  //  - shell punctuation (&&, ;, |, >, <, backtick, $, wildcards) chains or
+  //    expands; quotes/parens/braces/backslash/`!` change quoting or expansion.
+  // A wildcard (`*`, `?`, `[`, `]`) is refused for the same reason: the shell
   // expands it to a file set the rule-matcher never saw, so `cat *secret*` is
   // not `cat secret` — auto-approving it would read files a `Read(...)` rule
   // means to protect.
-  if (/[;&|><`$*?\[\]]/.test(cmd)) return false
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(cmd)) return false
+  if (/[;&|><`$*?\[\](){}!\\'"]/.test(cmd)) return false
   // `timeout 30 cat f` runs `cat f`; a plain duration wrapper is not part of
   // the command. Without this the whitelist read the wrapper as the command
   // name and every wrapped read-only call fell through to `ask` — which in

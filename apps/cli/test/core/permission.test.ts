@@ -398,6 +398,24 @@ describe('PermissionSystem', () => {
         expect(ps.needsApproval(bash, { command }), command).toBe(true)
       }
     })
+
+    it('控制字符、引号、括号、反斜杠不能把第二条命令藏进白名单（H2）', () => {
+      const ps = new PermissionSystem('acceptEdits')
+      for (const command of [
+        // bash -c 把换行当命令分隔符；白名单只该描述**一条**命令。
+        'cat README.md\nnode --eval 1',
+        'cat README.md\rnode --eval 1',
+        'ls node --eval 1',
+        'git status\u0000rm -rf src',
+        // 引号/括号/反斜杠/`!` 让同一个字符串对 shell 有第二种读法。
+        'cat "README.md"',
+        'cat README.md(1)',
+        'cat README.md\\',
+        'cat README.md!',
+      ]) {
+        expect(ps.needsApproval(bash, { command }), JSON.stringify(command)).toBe(true)
+      }
+    })
   })
 
   // ── P1: SendMessage goes through the permission classifier ──
