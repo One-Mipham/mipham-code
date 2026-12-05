@@ -225,6 +225,23 @@ export class SessionWorker {
       totalOutputTokens,
     )
 
+    // Persist this generation's cumulative usage. The tracker is in-memory and
+    // dies with the engine (idle eviction, restart), while the audit log lives
+    // on — without this line an audit of an evicted session can price nothing.
+    // Written once per turn, after the turn finished either way (usage already
+    // accrued when a turn errors or is interrupted). Readers take the LAST
+    // snapshot of each engine generation and sum generations, so one line per
+    // turn is not double counting.
+    const sessionLog = this.engine.getContext().getLog?.()
+    const tracker = this.engine.getUsageTracker?.()
+    if (sessionLog && tracker) {
+      sessionLog.append({
+        type: 'usage/snapshot',
+        at: Date.now(),
+        usage: tracker.getSummary(),
+      })
+    }
+
     // Refresh session metadata from DB so turnCount/tokenIn/tokenOut are up to date
     const refreshed = this.db.getSession(this.session.id)
     if (refreshed) {

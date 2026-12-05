@@ -26,6 +26,7 @@ import {
   sanitizeSessionName,
   setAssertModelVisibleDebug,
   isAssertModelVisibleDebug,
+  isValidEvent,
 } from '../../src/core/session-log'
 import type { Message } from '../../src/shared/types'
 import type { SessionEvent } from '../../src/core/session-log'
@@ -840,5 +841,30 @@ describe('SessionLog 轮转（daemon 审计日志用）', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('isValidEvent — usage/snapshot', () => {
+  // 折叠侧会解引用 `usage` 的每个桶；校验若放行「有 type 没 usage」的行，
+  // 一份被截断的日志会让审计在读取时崩，而不是少算这一轮。
+  it('认带 usage 对象的快照', () => {
+    expect(
+      isValidEvent({
+        type: 'usage/snapshot',
+        at: 1,
+        usage: {
+          apiInputTokens: 1,
+          apiOutputTokens: 1,
+          apiCacheReadTokens: 0,
+          apiCacheWriteTokens: 0,
+          estimatedTokens: 0,
+          tools: {},
+        },
+      }),
+    ).toBe(true)
+  })
+
+  it('拒绝缺 usage 的快照', () => {
+    expect(isValidEvent({ type: 'usage/snapshot', at: 1 })).toBe(false)
   })
 })

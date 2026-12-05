@@ -273,3 +273,79 @@ describe('多代日志合并读取', () => {
     expect(result.audit.tools.byName.find((t) => t.name === 'Grep')?.calls).toBe(1)
   })
 })
+
+describe('磁盘日志里的用量快照', () => {
+  const snapshot = (at: number, input: number, output: number): SessionEvent => ({
+    type: 'usage/snapshot',
+    at,
+    usage: {
+      apiInputTokens: input,
+      apiOutputTokens: output,
+      apiCacheReadTokens: 0,
+      apiCacheWriteTokens: 0,
+      estimatedTokens: 0,
+      tools: {},
+    },
+  })
+
+  it('两代各一张：用量相加、按当前单价表计价（与活引擎同一形状）', () => {
+    writeFileSync(
+      join(HOME, 'pricing.json'),
+      JSON.stringify({
+        providers: {
+          test: {
+            model: {
+              currency: 'USD',
+              inputPerM: 1,
+              outputPerM: 2,
+              cacheReadPerM: 0,
+              cacheWritePerM: 0,
+            },
+          },
+        },
+      }),
+    )
+    writeDiskLog('sess-1', [
+      ...EVENTS,
+      snapshot(T0 + 30, 1000, 100),
+      {
+        type: 'session/start',
+        at: T0 + 1000,
+        sessionId: 'sess-1',
+        provider: 'test',
+        model: 'model',
+      },
+      snapshot(T0 + 1010, 500, 50),
+    ])
+
+    const result = sessionAudit(undefined, META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.usage).toMatchObject({
+      apiInputTokens: 1500,
+      apiOutputTokens: 150,
+    })
+    // 1500/1e6*1 + 150/1e6*2 = 0.0018
+    expect(result.audit.cost).toMatchObject({ kind: 'ok', currency: 'USD' })
+    if (result.audit.cost.kind !== 'ok') throw new Error('unreachable')
+    expect(result.audit.cost.amount).toBeCloseTo(0.0018, 10)
+  })
+
+  it('有一代没写快照：报告带 warnings，说清覆盖了几代', () => {
+    writeDiskLog('sess-1', [
+      ...EVENTS,
+      snapshot(T0 + 30, 1000, 100),
+      {
+        type: 'session/start',
+        at: T0 + 1000,
+        sessionId: 'sess-1',
+        provider: 'test',
+        model: 'model',
+      },
+    ])
+
+    const result = sessionAudit(undefined, META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.usage).toMatchObject({ apiInputTokens: 1000 })
+    expect(result.warnings).toEqual([expect.stringContaining('1 of 2 engine generations')])
+  })
+})

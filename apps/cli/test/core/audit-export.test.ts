@@ -3,7 +3,12 @@ import type { SessionEvent } from '../../src/core/session-log'
 import { interruptedCallNotice } from '../../src/core/session-log'
 import type { ClassifierRulingRecord } from '../../src/core/permission-audit'
 import type { UsageSummary } from '../../src/core/usage-tracker'
-import { formatAuditSummary, rulingsInWindow, summarizeAudit } from '../../src/core/audit-export'
+import {
+  foldUsageSnapshots,
+  formatAuditSummary,
+  rulingsInWindow,
+  summarizeAudit,
+} from '../../src/core/audit-export'
 
 /**
  * `/audit export` 的报告体。纯函数：会话说它记了什么，就写什么 —— 不补、不猜。
@@ -263,5 +268,108 @@ describe('报告可以来自「没有本进程用量」的来源（磁盘日志�
     expect(out).toContain('unavailable')
     expect(out).toContain('no live engine')
     expect(out).not.toContain('$0')
+  })
+})
+
+describe('foldUsageSnapshots — 跨引擎代的用量', () => {
+  const start = (at: number): SessionEvent => ({
+    type: 'session/start',
+    at,
+    sessionId: 'sess-1',
+    provider: 'test',
+    model: 'model',
+  })
+
+  it('每代取最后一张快照再相加：同代内是累计值，相加会重复计', () => {
+    const events: SessionEvent[] = [
+      start(T0),
+      {
+        type: 'usage/snapshot',
+        at: T0 + 10,
+        usage: usage({
+          apiInputTokens: 100,
+          apiOutputTokens: 50,
+          apiCacheReadTokens: 10,
+          apiCacheWriteTokens: 5,
+          tools: { Read: { inputTokens: 100, outputTokens: 50, calls: 1 } },
+        }),
+      },
+      {
+        type: 'usage/snapshot',
+        at: T0 + 20,
+        usage: usage({
+          apiInputTokens: 200,
+          apiOutputTokens: 80,
+          apiCacheReadTokens: 10,
+          apiCacheWriteTokens: 5,
+          tools: { Read: { inputTokens: 200, outputTokens: 80, calls: 2 } },
+        }),
+      },
+      start(T0 + 1000),
+      {
+        type: 'usage/snapshot',
+        at: T0 + 1010,
+        usage: usage({
+          apiInputTokens: 300,
+          apiOutputTokens: 20,
+          apiCacheReadTokens: 0,
+          apiCacheWriteTokens: 0,
+          tools: {},
+        }),
+      },
+    ]
+
+    const folded = foldUsageSnapshots(events)
+    if (!folded) throw new Error('unreachable')
+    expect(folded.usage).toMatchObject({
+      apiInputTokens: 500, // 200 (last of gen 1) + 300, not 100+200+300
+      apiOutputTokens: 100,
+      apiCacheReadTokens: 10,
+      apiCacheWriteTokens: 5,
+    })
+    expect(folded.usage.tools.Read).toEqual({ inputTokens: 200, outputTokens: 80, calls: 2 })
+    expect(folded).toMatchObject({ measuredGenerations: 2, generations: 2 })
+  })
+
+  it('有引擎代却没写快照：measurable 的代少于日志里的代', () => {
+    const events: SessionEvent[] = [
+      start(T0),
+      { type: 'usage/snapshot', at: T0 + 5, usage: usage({ apiInputTokens: 10 }) },
+      start(T0 + 1000),
+    ]
+    const folded = foldUsageSnapshots(events)
+    if (!folded) throw new Error('unreachable')
+    expect(folded).toMatchObject({ measuredGenerations: 1, generations: 2 })
+    expect(folded.usage.apiInputTokens).toBe(10)
+  })
+
+  it('没有任何快照：返回 null，而不是全 0 的用量', () => {
+    expect(foldUsageSnapshots([start(T0)])).toBeNull()
+    expect(foldUsageSnapshots([])).toBeNull()
+  })
+})
+
+describe('summarizeAudit — 用量快照不算会话事件', () => {
+  it('快照不进 session.events：它记的是读数，不是发生过的事', () => {
+    const events: SessionEvent[] = [
+      {
+        type: 'session/start',
+        at: T0,
+        sessionId: 'sess-1',
+        provider: 'test',
+        model: 'model',
+      },
+      { type: 'usage/snapshot', at: T0 + 1, usage: usage() },
+      { type: 'tool/call', at: T0 + 2, id: 'a', name: 'Read', input: {} },
+    ]
+    const report = summarizeAudit({
+      events,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+    expect(report.session.events).toBe(2)
+    expect(report.tools.calls).toBe(1)
   })
 })

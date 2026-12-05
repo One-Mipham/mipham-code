@@ -18,6 +18,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  foldUsageSnapshots,
   rulingsInWindow,
   summarizeAudit,
   type AuditCost,
@@ -73,8 +74,8 @@ const LIVE_SCOPE =
   'rebuilt (idle eviction) or the daemon restarts'
 
 const DISK_SCOPE =
-  'on-disk daemon session log — history outlives the engine; token usage is not recorded ' +
-  'there, so none is reported'
+  'on-disk daemon session log — history outlives the engine; usage snapshots are written ' +
+  'once per completed turn, so a turn cut off before its snapshot is not covered'
 
 /** Same cap as the insights reader: one pathological log must not become a huge sync read. */
 const MAX_LOG_BYTES = 20 * 1024 * 1024
@@ -228,28 +229,52 @@ export function sessionAudit(
     const times = validTimes(disk.events)
     const firstAt = times.length > 0 ? Math.min(...times) : now
     const lastAt = times.length > 0 ? Math.max(...times) : now
+    // Usage snapshots are cumulative per engine generation; take the last of
+    // each and sum. No snapshots at all ⇒ this log never measured usage, and the
+    // report says so instead of printing zeroes.
+    const folded = foldUsageSnapshots(disk.events)
+    let cost: AuditCost
+    if (!folded) {
+      cost = {
+        kind: 'unavailable',
+        reason: 'the session log carries no usage snapshots (written once per completed turn)',
+      }
+    } else {
+      const loaded = loadPriceBook()
+      cost = loaded.error
+        ? { kind: 'file-error', error: loaded.error }
+        : estimateCost(loaded.book, meta.provider, meta.model, {
+            inputTokens: folded.usage.apiInputTokens,
+            outputTokens: folded.usage.apiOutputTokens,
+            cacheReadTokens: folded.usage.apiCacheReadTokens,
+            cacheWriteTokens: folded.usage.apiCacheWriteTokens,
+          })
+    }
+    const warnings: string[] = []
+    if (disk.skippedLines > 0) {
+      warnings.push(
+        `${disk.skippedLines} malformed line(s) in the daemon session log were skipped ` +
+          `— the report covers only the lines that parsed`,
+      )
+    }
+    if (folded && folded.measuredGenerations < folded.generations) {
+      warnings.push(
+        `usage covers ${folded.measuredGenerations} of ${folded.generations} engine ` +
+          `generations — a generation that ended before its first completed turn left ` +
+          `no snapshot`,
+      )
+    }
     return {
       available: true,
       scope: DISK_SCOPE,
-      ...(disk.skippedLines > 0
-        ? {
-            warnings: [
-              `${disk.skippedLines} malformed line(s) in the daemon session log were skipped ` +
-                `— the report covers only the lines that parsed`,
-            ],
-          }
-        : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
       audit: summarizeAudit({
         events: disk.events,
         // Window ends at the last logged event, not "now": this session has no
         // live engine, so later rulings belong to something else.
         rulings: times.length > 0 ? rulingsInWindow(readClassifierRulings(), firstAt, lastAt) : [],
-        usage: null,
-        cost: {
-          kind: 'unavailable',
-          reason:
-            'token usage is tracked in memory per engine and is not written to the session log',
-        },
+        usage: folded?.usage ?? null,
+        cost,
         meta: reportMeta(meta, now),
       }),
     }

@@ -87,6 +87,77 @@ export function rulingsInWindow(
   })
 }
 
+export interface FoldedUsage {
+  usage: UsageSummary
+  /** Engine generations that wrote at least one snapshot. */
+  measuredGenerations: number
+  /** Engine generations the log shows (one `session/start` each). */
+  generations: number
+}
+
+function emptyUsage(): UsageSummary {
+  return {
+    apiInputTokens: 0,
+    apiOutputTokens: 0,
+    apiCacheReadTokens: 0,
+    apiCacheWriteTokens: 0,
+    estimatedTokens: 0,
+    tools: {},
+  }
+}
+
+/** Adds one generation's summary into `total`. Disk data is untrusted — missing numbers count as 0. */
+function addUsage(total: UsageSummary, s: UsageSummary): void {
+  total.apiInputTokens += s.apiInputTokens || 0
+  total.apiOutputTokens += s.apiOutputTokens || 0
+  total.apiCacheReadTokens += s.apiCacheReadTokens || 0
+  total.apiCacheWriteTokens += s.apiCacheWriteTokens || 0
+  total.estimatedTokens += s.estimatedTokens || 0
+  for (const [name, t] of Object.entries(s.tools ?? {})) {
+    const acc = (total.tools[name] ??= { inputTokens: 0, outputTokens: 0, calls: 0 })
+    acc.inputTokens += t?.inputTokens || 0
+    acc.outputTokens += t?.outputTokens || 0
+    acc.calls += t?.calls || 0
+  }
+}
+
+/**
+ * Fold the `usage/snapshot` records in a session log into one summary.
+ *
+ * Snapshots are **cumulative within one engine generation**, so only the last
+ * one of each generation counts; generations are then summed. Summing every
+ * snapshot would multiply a session's usage by its turn count.
+ *
+ * Returns `null` when the log carries no snapshots at all — that source did not
+ * measure usage, which is not the same as measuring zero.
+ */
+export function foldUsageSnapshots(events: SessionEvent[]): FoldedUsage | null {
+  const lastPerGeneration: UsageSummary[] = []
+  let current: UsageSummary | null = null
+  let generations = 0
+
+  for (const event of events) {
+    if (event.type === 'session/start') {
+      generations++
+      if (current) lastPerGeneration.push(current)
+      current = null
+    } else if (event.type === 'usage/snapshot') {
+      current = event.usage
+    }
+  }
+  if (current) lastPerGeneration.push(current)
+  if (lastPerGeneration.length === 0) return null
+
+  const usage = emptyUsage()
+  for (const s of lastPerGeneration) addUsage(usage, s)
+  return {
+    usage,
+    measuredGenerations: lastPerGeneration.length,
+    // A snapshot before any `session/start` still belongs to some generation.
+    generations: Math.max(generations, lastPerGeneration.length),
+  }
+}
+
 const UNNAMED = '(unnamed tool)'
 const UNMATCHED = '(unmatched tool)'
 
@@ -103,6 +174,9 @@ export function summarizeAudit(input: {
 
   let calls = 0
   let failures = 0
+  // `usage/snapshot` records a reading, not something that happened; counting it
+  // as a session event would make the number move with turn count alone.
+  let activityEvents = 0
   let unknownOutcome = 0
   let userMessages = 0
   let assistantMessages = 0
@@ -132,6 +206,8 @@ export function summarizeAudit(input: {
   }
 
   for (const event of input.events) {
+    if (event.type === 'usage/snapshot') continue
+    activityEvents++
     if (Number.isFinite(event.at) && event.at > 0) {
       firstAt = firstAt === null ? event.at : Math.min(firstAt, event.at)
       lastAt = lastAt === null ? event.at : Math.max(lastAt, event.at)
@@ -188,7 +264,7 @@ export function summarizeAudit(input: {
       ...input.meta,
       startedAt: firstAt === null ? null : new Date(firstAt).toISOString(),
       endedAt: lastAt === null ? null : new Date(lastAt).toISOString(),
-      events: input.events.length,
+      events: activityEvents,
       permissionMode,
     },
     messages: { user: userMessages, assistant: assistantMessages },
@@ -233,7 +309,7 @@ export function formatAuditSummary(report: AuditReport, path: string): string {
     `Tools: ${report.tools.calls} calls · ${report.tools.failures} failures${report.tools.unknownOutcome > 0 ? ` · ${report.tools.unknownOutcome} outcome unknown` : ''}`,
     `Permission: ${allowed} allowed · ${denied} denied (${report.permission.note})`,
     report.usage === null
-      ? 'Usage: not measured in this process (this report was built from a log)'
+      ? 'Usage: not measured — the source carries no usage snapshots (they are written once per completed turn)'
       : `Usage: input ${report.usage.apiInputTokens.toLocaleString()} · cache read ${report.usage.apiCacheReadTokens.toLocaleString()} · cache write ${report.usage.apiCacheWriteTokens.toLocaleString()} · output ${report.usage.apiOutputTokens.toLocaleString()}`,
     formatCost(report.cost),
     `Wrote ${path}`,

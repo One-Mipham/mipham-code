@@ -414,3 +414,46 @@ describe('SessionWorker — 统计帧', () => {
     })
   })
 })
+
+// ============================================================
+// 用量快照：引擎在内存里的用量会随驱逐/重启消失，审计需要一份落盘的
+//
+// 写侧只在**本轮结束后**追加一张累计快照。跨代读侧按代取最后一张再相加，
+// 所以同代内多张快照不是重复计数 —— 它们是同一代的后写覆盖前写。
+// ============================================================
+
+describe('SessionWorker — 用量快照', () => {
+  it('每轮结束把本代累计用量追加到会话日志', async () => {
+    const appended: unknown[] = []
+    const summary = {
+      apiInputTokens: 100,
+      apiOutputTokens: 10,
+      apiCacheReadTokens: 5,
+      apiCacheWriteTokens: 0,
+      estimatedTokens: 0,
+      tools: {},
+    }
+    const engine = {
+      ...scriptedEngine([
+        { type: 'usage', inputTokens: 100, outputTokens: 10 },
+        { type: 'text', content: 'ok' },
+        { type: 'stop' },
+      ]),
+      getUsageTracker: () => ({ getSummary: () => summary }),
+      getContext: () => ({
+        getMessages: () => [],
+        getLog: () => ({ append: (event: unknown) => appended.push(event) }),
+      }),
+    } as any
+
+    const worker = new SessionWorker(engine, makeDb() as any, { ...SESSION })
+    expect(await worker.processPrompt('hi')).toEqual({ ok: true })
+
+    const snap = appended.find(
+      (e): e is { type: string; at: number; usage: typeof summary } =>
+        !!e && typeof e === 'object' && (e as { type?: string }).type === 'usage/snapshot',
+    )
+    expect(snap?.usage).toEqual(summary)
+    expect(Number.isFinite(snap?.at)).toBe(true)
+  })
+})

@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Message, ToolUseContent, ToolResultContent, ToolResult } from '../shared/types'
 import type { CheckerDecision } from './post-flight-checker'
+import type { UsageSummary } from './usage-tracker'
 import { appendRegularFileSync, readRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
 
@@ -46,6 +47,15 @@ export type SessionEvent =
   // 合用一个类型会让「这份日志里哪些轮被摘要过」的答案变成错的。
   | { type: 'rewind'; at: number; messages: Message[] }
   | { type: 'checker/decision'; at: number; toolName: string; decision: CheckerDecision }
+  /**
+   * 本代引擎的**累计**用量，每个回合结束写一张。
+   *
+   * 用量在内存里按引擎代累计，引擎被驱逐/重启后随进程消失 —— 而磁盘日志活得更久。
+   * 快照让「引擎已经没了」的会话仍能被审计计价。读侧**按代取最后一张再相加**：
+   * 同代内后写的覆盖先写的（累计值），跨代相加；同代内直接相加会重复计数。
+   * 它记的是读数而不是发生过的事，故不计入审计的 `session.events`。
+   */
+  | { type: 'usage/snapshot'; at: number; usage: UsageSummary }
 
 export function messageToEvents(msg: Message, at = 0): SessionEvent[] {
   if (msg.role === 'user') {
@@ -504,6 +514,9 @@ export function isValidEvent(e: unknown): e is SessionEvent {
     case 'rewind':
       // 同上：回退也是整份投影替换，坏元素同样会让投影崩
       return Array.isArray(ev.messages) && ev.messages.every(isValidMessage)
+    case 'usage/snapshot':
+      // 折叠侧会读 `usage` 的四个桶：缺了它，读取会崩，而不是少算一轮
+      return !!ev.usage && typeof ev.usage === 'object'
     default:
       return true
   }
