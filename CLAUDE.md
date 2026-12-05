@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：5,986 测试（5,981 passed + 5 skipped，466 文件）
+测试：5,991 测试（5,986 passed + 5 skipped，466 文件）
 
 ---
 
@@ -110,7 +110,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 466 个测试文件，5986 个测试
+│   │   ├── test/               # 466 个测试文件，5991 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -136,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（5986 个测试）
+pnpm test         # vitest run（5991 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -281,7 +281,7 @@ ClientHello 时定死，**早于** nginx 的 SNI 回调；官方 wontfix 到 1.2
 - `context.ts` — 上下文管理（系统提示、历史压缩）
 - `permission.ts` — 权限控制（**内部枚举 5 档**：default/acceptEdits/plan/auto/bypassPermissions；Shift+Tab 转盘只有 4 档（`default → acceptEdits → plan → auto`），`bypassPermissions` **合法但不在转盘上**（用户级 `config.yml` / 用户级 `settings.json` 的 `permissions.defaultMode` / `--permission` / `MIPHAM_DAEMON_PERMISSION` 指名可达；项目级那两个文件**不是门**）—— CC 也是这个结构，其描述表列它、转盘数组不列。**第 6 档 `dontAsk` 刻意不加**（我们与 CC 的 `default` 行为本就等于 CC 的 `dontAsk` —— 没有弹窗，`ask` 即硬拒）。`permissionRestrictions`（forbiddenModes/maxAllowedMode）org 级强制降级，请求被禁模式时 fail-closed）
 - `hooks.ts` — 生命周期钩子（13 种事件，含 SubagentStart/Stop/PostToolUseFailure）
-- `budget.ts` — **会话费用闸**（`--max-cost <usd>` 或用户级 `~/.mipham/settings.json` 的 `limits.maxCostUsd`，flag 优先）。施加点 = `ProviderRegistry.chat` **请求前**检查 —— 主线、子代理、摘要调用都经此。**算不出钱的请求一律拒绝并说明原因**（无 `pricing.json` 条目 / 单价非 USD / 缺缓存单价），不做汇率换算、不按 0 计。同批补上 `UsageTracker` 此前漏记的三条实报路径：工具续轮、`max_tokens` 续写、轮次耗尽的强制总结；provider 不上报 usage 时按纯文本字符估算（图片 base64 不计）。daemon 的共享 registry 尚未接线（按会话账未设计）
+- `budget.ts` — **会话费用闸**（`--max-cost <amount>` + `--max-cost-currency USD|CNY`，或用户级 `~/.mipham/settings.json` 的 `limits.maxCost {amount, currency}`；flag 优先）。施加点 = `ProviderRegistry.chat` **请求前**检查 —— 主线、子代理、摘要调用都经此。**算不出钱的请求一律拒绝并说明原因**（无 `pricing.json` 条目 / 币种与帽子不一致 / 缺缓存单价），不做汇率换算、不按 0 计。同批补上 `UsageTracker` 此前漏记的三条实报路径：工具续轮、`max_tokens` 续写、轮次耗尽的强制总结；provider 不上报 usage 时按纯文本字符估算（图片 base64 不计）。daemon 的共享 registry 尚未接线（按会话账未设计）
 - `instructions.ts` — 指令加载链（集团/公司/用户层 + git 根→cwd 递归项目层；逐目录读 AGENTS.md / AGENTS.override.md / CLAUDE.md / MIPHAM.md 三格式，就近优先、读全部不丢弃）
 - `rules-loader.ts` — 路径作用域规则（.mipham/rules/\*.md → glob 匹配 → 自动注入）。**已于 2.37.3 接线**：`index.tsx` 启动时 `new RulesLoader(process.cwd())` + `engine.setRulesLoader()`（setter 自带 `load()`）；注入点在**两处**工具执行后 —— `process()` 首轮（`engine.ts:760`）与 `continueWithTools()` 多轮（引擎多轮循环末尾），只接前者会让规则迟一轮用户输入才生效。以下为接线前的原始诊断（保留备查）：`new RulesLoader` 全历史零出现，`engine.ts:339` 的 `setRulesLoader` 零调用点（自 e2be832「Sprint 5 — rules system」起只有定义没有接线），`engine.ts:24` 该 import 的符号仅用于类型位故转换时被丢弃 → 模块从不加载、守卫永远早退；knip 未报（只看到 import 边），系覆盖率实测发现。**daemon 侧已于 2.44.0 收口**（`daemon/engine-capabilities.ts` 的 `wireDaemonEngine` + 源码对等/行为两条守卫）；原文写的「constitution 一个都没接」是误报 —— `align:` 全仓库无人声明，宪法执行链一直是活的
 
@@ -333,10 +333,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 137     | 2272     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** 等                                                                                                                                         |
+| core            | 137     | 2274     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** 等                                                                                                                                         |
 | tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 39      | 297      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`）                                                                                        |
-| ui              | 62      | 651      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 62      | 652      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 14      | 229      | anthropic / openai-compat / registry / llm-replay / bootstrap                                                                                                                                                                        |
@@ -344,7 +344,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | lsp             | 4       | 21       | protocol / config / client / auto（`Diagnostics` 工具 + 写后自动注入）                                                                                                                                                               |
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
-| shared          | 12      | 197      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
+| shared          | 12      | 199      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 20      | 164      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags / **print-mode（非交互）** / **stream-json 多轮** / **CI flag 接线**                                                      |
 | skills          | 8       | 82       | sanitizer / marketplace / fork-executor / skill-assets                                                                                                                                                                               |
 | config          | 14      | 168      | credential-crypto / loader-encryption / defaults / settings-json / preferences / model-context-window / sandbox-mode                                                                                                                 |
@@ -356,7 +356,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **466** | **5986** | 0 失败（5,981 passed + 5 skipped，466 文件）                                                                                                                                                                                         |
+| **合计**        | **466** | **5991** | 0 失败（5,986 passed + 5 skipped，466 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

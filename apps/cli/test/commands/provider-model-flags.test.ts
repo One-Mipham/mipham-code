@@ -148,7 +148,10 @@ describe('广告与实现一致', () => {
   it('--help 的 Flags 段列了这两个 flag（广告的能力必须有落点）', () => {
     const flagsAt = BIN_SRC.indexOf('Flags:')
     expect(flagsAt, '找不到帮助里的 Flags 段').toBeGreaterThan(-1)
-    const help = BIN_SRC.slice(flagsAt, flagsAt + 1_500)
+    // The window only has to reach the end of the Flags section; it was 1,500
+    // until two cost-cap lines pushed --provider/--model past it. Keep it well
+    // above the section length so unrelated flag additions do not fail this.
+    const help = BIN_SRC.slice(flagsAt, flagsAt + 3_000)
     expect(help).toContain('--provider <id>')
     expect(help).toContain('--model <id>')
     // 说明各自覆盖 config.yml —— 用户读到的优先级必须与 `||` 的次序是同一条。

@@ -601,11 +601,13 @@ export interface SettingsJson {
    */
   projectClassifierSkipped?: true
   /**
-   * Session spending cap, in USD. Read from the **user-level** file only: a
-   * repository must not be able to set — or quietly raise — the operator's cap
-   * any more than it can choose the approval gate. Enforced by `core/budget.ts`.
+   * Session spending cap. Read from the **user-level** file only: a repository
+   * must not be able to set — or quietly raise — the operator's cap any more
+   * than it can choose the approval gate. The currency must match the entries
+   * in the user's own `pricing.json`; no FX conversion is done. Enforced by
+   * `core/budget.ts`.
    */
-  limits?: { maxCostUsd: number }
+  limits?: { maxCost: { amount: number; currency: 'USD' | 'CNY' } }
   /**
    * The subset of `hooks` that came from the project-level file — the entries
    * the workspace-trust gate governs. Absent unless the caller vouched for the
@@ -671,7 +673,7 @@ export function loadSettingsJson(
   let projectAllowSkipped = false
   let projectClassifierSkipped = false
   let disableAllHooks = false
-  let limits: { maxCostUsd: number } | undefined
+  let limits: { maxCost: { amount: number; currency: 'USD' | 'CNY' } } | undefined
   // The project file's entries, kept out of the merge so provenance survives it.
   const projectHooks: SettingsHooks = {}
 
@@ -746,7 +748,7 @@ export function loadSettingsJson(
           parsed.limits !== null &&
           typeof parsed.limits === 'object' &&
           !Array.isArray(parsed.limits)
-            ? (parsed.limits as { maxCostUsd?: unknown }).maxCostUsd
+            ? (parsed.limits as { maxCost?: unknown }).maxCost
             : undefined
         if (declared !== undefined) {
           if (isProject) {
@@ -754,18 +756,30 @@ export function loadSettingsJson(
             // decision that belongs to the operator, and a file arriving with
             // the code must not move it in either direction.
             process.stderr.write(
-              `⚠ Mipham Code: ignoring limits.maxCostUsd from ${path} — a repository cannot set your ` +
+              `⚠ Mipham Code: ignoring limits.maxCost from ${path} — a repository cannot set your ` +
                 `spending cap; set it in ${join(MIPHAM_HOME, 'settings.json')}.\n`,
             )
-          } else if (typeof declared === 'number' && Number.isFinite(declared) && declared >= 0) {
-            limits = { maxCostUsd: declared }
           } else {
-            // A typo here means "no cap" — the dangerous direction. Say it loudly;
-            // there is no applier downstream that would notice.
-            process.stderr.write(
-              `⚠ Mipham Code: ignoring limits.maxCostUsd from ${path} — expected a finite number >= 0, ` +
-                `got ${JSON.stringify(declared)}.\n`,
-            )
+            const v = declared as { amount?: unknown; currency?: unknown } | null
+            if (
+              v !== null &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              typeof v.amount === 'number' &&
+              Number.isFinite(v.amount) &&
+              v.amount >= 0 &&
+              (v.currency === 'USD' || v.currency === 'CNY')
+            ) {
+              limits = { maxCost: { amount: v.amount, currency: v.currency } }
+            } else {
+              // A typo here means "no cap" — the dangerous direction. Say it loudly;
+              // there is no applier downstream that would notice.
+              process.stderr.write(
+                `⚠ Mipham Code: ignoring limits.maxCost from ${path} — expected ` +
+                  `{ "amount": <finite number >= 0>, "currency": "USD" | "CNY" }, got ` +
+                  `${JSON.stringify(declared)}.\n`,
+              )
+            }
           }
         }
       }

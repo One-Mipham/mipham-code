@@ -136,10 +136,10 @@ interface RunOptions {
   /** Tool-round budget per turn, from `--max-turns <n>`. */
   maxTurns?: number
   /**
-   * Session spending cap in USD, from `--max-cost <usd>`. Falls back to the
-   * user-level `limits.maxCostUsd`; the flag wins when both are present.
+   * Session spending cap, from `--max-cost` (+ `--max-cost-currency`). Falls
+   * back to the user-level `limits.maxCost`; the flag wins when both are present.
    */
-  maxCost?: number
+  maxCost?: import('./core/budget').BudgetLimit
   /**
    * OS command sandbox, resolved by the bin entry (`--sandbox` > `MIPHAM_SANDBOX`).
    * When absent, the **user-level** config decides; project config cannot turn it off.
@@ -578,16 +578,17 @@ export async function runApp(options: RunOptions): Promise<void> {
   // cannot be priced fails closed at request time (see `core/budget.ts`). The
   // registry is the gate because every model call — main loop, sub-agents,
   // summarizer — goes through it.
-  const maxCostUsd = options.maxCost ?? settingsJson.limits?.maxCostUsd
-  if (maxCostUsd !== undefined) {
+  const maxCost = options.maxCost ?? settingsJson.limits?.maxCost
+  if (maxCost !== undefined) {
     const prices = loadPriceBook()
     if (prices.error !== undefined) {
       process.stderr.write(
-        `⚠ Mipham Code: the cost cap is set ($${maxCostUsd}) but the price file could not be ` +
-          `read — every model request will be refused until it is fixed. (${prices.error})\n`,
+        `⚠ Mipham Code: the cost cap is set (${maxCost.currency} ${maxCost.amount}) but the price ` +
+          `file could not be read — every model request will be refused until it is fixed. ` +
+          `(${prices.error})\n`,
       )
     }
-    registry.setBudget(new CostBudget(maxCostUsd, prices.book, prices.error))
+    registry.setBudget(new CostBudget(maxCost, prices.book, prices.error))
   }
 
   // Attach `auto` mode's classifier here, where the provider registry exists —

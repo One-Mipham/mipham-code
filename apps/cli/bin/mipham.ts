@@ -1314,8 +1314,9 @@ Flags:
   --output-format <fmt>      With -p: text | json | stream-json (default: text)
   --input-format <fmt>       With -p: text | stream-json (NDJSON messages on stdin)
   --max-turns <n>            Tool-round budget per turn (1..1000, default: 100)
-  --max-cost <usd>           Stop before the next request once this much is spent
-                             (needs USD prices in ~/.mipham/pricing.json)
+  --max-cost <amount>        Stop before the next request once this much is spent
+  --max-cost-currency <c>    Currency of --max-cost: USD | CNY (default: USD)
+                             (needs matching prices in ~/.mipham/pricing.json)
   --dump-config              Print the assembled profile tree
   --profile <name>           Profile for --dump-config (default: default)
   --safe-mode                Skip custom agents, skills, hooks, plugins
@@ -1563,7 +1564,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   }
 
   // `--max-cost`: a session spending cap, in USD. Enforced by the provider
-  // registry before every request; the flag wins over `limits.maxCostUsd`.
+  // registry before every request; the flag wins over `limits.maxCost`.
   const maxCostFlag = parseMaxCostFlag(process.argv.slice(2))
   if (maxCostFlag.kind === 'error') {
     console.error(maxCostFlag.message)
@@ -1663,7 +1664,10 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       model: modelFlag,
       print,
       maxTurns: maxTurnsFlag.kind === 'ok' ? maxTurnsFlag.turns : undefined,
-      maxCost: maxCostFlag.kind === 'ok' ? maxCostFlag.usd : undefined,
+      maxCost:
+        maxCostFlag.kind === 'ok'
+          ? { amount: maxCostFlag.amount, currency: maxCostFlag.currency }
+          : undefined,
       sandbox: sandboxMode,
     })
   } catch (err: unknown) {

@@ -57,6 +57,7 @@ const KNOWN_FLAGS = [
   '--input-format',
   '--max-turns',
   '--max-cost',
+  '--max-cost-currency',
   '--cwd',
   '--sandbox',
 ]
@@ -93,6 +94,7 @@ const VALUE_FLAGS = [
   '--input-format',
   '--max-turns',
   '--max-cost',
+  '--max-cost-currency',
   '--cwd',
   '--sandbox',
 ]
@@ -335,39 +337,67 @@ export function parseMaxTurnsFlag(args: string[]): ParsedMaxTurns {
 }
 
 export type ParsedMaxCost =
-  { kind: 'none' } | { kind: 'ok'; usd: number } | { kind: 'error'; message: string }
+  | { kind: 'none' }
+  | { kind: 'ok'; amount: number; currency: 'USD' | 'CNY' }
+  | { kind: 'error'; message: string }
 
 /**
- * `--max-cost <usd>`: stop before the next model request once this much has been
- * spent. Zero is legal and means "send no requests at all" — an odd choice, but
- * a deliberate one, and refusing it here would be inventing a different rule.
- * The value is **USD**: the cap is compared against USD price entries only, and
- * a CNY-priced model is refused rather than converted at a rate we invented.
+ * `--max-cost <amount> [--max-cost-currency USD|CNY]`: stop before the next
+ * model request once this much has been spent. Zero is legal and means "send no
+ * requests at all" — an odd choice, but a deliberate one, and refusing it here
+ * would be inventing a different rule.
+ *
+ * The currency defaults to USD and must match the user's `pricing.json` entries;
+ * a model priced in the other currency is refused rather than converted at a
+ * rate we invented. The currency is a separate flag rather than a suffix on the
+ * amount — `--max-cost 70cny` is a value this parser would otherwise have to
+ * half-read.
  */
 export function parseMaxCostFlag(args: string[]): ParsedMaxCost {
-  const eqForm = args.find((a) => a.startsWith('--max-cost='))
-  if (eqForm) {
-    return {
-      kind: 'error',
-      message: `--max-cost takes its value as a separate argument: mipham --max-cost <usd> (got "${eqForm}")`,
+  for (const name of ['--max-cost', '--max-cost-currency'] as const) {
+    const eqForm = args.find((a) => a.startsWith(`${name}=`))
+    if (eqForm) {
+      return {
+        kind: 'error',
+        message: `${name} takes its value as a separate argument (got "${eqForm}")`,
+      }
     }
   }
 
   const at = args.indexOf('--max-cost')
-  if (at === -1) return { kind: 'none' }
+  const currencyAt = args.indexOf('--max-cost-currency')
+  if (at === -1) {
+    if (currencyAt !== -1) {
+      return { kind: 'error', message: '--max-cost-currency only applies with --max-cost' }
+    }
+    return { kind: 'none' }
+  }
 
   const raw = args[at + 1]
   if (raw === undefined || raw.startsWith('-') || raw.trim() === '') {
-    return { kind: 'error', message: 'Usage: mipham --max-cost <usd> (a finite number >= 0)' }
+    return { kind: 'error', message: 'Usage: mipham --max-cost <amount> (a finite number >= 0)' }
   }
-  const usd = Number(raw.trim())
-  if (!Number.isFinite(usd) || usd < 0) {
+  const amount = Number(raw.trim())
+  if (!Number.isFinite(amount) || amount < 0) {
     return {
       kind: 'error',
       message: `--max-cost must be a finite number >= 0 (got "${raw}")`,
     }
   }
-  return { kind: 'ok', usd }
+
+  let currency: 'USD' | 'CNY' = 'USD'
+  if (currencyAt !== -1) {
+    const rawCurrency = args[currencyAt + 1]
+    if (rawCurrency !== 'USD' && rawCurrency !== 'CNY') {
+      return {
+        kind: 'error',
+        message: `--max-cost-currency must be USD or CNY (got "${rawCurrency ?? ''}")`,
+      }
+    }
+    currency = rawCurrency
+  }
+
+  return { kind: 'ok', amount, currency }
 }
 
 export type InputFormat = 'text' | 'stream-json'

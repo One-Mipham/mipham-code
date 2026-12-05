@@ -132,7 +132,7 @@
       "incomplete": "估算费用: 无法估算 —— 价格表缺少 {missing}。",
       "file_error": "估算费用: 价格文件无法读取 —— {error}",
       "caveat": "（按当前模型单价估算整段会话；中途换过模型会有偏差）",
-      "budget": "费用上限: ${limit} · 已花 ${spent} · 剩余 ${remaining}",
+      "budget": "费用上限: {symbol}{limit} · 已花 {symbol}{spent} · 剩余 {symbol}{remaining}",
       "budget_exceeded": "已到费用上限 —— 提高上限前，后续模型请求会被拒绝。"
     },
     "model": {

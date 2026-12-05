@@ -739,9 +739,10 @@ function sessionBillingLines(
   if (budget) {
     lines.push(
       t('commands.cost.budget', {
-        limit: formatCostAmount(budget.limitUsd),
-        spent: formatCostAmount(budget.spentUsd),
-        remaining: formatCostAmount(budget.remainingUsd),
+        symbol: CURRENCY_SYMBOLS[budget.currency] ?? '',
+        limit: formatCostAmount(budget.limit),
+        spent: formatCostAmount(budget.spent),
+        remaining: formatCostAmount(budget.remaining),
       }),
     )
     if (budget.exceeded) lines.push(t('commands.cost.budget_exceeded'))

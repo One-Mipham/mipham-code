@@ -899,7 +899,7 @@ export class QueryEngine {
     return this.usageTracker
   }
 
-  /** Live cost-cap state (`--max-cost` / `limits.maxCostUsd`); undefined when uncapped. */
+  /** Live cost-cap state (`--max-cost` / `limits.maxCost`); undefined when uncapped. */
   getBudgetStatus(): BudgetStatus | undefined {
     return this.registry.getBudgetStatus()
   }

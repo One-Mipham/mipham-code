@@ -366,20 +366,43 @@ describe('parseMaxTurnsFlag', () => {
 })
 
 describe('parseMaxCostFlag', () => {
-  it('接受非负美元数', () => {
-    expect(parseMaxCostFlag(['--max-cost', '0'])).toEqual({ kind: 'ok', usd: 0 })
-    expect(parseMaxCostFlag(['--max-cost', '2.50'])).toEqual({ kind: 'ok', usd: 2.5 })
+  it('接受非负金额，默认 USD', () => {
+    expect(parseMaxCostFlag(['--max-cost', '0'])).toEqual({
+      kind: 'ok',
+      amount: 0,
+      currency: 'USD',
+    })
+    expect(parseMaxCostFlag(['--max-cost', '2.50'])).toEqual({
+      kind: 'ok',
+      amount: 2.5,
+      currency: 'USD',
+    })
   })
 
-  it('负数 / 非数 / 空串 都是错误', () => {
+  it('可以用 --max-cost-currency 指定 CNY（国内价格表口径）', () => {
+    expect(parseMaxCostFlag(['--max-cost', '70', '--max-cost-currency', 'CNY'])).toEqual({
+      kind: 'ok',
+      amount: 70,
+      currency: 'CNY',
+    })
+  })
+
+  it('负数 / 非数 / 空串 / 未知币种 都是错误', () => {
     for (const bad of ['-1', 'lots', '  ']) {
       expect(parseMaxCostFlag(['--max-cost', bad]).kind, bad).toBe('error')
     }
+    expect(parseMaxCostFlag(['--max-cost', '10', '--max-cost-currency', 'EUR']).kind).toBe('error')
   })
 
-  it('缺值与 = 形式是错误', () => {
+  it('缺值与 = 形式是错误（两个 flag 都是）', () => {
     expect(parseMaxCostFlag(['--max-cost']).kind).toBe('error')
     expect(parseMaxCostFlag(['--max-cost=5']).kind).toBe('error')
+    expect(parseMaxCostFlag(['--max-cost', '5', '--max-cost-currency']).kind).toBe('error')
+    expect(parseMaxCostFlag(['--max-cost', '5', '--max-cost-currency=CNY']).kind).toBe('error')
+  })
+
+  it('只给币种、不给金额是错误（否则「设了帽子」的假象）', () => {
+    expect(parseMaxCostFlag(['--max-cost-currency', 'CNY']).kind).toBe('error')
   })
 
   it('未出现时返回 none', () => {
@@ -389,6 +412,12 @@ describe('parseMaxCostFlag', () => {
   it('值不会被当成未知命令', () => {
     expect(detectUnknownArgument(['--max-cost', '5', '-p', 'hi'])).toBeNull()
     expect(firstPositional(['--max-cost', '5', '-p', 'hi'])).toBeNull()
+    expect(
+      detectUnknownArgument(['--max-cost', '70', '--max-cost-currency', 'CNY', '-p', 'hi']),
+    ).toBeNull()
+    expect(
+      firstPositional(['--max-cost', '70', '--max-cost-currency', 'CNY', '-p', 'hi']),
+    ).toBeNull()
   })
 })
 

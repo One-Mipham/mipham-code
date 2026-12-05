@@ -132,7 +132,7 @@
       "incomplete": "Cost estimate: cannot estimate — the price book is missing {missing}.",
       "file_error": "Cost estimate: cannot read the price file — {error}",
       "caveat": "(estimated at the current model's rates for the whole session; switching models mid-session skews it)",
-      "budget": "Cost cap: ${limit} · spent ${spent} · remaining ${remaining}",
+      "budget": "Cost cap: {symbol}{limit} · spent {symbol}{spent} · remaining {symbol}{remaining}",
       "budget_exceeded": "Cost cap reached — further model requests are refused until the cap is raised."
     },
     "model": {

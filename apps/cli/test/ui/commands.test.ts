@@ -238,7 +238,7 @@ describe('/cost session billing', () => {
     mockLoadPriceBook.mockReturnValue({ book: BOOK })
     const ctx = ctxWith(summary())
     ;(ctx as unknown as { engine: { getBudgetStatus: () => unknown } }).engine.getBudgetStatus =
-      () => ({ limitUsd: 5, spentUsd: 1.5, remainingUsd: 3.5, exceeded: false })
+      () => ({ limit: 5, currency: 'USD', spent: 1.5, remaining: 3.5, exceeded: false })
     const result = await getCommand('/cost')!(ctx, [])
 
     expect(result.content).toContain('Cost cap')
@@ -246,11 +246,22 @@ describe('/cost session billing', () => {
     expect(result.content).not.toContain('refused until the cap is raised')
   })
 
+  it('CNY 帽子显示 ¥ 符号（国内价格表口径）', async () => {
+    mockLoadPriceBook.mockReturnValue({ book: BOOK })
+    const ctx = ctxWith(summary())
+    ;(ctx as unknown as { engine: { getBudgetStatus: () => unknown } }).engine.getBudgetStatus =
+      () => ({ limit: 70, currency: 'CNY', spent: 10, remaining: 60, exceeded: false })
+    const result = await getCommand('/cost')!(ctx, [])
+
+    expect(result.content).toContain('¥70')
+    expect(result.content).toContain('¥60')
+  })
+
   it('已到上限 → 明说后续请求会被拒', async () => {
     mockLoadPriceBook.mockReturnValue({ book: BOOK })
     const ctx = ctxWith(summary())
     ;(ctx as unknown as { engine: { getBudgetStatus: () => unknown } }).engine.getBudgetStatus =
-      () => ({ limitUsd: 5, spentUsd: 5.2, remainingUsd: 0, exceeded: true })
+      () => ({ limit: 5, currency: 'USD', spent: 5.2, remaining: 0, exceeded: true })
     const result = await getCommand('/cost')!(ctx, [])
 
     expect(result.content).toContain('refused until the cap is raised')

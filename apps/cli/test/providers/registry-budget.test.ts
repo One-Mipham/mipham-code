@@ -93,14 +93,14 @@ describe('ProviderRegistry — 没有费用闸时行为不变', () => {
 
 describe('ProviderRegistry — 费用闸', () => {
   it('花到上限后，下一次请求根本不发出', async () => {
-    const budget = new CostBudget(1, BOOK)
+    const budget = new CostBudget({ amount: 1, currency: 'USD' }, BOOK)
     const { registry, calls } = setup(
       [usage(1_000_000), { type: 'text', content: 'hi' }, { type: 'stop' }],
       budget,
     )
     await drain(registry, { model: 'model', messages: [] })
     expect(calls()).toBe(1)
-    expect(budget.status().spentUsd).toBe(1)
+    expect(budget.status().spent).toBe(1)
 
     const blocked = await drain(registry, { model: 'model', messages: [] })
     expect(calls(), '被拒的请求仍然打到了 provider').toBe(1)
@@ -110,7 +110,10 @@ describe('ProviderRegistry — 费用闸', () => {
   })
 
   it('没有单价的模型：报错且不发请求', async () => {
-    const { registry, calls } = setup([{ type: 'text', content: 'hi' }], new CostBudget(1, BOOK))
+    const { registry, calls } = setup(
+      [{ type: 'text', content: 'hi' }],
+      new CostBudget({ amount: 1, currency: 'USD' }, BOOK),
+    )
     const chunks = await drain(registry, { model: 'unknown-model', messages: [] })
     expect(calls()).toBe(0)
     expect(chunks[0]!.type).toBe('error')
@@ -118,14 +121,14 @@ describe('ProviderRegistry — 费用闸', () => {
   })
 
   it('provider 不上报 usage 时用字符估算计价（否则帽子形同虚设）', async () => {
-    const budget = new CostBudget(0.0005, BOOK)
+    const budget = new CostBudget({ amount: 0.0005, currency: 'USD' }, BOOK)
     const { registry, calls } = setup([{ type: 'text', content: 'ok' }, { type: 'stop' }], budget)
     // 4000 字符 ≈ 1000 input token ⇒ $0.001，已越过 0.0005 的帽子。
     await drain(registry, {
       model: 'model',
       messages: [{ role: 'user', content: 'x'.repeat(4000) }],
     })
-    expect(budget.status().spentUsd).toBeGreaterThan(0)
+    expect(budget.status().spent).toBeGreaterThan(0)
 
     const blocked = await drain(registry, { model: 'model', messages: [] })
     expect(calls()).toBe(1)
@@ -133,7 +136,7 @@ describe('ProviderRegistry — 费用闸', () => {
   })
 
   it('估算不计图片 base64（否则一张截图就能撞穿帽子）', async () => {
-    const budget = new CostBudget(10, BOOK)
+    const budget = new CostBudget({ amount: 10, currency: 'USD' }, BOOK)
     const { registry } = setup([{ type: 'text', content: 'ok' }, { type: 'stop' }], budget)
     await drain(registry, {
       model: 'model',
@@ -151,13 +154,13 @@ describe('ProviderRegistry — 费用闸', () => {
       ],
     })
     // 13 字符文本 ≈ 3 token ⇒ ≈ $0.000003。按整段 JSON 估会变成 $0.25。
-    expect(budget.status().spentUsd).toBeLessThan(0.001)
+    expect(budget.status().spent).toBeLessThan(0.001)
   })
 
   it('缓存读按缓存单价入账（不按输入价顶替）', async () => {
-    const budget = new CostBudget(10, BOOK)
+    const budget = new CostBudget({ amount: 10, currency: 'USD' }, BOOK)
     const { registry } = setup([usage(0, 0, 1_000_000), { type: 'stop' }], budget)
     await drain(registry, { model: 'model', messages: [] })
-    expect(budget.status().spentUsd).toBeCloseTo(0.1, 6)
+    expect(budget.status().spent).toBeCloseTo(0.1, 6)
   })
 })

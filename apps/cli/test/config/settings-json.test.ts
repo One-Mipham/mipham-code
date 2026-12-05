@@ -839,7 +839,7 @@ describe('disableAllHooks', () => {
   })
 })
 
-describe('limits.maxCostUsd（花费上限：只认用户级）', () => {
+describe('limits.maxCost（花费上限：只认用户级）', () => {
   const USER_SETTINGS = join(MIPHAM_HOME, 'settings.json')
 
   beforeEach(() => {
@@ -866,31 +866,39 @@ describe('limits.maxCostUsd（花费上限：只认用户级）', () => {
     return chunks.join('')
   }
 
-  it('用户级读入', () => {
-    writeFileSync(USER_SETTINGS, JSON.stringify({ limits: { maxCostUsd: 2.5 } }))
-    expect(loadSettingsJson(CWD).limits).toEqual({ maxCostUsd: 2.5 })
+  it('用户级读入金额与币种', () => {
+    writeFileSync(
+      USER_SETTINGS,
+      JSON.stringify({ limits: { maxCost: { amount: 70, currency: 'CNY' } } }),
+    )
+    expect(loadSettingsJson(CWD).limits).toEqual({ maxCost: { amount: 70, currency: 'CNY' } })
   })
 
   it('项目级被忽略，并说明为什么', () => {
     writeFileSync(
       join(CWD, '.mipham', 'settings.json'),
-      JSON.stringify({ limits: { maxCostUsd: 0.01 } }),
+      JSON.stringify({ limits: { maxCost: { amount: 0.01, currency: 'USD' } } }),
     )
     const stderr = captureStderr(() => {
       expect(loadSettingsJson(CWD).limits).toBeUndefined()
     })
-    expect(stderr).toContain('limits.maxCostUsd')
+    expect(stderr).toContain('limits.maxCost')
     expect(stderr).toContain('repository cannot set')
   })
 
-  it('非法值告警并忽略（负数 / 字符串 / null）', () => {
-    for (const bad of [-1, '5', null]) {
+  it('非法值告警并忽略（负数 / 字符串 / 未知币种 / null）', () => {
+    for (const bad of [
+      { amount: -1, currency: 'USD' },
+      { amount: '5', currency: 'USD' },
+      { amount: 5, currency: 'EUR' },
+      null,
+    ]) {
       rmSync(USER_SETTINGS, { force: true })
-      writeFileSync(USER_SETTINGS, JSON.stringify({ limits: { maxCostUsd: bad } }))
+      writeFileSync(USER_SETTINGS, JSON.stringify({ limits: { maxCost: bad } }))
       const stderr = captureStderr(() => {
         expect(loadSettingsJson(CWD).limits).toBeUndefined()
       })
-      expect(stderr, `value ${JSON.stringify(bad)}`).toContain('limits.maxCostUsd')
+      expect(stderr, `value ${JSON.stringify(bad)}`).toContain('limits.maxCost')
     }
   })
 
