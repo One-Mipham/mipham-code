@@ -373,3 +373,41 @@ describe('summarizeAudit — 用量快照不算会话事件', () => {
     expect(report.tools.calls).toBe(1)
   })
 })
+
+describe('summarizeAudit — 会话费用帽状态', () => {
+  const events: SessionEvent[] = [
+    { type: 'session/start', at: T0, sessionId: 'sess-1', provider: 'test', model: 'model' },
+  ]
+  const budget = {
+    limit: 5,
+    currency: 'USD' as const,
+    spent: 1.5,
+    remaining: 3.5,
+    exceeded: false,
+  }
+
+  it('给了预算状态就原样带出（报告里能看到帽子用掉多少）', () => {
+    const report = summarizeAudit({
+      events,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      budget,
+      meta: meta(),
+    })
+    expect(report.budget).toEqual(budget)
+    expect(formatAuditSummary(report, '/tmp/x.json')).toContain('Cost cap')
+  })
+
+  it('没有预算状态就不写这个字段（没配帽子 ≠ 花了 0）', () => {
+    const report = summarizeAudit({
+      events,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+    expect(report).not.toHaveProperty('budget')
+    expect(formatAuditSummary(report, '/tmp/x.json')).not.toContain('Cost cap')
+  })
+})

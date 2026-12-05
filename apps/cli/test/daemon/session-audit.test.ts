@@ -359,3 +359,27 @@ describe('磁盘日志里的用量快照', () => {
     expect(result.warnings).toEqual([expect.stringContaining('1 of 2 engine generations')])
   })
 })
+
+describe('审计报告里的预算状态', () => {
+  it('活引擎带预算：报告带出；磁盘路径不带（账本只在内存里）', () => {
+    const budget = {
+      limit: 5,
+      currency: 'USD' as const,
+      spent: 1.5,
+      remaining: 3.5,
+      exceeded: false,
+    }
+    const liveEngine = {
+      ...engine(EVENTS),
+      getBudgetStatus: () => budget,
+    }
+    const live = sessionAudit(liveEngine, META)
+    if (!live.available) throw new Error('unreachable')
+    expect(live.audit.budget).toEqual(budget)
+
+    writeDiskLog('sess-1', EVENTS)
+    const disk = sessionAudit(undefined, META)
+    if (!disk.available) throw new Error('unreachable')
+    expect(disk.audit).not.toHaveProperty('budget')
+  })
+})

@@ -115,6 +115,9 @@ export const auditExportCmd: CommandHandler = async (ctx, args) => {
       : process.cwd()
   const name = log?.getName?.()
 
+  const budget = (
+    ctx.engine as { getBudgetStatus?: () => import('../core/budget').BudgetStatus }
+  ).getBudgetStatus?.()
   const report = summarizeAudit({
     events,
     // The ledger is machine-wide; only rulings inside this session's window
@@ -122,6 +125,7 @@ export const auditExportCmd: CommandHandler = async (ctx, args) => {
     rulings: rulingsInWindow(readClassifierRulings(), firstAt, now),
     usage,
     cost,
+    ...(budget ? { budget } : {}),
     meta: {
       id: ctx.sessionId,
       ...(name ? { name } : {}),

@@ -19,6 +19,7 @@
 import { interruptedCallNotice, type SessionEvent } from './session-log'
 import type { ClassifierRulingRecord } from './permission-audit'
 import type { CostResult } from '../providers/pricing'
+import type { BudgetStatus } from './budget'
 import type { UsageSummary } from './usage-tracker'
 
 export type AuditCost =
@@ -66,6 +67,12 @@ export interface AuditReport {
   /** `null` = this source never measured usage — not the same as measured zero. */
   usage: UsageSummary | null
   cost: AuditCost
+  /**
+   * The session's cost-cap ledger, when the source has one. Omitted — not
+   * `null` — when it does not: the ledger is in memory, so a report rebuilt from
+   * the on-disk log has no cap state to report, and that is not "no cap".
+   */
+  budget?: BudgetStatus
 }
 
 const PERMISSION_LEDGER_NOTE =
@@ -166,6 +173,7 @@ export function summarizeAudit(input: {
   rulings: ClassifierRulingRecord[]
   usage: UsageSummary | null
   cost: AuditCost
+  budget?: BudgetStatus
   meta: AuditSessionMeta
 }): AuditReport {
   const byName = new Map<string, { calls: number; failures: number }>()
@@ -276,6 +284,7 @@ export function summarizeAudit(input: {
     },
     usage: input.usage,
     cost: input.cost,
+    ...(input.budget ? { budget: input.budget } : {}),
   }
 }
 
@@ -312,6 +321,14 @@ export function formatAuditSummary(report: AuditReport, path: string): string {
       ? 'Usage: not measured — the source carries no usage snapshots (they are written once per completed turn)'
       : `Usage: input ${report.usage.apiInputTokens.toLocaleString()} · cache read ${report.usage.apiCacheReadTokens.toLocaleString()} · cache write ${report.usage.apiCacheWriteTokens.toLocaleString()} · output ${report.usage.apiOutputTokens.toLocaleString()}`,
     formatCost(report.cost),
+    ...(report.budget
+      ? [
+          `Cost cap: ${CURRENCY_SYMBOLS[report.budget.currency] ?? ''}${report.budget.limit} · ` +
+            `spent ${CURRENCY_SYMBOLS[report.budget.currency] ?? ''}${report.budget.spent} · ` +
+            `remaining ${CURRENCY_SYMBOLS[report.budget.currency] ?? ''}${report.budget.remaining}` +
+            (report.budget.exceeded ? ' (reached)' : ''),
+        ]
+      : []),
     `Wrote ${path}`,
   ]
   return lines.join('\n')

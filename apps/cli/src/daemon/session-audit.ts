@@ -59,6 +59,8 @@ export type DaemonSessionAudit =
 export interface AuditSource {
   getContext(): { getLog?(): { events(): SessionEvent[] } | undefined }
   getUsageTracker(): { getSummary(): UsageSummary }
+  /** The session's cost-cap ledger, when the engine has one installed. */
+  getBudgetStatus?(): import('../core/budget').BudgetStatus | undefined
 }
 
 const NO_ENGINE =
@@ -204,6 +206,7 @@ export function sessionAudit(
   // carries usage that the on-disk file never records.
   if (engine && liveEvents.length > 0) {
     const usage = engine.getUsageTracker().getSummary()
+    const budget = engine.getBudgetStatus?.()
     const loaded = loadPriceBook()
     const cost: AuditCost = loaded.error
       ? { kind: 'file-error', error: loaded.error }
@@ -225,6 +228,8 @@ export function sessionAudit(
         rulings: times.length > 0 ? rulingsInWindow(readClassifierRulings(), firstAt, now) : [],
         usage,
         cost,
+        // The ledger is in memory; a disk-sourced report has none to show.
+        ...(budget ? { budget } : {}),
         meta: reportMeta(meta, now),
       }),
     }

@@ -273,3 +273,20 @@ describe('/audit export — attached 到 daemon', () => {
     expect(content).not.toContain('No session log yet')
   })
 })
+
+describe('/audit export — 费用帽', () => {
+  it('引擎有预算状态时写进报告', async () => {
+    const outPath = join(auditPath, 'budget.json')
+    const ctx = makeCtx() as unknown as Record<string, any>
+    ctx.engine.getBudgetStatus = () => ({
+      limit: 5,
+      currency: 'USD',
+      spent: 1.5,
+      remaining: 3.5,
+      exceeded: false,
+    })
+    await getCommand('/audit')!(ctx as unknown as CommandContext, ['export', outPath])
+    const report = JSON.parse(readFileSync(outPath, 'utf-8')) as AuditReport
+    expect(report.budget).toMatchObject({ limit: 5, spent: 1.5 })
+  })
+})
