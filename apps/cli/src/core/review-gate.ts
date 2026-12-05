@@ -11,6 +11,7 @@ import { SubAgent } from '../agent/sub-agent'
 import type { SubAgentServices } from '../agent/services'
 import type { AgentDefinition } from '../agent/types'
 import type { ProviderRegistry } from '../providers/registry'
+import type { Llm } from '../providers/llm'
 import type { ToolDefinition } from '../shared/index.ts'
 import type { PermissionSystem } from './permission'
 import type { BaselineReport } from './verification-baseline'
@@ -55,6 +56,13 @@ export interface ReviewRunnerDeps {
   toolRegistry: Map<string, ToolDefinition>
   permission?: PermissionSystem
   services?: SubAgentServices
+  /**
+   * Chat seam for the reviewer. Omit to let the sub-agent fall back to the
+   * registry (the CLI's case — its cap sits on the registry). The daemon passes
+   * the engine's seam (`getChatSeam`) so the review is charged to the session's
+   * ledger like every other request.
+   */
+  llm?: Llm
 }
 
 /**
@@ -168,7 +176,7 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
         deps.permission,
         undefined,
         undefined,
-        undefined,
+        deps.llm,
         deps.services,
       )
       const out = await sub.execute(buildReviewPrompt(req), 'review gate', {

@@ -13,7 +13,7 @@ import { ProviderRegistry } from '../providers/registry'
 import { UNNAMED_TOOL_CALL } from '../shared/constants'
 import { createAwakeTimer } from '../providers/fetch-utils'
 import type { ChatRequest } from '../providers/registry'
-import type { BudgetStatus } from './budget'
+import type { BudgetStatus, CostBudget } from './budget'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
 import { createSerialQueue, type SerialQueue } from './approval-queue'
@@ -237,6 +237,10 @@ export class QueryEngine {
 
   /** 注入的 LLM chat 缝。未设置时回退 this.registry（strangler-fig）。 */
   private llm?: Llm
+
+  /** Per-session spending ledger for surfaces that share one registry across
+   *  sessions (the daemon). See `setSessionBudget`. */
+  private sessionBudget?: CostBudget
 
   /**
    * The CLI's interactive approval channel.
@@ -899,9 +903,36 @@ export class QueryEngine {
     return this.usageTracker
   }
 
-  /** Live cost-cap state (`--max-cost` / `limits.maxCost`); undefined when uncapped. */
+  /**
+   * Live cost-cap state (`--max-cost` / `limits.maxCost`); undefined when uncapped.
+   *
+   * A per-session ledger wins: the daemon shares one registry across sessions,
+   * so the registry's own cap (if any) is not this session's spending.
+   */
   getBudgetStatus(): BudgetStatus | undefined {
-    return this.registry.getBudgetStatus()
+    return this.sessionBudget?.status() ?? this.registry.getBudgetStatus()
+  }
+
+  /**
+   * Install this session's spending ledger.
+   *
+   * Needed where one `ProviderRegistry` serves many sessions: a cap on the
+   * registry would be a machine-wide total, and an engine rebuilt after idle
+   * eviction would otherwise start over at zero. The interactive CLI keeps its
+   * cap on the registry instead (`index.tsx`) — that process is one session.
+   */
+  setSessionBudget(budget: CostBudget): void {
+    this.sessionBudget = budget
+  }
+
+  /**
+   * A chat seam that goes through `llmChat`, so anything handed an `Llm`
+   * (sub-agents, tools, the review gate) is charged to this session's ledger
+   * exactly like the main loop. Handing out `this.llm` directly would let those
+   * paths spend without it.
+   */
+  getChatSeam(): Llm {
+    return { chat: (req) => this.llmChat(req) }
   }
 
   /**
@@ -2024,7 +2055,10 @@ export class QueryEngine {
         permissionSystem: this.permission,
         ruleEngine: this.ruleEngine,
         subAgentServices: this.getSubAgentServices(),
-        llm: this.llm,
+        // The seam, not the raw one: a sub-agent chats through `llmChat`, so
+        // this session's ledger is charged. Handing out `this.llm` here let
+        // sub-agent spend bypass the cap.
+        llm: this.getChatSeam(),
         readFiles: this.readFiles,
         readFilesComplete: this.readFilesComplete,
         // A copy: the sub-agent seeds its own context from this prefix while the
@@ -2249,7 +2283,16 @@ export class QueryEngine {
    * 那一轮就是一块空白屏，用户连「被拒了」都看不出。
    */
   private async *llmChat(req: ChatRequest): AsyncGenerator<StreamChunk> {
-    for await (const chunk of (this.llm ?? this.registry).chat(req)) {
+    const inner = this.llm ?? this.registry
+    // The per-session ledger rides the registry's chat override — same check,
+    // same usage detection, same estimate fallback. A foreign `Llm` seam owns
+    // its own flow; wrapping it here would have to guess at its usage chunks,
+    // so the ledger applies only when the seam is the registry itself.
+    const source =
+      this.sessionBudget && inner === this.registry
+        ? this.registry.chat(req, this.sessionBudget)
+        : inner.chat(req)
+    for await (const chunk of source) {
       if (chunk.type === 'stop' && chunk.truncated && chunk.truncationCause !== 'max_tokens') {
         // An output-limit cut is handled by the caller: it may continue the turn
         // (`continueMaxTokensTurn`), and then "check your proxy/VPN" would be
@@ -2815,7 +2858,9 @@ export class QueryEngine {
       selfCritique: () => this.getSelfCritique(),
       crsiPreToolHook: this.crsiConfig?.preToolHook !== false,
       registry: this.registry,
-      llm: this.llm,
+      // Same reason as the tool context above: the self-critique call is a
+      // model request and must hit this session's ledger.
+      llm: this.getChatSeam(),
     }
   }
 

@@ -90,7 +90,7 @@ function stripNonCode(src: string): string {
 /**
  * `engine.ts` 上的全部注入点 —— **从源码结构枚举，不抄清单**。
  *
- * 两个空格缩进即类成员：这既拿到全部 14 个 setter，又顺带把
+ * 两个空格缩进即类成员：这既拿到全部 15 个 setter，又顺带把
  * `PermissionSystem.setDefaultLevel` 之类别的类的同名方法挡在外面。
  * 抄一份清单的话，新加的 `setXxx` 会永远逃过这条守卫，而守卫本身看起来毫无问题 ——
  * 那正是本仓库反复吃过的「有定义、无施加点」。
@@ -251,6 +251,11 @@ const EXEMPT: Record<string, Exemption> = {
       file: 'src/core/engine.ts',
       contains: 'setCrsiConfig(config: Partial<CrsiConfig> | undefined)',
     },
+  },
+  'cli:setSessionBudget': {
+    reason:
+      '交互式 CLI 是单会话进程：费用帽直接装在 registry 上（index.tsx 的 registry.setBudget），每个请求都经过它。CLI 没有第二个会话可区分，再装一份按会话账只会与 registry 帽子重复计费',
+    anchor: { file: 'src/index.tsx', contains: 'registry.setBudget(new CostBudget(' },
   },
 }
 

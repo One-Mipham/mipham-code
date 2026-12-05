@@ -41,10 +41,17 @@ import { InstructionsLoader } from '../core/instructions'
 import { loadSessionMemories } from '../core/memory/memory-loader'
 import { SessionLog } from '../core/session-log'
 import { miphamHome } from '../core/paths'
+import { CostBudget } from '../core/budget'
+import { loadPriceBook } from '../providers/pricing'
 
 export interface DaemonEngineCapabilities {
   /** 会话工作目录 —— 三者的派生源（外部 skill 路径 / hooks / agents 都从它算）。 */
   cwd: string
+  /**
+   * 会话 id —— 按会话费用账的键。**必填**：可选的话，`server.ts` 忘了传就会
+   * 静默变成「daemon 没有帽子」，而这条路径正是本文件要消灭的那种缺口。
+   */
+  sessionId: string
   /** daemon 共享的 provider registry，注入为 LLM 缝。 */
   registry: ProviderRegistry
   /** `config.skills.paths`（外部 skill 目录）。省略即只加载内置与用户 skill。 */
@@ -70,6 +77,42 @@ export interface DaemonEngineCapabilities {
 const skillsCache = new Map<string, SkillsLoader>()
 const hookCache = new Map<string, HookEngine>()
 const agentCache = new Map<string, AgentRegistry>()
+
+/**
+ * 会话费用账（按 session id）。
+ *
+ * daemon 一个进程服务多个会话、共用一只 registry —— 帽子记在 registry 上就是
+ * 整机总额，记在引擎上则会在 `WorkerPool` 驱逐后重建时**清零**。两条都不叫
+ * 「按会话的帽子」。所以账本按会话 id 记忆化：重建引擎拿到的是**同一只**账本。
+ *
+ * 与上面的 skills/hooks 缓存同样认下的代价：改了 `~/.mipham/settings.json` 里
+ * 的 `limits.maxCost` 需要重启 daemon 才生效。账本在内存里，**daemon 重启后每个
+ * 会话从 0 开始** —— 与 `UsageTracker` 同一条边界（持久账是另一个决定，没做）。
+ */
+const sessionBudgets = new Map<string, CostBudget>()
+
+/** 测试钩子：清空账本缓存（生产不调用 —— 会话 id 全进程唯一）。 */
+export function resetDaemonSessionBudgets(): void {
+  sessionBudgets.clear()
+}
+
+/**
+ * 会话的预算账本；用户级 `limits.maxCost` 未设置时为 undefined（不装帽子）。
+ * 价格表读的是同一份用户 `pricing.json`（`--max-cost` 与 `/cost` 共用它）。
+ */
+export function sessionBudgetFor(
+  sessionId: string,
+  settings: ReturnType<typeof loadSettingsJson>,
+): CostBudget | undefined {
+  const limit = settings.limits?.maxCost
+  if (!limit) return undefined
+  const existing = sessionBudgets.get(sessionId)
+  if (existing) return existing
+  const prices = loadPriceBook()
+  const budget = new CostBudget(limit, prices.book, prices.error)
+  sessionBudgets.set(sessionId, budget)
+  return budget
+}
 
 function skillsFor(cwd: string, paths?: string[]): SkillsLoader {
   const cached = skillsCache.get(cwd)
@@ -225,6 +268,12 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // 两个入口的能力集合真的相等；D2 靠它证明「先修语义再对等」这条顺序约束。
   engine.setLlm(opts.registry)
 
+  // 会话费用账：与 CLI 不同，daemon 的 registry 是共享的 —— 帽子必须按会话记，
+  // 否则要么是整机总额、要么在引擎重建（WorkerPool 驱逐）时清零。未配置
+  // `limits.maxCost` 时不装（capped === uncapped，不造一个永远是 0 的状态）。
+  const budget = sessionBudgetFor(opts.sessionId, loadSettingsJson(opts.cwd))
+  if (budget) engine.setSessionBudget(budget)
+
   // Review gate: same factory as the interactive CLI. `cwd` is the **session's**,
   // not the daemon process's — reviewing the wrong tree is worse than not
   // reviewing, and passing it as `worktreePath` would also write a trust entry.
@@ -236,6 +285,8 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
       toolRegistry: engine.getTools(),
       permission: engine.getPermission(),
       services: engine.getSubAgentServices(),
+      // 评审者是模型请求：走引擎的 chat 缝，才记进本会话的账。
+      llm: engine.getChatSeam(),
     }),
   })
 

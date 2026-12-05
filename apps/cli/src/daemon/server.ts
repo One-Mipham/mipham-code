@@ -291,6 +291,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
     // path can obtain a half-wired engine.
     wireDaemonEngine(engine, {
       cwd,
+      sessionId,
       registry: sharedRegistry,
       skillsPaths: daemonConfig.skills?.paths,
       skillsReminder: daemonConfig.skills?.reminder,

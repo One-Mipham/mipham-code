@@ -40,6 +40,7 @@ import { join } from 'node:path'
 import {
   attachDaemonSessionLog,
   daemonSessionLogDir,
+  resetDaemonSessionBudgets,
   wireDaemonEngine,
 } from '../../src/daemon/engine-capabilities'
 import { setAssertModelVisibleDebug } from '../../src/core/session-log'
@@ -67,6 +68,7 @@ function makeWorkspace(): string {
 
 afterEach(() => {
   while (created.length > 0) rmSync(created.pop()!, { recursive: true, force: true })
+  resetDaemonSessionBudgets()
   // The trust store is a module-level singleton over a file in the (mocked)
   // home — without this, a test that trusts its workspace would hand that trust
   // to every later test.
@@ -256,7 +258,7 @@ describe('wireDaemonEngine — behaviour', () => {
     ])
 
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry, skillsPaths })
+    wireDaemonEngine(engine, { cwd, registry, skillsPaths, sessionId: 'test' })
     await drain(engine, 'invoke the probe skill')
 
     const text = conversationText(engine)
@@ -273,7 +275,7 @@ describe('wireDaemonEngine — behaviour', () => {
     const registry = failingActiveRegistry(calls)
 
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
     const chunks = await drain(engine, 'hi')
 
     // `wireDaemonEngine` 注入的正是 registry 本人 —— 修 `chatWithFallback` 判据之前，
@@ -366,7 +368,7 @@ describe('wireDaemonEngine — behaviour', () => {
     registry.switchProvider('bad', 'bad-model')
 
     const engine = newEngine(registry, tools)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
     await drain(engine, 'hi')
 
     // The active provider is tried twice (original + one same-provider retry), and
@@ -392,7 +394,7 @@ describe('wireDaemonEngine — behaviour', () => {
 
     const registry = scriptedRegistry(readTurn(target))
     const engine = newEngine(registry, makeToolMap([readToolTouching(target)]))
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
     await drain(engine, 'read the file')
 
     expect(conversationText(engine)).toContain('[Rule: probe]')
@@ -424,7 +426,7 @@ describe('wireDaemonEngine — behaviour', () => {
       },
     ])
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
     const hooks = engine.getHookEngine()
     expect(hooks).toBeDefined()
@@ -481,7 +483,7 @@ describe('wireDaemonEngine — behaviour', () => {
     const engine = newEngine(registry)
     const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     try {
-      wireDaemonEngine(engine, { cwd, registry })
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
       const registered = engine
         .getHookEngine()!
@@ -513,7 +515,7 @@ describe('wireDaemonEngine — behaviour', () => {
     const engine = newEngine(registry)
     const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     try {
-      wireDaemonEngine(engine, { cwd, registry })
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
       expect(write.mock.calls.map((c) => String(c[0])).join('')).not.toContain('skipped hooks')
     } finally {
@@ -534,7 +536,7 @@ describe('wireDaemonEngine — behaviour', () => {
       },
     ])
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
     const seen: Array<string | undefined> = []
     engine.getHookEngine()!.register({
@@ -567,7 +569,7 @@ describe('wireDaemonEngine — behaviour', () => {
       },
     ])
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
     // 钉的是「接线」，不是「可达性」：`Agent` 工具在 daemon 的默认权限档下仍然是
     // `ask`（daemon 钳到 4 档是设计，见 server.ts 的 DAEMON_PERMISSION_MODES）。
@@ -587,11 +589,11 @@ describe('wireDaemonEngine — behaviour', () => {
     ])
 
     const first = newEngine(registry)
-    wireDaemonEngine(first, { cwd: cwdA, registry })
+    wireDaemonEngine(first, { cwd: cwdA, registry, sessionId: 'test-first' })
     const second = newEngine(registry)
-    wireDaemonEngine(second, { cwd: cwdA, registry })
+    wireDaemonEngine(second, { cwd: cwdA, registry, sessionId: 'test-second' })
     const other = newEngine(registry)
-    wireDaemonEngine(other, { cwd: cwdB, registry })
+    wireDaemonEngine(other, { cwd: cwdB, registry, sessionId: 'test-other' })
 
     // 记忆化是有意的决策（daemon 长命、cwd 受 workspace-guard 约束），钉住它以免
     // 日后被「简化」成全局单例 —— 那会让所有会话共用第一个 cwd 的 hooks 与 agents。
@@ -611,13 +613,13 @@ describe('wireDaemonEngine — behaviour', () => {
 
     const earlyRegistry = scriptedRegistry(readTurn(target))
     const early = newEngine(earlyRegistry, tools())
-    wireDaemonEngine(early, { cwd, registry: earlyRegistry })
+    wireDaemonEngine(early, { cwd, registry: earlyRegistry, sessionId: 'test-early' })
 
     // 会话期间新增一条规则，然后为同一 cwd 接第二个会话。
     writeFileSync(join(rulesDir, 'second.md'), '---\npaths: "*.ts"\n---\n\nSECOND-RULE-BODY\n')
     const lateRegistry = scriptedRegistry(readTurn(target))
     const late = newEngine(lateRegistry, tools())
-    wireDaemonEngine(late, { cwd, registry: lateRegistry })
+    wireDaemonEngine(late, { cwd, registry: lateRegistry, sessionId: 'test-late' })
 
     await drain(late, 'read the file')
     expect(conversationText(late)).toContain('[Rule: second]')
@@ -653,7 +655,7 @@ describe('wireDaemonEngine — behaviour', () => {
     const engine = newEngine(registry)
     const promptBefore = engine.getContext().getSystemPrompt()
 
-    wireDaemonEngine(engine, { cwd, registry, skillsPaths })
+    wireDaemonEngine(engine, { cwd, registry, skillsPaths, sessionId: 'test' })
 
     const prompt = engine.getContext().getSystemPrompt()
     expect(promptBefore).toBe('')
@@ -677,7 +679,7 @@ describe('wireDaemonEngine — behaviour', () => {
       },
     ])
     const engine = newEngine(registry)
-    wireDaemonEngine(engine, { cwd, registry })
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
 
     const context = engine.getContext()
     expect(context.getSystemPrompt()).toContain('You are in **default** mode.')
@@ -760,5 +762,87 @@ describe('wireDaemonEngine — behaviour', () => {
     }
 
     expect(conversationText(engine)).toContain('PRE-EXISTING-HISTORY')
+  })
+})
+
+// ── 会话费用帽 ──
+
+function writeUserSettings(settings: Record<string, unknown>): void {
+  const dir = join(homedir(), '.mipham')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify(settings))
+}
+
+function writePricing(): void {
+  const dir = join(homedir(), '.mipham')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, 'pricing.json'),
+    JSON.stringify({
+      providers: {
+        test: {
+          'test-model': {
+            currency: 'USD',
+            inputPerM: 1,
+            outputPerM: 0,
+            cacheReadPerM: 0,
+            cacheWritePerM: 0,
+          },
+        },
+      },
+    }),
+  )
+}
+
+function usageTurn(): () => AsyncGenerator<StreamChunk> {
+  return async function* () {
+    yield {
+      type: 'usage',
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    } as StreamChunk
+    yield { type: 'text', content: 'ok' } as StreamChunk
+    yield { type: 'stop' } as StreamChunk
+  }
+}
+
+describe('daemon 会话费用帽（共享 registry 下的按会话账）', () => {
+  it('用户级 limits.maxCost → 装上会话预算；引擎重建后已花金额不重置', async () => {
+    writeUserSettings({ limits: { maxCost: { amount: 5, currency: 'USD' } } })
+    writePricing()
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([usageTurn()])
+
+    const engine = newEngine(registry)
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'sess-budget' })
+    expect(engine.getBudgetStatus()).toMatchObject({ limit: 5, currency: 'USD' })
+
+    for await (const _ of engine.getChatSeam().chat({
+      model: 'test-model',
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      /* consume */
+    }
+    const spent = engine.getBudgetStatus()!.spent
+    expect(spent).toBeGreaterThan(0)
+
+    // WorkerPool 会驱逐空闲 worker 并重建引擎；重建不得给出一个新帽子。
+    const rebuilt = newEngine(registry)
+    wireDaemonEngine(rebuilt, { cwd, registry, sessionId: 'sess-budget' })
+    expect(rebuilt.getBudgetStatus()!.spent, '引擎重建不得重置已花金额').toBe(spent)
+  })
+
+  it('没有 limits → 不装会话预算（不凭空造状态）', () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' } as StreamChunk
+      },
+    ])
+    const engine = newEngine(registry)
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'sess-plain' })
+    expect(engine.getBudgetStatus()).toBeUndefined()
   })
 })

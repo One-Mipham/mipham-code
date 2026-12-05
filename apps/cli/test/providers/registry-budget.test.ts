@@ -164,3 +164,41 @@ describe('ProviderRegistry — 费用闸', () => {
     expect(budget.status().spent).toBeCloseTo(0.1, 6)
   })
 })
+
+describe('ProviderRegistry — 按调用的预算覆盖（daemon 按会话计）', () => {
+  it('覆盖预算独立入账、独立拒绝；registry 自己那份完全不动', async () => {
+    const installed = new CostBudget({ amount: 100, currency: 'USD' }, BOOK)
+    const { registry, calls } = setup(
+      [usage(1_000_000), { type: 'text', content: 'hi' }, { type: 'stop' }],
+      installed,
+    )
+    const session = new CostBudget({ amount: 1, currency: 'USD' }, BOOK)
+
+    const forward = async (budget: CostBudget): Promise<StreamChunk[]> => {
+      const out: StreamChunk[] = []
+      for await (const chunk of registry.chat({ model: 'model', messages: [] }, budget))
+        out.push(chunk)
+      return out
+    }
+
+    await forward(session)
+    expect(session.status().spent).toBe(1)
+    expect(installed.status().spent, '按会话的账不能记进 registry 的全局预算').toBe(0)
+
+    const blocked = await forward(session)
+    expect(calls(), '超出会话帽子后仍打到了 provider').toBe(1)
+    expect(blocked).toHaveLength(1)
+    expect(blocked[0]!.type).toBe('error')
+    expect(blocked[0]!.error).toContain('Session cost cap')
+  })
+
+  it('不给覆盖时仍用 registry 自己那份（既有行为不变）', async () => {
+    const installed = new CostBudget({ amount: 1, currency: 'USD' }, BOOK)
+    const { registry } = setup(
+      [usage(1_000_000), { type: 'text', content: 'hi' }, { type: 'stop' }],
+      installed,
+    )
+    await drain(registry, { model: 'model', messages: [] })
+    expect(installed.status().spent).toBe(1)
+  })
+})

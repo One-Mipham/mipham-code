@@ -235,7 +235,17 @@ export class ProviderRegistry implements Llm {
     return this.budget?.status()
   }
 
-  async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
+  /**
+   * @param budget ledger to check and charge for this request. Defaults to the
+   * registry's own cap. A surface that serves many sessions through one shared
+   * registry (the daemon) passes its per-session ledger here instead — the
+   * accounting below is identical, which is the point: the usage-detection and
+   * estimate logic must not be re-implemented per caller.
+   */
+  async *chat(
+    req: ChatRequest,
+    budget: CostBudget | undefined = this.budget,
+  ): AsyncGenerator<StreamChunk> {
     const provider = this.getActive()
     const providerId = this.activeProviderId
     const modelId = req.model || this.activeModelId
@@ -243,7 +253,7 @@ export class ProviderRegistry implements Llm {
     // Before anything else — including the metrics counter, which describes
     // requests that were actually sent. A refused request must not reach the
     // provider, and must say why in a chunk the turn can render.
-    const blocked = this.budget?.check(providerId, modelId)
+    const blocked = budget?.check(providerId, modelId)
     if (blocked) {
       yield { type: 'error', error: blocked.message }
       return
@@ -294,8 +304,8 @@ export class ProviderRegistry implements Llm {
       // A request that never produced content and never reported usage is a
       // failure, not a billed round — recording an estimate for it would charge
       // the user for a request the provider refused.
-      if (this.budget && (sawUsage || sawPayload || (sawStop && !sawError))) {
-        this.budget.record(
+      if (budget && (sawUsage || sawPayload || (sawStop && !sawError))) {
+        budget.record(
           providerId,
           modelId,
           sawUsage
