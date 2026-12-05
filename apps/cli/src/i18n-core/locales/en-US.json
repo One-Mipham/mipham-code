@@ -131,7 +131,9 @@
       "no_price": "Cost estimate: no prices configured — add per-1M-token rates for {provider}/{model} in ~/.mipham/pricing.json.",
       "incomplete": "Cost estimate: cannot estimate — the price book is missing {missing}.",
       "file_error": "Cost estimate: cannot read the price file — {error}",
-      "caveat": "(estimated at the current model's rates for the whole session; switching models mid-session skews it)"
+      "caveat": "(estimated at the current model's rates for the whole session; switching models mid-session skews it)",
+      "budget": "Cost cap: ${limit} · spent ${spent} · remaining ${remaining}",
+      "budget_exceeded": "Cost cap reached — further model requests are refused until the cap is raised."
     },
     "model": {
       "current": "Current model: {model}\nProvider: {provider}\n\nUse /model <model> or /switch <provider> <model> to change.",

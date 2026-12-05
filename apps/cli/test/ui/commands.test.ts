@@ -233,6 +233,34 @@ describe('/cost session billing', () => {
     expect(result.content).toContain('cannot read the price file')
     expect(result.content).toContain('Unexpected token')
   })
+
+  it('设有费用闸 → 显示上限 / 已花 / 剩余', async () => {
+    mockLoadPriceBook.mockReturnValue({ book: BOOK })
+    const ctx = ctxWith(summary())
+    ;(ctx as unknown as { engine: { getBudgetStatus: () => unknown } }).engine.getBudgetStatus =
+      () => ({ limitUsd: 5, spentUsd: 1.5, remainingUsd: 3.5, exceeded: false })
+    const result = await getCommand('/cost')!(ctx, [])
+
+    expect(result.content).toContain('Cost cap')
+    expect(result.content).toContain('3.5')
+    expect(result.content).not.toContain('refused until the cap is raised')
+  })
+
+  it('已到上限 → 明说后续请求会被拒', async () => {
+    mockLoadPriceBook.mockReturnValue({ book: BOOK })
+    const ctx = ctxWith(summary())
+    ;(ctx as unknown as { engine: { getBudgetStatus: () => unknown } }).engine.getBudgetStatus =
+      () => ({ limitUsd: 5, spentUsd: 5.2, remainingUsd: 0, exceeded: true })
+    const result = await getCommand('/cost')!(ctx, [])
+
+    expect(result.content).toContain('refused until the cap is raised')
+  })
+
+  it('没有费用闸 → 不出现这一行（远端引擎也没有本地账）', async () => {
+    mockLoadPriceBook.mockReturnValue({ book: BOOK })
+    const result = await getCommand('/cost')!(ctxWith(summary()), [])
+    expect(result.content).not.toContain('Cost cap')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

@@ -56,6 +56,7 @@ const KNOWN_FLAGS = [
   '--output-format',
   '--input-format',
   '--max-turns',
+  '--max-cost',
   '--cwd',
   '--sandbox',
 ]
@@ -91,6 +92,7 @@ const VALUE_FLAGS = [
   '--output-format',
   '--input-format',
   '--max-turns',
+  '--max-cost',
   '--cwd',
   '--sandbox',
 ]
@@ -330,6 +332,42 @@ export function parseMaxTurnsFlag(args: string[]): ParsedMaxTurns {
     }
   }
   return { kind: 'ok', turns }
+}
+
+export type ParsedMaxCost =
+  { kind: 'none' } | { kind: 'ok'; usd: number } | { kind: 'error'; message: string }
+
+/**
+ * `--max-cost <usd>`: stop before the next model request once this much has been
+ * spent. Zero is legal and means "send no requests at all" — an odd choice, but
+ * a deliberate one, and refusing it here would be inventing a different rule.
+ * The value is **USD**: the cap is compared against USD price entries only, and
+ * a CNY-priced model is refused rather than converted at a rate we invented.
+ */
+export function parseMaxCostFlag(args: string[]): ParsedMaxCost {
+  const eqForm = args.find((a) => a.startsWith('--max-cost='))
+  if (eqForm) {
+    return {
+      kind: 'error',
+      message: `--max-cost takes its value as a separate argument: mipham --max-cost <usd> (got "${eqForm}")`,
+    }
+  }
+
+  const at = args.indexOf('--max-cost')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (raw === undefined || raw.startsWith('-') || raw.trim() === '') {
+    return { kind: 'error', message: 'Usage: mipham --max-cost <usd> (a finite number >= 0)' }
+  }
+  const usd = Number(raw.trim())
+  if (!Number.isFinite(usd) || usd < 0) {
+    return {
+      kind: 'error',
+      message: `--max-cost must be a finite number >= 0 (got "${raw}")`,
+    }
+  }
+  return { kind: 'ok', usd }
 }
 
 export type InputFormat = 'text' | 'stream-json'

@@ -729,6 +729,23 @@ function sessionBillingLines(
       lines.push(t('commands.cost.no_price', route))
       break
   }
+
+  // The cap is enforced by the provider registry before each request; this is
+  // its live ledger. `getBudgetStatus` is optional because the remote engine
+  // has no local spending account (the daemon holds the registry).
+  const budget = (
+    ctx.engine as { getBudgetStatus?: () => import('../core/budget').BudgetStatus | undefined }
+  ).getBudgetStatus?.()
+  if (budget) {
+    lines.push(
+      t('commands.cost.budget', {
+        limit: formatCostAmount(budget.limitUsd),
+        spent: formatCostAmount(budget.spentUsd),
+        remaining: formatCostAmount(budget.remainingUsd),
+      }),
+    )
+    if (budget.exceeded) lines.push(t('commands.cost.budget_exceeded'))
+  }
   return lines
 }
 

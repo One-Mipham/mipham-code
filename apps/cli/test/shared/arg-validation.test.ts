@@ -5,6 +5,7 @@ import {
   parseContinueFlag,
   parseCwdFlag,
   parseInputFormat,
+  parseMaxCostFlag,
   parseMaxTurnsFlag,
   parsePermissionFlag,
   parseOutputFormat,
@@ -361,6 +362,33 @@ describe('parseMaxTurnsFlag', () => {
   it('值不会被当成未知命令', () => {
     expect(detectUnknownArgument(['--max-turns', '5', '-p', 'hi'])).toBeNull()
     expect(firstPositional(['--max-turns', '5', '-p', 'hi'])).toBeNull()
+  })
+})
+
+describe('parseMaxCostFlag', () => {
+  it('接受非负美元数', () => {
+    expect(parseMaxCostFlag(['--max-cost', '0'])).toEqual({ kind: 'ok', usd: 0 })
+    expect(parseMaxCostFlag(['--max-cost', '2.50'])).toEqual({ kind: 'ok', usd: 2.5 })
+  })
+
+  it('负数 / 非数 / 空串 都是错误', () => {
+    for (const bad of ['-1', 'lots', '  ']) {
+      expect(parseMaxCostFlag(['--max-cost', bad]).kind, bad).toBe('error')
+    }
+  })
+
+  it('缺值与 = 形式是错误', () => {
+    expect(parseMaxCostFlag(['--max-cost']).kind).toBe('error')
+    expect(parseMaxCostFlag(['--max-cost=5']).kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseMaxCostFlag(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+
+  it('值不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['--max-cost', '5', '-p', 'hi'])).toBeNull()
+    expect(firstPositional(['--max-cost', '5', '-p', 'hi'])).toBeNull()
   })
 })
 

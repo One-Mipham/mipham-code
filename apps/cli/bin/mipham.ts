@@ -1314,6 +1314,8 @@ Flags:
   --output-format <fmt>      With -p: text | json | stream-json (default: text)
   --input-format <fmt>       With -p: text | stream-json (NDJSON messages on stdin)
   --max-turns <n>            Tool-round budget per turn (1..1000, default: 100)
+  --max-cost <usd>           Stop before the next request once this much is spent
+                             (needs USD prices in ~/.mipham/pricing.json)
   --dump-config              Print the assembled profile tree
   --profile <name>           Profile for --dump-config (default: default)
   --safe-mode                Skip custom agents, skills, hooks, plugins
@@ -1521,8 +1523,13 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   // The prompt may be an argument or stdin. `--output-format` without `-p` is
   // refused rather than ignored: a flag that silently does nothing is the shape
   // this file keeps removing (`--profile` without `--dump-config`).
-  const { parsePrintFlag, parseOutputFormat, parseInputFormat, parseMaxTurnsFlag } =
-    await import('../src/shared/arg-validation')
+  const {
+    parsePrintFlag,
+    parseOutputFormat,
+    parseInputFormat,
+    parseMaxTurnsFlag,
+    parseMaxCostFlag,
+  } = await import('../src/shared/arg-validation')
   const printFlag = parsePrintFlag(process.argv.slice(2))
   const formatFlag = parseOutputFormat(process.argv.slice(2))
   if (formatFlag.kind === 'error') {
@@ -1552,6 +1559,14 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   const maxTurnsFlag = parseMaxTurnsFlag(process.argv.slice(2))
   if (maxTurnsFlag.kind === 'error') {
     console.error(maxTurnsFlag.message)
+    process.exit(1)
+  }
+
+  // `--max-cost`: a session spending cap, in USD. Enforced by the provider
+  // registry before every request; the flag wins over `limits.maxCostUsd`.
+  const maxCostFlag = parseMaxCostFlag(process.argv.slice(2))
+  if (maxCostFlag.kind === 'error') {
+    console.error(maxCostFlag.message)
     process.exit(1)
   }
 
@@ -1648,6 +1663,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       model: modelFlag,
       print,
       maxTurns: maxTurnsFlag.kind === 'ok' ? maxTurnsFlag.turns : undefined,
+      maxCost: maxCostFlag.kind === 'ok' ? maxCostFlag.usd : undefined,
       sandbox: sandboxMode,
     })
   } catch (err: unknown) {

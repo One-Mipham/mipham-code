@@ -13,6 +13,7 @@ import { ProviderRegistry } from '../providers/registry'
 import { UNNAMED_TOOL_CALL } from '../shared/constants'
 import { createAwakeTimer } from '../providers/fetch-utils'
 import type { ChatRequest } from '../providers/registry'
+import type { BudgetStatus } from './budget'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
 import { createSerialQueue, type SerialQueue } from './approval-queue'
@@ -898,6 +899,39 @@ export class QueryEngine {
     return this.usageTracker
   }
 
+  /** Live cost-cap state (`--max-cost` / `limits.maxCostUsd`); undefined when uncapped. */
+  getBudgetStatus(): BudgetStatus | undefined {
+    return this.registry.getBudgetStatus()
+  }
+
+  /**
+   * Record one model request's reported usage into the session tracker.
+   *
+   * `process()` records its own first round with per-tool attribution; the
+   * tool-continuation rounds, the output-limit continuation and the forced
+   * summary at the round budget are issued elsewhere — all of them are billed,
+   * and none of them used to reach the tracker `/cost` reads.
+   */
+  private recordStreamUsage(usage: {
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+  }): void {
+    if (
+      usage.input === 0 &&
+      usage.output === 0 &&
+      usage.cacheRead === 0 &&
+      usage.cacheWrite === 0
+    ) {
+      return
+    }
+    this.usageTracker.recordApiUsage(usage.input, usage.output, 'chat')
+    if (usage.cacheRead > 0 || usage.cacheWrite > 0) {
+      this.usageTracker.recordCacheUsage(usage.cacheRead, usage.cacheWrite)
+    }
+  }
+
   async *process(userInput: string, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
     // v2.1.229 alignment: reject whitespace-only messages before they reach the
     // provider API (which would otherwise 400 on an empty/blank message).
@@ -1538,6 +1572,7 @@ export class QueryEngine {
       let thinkingContent = ''
       let truncationCause: 'max_tokens' | 'connection' | undefined
       const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
+      const roundUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
       try {
         for await (const chunk of this.streamUnderTurnBudget(budget, signal, (innerSignal) =>
@@ -1559,6 +1594,10 @@ export class QueryEngine {
             thinkingContent = ''
             toolUses.length = 0
             truncationCause = undefined
+            roundUsage.input = 0
+            roundUsage.output = 0
+            roundUsage.cacheRead = 0
+            roundUsage.cacheWrite = 0
           }
           if (chunk.type === 'error') return
           if (chunk.type === 'text' && chunk.content) {
@@ -1581,6 +1620,13 @@ export class QueryEngine {
               name: chunk.toolUse.name,
               input: chunk.toolUse.input,
             })
+          }
+
+          if (chunk.type === 'usage' && chunk.inputTokens !== undefined) {
+            roundUsage.input += chunk.inputTokens
+            roundUsage.output += chunk.outputTokens || 0
+            roundUsage.cacheRead += chunk.cacheReadTokens ?? 0
+            roundUsage.cacheWrite += chunk.cacheWriteTokens ?? 0
           }
 
           if (chunk.type === 'stop' && chunk.truncated) {
@@ -1610,6 +1656,9 @@ export class QueryEngine {
         yield { type: 'error', error: String(err) }
         return
       }
+
+      // This round's request is billed even though `process()` did not issue it.
+      this.recordStreamUsage(roundUsage)
 
       // Output-limit cut — same bounded continuation as the first round.
       if (truncationCause === 'max_tokens' && !budget.hit && !signal?.aborted) {
@@ -1653,6 +1702,7 @@ export class QueryEngine {
           }),
         })
         // Give model one final chance to respond with a summary
+        const summaryUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
         try {
           const finalSystemPrompt = this.context.getSystemPrompt()
           const finalMessages = this.context.getMessages()
@@ -1663,8 +1713,17 @@ export class QueryEngine {
             signal,
           )) {
             yield chunk
+            if (chunk.type === 'usage' && chunk.inputTokens !== undefined) {
+              summaryUsage.input += chunk.inputTokens
+              summaryUsage.output += chunk.outputTokens || 0
+              summaryUsage.cacheRead += chunk.cacheReadTokens ?? 0
+              summaryUsage.cacheWrite += chunk.cacheWriteTokens ?? 0
+            }
             if (chunk.type === 'error') return
           }
+          // Recorded only when the summary request completed; an error path
+          // returns above, matching `process()`'s own accounting.
+          this.recordStreamUsage(summaryUsage)
         } catch {
           yield {
             type: 'error',
@@ -2233,6 +2292,7 @@ export class QueryEngine {
     ]
     let added = ''
     let cutAgain = false
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     try {
       for await (const chunk of this.streamUnderTurnBudget(budget, signal, (innerSignal) =>
         // No tools on a continuation: this request asks the model to *finish the
@@ -2245,7 +2305,17 @@ export class QueryEngine {
         // A retried continuation re-streams: drop what the failed attempt added.
         if (chunk.restart) {
           added = ''
+          usage.input = 0
+          usage.output = 0
+          usage.cacheRead = 0
+          usage.cacheWrite = 0
           continue
+        }
+        if (chunk.type === 'usage' && chunk.inputTokens !== undefined) {
+          usage.input += chunk.inputTokens
+          usage.output += chunk.outputTokens || 0
+          usage.cacheRead += chunk.cacheReadTokens ?? 0
+          usage.cacheWrite += chunk.cacheWriteTokens ?? 0
         }
         if (chunk.type === 'error') return
         if (chunk.type === 'text' && chunk.content) {
@@ -2262,6 +2332,8 @@ export class QueryEngine {
       yield { type: 'error', error: String(err) }
       return
     }
+    // The continuation is a separate billed request.
+    this.recordStreamUsage(usage)
     acc.text += added
     // Bounded: a second ceiling hit ends the turn. Say it plainly — the user is
     // looking at text that stops mid-sentence.

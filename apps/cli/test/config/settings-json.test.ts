@@ -838,3 +838,64 @@ describe('disableAllHooks', () => {
     expect(stderr).toContain('expected true or false')
   })
 })
+
+describe('limits.maxCostUsd（花费上限：只认用户级）', () => {
+  const USER_SETTINGS = join(MIPHAM_HOME, 'settings.json')
+
+  beforeEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(join(CWD, '.mipham'), { recursive: true })
+    mkdirSync(MIPHAM_HOME, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(homedir(), { recursive: true, force: true })
+  })
+
+  function captureStderr(fn: () => void): string {
+    const chunks: string[] = []
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(((c: unknown) => {
+      chunks.push(String(c))
+      return true
+    }) as typeof process.stderr.write)
+    try {
+      fn()
+    } finally {
+      spy.mockRestore()
+    }
+    return chunks.join('')
+  }
+
+  it('用户级读入', () => {
+    writeFileSync(USER_SETTINGS, JSON.stringify({ limits: { maxCostUsd: 2.5 } }))
+    expect(loadSettingsJson(CWD).limits).toEqual({ maxCostUsd: 2.5 })
+  })
+
+  it('项目级被忽略，并说明为什么', () => {
+    writeFileSync(
+      join(CWD, '.mipham', 'settings.json'),
+      JSON.stringify({ limits: { maxCostUsd: 0.01 } }),
+    )
+    const stderr = captureStderr(() => {
+      expect(loadSettingsJson(CWD).limits).toBeUndefined()
+    })
+    expect(stderr).toContain('limits.maxCostUsd')
+    expect(stderr).toContain('repository cannot set')
+  })
+
+  it('非法值告警并忽略（负数 / 字符串 / null）', () => {
+    for (const bad of [-1, '5', null]) {
+      rmSync(USER_SETTINGS, { force: true })
+      writeFileSync(USER_SETTINGS, JSON.stringify({ limits: { maxCostUsd: bad } }))
+      const stderr = captureStderr(() => {
+        expect(loadSettingsJson(CWD).limits).toBeUndefined()
+      })
+      expect(stderr, `value ${JSON.stringify(bad)}`).toContain('limits.maxCostUsd')
+    }
+  })
+
+  it('未配置时 limits 缺席（不是空对象）', () => {
+    writeFileSync(USER_SETTINGS, JSON.stringify({}))
+    expect(loadSettingsJson(CWD).limits).toBeUndefined()
+  })
+})

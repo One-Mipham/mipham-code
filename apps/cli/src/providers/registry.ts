@@ -1,6 +1,7 @@
 import type { ProviderConfig, ModelInfo, Message, StreamChunk } from '../shared/index.ts'
 import type { Llm } from './llm'
 import { getMetrics } from '../core/metrics'
+import type { BudgetStatus, CostBudget } from '../core/budget'
 
 /**
  * The model a secondary call should use when it wants speed rather than depth:
@@ -217,18 +218,72 @@ export class ProviderRegistry implements Llm {
     return new Map(results)
   }
 
+  /** Session cost cap; absent = uncapped. See `core/budget.ts`. */
+  private budget?: CostBudget
+
+  /**
+   * Install the session cost cap. It lives here, on the one funnel every model
+   * request passes through (main loop, sub-agents, daemon sessions), rather than
+   * on the engine — a cap the sub-agents could bypass would not be a cap.
+   */
+  setBudget(budget: CostBudget): void {
+    this.budget = budget
+  }
+
+  /** Live cap state for `/cost`; undefined when no cap is configured. */
+  getBudgetStatus(): BudgetStatus | undefined {
+    return this.budget?.status()
+  }
+
   async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
     const provider = this.getActive()
     const providerId = this.activeProviderId
     const modelId = req.model || this.activeModelId
+
+    // Before anything else — including the metrics counter, which describes
+    // requests that were actually sent. A refused request must not reach the
+    // provider, and must say why in a chunk the turn can render.
+    const blocked = this.budget?.check(providerId, modelId)
+    if (blocked) {
+      yield { type: 'error', error: blocked.message }
+      return
+    }
+
     const metrics = getMetrics()
     const start = Date.now()
     metrics.modelRequests.inc({ provider: providerId, model: modelId })
+    let inputTokens = 0
+    let outputTokens = 0
+    let cacheReadTokens = 0
+    let cacheWriteTokens = 0
+    let sawUsage = false
+    let sawPayload = false
+    let sawError = false
+    let sawStop = false
+    let outputChars = 0
     try {
       for await (const chunk of provider.chat({ ...req, model: modelId })) {
         if (chunk.type === 'error') {
+          sawError = true
           metrics.modelRequestErrors.inc({ provider: providerId, error_type: 'api_error' })
         }
+        if (chunk.type === 'usage') {
+          sawUsage = true
+          inputTokens += chunk.inputTokens ?? 0
+          outputTokens += chunk.outputTokens ?? 0
+          cacheReadTokens += chunk.cacheReadTokens ?? 0
+          cacheWriteTokens += chunk.cacheWriteTokens ?? 0
+        }
+        if (
+          chunk.type === 'text' ||
+          chunk.type === 'tool_use' ||
+          chunk.type === 'thinking' ||
+          chunk.reasoning_content
+        ) {
+          sawPayload = true
+        }
+        if (chunk.type === 'stop') sawStop = true
+        if (chunk.type === 'text' && chunk.content) outputChars += chunk.content.length
         yield chunk
       }
     } catch (err) {
@@ -236,6 +291,76 @@ export class ProviderRegistry implements Llm {
       throw err
     } finally {
       metrics.modelRequestDurationMs.observe(Date.now() - start, { provider: providerId })
+      // A request that never produced content and never reported usage is a
+      // failure, not a billed round — recording an estimate for it would charge
+      // the user for a request the provider refused.
+      if (this.budget && (sawUsage || sawPayload || (sawStop && !sawError))) {
+        this.budget.record(
+          providerId,
+          modelId,
+          sawUsage
+            ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
+            : estimateUnreportedUsage(req, outputChars),
+        )
+      }
     }
   }
+}
+
+/**
+ * Pricing fallback for providers that stream no usage block.
+ *
+ * Without it the cap would read "free" for exactly those providers and never
+ * fire, which is the one failure mode a spending limit cannot have. The
+ * heuristic is the same chars/4 one `UsageTracker` uses for its estimate — a
+ * estimate, but a conservative one: the prompt estimate is computed from what
+ * was actually sent.
+ */
+function estimateUnreportedUsage(
+  req: ChatRequest,
+  outputChars: number,
+): {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+} {
+  const promptChars =
+    (req.systemPrompt?.length ?? 0) +
+    req.messages.reduce((sum, m) => sum + estimateTextChars(m.content), 0)
+  return {
+    inputTokens: Math.round(promptChars / 4),
+    outputTokens: Math.round(outputChars / 4),
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  }
+}
+
+/**
+ * Characters of **text** in one message. Images are deliberately not counted:
+ * a base64 payload is not a token count, and pricing it as chars/4 would charge
+ * a single screenshot as hundreds of thousands of tokens and trip the cap on
+ * the first vision turn.
+ */
+function estimateTextChars(content: Message['content']): number {
+  if (typeof content === 'string') return content.length
+  let chars = 0
+  for (const block of content) {
+    switch (block.type) {
+      case 'text':
+        chars += block.text.length
+        break
+      case 'thinking':
+        chars += block.thinking.length
+        break
+      case 'tool_use':
+        chars += JSON.stringify(block.input).length
+        break
+      case 'tool_result':
+        chars += block.content.length
+        break
+      // `image_url` blocks are uncounted on purpose.
+    }
+  }
+  return chars
 }

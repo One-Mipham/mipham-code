@@ -27,6 +27,8 @@ import {
 } from './agent/cross-session/discovery'
 import { bootstrapProviders } from './providers/bootstrap'
 import { resolveClassifierModel } from './providers/registry'
+import { loadPriceBook } from './providers/pricing'
+import { CostBudget } from './core/budget'
 import { InstructionsLoader, formatInstructionSizeNotice } from './core/instructions'
 import { loadSessionMemories, getMemoryManager } from './core/memory/memory-loader'
 import { ContextManager } from './core/context'
@@ -133,6 +135,11 @@ interface RunOptions {
   }
   /** Tool-round budget per turn, from `--max-turns <n>`. */
   maxTurns?: number
+  /**
+   * Session spending cap in USD, from `--max-cost <usd>`. Falls back to the
+   * user-level `limits.maxCostUsd`; the flag wins when both are present.
+   */
+  maxCost?: number
   /**
    * OS command sandbox, resolved by the bin entry (`--sandbox` > `MIPHAM_SANDBOX`).
    * When absent, the **user-level** config decides; project config cannot turn it off.
@@ -566,6 +573,22 @@ export async function runApp(options: RunOptions): Promise<void> {
   const defaultProvider = options.provider || config.defaultProvider
   const defaultModel = options.model || config.defaultModel
   const registry = bootstrapProviders(config.providers, defaultProvider, defaultModel)
+
+  // Session spending cap. The flag wins over the user-level setting; a cap that
+  // cannot be priced fails closed at request time (see `core/budget.ts`). The
+  // registry is the gate because every model call — main loop, sub-agents,
+  // summarizer — goes through it.
+  const maxCostUsd = options.maxCost ?? settingsJson.limits?.maxCostUsd
+  if (maxCostUsd !== undefined) {
+    const prices = loadPriceBook()
+    if (prices.error !== undefined) {
+      process.stderr.write(
+        `⚠ Mipham Code: the cost cap is set ($${maxCostUsd}) but the price file could not be ` +
+          `read — every model request will be refused until it is fixed. (${prices.error})\n`,
+      )
+    }
+    registry.setBudget(new CostBudget(maxCostUsd, prices.book, prices.error))
+  }
 
   // Attach `auto` mode's classifier here, where the provider registry exists —
   // `PermissionSystem` itself imports no provider module, so the classifier is handed

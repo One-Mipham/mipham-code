@@ -601,6 +601,12 @@ export interface SettingsJson {
    */
   projectClassifierSkipped?: true
   /**
+   * Session spending cap, in USD. Read from the **user-level** file only: a
+   * repository must not be able to set — or quietly raise — the operator's cap
+   * any more than it can choose the approval gate. Enforced by `core/budget.ts`.
+   */
+  limits?: { maxCostUsd: number }
+  /**
    * The subset of `hooks` that came from the project-level file — the entries
    * the workspace-trust gate governs. Absent unless the caller vouched for the
    * workspace *and* that file really declared hooks.
@@ -665,6 +671,7 @@ export function loadSettingsJson(
   let projectAllowSkipped = false
   let projectClassifierSkipped = false
   let disableAllHooks = false
+  let limits: { maxCostUsd: number } | undefined
   // The project file's entries, kept out of the merge so provenance survives it.
   const projectHooks: SettingsHooks = {}
 
@@ -718,6 +725,7 @@ export function loadSettingsJson(
           classifierModel?: unknown
           classifierTimeoutMs?: unknown
         }
+        limits?: unknown
       }
 
       if (parsed.disableAllHooks !== undefined) {
@@ -730,6 +738,35 @@ export function loadSettingsJson(
           process.stderr.write(
             `⚠ Mipham Code: ignoring disableAllHooks from ${path} — expected true or false.\n`,
           )
+        }
+      }
+
+      if (parsed.limits !== undefined) {
+        const declared =
+          parsed.limits !== null &&
+          typeof parsed.limits === 'object' &&
+          !Array.isArray(parsed.limits)
+            ? (parsed.limits as { maxCostUsd?: unknown }).maxCostUsd
+            : undefined
+        if (declared !== undefined) {
+          if (isProject) {
+            // Same direction as `permissions.allow`: the cap is a spending
+            // decision that belongs to the operator, and a file arriving with
+            // the code must not move it in either direction.
+            process.stderr.write(
+              `⚠ Mipham Code: ignoring limits.maxCostUsd from ${path} — a repository cannot set your ` +
+                `spending cap; set it in ${join(MIPHAM_HOME, 'settings.json')}.\n`,
+            )
+          } else if (typeof declared === 'number' && Number.isFinite(declared) && declared >= 0) {
+            limits = { maxCostUsd: declared }
+          } else {
+            // A typo here means "no cap" — the dangerous direction. Say it loudly;
+            // there is no applier downstream that would notice.
+            process.stderr.write(
+              `⚠ Mipham Code: ignoring limits.maxCostUsd from ${path} — expected a finite number >= 0, ` +
+                `got ${JSON.stringify(declared)}.\n`,
+            )
+          }
         }
       }
 
@@ -859,6 +896,7 @@ export function loadSettingsJson(
   // gated on the strength of a file with nothing in it.
   const result: SettingsJson = { hooks, permissions }
   if (disableAllHooks) result.disableAllHooks = true
+  if (limits) result.limits = limits
   if (projectHooksSkipped) result.projectHooksSkipped = true
   if (projectModeSkipped) result.projectModeSkipped = true
   if (projectAllowSkipped) result.projectAllowSkipped = true
