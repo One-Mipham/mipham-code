@@ -1,0 +1,162 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+// Isolate the permission ledger and the price book from the real ~/.mipham.
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, homedir: () => `${actual.tmpdir()}/mipham-test-session-audit` }
+})
+
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { SessionEvent } from '../../src/core/session-log'
+import type { UsageSummary } from '../../src/core/usage-tracker'
+import { sessionAudit } from '../../src/daemon/session-audit'
+
+/**
+ * daemon 的会话审计出口：复用 CLI `/audit export` 的同一个 `summarizeAudit`
+ * 形状，不另造一份读法。数据只在活引擎里（日志 + 用量），所以没有引擎时
+ * `available: false` 加原因，而不是一份看似完整、实则全是 0 的报告。
+ */
+
+const T0 = Date.parse('2026-12-05T09:00:00.000Z')
+const HOME = join(homedir(), '.mipham')
+
+const META = {
+  id: 'sess-1',
+  name: 'demo',
+  provider: 'test',
+  model: 'model',
+  cwd: '/work/proj',
+}
+
+const EVENTS: SessionEvent[] = [
+  {
+    type: 'session/start',
+    at: T0,
+    sessionId: 'sess-1',
+    provider: 'test',
+    model: 'model',
+    cwd: '/work/proj',
+    permissionMode: 'default',
+  },
+  { type: 'tool/call', at: T0 + 10, id: 'a', name: 'Read', input: { file_path: '/x' } },
+  {
+    type: 'tool/result',
+    at: T0 + 20,
+    id: 'a',
+    result: { success: false, content: '', error: 'no' },
+  },
+]
+
+const USAGE: UsageSummary = {
+  apiInputTokens: 1000,
+  apiOutputTokens: 500,
+  apiCacheReadTokens: 0,
+  apiCacheWriteTokens: 0,
+  estimatedTokens: 400,
+  tools: {},
+}
+
+function engine(events: SessionEvent[] | null) {
+  return {
+    getContext: () => ({ getLog: () => (events === null ? undefined : { events: () => events }) }),
+    getUsageTracker: () => ({ getSummary: () => USAGE }),
+  }
+}
+
+beforeEach(() => {
+  rmSync(homedir(), { recursive: true, force: true })
+  mkdirSync(HOME, { recursive: true })
+})
+
+afterEach(() => {
+  rmSync(homedir(), { recursive: true, force: true })
+})
+
+describe('sessionAudit', () => {
+  it('没有活引擎：available=false 并说清边界，不给一份全 0 的报告', () => {
+    const result = sessionAudit(undefined, META)
+    expect(result.available).toBe(false)
+    if (result.available) throw new Error('unreachable')
+    expect(result.reason).toContain('engine')
+  })
+
+  it('引擎在但没有会话日志：同样如实拒绝', () => {
+    const result = sessionAudit(engine(null), META)
+    expect(result.available).toBe(false)
+    if (result.available) throw new Error('unreachable')
+    expect(result.reason).toContain('log')
+  })
+
+  it('空日志（还没发生任何事）：不导出空报告', () => {
+    const result = sessionAudit(engine([]), META)
+    expect(result.available).toBe(false)
+  })
+
+  it('有日志与用量：输出与 CLI 同形状的报告（工具、用量、成本）', () => {
+    writeFileSync(
+      join(HOME, 'pricing.json'),
+      JSON.stringify({
+        providers: {
+          test: {
+            model: {
+              currency: 'USD',
+              inputPerM: 1,
+              outputPerM: 2,
+              cacheReadPerM: 0,
+              cacheWritePerM: 0,
+            },
+          },
+        },
+      }),
+    )
+
+    const result = sessionAudit(engine(EVENTS), META)
+    expect(result.available).toBe(true)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.scope).toContain('in-memory')
+    expect(result.audit.format).toBe('mipham-audit/v1')
+    expect(result.audit.session).toMatchObject({
+      id: 'sess-1',
+      name: 'demo',
+      permissionMode: 'default',
+    })
+    expect(result.audit.tools).toMatchObject({ calls: 1, failures: 1 })
+    expect(result.audit.usage.apiInputTokens).toBe(1000)
+    expect(result.audit.cost.kind).toBe('ok')
+  })
+
+  it('没有价格表时成本如实是 no-price，不是 0', () => {
+    const result = sessionAudit(engine(EVENTS), META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.cost).toEqual({ kind: 'no-price' })
+  })
+
+  it('裁决只带出本会话窗口内的（台账是整机的）', () => {
+    writeFileSync(
+      join(HOME, 'permission-audit.jsonl'),
+      [
+        JSON.stringify({
+          at: '2026-12-05T08:00:00.000Z',
+          mode: 'auto',
+          tool: 'Bash',
+          verdict: 'deny',
+          level: 'ask',
+        }),
+        JSON.stringify({
+          at: '2026-12-05T09:00:30.000Z',
+          mode: 'auto',
+          tool: 'Read',
+          verdict: 'allow',
+          level: 'ask',
+        }),
+      ].join('\n') + '\n',
+    )
+
+    const result = sessionAudit(engine(EVENTS), META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.permission.rulings).toHaveLength(1)
+    expect(result.audit.permission.rulings[0]!.tool).toBe('Read')
+  })
+})

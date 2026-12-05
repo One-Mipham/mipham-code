@@ -40,6 +40,7 @@ import { startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
 import { sessionUsage } from './session-usage'
+import { sessionAudit } from './session-audit'
 import {
   cancelAllSessionTimers,
   unregisterWakeupHandler,
@@ -598,6 +599,29 @@ export function createServer(config: ServerConfig): Server<WsData> {
         })
       }
 
+      // ── Session audit ───────────────────────────────
+      const auditMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)\/audit$/)
+      if (auditMatch && method === 'GET') {
+        const sessionId = auditMatch[1]!
+        const session = sm.getSession(sessionId)
+        if (!session) {
+          return json({ ok: false, error: 'Session not found' }, { status: 404 })
+        }
+        // Same shape as the CLI's `/audit export`. Read-only: the engine comes
+        // from the cache; a session with no live engine answers `available:
+        // false` with the reason instead of an empty-looking report.
+        return json({
+          ok: true,
+          data: sessionAudit(engineCache.get(sessionId), {
+            id: session.id,
+            name: session.name,
+            provider: session.provider,
+            model: session.model,
+            cwd: session.cwd,
+          }),
+        })
+      }
+
       if (sessionMatch && method === 'DELETE') {
         const sessionId = sessionMatch[1]!
         // Stop worker (interrupt, persist, mark idle) before closing session
@@ -858,6 +882,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
                 method: 'GET',
                 path: '/api/v1/sessions/:id',
                 description: 'Get session details, plus in-memory usage and cost-cap state',
+              },
+              {
+                method: 'GET',
+                path: '/api/v1/sessions/:id/audit',
+                description: 'Session audit report (same shape as the CLI /audit export)',
               },
               { method: 'DELETE', path: '/api/v1/sessions/:id', description: 'Close a session' },
               {

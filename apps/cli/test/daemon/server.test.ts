@@ -168,6 +168,29 @@ describe('Daemon HTTP Server', () => {
     expect(Array.isArray(body.data.sessions)).toBe(true)
   })
 
+  it('GET /api/v1/sessions/:id/audit is honest when no engine is live, and 404s unknown ids', async () => {
+    const create = await fetchApi('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'audit-detail',
+        cwd: process.cwd(),
+        provider: 'anthropic',
+        model: 'claude-sonnet-5',
+      }),
+    })
+    const { session } = (await create.json()).data
+
+    const res = await fetchApi(`/api/v1/sessions/${session.id}/audit`)
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(body.data.available).toBe(false)
+    expect(String(body.data.reason)).toContain('engine')
+
+    const missing = await fetchApi('/api/v1/sessions/does-not-exist/audit')
+    expect(missing.status).toBe(404)
+  })
+
   it('GET /api/v1/sessions/:id reports usage honestly when no engine is live', async () => {
     const create = await fetchApi('/api/v1/sessions', {
       method: 'POST',
