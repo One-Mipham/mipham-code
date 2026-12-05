@@ -50,6 +50,9 @@ const KNOWN_FLAGS = [
   '--permission',
   '--provider',
   '--model',
+  '-p',
+  '--print',
+  '--output-format',
 ]
 
 /**
@@ -72,7 +75,16 @@ const KNOWN_FLAGS = [
  * actually wrong never mentioned, exit 1, no CLI. Their values are open (a provider may
  * be user-defined), so — unlike `--permission` — this module owns only their spelling.
  */
-const VALUE_FLAGS = ['--resume', '--permission', '--provider', '--model', '--profile']
+const VALUE_FLAGS = [
+  '--resume',
+  '--permission',
+  '--provider',
+  '--model',
+  '--profile',
+  '-p',
+  '--print',
+  '--output-format',
+]
 
 /**
  * The first token that would be read as a command, skipping flags and the values
@@ -85,7 +97,10 @@ export function firstPositional(args: string[]): string | null {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     if (arg.startsWith('-')) {
-      if (VALUE_FLAGS.includes(arg)) i++ // its value is not a command
+      // Only consume the next token when it can actually be a value. A bare
+      // `-p --provider bogus` means "prompt from stdin": blindly `i++` would eat
+      // `--provider` as the prompt and then report `bogus` as an unknown command.
+      if (VALUE_FLAGS.includes(arg) && args[i + 1] && !args[i + 1]!.startsWith('-')) i++
       continue
     }
     return arg
@@ -193,4 +208,55 @@ export function parsePermissionFlag(
     }
   }
   return { kind: 'ok', mode: raw as PermissionMode }
+}
+
+// ── 非交互模式（`-p/--print`）────────────────────────────────────────────────
+
+/** `-p/--print` 的解析结果。`stdin` = flag 出现但没带 prompt，从管道读。 */
+export type PrintFlag = { kind: 'none' } | { kind: 'stdin' } | { kind: 'prompt'; prompt: string }
+
+/**
+ * Parse `-p/--print`.
+ *
+ * The prompt is a **value**, not a command — it is listed in `VALUE_FLAGS` so the
+ * unknown-command scan skips it, the same defect `--resume "my session"` had.
+ * A following flag (or nothing) means "read the prompt from stdin": consuming it
+ * would silently swallow `-p --safe-mode` as a prompt.
+ */
+export function parsePrintFlag(args: string[]): PrintFlag {
+  const at = args.findIndex((a) => a === '-p' || a === '--print')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) return { kind: 'stdin' }
+  return { kind: 'prompt', prompt: raw }
+}
+
+/** `--output-format` 的取值。 */
+export type OutputFormat = 'text' | 'json' | 'stream-json'
+
+export type ParsedOutputFormat =
+  { kind: 'none' } | { kind: 'ok'; format: OutputFormat } | { kind: 'error'; message: string }
+
+const OUTPUT_FORMATS: OutputFormat[] = ['text', 'json', 'stream-json']
+
+/** Parse `--output-format`. Unknown or missing values are errors, never a fallback. */
+export function parseOutputFormat(args: string[]): ParsedOutputFormat {
+  const at = args.indexOf('--output-format')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) {
+    return {
+      kind: 'error',
+      message: `Usage: mipham -p "<prompt>" --output-format <${OUTPUT_FORMATS.join('|')}>`,
+    }
+  }
+  if (!OUTPUT_FORMATS.includes(raw as OutputFormat)) {
+    return {
+      kind: 'error',
+      message: `Unknown output format: ${raw}\nValid formats: ${OUTPUT_FORMATS.join(', ')}`,
+    }
+  }
+  return { kind: 'ok', format: raw as OutputFormat }
 }

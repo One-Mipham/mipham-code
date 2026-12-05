@@ -1215,6 +1215,13 @@ async function runInitCLI(): Promise<boolean> {
   process.exit(0)
 }
 
+/** Read the whole of stdin as the `-p` prompt (pipes, heredocs, `< file`). */
+async function readStdinPrompt(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array))
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 async function main() {
   // ── Hidden daemon entry ────────────────────────────────────────────────
   // `daemon start` re-execs this same program with `__daemon` (see
@@ -1298,10 +1305,13 @@ Usage:
   mipham token <cmd>         Token management (show, rotate)
   mipham plugin <cmd>        Plugin management (install, list, remove, etc.)
   mipham workflow <cmd>      Workflow orchestration (run, list, resume, etc.)
+  mipham -p "<prompt>"       Non-interactive: run one prompt, print the result, exit
   mipham --version           Print version and exit
   mipham --help              Show this help
 
 Flags:
+  -p, --print [prompt]       Non-interactive prompt (stdin when omitted)
+  --output-format <fmt>      With -p: text | json | stream-json (default: text)
   --dump-config              Print the assembled profile tree
   --profile <name>           Profile for --dump-config (default: default)
   --safe-mode                Skip custom agents, skills, hooks, plugins
@@ -1481,6 +1491,39 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   const providerFlag = flagValue('--provider')
   const modelFlag = flagValue('--model')
 
+  // ── Non-interactive `-p/--print` ──────────────────────────────────────────
+  // The prompt may be an argument or stdin. `--output-format` without `-p` is
+  // refused rather than ignored: a flag that silently does nothing is the shape
+  // this file keeps removing (`--profile` without `--dump-config`).
+  const { parsePrintFlag, parseOutputFormat } = await import('../src/shared/arg-validation')
+  const printFlag = parsePrintFlag(process.argv.slice(2))
+  const formatFlag = parseOutputFormat(process.argv.slice(2))
+  if (formatFlag.kind === 'error') {
+    console.error(formatFlag.message)
+    process.exit(1)
+  }
+  if (formatFlag.kind === 'ok' && printFlag.kind === 'none') {
+    console.error(
+      '--output-format only applies to -p/--print.\nUsage: mipham -p "<prompt>" --output-format <text|json|stream-json>',
+    )
+    process.exit(1)
+  }
+
+  let print: { prompt: string; format: 'text' | 'json' | 'stream-json' } | undefined
+  if (printFlag.kind !== 'none') {
+    let prompt: string
+    if (printFlag.kind === 'prompt') {
+      prompt = printFlag.prompt
+    } else {
+      if (process.stdin.isTTY) {
+        console.error('No prompt provided. Usage: mipham -p "<prompt>" (or pipe stdin to -p)')
+        process.exit(1)
+      }
+      prompt = await readStdinPrompt()
+    }
+    print = { prompt, format: formatFlag.kind === 'ok' ? formatFlag.format : 'text' }
+  }
+
   try {
     const { runApp } = await import('../src/index')
     await runApp({
@@ -1489,6 +1532,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       permission: permissionFlag.kind === 'ok' ? permissionFlag.mode : undefined,
       provider: providerFlag,
       model: modelFlag,
+      print,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)

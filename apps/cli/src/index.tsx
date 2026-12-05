@@ -110,6 +110,15 @@ interface RunOptions {
   permission?: PermissionMode
   resume?: string
   version?: string
+  /**
+   * Non-interactive `-p/--print`: run one prompt, render the stream, exit.
+   *
+   * The prompt is already resolved (argument or stdin) by the bin entry; this field
+   * only carries it across the boundary. `format` is validated there against the
+   * same union the renderer accepts — an unknown format is refused, never mapped
+   * to `text`.
+   */
+  print?: { prompt: string; format: import('./commands/print-mode').OutputFormat }
   /** When set, launch TUI in remote mode connected to a daemon session. */
   remoteSession?: { sessionId: string; port: number; token: string }
 }
@@ -119,14 +128,14 @@ interface RunOptions {
  * If the cwd is not trusted, prompt the user via stdin.
  * Exits the process if the user declines.
  */
-async function checkWorkspaceTrust(): Promise<void> {
+async function checkWorkspaceTrust(interactive = process.stdin.isTTY === true): Promise<void> {
   const cwd = process.cwd()
   const trust = getWorkspaceTrust()
 
   if (trust.isTrusted(cwd)) return
 
-  // Non-interactive mode (piped stdin, headless) — skip prompt, proceed
-  if (!process.stdin.isTTY) return
+  // Non-interactive mode (piped stdin, headless, `-p`) — skip prompt, proceed
+  if (!interactive) return
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -390,7 +399,7 @@ export async function runApp(options: RunOptions): Promise<void> {
   initTelemetry()
 
   // ── Workspace Trust Check ──
-  await checkWorkspaceTrust()
+  await checkWorkspaceTrust(!options.print && process.stdin.isTTY === true)
 
   // ── Remote attach mode ──────────────────────────────────────────────────
   // When the TUI is launched via `mipham attach`, skip the entire local
@@ -452,8 +461,9 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Create AgentViewManager for the full app (shared across the session)
   const agentViewManager = new AgentViewManager()
-  // Set terminal window title
-  process.stdout.write('\x1b]0;Mipham Code\x07')
+  // Set terminal window title. Suppressed under `-p`: stdout is the product there,
+  // and an OSC sequence would land in a pipe or a JSON stream.
+  if (!options.print) process.stdout.write('\x1b]0;Mipham Code\x07')
 
   // Load configuration
   const config = loadConfig()
@@ -559,13 +569,16 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // 指令体积提示：**按总量**说话（单文件都不大也可能一起挤占上下文）。
   // 计数读的是真正会被发出去的那份投影（见 `instructionPartText`），不是磁盘上的字节。
+  // Under `-p` stdout is the answer (or a JSON document): advisory notices go to
+  // stderr there, or they would corrupt both the text and the JSON.
+  const notice = options.print ? console.error : console.log
   const sizeNotice = formatInstructionSizeNotice(instructions.sizeReport())
-  if (sizeNotice) console.log(`\n${sizeNotice}\n`)
+  if (sizeNotice) notice(`\n${sizeNotice}\n`)
 
   // 空目录提示：愣建文件夹时温和提醒走 mipham init，而非默默开始（寒暄克制——一句即可）
   const { isEmptyProject } = await import('./core/project-scaffold')
   if (isEmptyProject(process.cwd())) {
-    console.log(
+    notice(
       '\n💡 空目录。运行 `mipham init` 生成基础文档，或 `mipham init --full` 生成完整规范（八章 CLAUDE.md + 7 个 .md + .github 模板），或直接开始对话。\n',
     )
   }
@@ -1191,6 +1204,36 @@ export async function runApp(options: RunOptions): Promise<void> {
     }
   })
 
+  // ── Non-interactive `-p/--print` ────────────────────────────────────────
+  // Reached only after the same bootstrap as the TUI (providers, tools, hooks,
+  // skills, MCP, permissions, session log) — the point of putting it here rather
+  // than in a second bootstrap is that print mode cannot drift into a weaker
+  // copy of the interactive tool.
+  if (options.print) {
+    const { runPrint } = await import('./commands/print-mode')
+    // Ctrl+C must not be reported as success. The generic handlers registered
+    // above exit 0 (right for the TUI's "quit"), so print mode swaps its own in:
+    // abort the stream, close out, and exit 130 — the shell convention for
+    // "terminated by SIGINT" that a script can branch on.
+    const controller = new AbortController()
+    const onSignal = () => controller.abort()
+    process.removeListener('SIGINT', saveAndExit)
+    process.removeListener('SIGTERM', saveAndExit)
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+
+    const outcome = await runPrint(engine, {
+      prompt: options.print.prompt,
+      format: options.print.format,
+      sessionId: sessionName,
+      signal: controller.signal,
+    })
+    // Same closeout as the TUI: SessionEnd hooks, MCP children, session persist,
+    // CRSI finalize. `process.exit` after it so hooks are not cut off mid-flush.
+    await shutdown()
+    process.exit(controller.signal.aborted ? 130 : outcome.exitCode)
+  }
+
   // ── First-run detection: show interactive ConfigWizard if no config exists ──
   const hasUserConfig = existsSync(miphamHome('config.yml'))
   const hasProjectConfig = existsSync(join(process.cwd(), MIPHAM_DIR, 'config.yml'))
@@ -1199,7 +1242,9 @@ export async function runApp(options: RunOptions): Promise<void> {
   // Only ask when the first-run wizard is *not* about to take over the
   // terminal — two prompts queued at once is a worse first impression than a
   // question asked on the second launch.
-  if (!needsSetup) await promptForTelemetryConsent()
+  // `-p` never prompts: a consent question on stdout/stderr would corrupt the
+  // machine-readable output the caller asked for.
+  if (!needsSetup && !options.print) await promptForTelemetryConsent()
 
   const { waitUntilExit } = render(
     React.createElement(I18nProvider, {

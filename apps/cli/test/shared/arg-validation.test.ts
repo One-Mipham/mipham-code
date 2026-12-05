@@ -3,6 +3,8 @@ import {
   detectUnknownArgument,
   firstPositional,
   parsePermissionFlag,
+  parseOutputFormat,
+  parsePrintFlag,
 } from '../../src/shared/arg-validation'
 import { ALL_MODES } from '../../src/core/permission-config'
 
@@ -236,5 +238,69 @@ describe('parsePermissionFlag — 取值域恰好就是 ALL_MODES', () => {
 describe('detectUnknownArgument — empty input', () => {
   it('returns null when there are no arguments', () => {
     expect(detectUnknownArgument([])).toBeNull()
+  })
+})
+
+// ── 非交互模式：`-p/--print` 与 `--output-format` ──
+//
+// prompt 是**值**，不是命令：不把它登记进 VALUE_FLAGS 的话，
+// `mipham -p "修一下测试"` 会被报成 `Unknown command: mipham 修一下测试` ——
+// 和 `--resume "my session"` 当年同一种错。
+
+describe('parsePrintFlag', () => {
+  it('-p 把下一段当作 prompt', () => {
+    expect(parsePrintFlag(['-p', '修一下测试'])).toEqual({ kind: 'prompt', prompt: '修一下测试' })
+  })
+
+  it('--print 是同一个 flag', () => {
+    expect(parsePrintFlag(['--print', 'hello'])).toEqual({ kind: 'prompt', prompt: 'hello' })
+  })
+
+  it('裸 -p 表示从 stdin 读 prompt', () => {
+    expect(parsePrintFlag(['-p'])).toEqual({ kind: 'stdin' })
+  })
+
+  it('没有 -p 时返回 none', () => {
+    expect(parsePrintFlag(['--safe-mode'])).toEqual({ kind: 'none' })
+  })
+
+  it('prompt 不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['-p', '修一下测试'])).toBeNull()
+    expect(detectUnknownArgument(['--print', 'hello'])).toBeNull()
+  })
+
+  it('firstPositional 跳过 -p 的值', () => {
+    expect(firstPositional(['-p', 'hello'])).toBeNull()
+  })
+
+  it('裸 -p 后面跟另一个 flag 时不吞掉那个 flag', () => {
+    // `-p --provider bogus`：prompt 来自 stdin，`bogus` 是 --provider 的值，
+    // 不是命令。无条件 i++ 会把 --provider 当成 prompt，再报 `bogus` 未知命令。
+    expect(
+      detectUnknownArgument(['-p', '--provider', 'bogus', '--output-format', 'json']),
+    ).toBeNull()
+    expect(firstPositional(['-p', '--provider', 'bogus'])).toBeNull()
+  })
+})
+
+describe('parseOutputFormat', () => {
+  it('接受三种格式', () => {
+    for (const format of ['text', 'json', 'stream-json'] as const) {
+      expect(parseOutputFormat(['--output-format', format])).toEqual({ kind: 'ok', format })
+    }
+  })
+
+  it('未知格式是错误，不静默退回 text', () => {
+    const result = parseOutputFormat(['--output-format', 'yaml'])
+    expect(result.kind).toBe('error')
+    expect(result.kind === 'error' ? result.message : '').toContain('yaml')
+  })
+
+  it('缺值是错误', () => {
+    expect(parseOutputFormat(['--output-format']).kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseOutputFormat(['-p', 'hi'])).toEqual({ kind: 'none' })
   })
 })
