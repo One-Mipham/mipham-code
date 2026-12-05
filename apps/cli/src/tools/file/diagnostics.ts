@@ -16,7 +16,8 @@ export const diagnosticsTool: ToolDefinition = {
     'Uses the LSP servers configured in .mipham/lsp.json (built-in candidates: typescript-language-server, ' +
     'pyright-langserver, rust-analyzer). Returns line:column, severity and message per diagnostic. ' +
     'If a server is not installed or does not answer, the result says "diagnostics unavailable" — ' +
-    'that is not the same as "no problems", so do not treat it as a clean check.',
+    'that is not the same as "no problems", so do not treat it as a clean check. ' +
+    'Setting "autoDiagnostics": true in .mipham/lsp.json runs the same check automatically after file writes.',
   category: 'file',
   permission: 'self',
   parameters: {

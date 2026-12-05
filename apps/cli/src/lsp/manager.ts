@@ -20,6 +20,8 @@ export interface FileDiagnostics {
 
 export interface DiagnoseOptions {
   timeoutMs?: number
+  /** How long the initialize handshake may take (default 5s). */
+  startupTimeoutMs?: number
   config?: LspConfig
 }
 
@@ -57,7 +59,10 @@ export async function diagnoseFiles(
   for (const { server, files } of groups.values()) {
     let client: LspClient
     try {
-      client = await LspClient.start(server, { cwd })
+      client = await LspClient.start(server, {
+        cwd,
+        ...(opts.startupTimeoutMs === undefined ? {} : { timeoutMs: opts.startupTimeoutMs }),
+      })
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
       for (const path of files) results.set(path, { path, diagnostics: [], error: reason })

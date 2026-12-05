@@ -38,6 +38,7 @@ import { getBackgroundAgentRegistry } from '../agent/background-registry'
 import { RulesLoader } from './rules-loader'
 import { extractBashFileAccess } from './permission-rules'
 import { writtenPathsFor, type ReviewGateConfig } from './review-gate'
+import { collectAutoDiagnostics } from '../lsp/auto'
 import { commandFor } from './command-taps'
 import { detectProjectBaseline, evaluateBaseline, hasSourceWrite } from './verification-baseline'
 import type {
@@ -685,6 +686,24 @@ export class QueryEngine {
   }
 
   /**
+   * 本轮成功写入的文件交给 LSP 自动诊断（仅 `autoDiagnostics: true` 时真的跑）。
+   *
+   * 只在写之后说话 —— 没有写入的回合连配置都不读，免得每轮白拉起语言服务器。
+   * 与 {@link injectRules} 同一个时机约束：必须在所有 `tool_result` 追加之后；
+   * 诊断是 advisory，配置错误 / server 起不来 / 超时一律吞掉，不能打断回合
+   * （「不可用」的如实报告由显式的 Diagnostics 工具承担）。
+   */
+  private async injectLspDiagnostics(paths: string[], signal?: AbortSignal): Promise<void> {
+    if (paths.length === 0 || signal?.aborted) return
+    try {
+      const text = await collectAutoDiagnostics(process.cwd(), [...new Set(paths)])
+      if (text && !signal?.aborted) this.context.injectContext('lsp-diagnostics', text)
+    } catch {
+      // Diagnostics are advisory; a broken config or server must not break the turn.
+    }
+  }
+
+  /**
    * Drain pending background task notifications.
    * Call this after tool execution to surface completed/failed background agent results.
    * Returns an array of StreamChunks that can be yielded in a generator.
@@ -1156,12 +1175,14 @@ export class QueryEngine {
 
     // Execute any tools that were requested
     const toolCallRecords: ToolCallRecord[] = []
+    const writtenThisRound: string[] = []
     for (const toolUse of toolUses) {
       const toolStart = Date.now()
       const result = await this.executeTool(toolUse.name, toolUse.input, signal)
       // 判据取 `result.success`，不取「有没有抛」：失败返回有八种形状（未知工具、
       // 权限拒绝、cwd 已删…），全都在这里汇成同一个 `success: false`。
       if (!result.success) this.pendingToolFailure = true
+      if (result.success) writtenThisRound.push(...writtenPathsFor(toolUse.name, toolUse.input))
       yield {
         type: 'tool_result',
         tool_use_id: toolUse.id,
@@ -1188,6 +1209,9 @@ export class QueryEngine {
       })
       this.context.addToolResult(toolUse.id, result)
     }
+
+    // Automatic language-server check for files this round wrote (opt-in).
+    await this.injectLspDiagnostics(writtenThisRound, signal)
 
     // ── CRSI Reflection: Wire AutoMemoryEngine.analyzeTurn() into main loop ──
     // This is the primary CRSI learning mechanism — every turn's tool calls,
@@ -1633,9 +1657,11 @@ export class QueryEngine {
       }
 
       // Execute tools and feed results back to the model for the next turn
+      const writtenThisRound: string[] = []
       for (const toolUse of toolUses) {
         const result = await this.executeTool(toolUse.name, toolUse.input, signal)
         if (!result.success) this.pendingToolFailure = true
+        if (result.success) writtenThisRound.push(...writtenPathsFor(toolUse.name, toolUse.input))
         budget.last = performance.now()
         yield {
           type: 'tool_result',
@@ -1655,6 +1681,12 @@ export class QueryEngine {
         })
         this.context.addToolResult(toolUse.id, result)
       }
+
+      // Automatic language-server check for files this round wrote (opt-in).
+      // Same reason the rules injection is repeated here: this loop owns the
+      // rounds after the first, so the first-round-only call in process()
+      // would leave every subsequent write unchecked.
+      await this.injectLspDiagnostics(writtenThisRound, signal)
 
       // Path-scoped rules for files touched in this round: process() injects for
       // the first tool round only, so the multi-turn rounds need their own call.
