@@ -1833,6 +1833,14 @@ export class QueryEngine {
         onFileWrite: (p) => {
           if (writeGeneration === this.reviewTurnGeneration) this.recordWrite(p)
         },
+        // File-level checkpoint: the same generation guard as `onFileWrite` — a
+        // background agent finishing after its turn must not stamp a later turn's
+        // snapshot with content from this one.
+        onFileSnapshot: (p, before, after, note) => {
+          if (writeGeneration === this.reviewTurnGeneration) {
+            this.context.recordFileWrite(p, before, after, note)
+          }
+        },
         onCommand: (command, ok) => {
           if (writeGeneration === this.reviewTurnGeneration) this.recordCommand(command, ok)
         },

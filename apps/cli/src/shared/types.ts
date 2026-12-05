@@ -717,6 +717,16 @@ export interface ToolContext {
    * leaves the gate's counter at zero and the gate silently never fires.
    */
   onFileWrite?: (path: string) => void
+  /**
+   * Called after a **successful** file write, with what was there before it.
+   *
+   * `before` is `null` when the file did not exist (a rewind deletes it). `note`
+   * marks a write whose previous content could not be captured — the checkpoint
+   * records it as unrestorable instead of silently treating it as a new file.
+   * Used by the file-level checkpoint behind `/rewind`; only `Write` / `Edit`
+   * call it, so files touched through Bash are not part of the snapshot.
+   */
+  onFileSnapshot?: (path: string, before: string | null, after: string, note?: string) => void
   /** Report an executed Bash command (success or failure). The verification baseline observes these. */
   onCommand?: (command: string, ok: boolean) => void
   /**

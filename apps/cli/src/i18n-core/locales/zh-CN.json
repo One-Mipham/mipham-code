@@ -277,7 +277,10 @@
     "rewind": {
       "no_checkpoints": "没有可用的检查点。检查点在每次 AI 回复后自动保存。",
       "no_restore": "没有可恢复的检查点。",
-      "confirmed": "✓ 已回退到检查点 \"{label}\"\n已恢复 {count} 条消息。\n\n剩余检查点: {remaining}\n再次使用 /rewind 继续回退，或继续对话。"
+      "confirmed": "✓ 已回退到检查点 \"{label}\"\n已恢复 {count} 条消息。\n\n剩余检查点: {remaining}\n再次使用 /rewind 继续回退，或继续对话。",
+      "filesRestored": "已恢复 {count} 个文件。",
+      "filesSkipped": "跳过 {names}",
+      "fileScopeNote": "文件快照只覆盖 Write / Edit —— 通过 Bash 改动的文件不会回退。"
     },
     "effort": {
       "usage": "用法: /effort <level>\n\n设置流式空闲预算 —— 流静默多久后被判定为断流。它不改变模型的推理深度：\n  low      — 90 秒空闲预算\n  medium   — 90 秒\n  high     — 180 秒\n  xhigh    — 270 秒\n  max      — 360 秒\n\n当前模型: {model}",

@@ -80,9 +80,15 @@ export const writeTool: ToolDefinition = {
     // A Windows-1252 / Shift-JIS / GBK file read into the model came back as
     // U+FFFD garbage; writing UTF-8 content over it would erase the originals
     // with no error. Same-source as the Edit guard (`isValidUtf8`).
+    // The pre-write content doubles as the checkpoint snapshot. `note` marks the
+    // one case where the file exists but could not be read: a rewind must not
+    // mistake that for "did not exist" and delete the user's file.
+    let before: string | null = null
+    let beforeNote: string | undefined
     if (fileExists) {
       try {
-        if (!isValidUtf8(readFileSync(filePath))) {
+        const raw = readFileSync(filePath)
+        if (!isValidUtf8(raw)) {
           return {
             success: false,
             content: '',
@@ -91,8 +97,10 @@ export const writeTool: ToolDefinition = {
               'Overwriting it would destroy the original bytes. Convert it to UTF-8 or delete it first.',
           }
         }
+        before = raw.toString('utf-8')
       } catch {
         // Unreadable for another reason — let the write itself surface that.
+        beforeNote = 'previous content could not be read'
       }
     }
 
@@ -123,6 +131,10 @@ export const writeTool: ToolDefinition = {
     // authored every byte of the new content, so this is a whole-file read too.
     ctx.readFiles?.add(filePath)
     ctx.readFilesComplete?.add(filePath)
+
+    // File-level checkpoint: `before` is the pre-overwrite content, or null for
+    // a file this write created (a rewind deletes it).
+    ctx.onFileSnapshot?.(filePath, before, content, beforeNote)
 
     const lines = content.split('\n').length
     const action = fileExists ? 'Updated' : 'Wrote'

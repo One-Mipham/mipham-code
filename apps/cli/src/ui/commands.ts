@@ -332,7 +332,7 @@ const helpCmd: CommandHandler = (ctx) => {
       /branch <name> Fork conversation
 
       ── History ─────────────────────────
-      /rewind        Undo last AI turn
+      /rewind        Undo last AI turn (messages + Write/Edit files)
       /undo          Same as /rewind
       /copy [N]      Copy last response to clipboard
       /focus         Toggle focus view (last exchange only)
@@ -3949,12 +3949,32 @@ const rewindCmd: CommandHandler = (ctx) => {
     return { content: t('commands.rewind.no_restore') }
   }
 
+  // File report. A skipped file is named with its reason — "rewind finished"
+  // would otherwise read as "everything went back", including the file the
+  // restore deliberately left alone.
+  const fileLines: string[] = []
+  if (result.files.restored.length > 0) {
+    fileLines.push(
+      t('commands.rewind.filesRestored', { count: String(result.files.restored.length) }),
+    )
+  }
+  if (result.files.skipped.length > 0) {
+    const names = result.files.skipped
+      .slice(0, 5)
+      .map((s) => `${s.path.split('/').pop() ?? s.path} (${s.reason})`)
+      .join('; ')
+    fileLines.push(t('commands.rewind.filesSkipped', { names }))
+  }
+  const filesBlock =
+    fileLines.length > 0 ? `\n${fileLines.join('\n')}\n${t('commands.rewind.fileScopeNote')}` : ''
+
   return {
-    content: t('commands.rewind.confirmed', {
-      label: result.label,
-      count: String(result.messageCount),
-      remaining: String(c.getCheckpoints().length),
-    }),
+    content:
+      t('commands.rewind.confirmed', {
+        label: result.label,
+        count: String(result.messageCount),
+        remaining: String(c.getCheckpoints().length),
+      }) + filesBlock,
     // `clearMessages` 单用是 `/clear` 的形状（屏幕上**没有**该留的东西）；回退不一样 ——
     // 留到那一点为止的历史仍然算数，只是屏幕上的那份旧了。不带 `forwardedMessages`
     // 就会把消息列表清成空、再也不回填：模型看得见回退后的历史，用户看得见一片空白。
@@ -8099,7 +8119,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/resume last': 'Restore the most recent saved session',
   '/resume delete': 'Delete a saved session',
   '/branch': 'Fork conversation',
-  '/rewind': 'Undo last AI turn',
+  '/rewind': 'Undo last AI turn (messages + Write/Edit files; Bash writes excluded)',
   '/undo': 'Same as /rewind',
   '/copy': 'Copy last response to clipboard',
   '/focus': 'Toggle focus view',

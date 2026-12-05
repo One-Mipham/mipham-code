@@ -6,6 +6,12 @@ import type {
   ToolResultContent,
 } from '../shared/index.ts'
 import { safeSlice } from '../shared/sanitize'
+import {
+  mergeSnapshot,
+  restoreSnapshots,
+  snapshotFromWrite,
+  type RestoreReport,
+} from './file-checkpoints'
 import { snipMessages } from './context-snip'
 import { microcompact, shouldMicrocompact, isToolResultUserMessage } from './context-microcompact'
 import {
@@ -85,6 +91,8 @@ export interface CompactionStats {
 interface Checkpoint {
   id: number
   messages: Message[]
+  /** Files written this turn — restored alongside the messages by `/rewind`. */
+  files: import('./file-checkpoints').FileSnapshot[]
   timestamp: Date
   label: string
 }
@@ -668,6 +676,7 @@ export class ContextManager {
     const checkpoint: Checkpoint = {
       id: this.checkpointCounter,
       messages: structuredClone(this.messages),
+      files: [],
       timestamp: new Date(),
       label,
     }
@@ -679,10 +688,25 @@ export class ContextManager {
     return checkpoint.id
   }
 
+  /**
+   * Record a file's pre-write content against the current checkpoint.
+   *
+   * Called by `Write` / `Edit` through the engine's `onFileSnapshot` hook. The
+   * first write of a turn wins for `before`; later writes only refresh the
+   * after-hash, so `/rewind` goes back to how the file looked when the prompt
+   * arrived. No checkpoint (a tool run outside a turn) → no-op, not an error.
+   */
+  recordFileWrite(path: string, before: string | null, after: string, note?: string): void {
+    const checkpoint = this.checkpoints.at(-1)
+    if (!checkpoint) return
+    mergeSnapshot(checkpoint.files, snapshotFromWrite(path, before, after, note))
+  }
+
   restoreCheckpoint(checkpointId?: number): {
     restored: boolean
     messageCount: number
     label: string
+    files: RestoreReport
   } {
     // If no id given, restore the most recent checkpoint
     const target = checkpointId
@@ -690,9 +714,17 @@ export class ContextManager {
       : this.checkpoints.at(-1)
 
     if (!target) {
-      return { restored: false, messageCount: this.messages.length, label: '' }
+      return {
+        restored: false,
+        messageCount: this.messages.length,
+        label: '',
+        files: { restored: [], skipped: [] },
+      }
     }
 
+    // Files first: if a write fails, the messages still describe a state the
+    // user can inspect, and the report names what was left behind.
+    const files = restoreSnapshots(target.files)
     this.messages = structuredClone(target.messages)
     // 估值从**刚恢复出来的这份消息**重算，而不是从快照里存的一个数还原：存下来的数
     // 是「同一件事的第二份拷贝」，它会与消息各自漂移，而消息本身就是唯一真源。
@@ -709,7 +741,7 @@ export class ContextManager {
         assertModelVisible(this.log.events(), this.messages)
       }
     }
-    return { restored: true, messageCount: this.messages.length, label: target.label }
+    return { restored: true, messageCount: this.messages.length, label: target.label, files }
   }
 
   getCheckpoints(): Array<{ id: number; messageCount: number; timestamp: Date; label: string }> {

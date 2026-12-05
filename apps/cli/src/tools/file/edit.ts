@@ -217,6 +217,8 @@ export const editTool: ToolDefinition = {
       }
       throw err
     }
+    // File-level checkpoint: `content` is the pre-edit file, `result` the new one.
+    ctx.onFileSnapshot?.(filePath, content, result)
     return {
       success: true,
       content: `Replaced ${count} occurrence${count === 1 ? '' : 's'} in ${filePath}`,

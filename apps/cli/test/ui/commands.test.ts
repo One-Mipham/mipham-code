@@ -2402,7 +2402,12 @@ describe('/rewind 前送恢复后的历史', () => {
       getMessages: () => restored,
       getEstimatedTokens: () => 0,
       getCheckpoints: () => [{ id: 1 }],
-      restoreCheckpoint: () => ({ restored: true, messageCount: restored.length, label: 'cp' }),
+      restoreCheckpoint: () => ({
+        restored: true,
+        messageCount: restored.length,
+        label: 'cp',
+        files: { restored: [], skipped: [] },
+      }),
     })
     return ctx
   }
