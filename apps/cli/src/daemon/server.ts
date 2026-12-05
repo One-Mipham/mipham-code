@@ -156,6 +156,21 @@ export function resolveContextWindow(
   return registry.findModel(modelId)?.contextWindow ?? fallback
 }
 
+/**
+ * Drop everything this process holds *for a session's live engine*.
+ *
+ * Two handles, both keeping the engine alive: the cache entry (context, log
+ * buffer, provider fork) and the session's wakeup handler (a closure that
+ * captures the engine). Call this whenever the engine goes away — an explicit
+ * session close, or an idle eviction. Doing it on close only left every idle
+ * session's engine in memory for the daemon's lifetime, and the stale handler
+ * meant a due wakeup went to an engine nothing else could reach.
+ */
+export function releaseSessionEngine(sessionId: string, engines: Map<string, unknown>): void {
+  engines.delete(sessionId)
+  unregisterWakeupHandler(sessionId)
+}
+
 export function createServer(config: ServerConfig): Server<WsData> {
   const {
     db,
@@ -213,6 +228,9 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // ── Lazy engine & worker initialization ──────────────────────────────
   // Shared across all sessions — lazily initialized on first prompt.
   const engineCache = new Map<string, QueryEngine>()
+  // Idle eviction stops the worker but owns no cache entry — without this the
+  // engine (with its context and log buffer) outlives every eviction.
+  pool.onSessionClosed = (sessionId) => releaseSessionEngine(sessionId, engineCache)
   let templateRegistry: ProviderRegistry | null = null
   let sharedTools: Map<string, ToolDefinition> | null = null
 
@@ -632,10 +650,9 @@ export function createServer(config: ServerConfig): Server<WsData> {
           logger.error('error stopping worker', { sessionId, error: err })
         })
         // Remove engine from cache. A closed session must not keep receiving
-        // wakeups: drop the handler (it holds the engine) and any timer still
+        // wakeups: release the engine and its handler, and any timer still
         // armed for it, plus the persisted intent.
-        engineCache.delete(sessionId)
-        unregisterWakeupHandler(sessionId)
+        releaseSessionEngine(sessionId, engineCache)
         cancelAllSessionTimers(sessionId)
         sm.closeSession(sessionId)
         return json({ ok: true })

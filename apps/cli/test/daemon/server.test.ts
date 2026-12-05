@@ -145,6 +145,12 @@ describe('Daemon HTTP Server', () => {
     expect(server.development).toBe(false)
   })
 
+  it('wires idle eviction to release the engine (the pool callback is assigned)', () => {
+    // 行为断言在 `engine-eviction.test.ts`；这里只钉住**装配点**：回调没接上，
+    // 空闲驱逐就只丢 worker，引擎永远留在 `engineCache` 里。
+    expect(typeof pool.onSessionClosed).toBe('function')
+  })
+
   it('GET /api/v1/health returns ok', async () => {
     const res = await fetch(apiUrl('/api/v1/health'))
     const body = await res.json()
