@@ -93,6 +93,34 @@ export class ProviderRegistry implements Llm {
     this.defaultModelId = defaultModel
   }
 
+  /**
+   * A second registry over the same provider instances with its own selection.
+   *
+   * One daemon process serves sessions that may name different providers/models,
+   * but `activeProviderId`/`activeModelId` are a single pair on the registry.
+   * Sharing that pair let building a second session (or a provider fallback
+   * inside one session's turn) change the model the next request of another
+   * session was sent to — silently, since the request still succeeds.
+   *
+   * What is shared, deliberately: the provider instances (their connection and
+   * auth state), the default provider/model (fallback routing is process-wide),
+   * and a registry-level budget (a process-wide cap). Only the selection is
+   * per-fork.
+   */
+  fork(providerId: string, modelId: string): ProviderRegistry {
+    if (!this.providers.has(providerId)) {
+      throw new Error(
+        `Provider "${providerId}" not registered. Available: ${this.listIds().join(', ')}`,
+      )
+    }
+    const forked = new ProviderRegistry([], providerId, modelId)
+    forked.providers = this.providers
+    forked.defaultProviderId = this.defaultProviderId
+    forked.defaultModelId = this.defaultModelId
+    forked.budget = this.budget
+    return forked
+  }
+
   /** The configured default provider id (used for fallback routing). */
   getDefaultProviderId(): string {
     return this.defaultProviderId

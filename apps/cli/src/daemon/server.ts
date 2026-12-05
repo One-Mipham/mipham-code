@@ -38,6 +38,7 @@ import { createDingtalkApi } from './dingtalk/api.js'
 import type { DingtalkConfig } from './dingtalk/types.js'
 import { startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
+import { createDaemonEngine } from './session-engine'
 import {
   cancelAllSessionTimers,
   unregisterWakeupHandler,
@@ -210,7 +211,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // ── Lazy engine & worker initialization ──────────────────────────────
   // Shared across all sessions — lazily initialized on first prompt.
   const engineCache = new Map<string, QueryEngine>()
-  let sharedRegistry: ProviderRegistry | null = null
+  let templateRegistry: ProviderRegistry | null = null
   let sharedTools: Map<string, ToolDefinition> | null = null
 
   /**
@@ -239,12 +240,14 @@ export function createServer(config: ServerConfig): Server<WsData> {
       return existing
     }
 
-    // Lazy-init shared provider registry
-    if (!sharedRegistry) {
+    // Lazy-init the shared provider registry. It is a **template**: provider
+    // instances, defaults and the process-wide cap are shared, but each engine
+    // gets its own fork (see `session-engine.ts`) because the active selection
+    // is per-session state — sharing it silently moved other sessions' requests
+    // to whichever model was selected last.
+    if (!templateRegistry) {
       const config = loadConfig(cwd)
-      sharedRegistry = bootstrapProviders(config.providers, provider, model)
-    } else {
-      sharedRegistry.switchProvider(provider, model)
+      templateRegistry = bootstrapProviders(config.providers, provider, model)
     }
 
     // Lazy-init shared tool registry
@@ -254,7 +257,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
 
     // Create per-session context, restoring previous messages from DB.
     // Size it to the active model's context window (1M-capable models get 1M).
-    const contextWindow = resolveContextWindow(sharedRegistry!, model)
+    const contextWindow = resolveContextWindow(templateRegistry, model)
     const context = new ContextManager({
       maxTokens: contextWindow,
       compactionThreshold: 0.9,
@@ -284,7 +287,17 @@ export function createServer(config: ServerConfig): Server<WsData> {
     // first engine did — see `sessionModes`. Absent entry ⇒ env mode, unchanged.
     const requestedMode = sessionModes.get(sessionId)
     if (requestedMode) permission.setMode(requestedMode)
-    const engine = new QueryEngine(sharedRegistry, context, sharedTools, permission)
+    // The engine gets a fork pinned to this session's provider/model, never the
+    // shared template (see `session-engine.ts` for why selection must not be
+    // shared).
+    const engine = createDaemonEngine({
+      template: templateRegistry,
+      provider,
+      model,
+      context,
+      tools: sharedTools,
+      permission,
+    })
     engine.setSessionId(sessionId)
     // Same engine capabilities as the interactive CLI — see engine-capabilities.ts.
     // Must stay immediately after setSessionId and before the cache insert, so no
@@ -292,7 +305,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
     wireDaemonEngine(engine, {
       cwd,
       sessionId,
-      registry: sharedRegistry,
+      registry: engine.getRegistry(),
       skillsPaths: daemonConfig.skills?.paths,
       skillsReminder: daemonConfig.skills?.reminder,
     })
