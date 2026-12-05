@@ -2,7 +2,7 @@
  * What a session already spent in **earlier daemon processes**.
  *
  * The per-session cost ledger is in memory; the on-disk session log carries one
- * cumulative usage snapshot per completed turn. Seeding the ledger from those
+ * cumulative usage snapshot when each turn finishes. Seeding the ledger from those
  * snapshots is what keeps `limits.maxCost` a bound on the *session* rather than
  * on the current process — otherwise a restart silently refunds the cap.
  *

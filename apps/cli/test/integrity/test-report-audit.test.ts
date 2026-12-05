@@ -129,7 +129,10 @@ const STORED_TEST_COUNT = (
   }
 ).TEST_COUNT
 
-function runCheckOn(reportBody: unknown): {
+function runCheckOn(
+  reportBody: unknown,
+  flags: string[] = ['--check'],
+): {
   status: number | null
   stdout: string
   stderr: string
@@ -140,7 +143,7 @@ function runCheckOn(reportBody: unknown): {
     writeFileSync(path, JSON.stringify(reportBody))
     const out = spawnSync(
       'bun',
-      ['run', 'scripts/sync-counts.ts', '--check', '--test-report', path],
+      ['run', 'scripts/sync-counts.ts', ...flags, '--test-report', path],
       { cwd: CLI_DIR, encoding: 'utf-8', timeout: 30_000 },
     )
     return { status: out.status, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }
@@ -162,5 +165,16 @@ describe('sync-counts --check — skip accounting is enforced', () => {
     const out = runCheckOn(report([{ file: 'test/tools/bash.test.ts', passed: STORED_TEST_COUNT }]))
     expect(out.status, `${out.stdout}\n${out.stderr}`).toBe(0)
     expect(out.stdout).toContain(`executed=${STORED_TEST_COUNT}`)
+  })
+
+  it('--check-table 能红：报告与 CLAUDE.md 测试表逐行不符即 exit 1，并点名缺哪个目录', () => {
+    // 合成报告只覆盖 tools 一个目录，真表有 23 行 —— 这条同时证明开关接上了、
+    // 且缺行是失败而不是「跳过」（总数对得上也照红）。
+    const out = runCheckOn(
+      report([{ file: 'test/tools/bash.test.ts', passed: STORED_TEST_COUNT }]),
+      ['--check-table'],
+    )
+    expect(out.status, `${out.stdout}\n${out.stderr}`).toBe(1)
+    expect(out.stderr).toContain('daemon')
   })
 })

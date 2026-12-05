@@ -77,7 +77,8 @@ const LIVE_SCOPE =
 
 const DISK_SCOPE =
   'on-disk daemon session log — history outlives the engine; usage snapshots are written ' +
-  'once per completed turn, so a turn cut off before its snapshot is not covered'
+  'when each turn finishes (errors and interrupts included); a process killed mid-turn ' +
+  'loses only that window'
 
 /** Same cap as the insights reader: one pathological log must not become a huge sync read. */
 const MAX_LOG_BYTES = 20 * 1024 * 1024
@@ -253,7 +254,7 @@ export function sessionAudit(
     if (!folded) {
       cost = {
         kind: 'unavailable',
-        reason: 'the session log carries no usage snapshots (written once per completed turn)',
+        reason: 'the session log carries no usage snapshots (written when each turn finishes)',
       }
     } else {
       const loaded = loadPriceBook()
@@ -276,8 +277,8 @@ export function sessionAudit(
     if (folded && folded.measuredGenerations < folded.generations) {
       warnings.push(
         `usage covers ${folded.measuredGenerations} of ${folded.generations} engine ` +
-          `generations — a generation that ended before its first completed turn left ` +
-          `no snapshot`,
+          `generations — a generation that never finished a turn (or was killed mid-turn) ` +
+          `left no snapshot`,
       )
     }
     return {

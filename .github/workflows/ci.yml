@@ -144,7 +144,7 @@ jobs:
       # 这不是另一道守卫的重复：published-counts.test.ts 守的是落盘值与 CLAUDE.md
       # **一致**，守不了**对不对** —— 两边一起漂它照样全绿。
       - name: 测试总数真值门（落盘值 ≠ 套件自报总数即红）
-        run: cd apps/cli && bun run scripts/sync-counts.ts --check --test-report coverage/vitest-report.json
+        run: cd apps/cli && bun run scripts/sync-counts.ts --check --check-table --test-report coverage/vitest-report.json
       - run: pnpm --filter @mipham/telemetry coverage
 
   security-audit:

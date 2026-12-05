@@ -113,7 +113,7 @@ export class RemoteEngine {
   //
   // `getContext()` below is the local stand-in slash commands read. Its numbers
   // come from the daemon's `stats` frames — attach sends one immediately, and
-  // one follows every completed turn. Fields are merged individually: the two
+  // one follows every finished turn. Fields are merged individually: the two
   // sides version independently, so a missing or malformed field must leave the
   // previous value (or zero) in place rather than poison the display with NaN.
   private stats: {

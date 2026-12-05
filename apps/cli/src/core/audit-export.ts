@@ -318,7 +318,7 @@ export function formatAuditSummary(report: AuditReport, path: string): string {
     `Tools: ${report.tools.calls} calls · ${report.tools.failures} failures${report.tools.unknownOutcome > 0 ? ` · ${report.tools.unknownOutcome} outcome unknown` : ''}`,
     `Permission: ${allowed} allowed · ${denied} denied (${report.permission.note})`,
     report.usage === null
-      ? 'Usage: not measured — the source carries no usage snapshots (they are written once per completed turn)'
+      ? 'Usage: not measured — the source carries no usage snapshots (they are written when each turn finishes, errors and interrupts included)'
       : `Usage: input ${report.usage.apiInputTokens.toLocaleString()} · cache read ${report.usage.apiCacheReadTokens.toLocaleString()} · cache write ${report.usage.apiCacheWriteTokens.toLocaleString()} · output ${report.usage.apiOutputTokens.toLocaleString()}`,
     formatCost(report.cost),
     ...(report.budget

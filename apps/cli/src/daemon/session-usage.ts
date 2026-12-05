@@ -42,12 +42,13 @@ const SCOPE =
 
 const DISK_SCOPE =
   'on-disk daemon session log — survives engine eviction and restarts; usage is written ' +
-  'once per completed turn and summed across engine generations. The per-session cost ' +
+  'when each turn finishes (errors and interrupts included) and summed across engine ' +
+  'generations. The per-session cost ' +
   'budget is an in-memory ledger and is not recorded there, so no budget state is reported.'
 
 const NO_ENGINE =
   'no engine is live for this session in this process — usage is tracked in memory and ' +
-  'written to the on-disk log once per completed turn, and neither source has any usage ' +
+  'written to the on-disk log when each turn finishes, and neither source has any usage ' +
   'snapshots for this session'
 
 /** Default scan budget for one `GET /sessions?usage=1` call, in bytes. */

@@ -17,6 +17,9 @@
  *   bun run scripts/sync-counts.ts                              # 写出前三个数
  *   bun run scripts/sync-counts.ts --test-report coverage/vitest-report.json   # 连测试数一起写
  *   bun run scripts/sync-counts.ts --check                      # 只比对，不写；不一致则 exit 1
+ *   bun run scripts/sync-counts.ts --check-table --test-report <json>
+ *                                                    # 比对 CLAUDE.md 测试表逐行（文件数/测试数
+ *                                                    # vs 本次报告）；独立开关，需配 --test-report
  *
  * 那份 JSON 报告由 `pnpm coverage` 产出（它的脚本里已挂 `--reporter=json`，落在
  * 已 gitignore 的 `coverage/` 下）。**不要**写成 `pnpm test -- --reporter=json …` ——
@@ -105,19 +108,112 @@ function rewriteJson(raw: string, updates: Record<string, number>): string {
   return JSON.stringify(data, null, 2) + '\n'
 }
 
+const CLAUDE_MD = resolve(REPO_DIR, 'CLAUDE.md')
+
+interface TestTableRow {
+  dir: string
+  files: number
+  tests: number
+}
+
+/**
+ * The per-directory rows of CLAUDE.md's test table.
+ *
+ * Scoped to its own section (`### 测试目录一览` … next `###`): the file has other
+ * three-column tables (revision history) whose first cell is not a directory.
+ */
+function parseTestTable(md: string): TestTableRow[] {
+  const rows: TestTableRow[] = []
+  let inTable = false
+  for (const line of md.split('\n')) {
+    if (line.startsWith('### 测试目录一览')) {
+      inTable = true
+      continue
+    }
+    if (inTable && line.startsWith('### ')) break
+    if (!inTable) continue
+    const m = line.match(/^\|\s*([A-Za-z][\w-]*)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|/)
+    if (m) rows.push({ dir: m[1]!, files: Number(m[2]), tests: Number(m[3]) })
+  }
+  return rows
+}
+
+/** Per-directory files/tests from the freshly produced vitest report. */
+function deriveTestTable(report: unknown): Map<string, { files: number; tests: number }> {
+  const results =
+    (report as { testResults?: Array<{ name?: unknown; assertionResults?: unknown }> })
+      .testResults ?? []
+  const byDir = new Map<string, { files: number; tests: number }>()
+  for (const result of results) {
+    const name = typeof result.name === 'string' ? result.name : ''
+    const rel = name.split('/test/')[1]
+    // Only files in a subdirectory of `test/` — the table counts those directories.
+    if (!rel || !rel.includes('/')) continue
+    const dir = rel.split('/')[0]!
+    const entry = byDir.get(dir) ?? { files: 0, tests: 0 }
+    entry.files++
+    entry.tests += Array.isArray(result.assertionResults) ? result.assertionResults.length : 0
+    byDir.set(dir, entry)
+  }
+  return byDir
+}
+
+/**
+ * CLAUDE.md's per-row numbers vs the report this run produced.
+ *
+ * The totals are guarded by `published-counts`; the **rows** were not, and that
+ * is exactly the drift that happened: totals were kept current commit to commit,
+ * while one row's file count stayed at its old value and the rows silently
+ * stopped summing to the total. Comparing rows to the same report the totals
+ * come from costs nothing extra and only runs when the truth is available.
+ */
+function checkTestTable(md: string, report: unknown): string[] {
+  const rows = parseTestTable(md)
+  const derived = deriveTestTable(report)
+  if (rows.length === 0)
+    return ['CLAUDE.md: 测试表的逐行数据一行都没解析到 —— 正则可能已与文档脱节']
+
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    seen.add(row.dir)
+    const truth = derived.get(row.dir)
+    if (!truth) {
+      problems.push(`CLAUDE.md 测试表：行 ${row.dir} 在报告里没有对应目录（陈旧行？）`)
+      continue
+    }
+    if (row.files !== truth.files) {
+      problems.push(`CLAUDE.md 测试表：${row.dir} 文件数 ${row.files}，报告 ${truth.files}`)
+    }
+    if (row.tests !== truth.tests) {
+      problems.push(`CLAUDE.md 测试表：${row.dir} 测试数 ${row.tests}，报告 ${truth.tests}`)
+    }
+  }
+  for (const dir of derived.keys()) {
+    if (!seen.has(dir)) problems.push(`CLAUDE.md 测试表：缺少目录 ${dir} 的行`)
+  }
+  return problems
+}
+
 async function main() {
   const args = process.argv.slice(2)
   let checkOnly = false
+  let checkTable = false
   let reportPath: string | undefined
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--check') checkOnly = true
+    else if (args[i] === '--check-table') checkTable = true
     else if (args[i] === '--test-report' && args[i + 1]) reportPath = args[++i]
     else {
       console.error(`未知参数：${args[i]}`)
       process.exit(2)
     }
   }
+
+  // A check never writes: `--check-table` on its own must not rewrite the stored
+  // counts just because it carried a report.
+  if (checkTable) checkOnly = true
 
   const computed = await computeInProcessCounts()
   const updates: Record<string, number> = { ...computed }
@@ -154,6 +250,26 @@ async function main() {
       const inFile = readTsValue(tsSources[i]!, key)
       if (inFile !== value) mismatches.push(`${TS_FILES[i]}: ${key} = ${inFile}，真源 = ${value}`)
     }
+  }
+
+  if (checkTable) {
+    if (!testReport) {
+      console.error(
+        '❌ --check-table 需要 --test-report <vitest.json>：逐行数字只能对着当次报告比对',
+      )
+      process.exit(2)
+    }
+    // Own switch, not part of `--check`: `--check` is what the skip-accounting
+    // test drives with synthetic reports, and comparing those against the real
+    // table would make that test's fixture carry the whole document.
+    const tableProblems = checkTestTable(readFileSync(CLAUDE_MD, 'utf-8'), testReport)
+    if (tableProblems.length > 0) {
+      console.error(
+        `❌ CLAUDE.md 测试表的逐行数字与本次报告不一致：\n   ${tableProblems.join('\n   ')}`,
+      )
+      process.exit(1)
+    }
+    console.log('✅ CLAUDE.md 测试表逐行数字与本次报告一致')
   }
 
   if (!reportPath) {
