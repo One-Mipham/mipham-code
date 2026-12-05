@@ -81,8 +81,11 @@ import { useI18n } from '../i18n-context'
 import type { PermissionMode } from '../shared/index.ts'
 import { safeSlice, sanitizeForDisplay } from '../shared/sanitize.ts'
 import { recordLoopTurn, readAutoloopJournal } from '../commands/autoloop-journal.js'
-import { cancelAllSessionTimers, resumeWakeups } from '../tools/scheduling/schedule-wakeup.js'
-import type { LostWakeup } from '../tools/scheduling/schedule-wakeup.js'
+import {
+  cancelAllSessionTimers,
+  missedWakeupNotice,
+  resumeWakeups,
+} from '../tools/scheduling/schedule-wakeup.js'
 import { startCronPoller } from '../core/cron-poller'
 import { exitSession } from '../core/session-exit'
 
@@ -327,25 +330,6 @@ async function writeClipboard(text: string): Promise<void> {
 function toolDisplayName(name: string): string {
   if (name === 'Write' || name === 'Edit') return 'Update'
   return name
-}
-
-/**
- * The turn a `/loop` gets when its wakeup came due while no process was running.
- *
- * Said plainly, and with the decision handed back: the loop was left armed by the
- * model, so only the model can say whether to re-time it or end it. Silence here is
- * what made the loss invisible — the model would keep treating a dead timer as
- * pending work.
- */
-function missedWakeupNotice(lost: LostWakeup): string {
-  return (
-    `⏰ Your scheduled wakeup never fired: it was due at ${lost.firesAt} ` +
-    `(${lost.reason}), and Mipham Code was not running then — nothing ran on your behalf. ` +
-    `The prompt you had queued was:\n"${lost.prompt}"\n\n` +
-    `The delay you chose measured from when you chose it, so this is not the iteration you ` +
-    `asked for. Decide now: reschedule with ScheduleWakeup (a fresh delaySeconds), or end ` +
-    `the loop with ScheduleWakeup {stop: true}.`
-  )
 }
 
 export function App({

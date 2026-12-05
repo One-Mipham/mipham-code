@@ -41,6 +41,7 @@ import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
 import { sessionUsage } from './session-usage'
 import { sessionAudit } from './session-audit'
+import { resumeDaemonWakeups, wakeupHandlerFor, type WakeupTarget } from './wakeup-resume'
 import {
   cancelAllSessionTimers,
   registerWakeupHandler,
@@ -63,6 +64,12 @@ interface ServerConfig {
   telegram?: { config: TelegramConfig; cwd: string; provider: string; model: string }
   wecom?: { config: WecomConfig; cwd: string; provider: string; model: string }
   dingtalk?: { config: DingtalkConfig; cwd: string; provider: string; model: string }
+  /**
+   * Re-arm wakeups persisted by the previous daemon process (see
+   * `wakeup-resume.ts`). Opt-in: creating a server in a test must not read — or
+   * discard — the developer's real `~/.mipham/wakeups`.
+   */
+  resumeWakeupsOnBoot?: boolean
 }
 
 interface WsData {
@@ -172,11 +179,6 @@ export function releaseSessionEngine(sessionId: string, engines: Map<string, unk
   unregisterWakeupHandler(sessionId)
 }
 
-/** What a wakeup needs from a worker, structurally (tests need no daemon). */
-export interface WakeupTarget {
-  requestWake(prompt: string): void
-}
-
 /**
  * The pool's `onSessionClosed`: release the engine, but **keep scheduled work**.
  *
@@ -193,9 +195,7 @@ export function makeSessionClosedHandler(
 ): (sessionId: string) => void {
   return (sessionId) => {
     releaseSessionEngine(sessionId, engines)
-    registerWakeupHandler(sessionId, (_sessionId, prompt) => {
-      spawnWorker(sessionId)?.requestWake(prompt)
-    })
+    registerWakeupHandler(sessionId, wakeupHandlerFor(spawnWorker))
   }
 }
 
@@ -404,6 +404,28 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // inbound prompt or `set_mode`. Handing it the same factory the WS handlers use
   // makes a due schedule able to bring its own worker up.
   scheduleManager.setWorkerSpawner((sessionId) => getOrCreateWorker(sessionId))
+
+  // Timers died with the previous process; the entries did not. Re-arm them for
+  // this one — a session that never gets touched again would otherwise leave the
+  // model believing an iteration is coming. Off unless the daemon entry asks for
+  // it: a test server must not touch the real wakeup store.
+  if (config.resumeWakeupsOnBoot) {
+    try {
+      const resumed = resumeDaemonWakeups({
+        sessionExists: (sessionId) => {
+          const session = db.getSession(sessionId)
+          return session != null && session.status !== 'closed'
+        },
+        spawnWorker: getOrCreateWorker,
+      })
+      if (resumed.rearmed + resumed.missed > 0) {
+        logger.info('resumed scheduled wakeups', { ...resumed })
+      }
+    } catch (err) {
+      // Boot must not be taken down by one unreadable wakeup file.
+      logger.error('error resuming scheduled wakeups', { error: err })
+    }
+  }
 
   // ── Feishu remote-control adapter（独立签名验证，复用同一 worker 池）──
   const feishuAdapter = feishu

@@ -138,6 +138,36 @@ export interface LostWakeup {
 }
 
 /**
+ * The turn a `/loop` gets when its wakeup came due while no process was running.
+ *
+ * Said plainly, and with the decision handed back: the loop was left armed by the
+ * model, so only the model can say whether to re-time it or end it. Silence here is
+ * what made the loss invisible — the model would keep treating a dead timer as
+ * pending work. Shared by the CLI (resuming its own session) and the daemon
+ * (resuming every session at boot) so both hand back the same contract.
+ */
+export function missedWakeupNotice(lost: LostWakeup): string {
+  return (
+    `⏰ Your scheduled wakeup never fired: it was due at ${lost.firesAt} ` +
+    `(${lost.reason}), and Mipham Code was not running then — nothing ran on your behalf. ` +
+    `The prompt you had queued was:\n"${lost.prompt}"\n\n` +
+    `The delay you chose measured from when you chose it, so this is not the iteration you ` +
+    `asked for. Decide now: reschedule with ScheduleWakeup (a fresh delaySeconds), or end ` +
+    `the loop with ScheduleWakeup {stop: true}.`
+  )
+}
+
+/**
+ * Remove a session's persisted wakeup without arming or firing anything.
+ *
+ * For a wakeup whose session no longer exists (or is closed): keeping the file
+ * would only make a later boot read it again.
+ */
+export function discardPersistedWakeup(sessionId: string): void {
+  clearPersistedWakeup(sessionId)
+}
+
+/**
  * Rebuild this session's pending wakeup after a restart. Returns the ones that
  * came due while we were gone, and re-arms the rest.
  *

@@ -252,6 +252,7 @@ export async function startDaemon(): Promise<{ port: number; token: string }> {
     goalManager,
     scheduleManager,
     rateLimiter,
+    resumeWakeupsOnBoot: true,
     feishu,
     telegram,
     wecom,

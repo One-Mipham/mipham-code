@@ -16,6 +16,11 @@ import { ScheduleManager } from '../../src/daemon/schedule-manager'
 import { WorkerPool } from '../../src/daemon/worker-pool'
 import { generateToken } from '../../src/daemon/auth'
 import { RateLimiter } from '../../src/daemon/rate-limiter'
+import {
+  cancelAllSessionTimers,
+  readPersistedWakeups,
+  scheduleWakeupTool,
+} from '../../src/tools/scheduling/schedule-wakeup'
 import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -98,6 +103,12 @@ describe('Daemon HTTP Server', () => {
 
   beforeAll(async () => {
     cleanDb()
+    // A wakeup left behind for a session this daemon's database never had:
+    // boot must discard it rather than arm a timer for a ghost.
+    await scheduleWakeupTool.execute(
+      { delaySeconds: 3600, reason: 'boot probe', prompt: 'ghost' },
+      { cwd: '/tmp', sessionId: 'ghost-session', provider: '', model: '' },
+    )
     db = new DaemonDatabase(TEST_DB)
     db.init()
     sm = new SessionManager(db)
@@ -115,6 +126,7 @@ describe('Daemon HTTP Server', () => {
       goalManager: new GoalManager(db),
       scheduleManager: new ScheduleManager(db, pool),
       rateLimiter: new RateLimiter(1000, 60_000),
+      resumeWakeupsOnBoot: true,
     })
     // Wait for the server to start listening (Node.js http.listen is async)
     for (let i = 0; i < 50; i++) {
@@ -131,6 +143,7 @@ describe('Daemon HTTP Server', () => {
     await server.stop()
     db.close()
     cleanDb()
+    cancelAllSessionTimers('ghost-session')
     rmSync(homedir(), { recursive: true, force: true })
   })
 
@@ -149,6 +162,11 @@ describe('Daemon HTTP Server', () => {
     // 行为断言在 `engine-eviction.test.ts`；这里只钉住**装配点**：回调没接上，
     // 空闲驱逐就只丢 worker，引擎永远留在 `engineCache` 里。
     expect(typeof pool.onSessionClosed).toBe('function')
+  })
+
+  it('drops persisted wakeups whose session does not exist (no ghost timers)', () => {
+    // 上一单留下的装配点：`resumeWakeupsOnBoot` 真的在启动时跑了，并且先查会话。
+    expect(readPersistedWakeups().some((e) => e.sessionId === 'ghost-session')).toBe(false)
   })
 
   it('GET /api/v1/health returns ok', async () => {

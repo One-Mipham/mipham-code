@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：6,102 测试（6,097 passed + 5 skipped，477 文件）
+测试：6,107 测试（6,102 passed + 5 skipped，478 文件）
 
 ---
 
@@ -110,7 +110,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 477 个测试文件，6102 个测试
+│   │   ├── test/               # 478 个测试文件，6107 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -136,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6102 个测试）
+pnpm test         # vitest run（6107 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -183,7 +183,7 @@ pnpm format       # Prettier
 
 模型按能力等级排序（Ultra → Pro → Plus → Flash → Lite），Ctrl+P 调用两级选择器。
 
-**共享 registry 的会话隔离（`registry.fork`，2026-12-05）**：daemon 的 registry 只是**模板** —— fork 共享 provider 实例、默认 provider 与进程级预算，但**选择**（active provider/model）是自己的。此前共享选择，服务多个会话时建第二个会话、或任一会话里的 provider 回退，都会把另一会话下一次请求的模型**静默**换掉（请求照样成功，所以没有任何报错）。`daemon/session-engine.ts` 的 `createDaemonEngine` 是唯一装配点，测试断言引擎拿到的不是模板本身、且建 B 会话不改 A 的 provider。引擎生命周期同样按会话：空闲驱逐经 `releaseSessionEngine` 释放缓存项，并把捕获该引擎的唤醒处理器换成只闭包会话 id 的池路由处理器（显式关闭才摘除）——此前驱逐只丢 worker，引擎连同上下文、日志缓冲与 provider fork 留到进程结束。daemon 侧 `SessionWorker` 订阅引擎的 `onWakeupEnqueued` 并在每轮结束时排空队列（回合中到达的唤醒保留到本轮结束，不撞 busy）——这是 `ScheduleWakeup` 在 daemon 会话里真正会执行的落点，此前它只把 prompt 放进引擎队列而没有任何东西去排空。
+**共享 registry 的会话隔离（`registry.fork`，2026-12-05）**：daemon 的 registry 只是**模板** —— fork 共享 provider 实例、默认 provider 与进程级预算，但**选择**（active provider/model）是自己的。此前共享选择，服务多个会话时建第二个会话、或任一会话里的 provider 回退，都会把另一会话下一次请求的模型**静默**换掉（请求照样成功，所以没有任何报错）。`daemon/session-engine.ts` 的 `createDaemonEngine` 是唯一装配点，测试断言引擎拿到的不是模板本身、且建 B 会话不改 A 的 provider。引擎生命周期同样按会话：空闲驱逐经 `releaseSessionEngine` 释放缓存项，并把捕获该引擎的唤醒处理器换成只闭包会话 id 的池路由处理器（显式关闭才摘除）——此前驱逐只丢 worker，引擎连同上下文、日志缓冲与 provider fork 留到进程结束。daemon 侧 `SessionWorker` 订阅引擎的 `onWakeupEnqueued` 并在每轮结束时排空队列（回合中到达的唤醒保留到本轮结束，不撞 busy）——这是 `ScheduleWakeup` 在 daemon 会话里真正会执行的落点，此前它只把 prompt 放进引擎队列而没有任何东西去排空。daemon 启动时（`resumeWakeupsOnBoot`，仅 daemon 入口开启，测试用的 server 不读也不删真实 `~/.mipham/wakeups`）把上一进程留下的条目接回：仍在未来者重新武装、下线期间到期者以同一 `missedWakeupNotice` 交回模型、会话已不存在则丢弃。
 
 ### 工具层（33 个工具）
 
@@ -341,7 +341,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | core            | 139     | 2299     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** 等                                                                                                 |
 | tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
-| daemon          | 42      | 341      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
+| daemon          | 42      | 346      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 62      | 658      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
@@ -362,7 +362,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **477** | **6102** | 0 失败（6,097 passed + 5 skipped，477 文件）                                                                                                                                                                                         |
+| **合计**        | **478** | **6107** | 0 失败（6,102 passed + 5 skipped，478 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
