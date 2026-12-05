@@ -57,7 +57,7 @@ export class OpenAICompatProvider implements ProviderInstance {
 
     const body = {
       model: req.model,
-      messages: this.convertMessages(req.messages, req.systemPrompt),
+      messages: this.convertMessages(req.messages, req.systemPrompt, req.model),
       stream: true,
       max_tokens: req.maxTokens || declaredMaxOutput || 8192,
       temperature: req.temperature,
@@ -414,8 +414,18 @@ export class OpenAICompatProvider implements ProviderInstance {
     return { url: `${baseUrl}/models`, apiKey: this.resolveApiKey(this.config.apiKey) }
   }
 
-  private convertMessages(messages: Message[], systemPrompt?: string): Record<string, unknown>[] {
+  private convertMessages(
+    messages: Message[],
+    systemPrompt?: string,
+    model?: string,
+  ): Record<string, unknown>[] {
     const result: Record<string, unknown>[] = []
+    // Unknown ids (local ollama models, custom gateways) are treated as
+    // text-only for **tool** images: sending an image_url to a model that does
+    // not accept it fails the whole request. User-supplied images keep their
+    // existing pass-through behaviour.
+    const declared = model ? this.config.models.find((m) => m.id === model) : undefined
+    const supportsImages = declared?.vision === true
 
     if (systemPrompt) {
       result.push({ role: 'system', content: systemPrompt })
@@ -521,13 +531,39 @@ export class OpenAICompatProvider implements ProviderInstance {
           result.push({ role: 'user', content: textContent })
         }
 
+        // 图片不能放进 tool 消息（该 role 的 content 只收字符串），只能作为
+        // **后续 user 消息**的 image_url 块下发。非视觉模型则完全不发图。
+        const toolImageParts: unknown[] = []
         for (const tr of toolResults) {
+          let content = typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content)
+          const images = tr.images ?? []
+          if (images.length > 0) {
+            if (supportsImages) {
+              for (const image of images) {
+                toolImageParts.push({
+                  type: 'image_url',
+                  image_url: {
+                    url: `data:${image.mediaType};base64,${image.data}`,
+                  },
+                })
+              }
+            } else {
+              content += '\n[image omitted: the active model does not support image input]'
+            }
+          }
           result.push({
             role: 'tool',
             tool_call_id: tr.tool_use_id,
-            // 非字符串 content 需成文本：tool 消息的 content 只收字符串，透传对象
-            // 会让它作为 JSON 值进请求体。空串保持空串（此处无占位回退）。
-            content: typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content),
+            content,
+          })
+        }
+        if (toolImageParts.length > 0) {
+          result.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: '[Image returned by the preceding tool call]' },
+              ...toolImageParts,
+            ],
           })
         }
         continue

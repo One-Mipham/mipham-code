@@ -9,6 +9,51 @@ import { withValidation } from '../validation'
 /** Lines returned when the caller passes no `limit`. */
 const DEFAULT_LIMIT = 2000
 
+/**
+ * Image files are returned as an image block for the model to see, not as
+ * text. Capped because the payload is carried in context and the session log:
+ * a 20 MB screenshot is not a better picture, just a bigger bill.
+ */
+const MAX_IMAGE_BYTES = 3_500_000
+
+const IMAGE_MEDIA_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+}
+
+function declaredImageType(filePath: string): string | null {
+  const dot = filePath.lastIndexOf('.')
+  if (dot === -1) return null
+  return IMAGE_MEDIA_TYPES[filePath.slice(dot).toLowerCase()] ?? null
+}
+
+/**
+ * Magic-byte check. The extension alone is not evidence: a text file renamed to
+ * `.png` would otherwise be base64'd and handed to the model as a picture.
+ */
+function sniffImageType(bytes: Buffer): string | null {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
+    return 'image/png'
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (bytes.length >= 6 && bytes.subarray(0, 4).toString('ascii') === 'GIF8') {
+    return 'image/gif'
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp'
+  }
+  return null
+}
+
 /** Bytes per syscall while scanning for newlines. */
 const CHUNK_BYTES = 64 * 1024
 
@@ -168,7 +213,8 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
   return {
     name: 'Read',
     description:
-      'Read a file from the local filesystem. Supports offset and limit for large files.',
+      'Read a file from the local filesystem. Text files support offset and limit; image files ' +
+      '(.png, .jpg, .jpeg, .gif, .webp) are returned as an image the model can see.',
     category: 'file',
     permission: 'self',
     parameters: {
@@ -219,6 +265,45 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
             success: false,
             content: '',
             error: `Path is not a regular file (FIFO, socket or device): ${filePath}`,
+          }
+        }
+
+        // ── Image files ──
+        // Returned as an image block so the model can actually see it. Header
+        // bytes are checked, because an extension is a claim, not evidence.
+        const imageType = declaredImageType(filePath)
+        if (imageType) {
+          if (stat.size > MAX_IMAGE_BYTES) {
+            return {
+              success: false,
+              content: '',
+              error: `Image is larger than ${MAX_IMAGE_BYTES / 1_000_000} MB (${stat.size} bytes): ${filePath}`,
+            }
+          }
+          const bytes = readFileSync(fd)
+          // The pre-read `stat.size` check is advisory: a file appended between
+          // stat and read could grow past the cap. The bytes actually read are
+          // what gets carried, so they are the thing to check.
+          if (bytes.length > MAX_IMAGE_BYTES) {
+            return {
+              success: false,
+              content: '',
+              error: `Image is larger than ${MAX_IMAGE_BYTES / 1_000_000} MB: ${filePath}`,
+            }
+          }
+          const sniffed = sniffImageType(bytes)
+          if (sniffed === null || sniffed !== imageType) {
+            return {
+              success: false,
+              content: '',
+              error: `File does not look like a ${imageType} image: ${filePath}`,
+            }
+          }
+          const sizeKb = Math.max(1, Math.round(bytes.length / 1024))
+          return {
+            success: true,
+            content: `Read image file ${filePath} (${sizeKb} KB, ${sniffed}).`,
+            images: [{ mediaType: sniffed, data: bytes.toString('base64') }],
           }
         }
 

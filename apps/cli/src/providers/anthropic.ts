@@ -161,7 +161,7 @@ export class AnthropicProvider implements ProviderInstance {
       ...(refusal ? { refusal } : {}),
     })
 
-    const messages = this.convertMessages(req.messages)
+    const messages = this.convertMessages(req.messages, req.model)
     this.markPrefixCacheBreakpoint(messages)
 
     // Priority: explicit request override (summarizer / sub-agent call sites) >
@@ -540,8 +540,14 @@ export class AnthropicProvider implements ProviderInstance {
     lastBlock.cache_control = { type: 'ephemeral' }
   }
 
-  private convertMessages(messages: Message[]): Record<string, unknown>[] {
+  private convertMessages(messages: Message[], model?: string): Record<string, unknown>[] {
     const result: Record<string, unknown>[] = []
+    // Tool-result images are new; user images already went out unguarded. Keep
+    // that behaviour for model ids this provider does not know (custom gateway),
+    // but honour a declared `vision: false` for tool images — those would
+    // otherwise 400 a text-only model on every screenshot.
+    const declared = model ? this.config.models.find((m) => m.id === model) : undefined
+    const supportsImages = declared ? declared.vision : true
 
     for (const msg of messages) {
       // Anthropic does not allow 'system' role in messages array — it goes to top-level system param
@@ -610,21 +616,40 @@ export class AnthropicProvider implements ProviderInstance {
                 input: block.input,
               }
 
-            case 'tool_result':
+            case 'tool_result': {
+              // 空 content 同样整条请求被拒（见 NO_TOOL_OUTPUT）。`||` 而非 `=== ''`：
+              // 投影层缺失该字段时这里是 `undefined`，空数组同理。
+              // 非字符串（工具/MCP/插件违约返回对象或数字）同样要先成文本 ——
+              // 直接透传会作为 JSON 值进请求体，而 API 只收字符串。
+              const text =
+                (typeof block.content === 'string'
+                  ? block.content
+                  : JSON.stringify(block.content)) || NO_TOOL_OUTPUT
+              const images = block.images ?? []
+              let content: string | unknown[] = text
+              if (images.length > 0) {
+                content = supportsImages
+                  ? [
+                      { type: 'text', text },
+                      ...images.map((image) => ({
+                        type: 'image',
+                        source: {
+                          type: 'base64',
+                          media_type: image.mediaType,
+                          data: image.data,
+                        },
+                      })),
+                    ]
+                  : `${text}\n[image omitted: the active model does not support image input]`
+              }
               return {
                 type: 'tool_result',
                 tool_use_id: block.tool_use_id,
-                // 空 content 同样整条请求被拒（见 NO_TOOL_OUTPUT）。`||` 而非 `=== ''`：
-                // 投影层缺失该字段时这里是 `undefined`，空数组同理。
-                // 非字符串（工具/MCP/插件违约返回对象或数字）同样要先成文本 ——
-                // 直接透传会作为 JSON 值进请求体，而 API 只收字符串。
-                content:
-                  (typeof block.content === 'string'
-                    ? block.content
-                    : JSON.stringify(block.content)) || NO_TOOL_OUTPUT,
+                content,
                 // 只在失败时下发 —— 成功请求体与改动前逐字节相同，不引入 prompt-cache 前缀抖动
                 ...(block.is_error === true ? { is_error: true } : {}),
               }
+            }
 
             default:
               // 未知块类型**无法**原样表达，而 `{type:'text',text:''}` 是一个必然被拒

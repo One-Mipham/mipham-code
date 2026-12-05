@@ -91,36 +91,56 @@ export class PrefixCacheTracker implements CacheTracker {
 }
 
 /**
+ * Flat per-image estimate. A real image is billed by dimensions (roughly
+ * `width * height / 750`), which the estimator cannot see here — but the
+ * alternative is counting the base64 payload as prose, where one 1 MB
+ * screenshot reads as ~250k tokens and compacts the conversation immediately.
+ * Under-estimating by ~1.6k per image is bounded; over-counting is not.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1_600
+
+/**
  * Estimate the token count for a single message.
  *
  * Uses the same character-class-aware heuristic as ContextManager.estimateTokens():
  *   - CJK / emoji: ~1.5 chars per token
  *   - Other scripts: ~4 chars per token
+ *
+ * Images contribute {@link IMAGE_TOKEN_ESTIMATE} each, never their base64.
  */
 export function estimateMessageTokens(msg: Message): number {
-  const text = extractMessageText(msg)
-  return estimateStringTokens(text)
+  const { text, images } = extractMessageText(msg)
+  return estimateStringTokens(text) + images * IMAGE_TOKEN_ESTIMATE
 }
 
-function extractMessageText(msg: Message): string {
+function extractMessageText(msg: Message): { text: string; images: number } {
   if (typeof msg.content === 'string') {
-    return msg.content
+    return { text: msg.content, images: 0 }
   }
   if (Array.isArray(msg.content)) {
-    return msg.content
+    let images = 0
+    const text = msg.content
       .map((block) => {
         if (block && typeof block === 'object') {
           const b = block as unknown as Record<string, unknown>
           if (b.type === 'text') return String(b.text ?? '')
           if (b.type === 'tool_use') return JSON.stringify(b.input ?? {})
-          if (b.type === 'tool_result') return String(b.content ?? '')
-          if (b.type === 'image_url') return '[image]'
+          if (b.type === 'tool_result') {
+            const toolImages = b.images
+            if (Array.isArray(toolImages)) images += toolImages.length
+            return String(b.content ?? '')
+          }
+          if (b.type === 'image_url') {
+            images++
+            return ''
+          }
         }
         return ''
       })
       .join(' ')
+    return { text, images }
   }
-  return ''
+  return { text: '', images: 0 }
 }
 
 /**

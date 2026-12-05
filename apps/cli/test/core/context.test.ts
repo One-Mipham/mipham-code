@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { Message, ContentBlock } from '@mipham/shared'
 import { ContextManager } from '../../src/core/context'
-import { PrefixCacheTracker } from '../../src/core/context-token'
+import { IMAGE_TOKEN_ESTIMATE, PrefixCacheTracker } from '../../src/core/context-token'
 import { SessionLog, deriveMessages, setAssertModelVisibleDebug } from '../../src/core/session-log'
 
 // 会话日志在 `append` 时即落盘（325-009），所以这些用例必须把 home 隔离到临时目录，
@@ -83,22 +83,30 @@ describe('ContextManager', () => {
     expect(ctx.getEstimatedTokens()).toBe(2)
   })
 
-  it('should track token count for ContentBlock[] messages via JSON', () => {
+  it('图片块按固定的图片估值计，URL 长度不参与', () => {
     const ctx = makeContext()
     const blocks: ContentBlock[] = [
       { type: 'text', text: 'describe this image' },
       { type: 'image_url', image_url: { url: 'https://example.com/img.png' } },
     ]
-    // 这份 JSON 里有一段 ≥40 字符、无空白的串（URL 与 JSON 标点连成一片），
-    // 按密集文本计价 ⇒ 比「一律 4 字符/token」更贵、比最密的 2 字符/token 便宜。
-    // 精确值由 context-token.test.ts 逐档钉；这里只钉「块内容确实被计入、且方向正确」。
-    const jsonLen = JSON.stringify(blocks).length
     ctx.addMessage(makeBlockMessage('user', blocks))
 
     const tokens = ctx.getEstimatedTokens()
-    expect(tokens).toBeGreaterThan(0)
-    expect(tokens).toBeGreaterThanOrEqual(Math.ceil(jsonLen / 4))
-    expect(tokens).toBeLessThanOrEqual(Math.ceil(jsonLen / 2))
+    expect(tokens).toBeGreaterThanOrEqual(IMAGE_TOKEN_ESTIMATE)
+    expect(tokens).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 50) // 文本只有十来个字符
+
+    // 同一个块换成 1000 字符的 data URL：估值不变（图片不是按字节计价的正文）。
+    const huge = makeContext()
+    huge.addMessage(
+      makeBlockMessage('user', [
+        { type: 'text', text: 'describe this image' },
+        {
+          type: 'image_url',
+          image_url: { url: `data:image/png;base64,${'A'.repeat(1000)}` },
+        },
+      ]),
+    )
+    expect(huge.getEstimatedTokens()).toBe(tokens)
   })
 
   // ═══════════════════════════════════════════

@@ -15,6 +15,7 @@ import {
 import { snipMessages } from './context-snip'
 import { microcompact, shouldMicrocompact, isToolResultUserMessage } from './context-microcompact'
 import {
+  IMAGE_TOKEN_ESTIMATE,
   estimateMessageTokens,
   estimateStringTokens,
   NoopCacheTracker,
@@ -356,11 +357,33 @@ export class ContextManager {
     return this.composedSystemPrompt()
   }
 
+  /**
+   * JSON-based message estimate. Keeps the pre-image numbers for text-only
+   * messages (other code's thresholds were tuned against them), while image
+   * payloads count as {@link IMAGE_TOKEN_ESTIMATE} each instead of their
+   * base64 — a single screenshot would otherwise read as ~250k tokens and
+   * compact the conversation on the spot.
+   */
+  private estimateMessageTokens(msg: Message): number {
+    if (typeof msg.content === 'string') return this.estimateTokens(msg.content)
+    let images = 0
+    const stripped = msg.content.map((block) => {
+      if (block.type === 'image_url') {
+        images++
+        return { ...block, image_url: { url: '' } }
+      }
+      if (block.type === 'tool_result' && block.images && block.images.length > 0) {
+        images += block.images.length
+        return { ...block, images: [] }
+      }
+      return block
+    })
+    return this.estimateTokens(JSON.stringify(stripped)) + images * IMAGE_TOKEN_ESTIMATE
+  }
+
   addMessage(msg: Message): void {
     this.messages.push(msg)
-    this.messageTokens += this.estimateTokens(
-      typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
-    )
+    this.messageTokens += this.estimateMessageTokens(msg)
 
     if (this.log) {
       for (const e of messageToEvents(msg, Date.now())) this.log.append(e)
@@ -408,13 +431,15 @@ export class ContextManager {
           type: 'tool_result',
           tool_use_id: toolUseId,
           content,
+          // 没有图片时不写该键 —— 文本结果的字节形状与加图片通道前逐字相同
+          ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
           // 成功不写该键 —— 与 session-log.deriveMessages 的展平式对称（保字节级互逆）
           ...(result.success ? {} : { is_error: true }),
         },
       ],
     }
     this.messages.push(msg)
-    this.messageTokens += this.estimateTokens(JSON.stringify(msg.content))
+    this.messageTokens += this.estimateMessageTokens(msg)
     if (this.log) this.log.append({ type: 'tool/result', at: Date.now(), id: toolUseId, result })
     this.checkCompression()
   }
@@ -862,9 +887,7 @@ export class ContextManager {
   estimateTokensForMessages(messages: Message[]): number {
     let total = 0
     for (const msg of messages) {
-      total += this.estimateTokens(
-        typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
-      )
+      total += this.estimateMessageTokens(msg)
     }
     return total
   }

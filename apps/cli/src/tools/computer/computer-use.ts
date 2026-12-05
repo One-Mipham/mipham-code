@@ -3,6 +3,9 @@ import { takeScreenshot } from './screenshot'
 import { launchApp } from './app-launcher'
 import { browserNavigate, browserSnapshot, browserClick } from './browser'
 
+/** Cap on the base64 payload handed to the model / session log (~3.75 MB raw). */
+const MAX_SCREENSHOT_BASE64 = 5_000_000
+
 export const computerUseTool: ToolDefinition = {
   name: 'ComputerUse',
   description:
@@ -39,10 +42,29 @@ export const computerUseTool: ToolDefinition = {
           return { success: false, content: '', error: result.error }
         }
         const dataUrl = result.data!
-        const sizeKB = Math.round((dataUrl.length * 0.75) / 1024) // base64 → bytes estimate
+        // The picture travels as an image block, not as text: a data URL in
+        // `content` reaches the model as base64 tokens — the model cannot see it.
+        const match = /^data:(image\/[A-Za-z0-9.+-]+);base64,([\s\S]+)$/.exec(dataUrl)
+        if (!match) {
+          return {
+            success: false,
+            content: '',
+            error: 'Screenshot returned an unexpected payload (not a base64 image data URL).',
+          }
+        }
+        const base64 = match[2]!.replace(/\s+/g, '')
+        if (base64.length > MAX_SCREENSHOT_BASE64) {
+          return {
+            success: false,
+            content: '',
+            error: `Screenshot is too large (${Math.round(base64.length / 1_000_000)} MB base64; limit ${MAX_SCREENSHOT_BASE64 / 1_000_000} MB).`,
+          }
+        }
+        const sizeKB = Math.max(1, Math.round((base64.length * 0.75) / 1024)) // base64 → bytes estimate
         return {
           success: true,
-          content: `Screenshot captured (${sizeKB}KB).\n\n${dataUrl}`,
+          content: `Screenshot captured (${sizeKB} KB).`,
+          images: [{ mediaType: match[1]!.toLowerCase(), data: base64 }],
         }
       }
       case 'launch': {

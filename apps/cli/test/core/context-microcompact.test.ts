@@ -125,3 +125,38 @@ describe('PrefixCacheTracker', () => {
     expect(status.cachedTokens).toBeGreaterThan(0)
   })
 })
+
+describe('microcompact — 图片', () => {
+  it('压缩旧工具结果时连图片一起丢（占位符意味着结果被省略）', () => {
+    const messages: Message[] = [
+      { role: 'user', content: 'q0' },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: '0', name: 'ComputerUse', input: {} }],
+      },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: '0',
+            content: 'Screenshot captured (10 KB).',
+            images: [{ mediaType: 'image/png', data: 'QUJD' }],
+          },
+        ],
+      },
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: '1', name: 'Read', input: {} }] },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: '1', content: 'recent' }],
+      },
+    ]
+
+    const result = microcompact(messages, new NoopCacheTracker(), { keepRecent: 1 })
+
+    const first = (result.messages[2]!.content as unknown as Array<Record<string, unknown>>)[0]!
+    expect(first.content).toBe('[earlier result omitted]')
+    expect(first.images).toBeUndefined()
+  })
+})

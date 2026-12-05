@@ -39,6 +39,7 @@ import { RulesLoader } from './rules-loader'
 import { extractBashFileAccess } from './permission-rules'
 import { writtenPathsFor, type ReviewGateConfig } from './review-gate'
 import { collectAutoDiagnostics } from '../lsp/auto'
+import { renderMessageForSummary } from './summary-prompt'
 import { commandFor } from './command-taps'
 import { detectProjectBaseline, evaluateBaseline, hasSourceWrite } from './verification-baseline'
 import type {
@@ -803,17 +804,7 @@ export class QueryEngine {
   /** Wire LLM-based conversation summarization into the context manager. */
   setupContextSummarizer(): void {
     this.context.setSummarizer(async (messages, heading, signal) => {
-      const text = messages
-        .map((m) => {
-          const role = m.role
-          const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-          // 2000 字符是摘要器读得到的上限，但不能是**静默**上限：被切掉的那半里
-          // 常是工具结果的结论部分，摘要据此写成「做了什么」而漏掉「结果如何」。
-          // 写明省略了多少，摘要器才知道这条不完整。
-          if (content.length <= 2000) return `[${role}]: ${content}`
-          return `[${role}]: ${content.slice(0, 2000)} … [${content.length - 2000} characters omitted]`
-        })
-        .join('\n')
+      const text = messages.map((m) => renderMessageForSummary(m)).join('\n')
 
       // Build a minimal system prompt for summarization
       const summaryPrompt = `You are a conversation summarizer. Create a concise summary (1-3 paragraphs) of this conversation excerpt. Focus on: key topics discussed, decisions made, code changes mentioned, and open questions. Heading: ${heading}`

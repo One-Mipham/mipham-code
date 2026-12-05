@@ -92,8 +92,11 @@ function compressToolResult(msg: Message): Message {
       typeof block === 'object' &&
       (block as unknown as Record<string, unknown>).type === 'tool_result'
     ) {
+      // 占位符意味着这条结果被省略了 —— 图片同样要丢。只换 content 会把
+      // 旧截图永远留在上下文里，压缩对它等于没发生（且它按张计价）。
+      const { images: _images, ...rest } = block as ToolResultContent
       return {
-        ...(block as object),
+        ...rest,
         content: PLACEHOLDER,
       } as ToolResultContent
     }

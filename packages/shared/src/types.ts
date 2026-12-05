@@ -30,6 +30,11 @@ export interface ImageContent {
   type: 'image_url'
   image_url: { url: string }
 }
+/** An image a tool returned; base64 payload without the `data:` prefix. */
+export interface ToolImage {
+  mediaType: string
+  data: string
+}
 export interface ToolUseContent {
   type: 'tool_use'
   id: string
@@ -40,6 +45,8 @@ export interface ToolResultContent {
   type: 'tool_result'
   tool_use_id: string
   content: string
+  /** Images the tool returned; absent for text-only results (no key at all). */
+  images?: ToolImage[]
   /**
    * Failed tool call. Set **only on failure** — absent means success, matching
    * Anthropic's own `tool_result` block. Unlike `StreamChunk.isError`, this value
@@ -97,6 +104,8 @@ export interface ArtifactManifest {
 export interface ToolResult {
   success: boolean
   content: string
+  /** Images to show the model alongside `content` (screenshot, read image file). */
+  images?: ToolImage[]
   error?: string
   /**
    * The call was **held back, not judged** — `auto` mode asked the classifier and
