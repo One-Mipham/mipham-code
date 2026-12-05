@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { killProcessTree } from '../../security/process-kill'
 
 /**
  * Registry for `Bash({ run_in_background: true })` shells.
@@ -91,17 +92,9 @@ const shells = new Map<string, BackgroundShell>()
 
 let exitHookInstalled = false
 
-/** Kill a process group; the fallback covers a process that is not a group leader. */
+/** Kill the shell's process tree (POSIX group; Windows `taskkill /T`). */
 function killGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
-  try {
-    process.kill(-pid, signal)
-  } catch {
-    try {
-      process.kill(pid, signal)
-    } catch {
-      // Already gone — the `exited` promise will say so.
-    }
-  }
+  killProcessTree(pid, signal)
 }
 
 function installExitHook(): void {

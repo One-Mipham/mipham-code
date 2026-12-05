@@ -356,6 +356,28 @@ export function formatInstructionSizeNotice(
   )
 }
 
+/**
+ * The platform section of the system prompt.
+ *
+ * Without it the model writes POSIX commands on Windows and learns only from a
+ * failed tool call. The shell named here is the one `Bash` actually resolves
+ * (`tools/exec/shell.ts`): bash on POSIX, PowerShell/`cmd` on Windows.
+ */
+export function buildEnvironmentBlock(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return `## Environment
+
+- Platform: Windows
+- Shell for the Bash tool: PowerShell (\`pwsh\` or \`powershell.exe\`), falling back to \`cmd.exe\`
+- Paths use Windows conventions (e.g. \`C:\\Users\\me\\project\`). Do not assume POSIX tools (\`ls\`, \`rm\`, \`grep\`) exist; use PowerShell equivalents or the file tools.`
+  }
+  return `## Environment
+
+- Platform: ${platform}
+- Shell for the Bash tool: bash
+- Paths are POSIX; standard Unix tools are available.`
+}
+
 export class InstructionsLoader {
   private instructions: InstructionFile[] = []
   private lessonsPath: string | null = null
@@ -409,6 +431,9 @@ export class InstructionsLoader {
       if (text === null) continue
       parts.push(text)
     }
+
+    // Platform + shell: the model must know what the Bash tool will actually run.
+    parts.push(buildEnvironmentBlock())
 
     // P2-2 的权限段**不在**这里 —— 见 `buildPermissionBlock` 与
     // `ContextManager.setPermissionContextSource`（读时派生，故切档即生效）。

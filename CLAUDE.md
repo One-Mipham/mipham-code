@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：5,925 测试（5,923 passed + 2 skipped，456 文件）
+测试：5,942 测试（5,937 passed + 5 skipped，461 文件）
 
 ---
 
@@ -110,7 +110,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 456 个测试文件，5925 个测试
+│   │   ├── test/               # 461 个测试文件，5942 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -136,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（5925 个测试）
+pnpm test         # vitest run（5942 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -332,12 +332,12 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 134     | 2257     | engine / context / permission / hooks / crsi / memory / instructions / paths 等                                                                                                                                                      |
-| tools           | 42      | 759      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 135     | 2260     | engine / context / permission / hooks / crsi / memory / instructions / paths 等                                                                                                                                                      |
+| tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 39      | 297      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`）                                                                                        |
 | ui              | 62      | 648      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
-| security        | 14      | 143      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
+| security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 13      | 223      | anthropic / openai-compat / registry / llm-replay / bootstrap                                                                                                                                                                        |
 | mcp             | 17      | 237      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
@@ -352,9 +352,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | agent-view      | 4       | 42       | agent-view-manager / dashboard-keys / session-view                                                                                                                                                                                   |
 | e2e             | 1       | 8        | full-pipeline                                                                                                                                                                                                                        |
 | integration     | 1       | 4        | 跨仓接线：`vscode-extension-telemetry`（VS Code 遥测关闭 ⇒ 终端拿到 `MIPHAM_TELEMETRY=off`）                                                                                                                                         |
+| platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **456** | **5925** | 0 失败（5,923 passed + 2 skipped，456 文件）                                                                                                                                                                                         |
+| **合计**        | **461** | **5942** | 0 失败（5,937 passed + 5 skipped，461 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
@@ -428,6 +429,7 @@ GitHub Actions 9 个 job 流水线：`typecheck → lint → format → build-cl
 - 工具实现必须通过 permission 层审核
 - Skills 文件后缀：standard 为 `.SKILL.md`，mipham 为 `.mipham-skill.md`
 - 代码风格：ESLint（flat config）+ Prettier，CI 强制执行
+- **Windows 原生**：`Bash` 按平台解析 shell（POSIX `bash -c`；Windows `pwsh` → `powershell` → `cmd`，见 `tools/exec/shell.ts`）；`Grep` 在 rg 缺失时 Windows 走 `findstr`（模式经 `/G:` 临时文件，避开命令行二次解析）；进程树清理 Windows 用 `taskkill /T`（`security/process-kill.ts`）；系统提示含 Platform/Shell 段。CI 的 `windows-smoke` job 在 windows-latest 真跑 PowerShell / taskkill / findstr。OS 沙箱在 win32 **fail-closed**（`--sandbox` 会被拒绝，不假装有沙箱）
 - **ESLint 已开 type-checked**：`@typescript-eslint/no-floating-promises` 钉在 **`error`**（根 lint 脚本是裸 `eslint .`、**无 `--max-warnings`** ⇒ 写成 `warn` 等于零强制）；type-aware 规则依赖 `parserOptions.projectService`，`scripts/`、`vitest.config.ts` 等不在任何 tsconfig 里的入口须列进 `allowDefaultProject`（否则该文件抛解析错、**所有规则对它静默失效**）。仓库绿证明不了规则能触发（fixture 被 `eslint .` 忽略），生效证明在 `test/integrity/lint-rules.test.ts`
 - 提交信息遵循 Conventional Commits
 - **评审策略（solo 例外，经批准）**：本仓库当前只有一名常规贡献者，因此**不启用**集团 `CLAUDE.md` §三 的「PR + 至少一名资深工程师审批」门禁，变更直接提交 main。这是**显式例外**，不是遗忘。补偿控制：Conventional Commits + 本地门禁（typecheck / lint / 全量测试 / 覆盖率阈值 / integrity 守卫）+ pre-push 钩子 + CI 9 个 job 全跑。**例外失效条件**：第二位常规贡献者加入，或一次事故复盘指向「缺少评审」，即恢复 PR + 审批流程

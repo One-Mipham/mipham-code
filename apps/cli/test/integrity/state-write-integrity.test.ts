@@ -63,6 +63,10 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   'skills/registry.ts': { count: 3, reason: 'A skill 安装到用户目录' },
   'skills/skill-assets.ts': { count: 1, reason: 'A 技能资产解包到用户目录' },
   'tools/agent/enter-plan.ts': { count: 1, reason: 'A 计划文件（交给用户审阅的产物）' },
+  'tools/file/grep.ts': {
+    count: 1,
+    reason: 'A Windows 回退的临时模式文件（mkdtemp 隔离目录，finally 整目录删除；不是状态）',
+  },
   'tools/agent/plan.ts': { count: 1, reason: 'A 计划文件（交给用户审阅的产物）' },
   'tools/artifact/artifact.ts': { count: 1, reason: 'A artifact 工具写用户指定路径' },
   'tools/computer/screenshot.ts': { count: 1, reason: 'A 临时 PowerShell 脚本' },

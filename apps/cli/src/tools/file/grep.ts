@@ -1,5 +1,6 @@
-import { homedir } from 'node:os'
-import { parse } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { join, parse, win32 } from 'node:path'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import type { Service } from '../../vajra'
@@ -51,6 +52,51 @@ export function splitGlobList(list: string): string[] {
 }
 
 /** Run a search command with a kill-timer; report whether the timeout fired. */
+export interface SearchFallbackOptions {
+  platform?: NodeJS.Platform
+  pattern: string
+  searchPath: string
+  /** Windows only: file holding the pattern, passed to findstr as `/G:<file>`. */
+  patternFile?: string
+  /** Windows only: whether `searchPath` is a directory (then it gets `\*`). */
+  isDirectory?: boolean
+}
+
+export type SearchFallback = { ok: true; cmd: string[] } | { ok: false; error: string }
+
+/**
+ * The command used when ripgrep is unavailable.
+ *
+ * POSIX keeps `find -exec grep`. On Windows `find` is a different program — the
+ * cmd built-in that searches text — so the old fallback could never work there.
+ * `findstr /S /N /R` has the same `path:line:text` output the caller parses.
+ * The pattern travels through a temp file (`/G:`) rather than argv: Windows
+ * re-parses its command line, and a pattern with spaces or quotes would not
+ * survive it intact.
+ */
+export function buildSearchFallback(opts: SearchFallbackOptions): SearchFallback {
+  const platform = opts.platform ?? process.platform
+  if (platform !== 'win32') {
+    return {
+      ok: true,
+      cmd: ['find', opts.searchPath, '-type', 'f', '-exec', 'grep', '-Hn', opts.pattern, '{}', '+'],
+    }
+  }
+
+  if (!opts.patternFile) {
+    return {
+      ok: false,
+      error: 'Windows search fallback needs a pattern file (findstr /G:); refusing to run find.',
+    }
+  }
+
+  const target = opts.isDirectory ? win32.join(opts.searchPath, '*') : opts.searchPath
+  return {
+    ok: true,
+    cmd: ['findstr', '/S', '/N', '/R', `/G:${opts.patternFile}`, target],
+  }
+}
+
 export async function runSearch(
   cmd: string[],
   cwd: string,
@@ -293,21 +339,30 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
       //    `-type f` skips symlinks (file and dir) so the fallback can't follow
       //    one out of the workspace — macOS BSD `grep -r` follows symlinks and
       //    would leak target contents, unlike ripgrep's default no-follow.
-      const grepArgs = [
-        'find',
-        searchPath,
-        '-type',
-        'f',
-        '-exec',
-        'grep',
-        '-Hn',
+      let patternDir: string | undefined
+      let isDirectory = true
+      if (process.platform === 'win32') {
+        patternDir = mkdtempSync(join(tmpdir(), 'mipham-grep-'))
+        writeFileSync(join(patternDir, 'pattern.txt'), `${pattern}\n`, { mode: 0o600 })
+        try {
+          isDirectory = statSync(searchPath).isDirectory()
+        } catch {
+          // Missing path: findstr will report it; no need to guess here.
+        }
+      }
+      const fallback = buildSearchFallback({
         pattern,
-        '{}',
-        '+',
-      ]
+        searchPath,
+        patternFile: patternDir ? join(patternDir, 'pattern.txt') : undefined,
+        isDirectory,
+      })
+      if (!fallback.ok) {
+        if (patternDir) rmSync(patternDir, { recursive: true, force: true })
+        return { success: false, content: '', error: fallback.error }
+      }
       try {
         const { stdout, stderr, timedOut, exitCode } = await runSearch(
-          grepArgs,
+          fallback.cmd,
           ctx.cwd,
           GREP_TIMEOUT_MS,
         )
@@ -358,7 +413,9 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
           error:
             `grep failed (exit ${exitCode})` +
             (stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : '') +
-            '. Install ripgrep: brew install ripgrep',
+            (process.platform === 'win32'
+              ? '. Install ripgrep: winget install BurntSushi.ripgrep.MSVC'
+              : '. Install ripgrep: brew install ripgrep'),
         }
       } catch (err) {
         // 这里回退自己起不来 —— 报回退的真实原因，别再断言「rg 没装」
@@ -368,6 +425,8 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
           content: '',
           error: `Search failed to start: ${describeError(err)}`,
         }
+      } finally {
+        if (patternDir) rmSync(patternDir, { recursive: true, force: true })
       }
     },
   }

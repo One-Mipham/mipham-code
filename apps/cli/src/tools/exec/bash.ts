@@ -7,7 +7,9 @@ import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
 import { getSandboxCommand } from '../../security/sandbox'
+import { killProcessTree } from '../../security/process-kill'
 import { startBackgroundShell } from './background-shells'
+import { resolveShellCommand } from './shell'
 import { splitShellSegments, expandKnownPathVars } from '../../core/permission-rules'
 import type { Service } from '../../vajra'
 import { toolKey } from '../seam'
@@ -980,7 +982,14 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         // OS-level confinement, when the operator asked for it. A requested
         // sandbox that cannot be built refuses the command — running it bare
         // would be the one thing the operator explicitly did not choose.
-        const sandboxed = getSandboxCommand('bash', ['-c', command], ctx.cwd)
+        // Platform shell: `bash -c` on POSIX; PowerShell/cmd on Windows. A
+        // missing shell is named here, before spawn, instead of surfacing as
+        // `posix_spawn 'bash'` (which reads as "the command failed").
+        const shell = resolveShellCommand(command)
+        if (!shell.ok) {
+          return { success: false, content: '', error: shell.error }
+        }
+        const sandboxed = getSandboxCommand(shell.shell.file, shell.shell.args, ctx.cwd)
         if (!sandboxed.ok) {
           return { success: false, content: '', error: sandboxed.error }
         }
@@ -1214,28 +1223,13 @@ function trackProcessGroup(pid: number | undefined): void {
 }
 
 /**
- * Kill a whole process group. `proc.kill()` reaches only the direct child, so a
- * `bash -c` that spawned its own children leaves them orphaned and unnotified.
- * The negative pid addresses the group led by that pid, which exists only when
- * the child was spawned `detached` — verified on this host: without it the
- * child's pgid is the *parent's* group, and this call fails with ESRCH rather
- * than reaching the grandchildren.
+ * Kill a whole process tree. `proc.kill()` reaches only the direct child, so a
+ * shell that spawned its own children leaves them orphaned and unnotified.
+ * POSIX addresses the detached process group by negative pid; Windows has no
+ * group signal, so `security/process-kill.ts` uses `taskkill /T`.
  */
 export function killProcessGroup(pid: number | undefined): void {
-  if (pid === undefined || pid <= 0) return
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err: unknown) {
-    // ESRCH: the group is already gone, which is the normal case when the
-    // command finished on its own. Anything else means a group kill isn't
-    // available here, so fall back to the direct child.
-    if ((err as NodeJS.ErrnoException).code === 'ESRCH') return
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
-  }
+  killProcessTree(pid)
 }
 
 /**
