@@ -168,6 +168,29 @@ describe('Daemon HTTP Server', () => {
     expect(Array.isArray(body.data.sessions)).toBe(true)
   })
 
+  it('GET /api/v1/sessions/:id reports usage honestly when no engine is live', async () => {
+    const create = await fetchApi('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'usage-detail',
+        cwd: process.cwd(),
+        provider: 'anthropic',
+        model: 'claude-sonnet-5',
+      }),
+    })
+    const { session } = (await create.json()).data
+
+    const res = await fetchApi(`/api/v1/sessions/${session.id}`)
+    const body = await res.json()
+
+    // The detail GET must not build an engine as a side effect, and it must not
+    // print zeroes for "no data in this process" either.
+    expect(res.status).toBe(200)
+    expect(body.data.usage.available).toBe(false)
+    expect(String(body.data.usage.reason)).toContain('in memory')
+    expect(body.data.usage.tokens).toBeUndefined()
+  })
+
   it('DELETE /api/v1/sessions/:id closes a session', async () => {
     // Create first
     const create = await fetchApi('/api/v1/sessions', {

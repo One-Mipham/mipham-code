@@ -39,6 +39,7 @@ import type { DingtalkConfig } from './dingtalk/types.js'
 import { startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
+import { sessionUsage } from './session-usage'
 import {
   cancelAllSessionTimers,
   unregisterWakeupHandler,
@@ -582,11 +583,19 @@ export function createServer(config: ServerConfig): Server<WsData> {
 
       const sessionMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)$/)
       if (sessionMatch && method === 'GET') {
-        const session = sm.getSession(sessionMatch[1]!)
+        const sessionId = sessionMatch[1]!
+        const session = sm.getSession(sessionId)
         if (!session) {
           return json({ ok: false, error: 'Session not found' }, { status: 404 })
         }
-        return json({ ok: true, data: { session } })
+        // Read-only: the engine is taken from the cache, never built here —
+        // answering "how much has this session spent" must not load config and
+        // tools as a side effect. Absent engine is reported as `available:
+        // false` with the reason, not as zeroes.
+        return json({
+          ok: true,
+          data: { session, usage: sessionUsage(engineCache.get(sessionId)) },
+        })
       }
 
       if (sessionMatch && method === 'DELETE') {
@@ -845,7 +854,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
                   'Create a new session (cwd must be a trusted workspace or inside the daemon directory)',
               },
               { method: 'GET', path: '/api/v1/sessions', description: 'List sessions' },
-              { method: 'GET', path: '/api/v1/sessions/:id', description: 'Get session details' },
+              {
+                method: 'GET',
+                path: '/api/v1/sessions/:id',
+                description: 'Get session details, plus in-memory usage and cost-cap state',
+              },
               { method: 'DELETE', path: '/api/v1/sessions/:id', description: 'Close a session' },
               {
                 method: 'GET',
