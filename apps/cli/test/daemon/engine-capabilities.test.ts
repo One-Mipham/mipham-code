@@ -846,3 +846,25 @@ describe('daemon 会话费用帽（共享 registry 下的按会话账）', () =>
     expect(engine.getBudgetStatus()).toBeUndefined()
   })
 })
+
+describe('daemon 审计日志的保留边界', () => {
+  it('挂上的审计日志带轮转阈值：不是只增不减', () => {
+    const cwd = makeWorkspace()
+    const sessionId = 'rot-session'
+    const engine = newEngine(
+      scriptedRegistry([
+        async function* () {
+          yield { type: 'stop' } as StreamChunk
+        },
+      ]),
+    )
+    const log = attachDaemonSessionLog(
+      engine,
+      { sessionId, cwd, provider: 'test', model: 'test-model', permissionMode: 'default' },
+      { rotateAtBytes: 200 },
+    )
+    for (let i = 0; i < 20; i++) log.append({ type: 'session/start', at: i, sessionId })
+
+    expect(existsSync(join(daemonSessionLogDir(), `daemon-${sessionId}.1.jsonl`))).toBe(true)
+  })
+})

@@ -92,9 +92,16 @@ export interface DiskLogInspection {
 /**
  * Read one session's daemon log from disk.
  *
+ * The writer rotates at a size threshold and keeps exactly one previous
+ * generation, so the complete trail is `<id>.1.jsonl` followed by `<id>.jsonl`,
+ * oldest first. Both are read and concatenated in that order — reading only the
+ * current file would silently drop the earlier window, which is precisely the
+ * part an audit is asked for.
+ *
  * Skips malformed lines (a torn final line is normal when the process died
  * mid-append) but reports how many were skipped; a file that cannot be read at
- * all, or is over the cap, is an error rather than a silently short report.
+ * all, or whose total is over the cap, is an error rather than a silently short
+ * report.
  */
 export function readDaemonSessionLog(
   sessionId: string,
@@ -109,37 +116,49 @@ export function readDaemonSessionLog(
     }
   }
 
-  const path = join(daemonSessionLogDir(), `daemon-${sessionId}.jsonl`)
-  if (!existsSync(path)) return { events: [], skippedLines: 0 }
+  const dir = daemonSessionLogDir()
+  // One previous generation, then the live file — the order events happened in.
+  const paths = [
+    join(dir, `daemon-${sessionId}.1.jsonl`),
+    join(dir, `daemon-${sessionId}.jsonl`),
+  ].filter((path) => existsSync(path))
+  if (paths.length === 0) return { events: [], skippedLines: 0 }
 
-  let size: number
-  try {
-    size = statSync(path).size
-  } catch (err) {
-    return { events: [], skippedLines: 0, error: err instanceof Error ? err.message : String(err) }
+  let total = 0
+  for (const path of paths) {
+    try {
+      total += statSync(path).size
+    } catch (err) {
+      return {
+        events: [],
+        skippedLines: 0,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
   }
-  if (size > maxBytes) {
+  if (total > maxBytes) {
     return {
       events: [],
       skippedLines: 0,
-      error: `log is ${size} bytes, above the ${maxBytes}-byte audit cap`,
+      error: `log is ${total} bytes, above the ${maxBytes}-byte audit cap`,
     }
   }
 
-  const raw = readRegularFileSync(path)
-  if (raw === null) return { events: [], skippedLines: 0, error: `${path}: not a readable file` }
-
   const events: SessionEvent[] = []
   let skippedLines = 0
-  for (const line of raw.split('\n')) {
-    const text = line.trim()
-    if (!text) continue
-    try {
-      const parsed: unknown = JSON.parse(text)
-      if (isValidEvent(parsed)) events.push(parsed)
-      else skippedLines++
-    } catch {
-      skippedLines++
+  for (const path of paths) {
+    const raw = readRegularFileSync(path)
+    if (raw === null) return { events: [], skippedLines: 0, error: `${path}: not a readable file` }
+    for (const line of raw.split('\n')) {
+      const text = line.trim()
+      if (!text) continue
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (isValidEvent(parsed)) events.push(parsed)
+        else skippedLines++
+      } catch {
+        skippedLines++
+      }
     }
   }
   return { events, skippedLines }

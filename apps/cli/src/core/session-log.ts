@@ -1,4 +1,13 @@
-import { mkdirSync, openSync, readSync, closeSync, statSync, existsSync, renameSync } from 'node:fs'
+import {
+  mkdirSync,
+  openSync,
+  readSync,
+  closeSync,
+  statSync,
+  existsSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Message, ToolUseContent, ToolResultContent, ToolResult } from '../shared/types'
@@ -267,6 +276,16 @@ export class SessionLog {
   constructor(
     private name: string,
     private dir: string = LOG_DIR,
+    /**
+     * `rotateAtBytes` — when the current file reaches this size, move it to
+     * `<name>.1.jsonl` (one previous generation) before the next append.
+     *
+     * Off by default: the CLI's session file is the resume source and must stay
+     * a single file. The daemon opts in, so a long-lived session's audit log
+     * cannot grow without bound — but its previous window is never deleted
+     * arbitrarily; exactly one generation is kept, and the reader merges both.
+     */
+    private readonly opts: { rotateAtBytes?: number } = {},
   ) {}
 
   /**
@@ -333,6 +352,7 @@ export class SessionLog {
     // restrict to owner-only (dir 0700, file 0600).
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     const path = join(this.dir, `${sanitizeSessionName(this.name)}.jsonl`)
+    this.rotateIfOversize(path)
 
     // A writer killed mid-append can leave a partial line with no trailing
     // newline. `open()` skips that line, but the next append would glue the new
@@ -358,6 +378,32 @@ export class SessionLog {
       wrote++
     }
     this.flushed += wrote
+  }
+
+  /**
+   * Move the current file aside when it reached the configured size. Retention
+   * is one previous generation: the oldest window is what gives way.
+   *
+   * Rotation must never turn a write into a failure — on any error the log keeps
+   * appending to the current file.
+   */
+  private rotateIfOversize(path: string): void {
+    const limit = this.opts.rotateAtBytes
+    if (!limit || this.buf.length <= this.flushed) return
+    let size: number
+    try {
+      size = statSync(path).size
+    } catch {
+      return // nothing written yet
+    }
+    if (size < limit) return
+    const previous = path.replace(/\.jsonl$/, '.1.jsonl')
+    try {
+      if (existsSync(previous)) unlinkSync(previous)
+      renameSync(path, previous)
+    } catch {
+      /* keep appending to the current file */
+    }
   }
 
   /** 从既有 JSONL 打开，逐行解析为事件（已落盘事件标记为已 flush）。 */

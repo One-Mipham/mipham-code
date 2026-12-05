@@ -10,10 +10,10 @@ vi.mock('node:os', async (importOriginal) => {
   }
 })
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import {
   messageToEvents,
   deriveMessages,
@@ -786,5 +786,59 @@ describe('deriveMessages — tool_result 的 content 永远是字符串', () => 
     const block = (project(onDisk).content as Array<Record<string, unknown>>)[0]!
     expect(block.content).toBe('')
     expect(block.tool_use_id).toBe('t1')
+  })
+})
+
+describe('SessionLog 轮转（daemon 审计日志用）', () => {
+  const makeDir = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-log-rotate-'))
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+
+  const readLines = (path: string): SessionEvent[] =>
+    readFileSync(path, 'utf-8')
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as SessionEvent)
+
+  it('达到阈值后把当前文件轮转为 .1；新事件进新文件，两代合起来不丢事件', () => {
+    const dir = makeDir()
+    try {
+      const log = new SessionLog('daemon-rot', dir, { rotateAtBytes: 300 })
+      const events: SessionEvent[] = Array.from({ length: 12 }, (_, i) => ({
+        type: 'session/start',
+        at: i,
+        sessionId: 's',
+      }))
+      for (const e of events) log.append(e)
+
+      const rotated = join(dir, 'daemon-rot.1.jsonl')
+      const current = join(dir, 'daemon-rot.jsonl')
+      expect(existsSync(rotated)).toBe(true)
+
+      const older = readLines(rotated)
+      const newer = readLines(current)
+      expect(older.length + newer.length).toBe(events.length)
+      // The rotated generation holds the older events; the current file continues.
+      const lastOlder = older.at(-1)!.at
+      const firstNewer = newer[0]!.at
+      expect(firstNewer).toBeGreaterThan(lastOlder)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('默认不轮转（CLI 的会话历史不受影响）', () => {
+    const dir = makeDir()
+    try {
+      const log = new SessionLog('cli-session', dir)
+      for (let i = 0; i < 50; i++) {
+        log.append({ type: 'session/start', at: i, sessionId: 's' })
+      }
+      expect(existsSync(join(dir, 'cli-session.1.jsonl'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

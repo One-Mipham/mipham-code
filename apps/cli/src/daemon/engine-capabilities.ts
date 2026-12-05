@@ -330,16 +330,28 @@ export interface DaemonSessionLogFacts {
  *    只对**完整**日志有意义。残缺日志会让它对每一行旧历史报警，开着的调试断言会因此
  *    炸掉整个 daemon 会话。关掉的是**断言**，写通照常。
  * 3. 名字取 `daemon-<uuid>`：让人一眼看出它不是 CLI 的会话名。
+ * 4. **带轮转阈值**：daemon 会话可以活很多天，日志不能只增不减。达到阈值时把当前
+ *    文件挪成 `<name>.1.jsonl`（只留一代），读取端按 `.1` → 当前 的顺序合并。
+ *    CLI 的会话文件是恢复来源，**不**开轮转 —— 只有这一条路径显式传入。
  *
  * **已知边界（如实记）**：日志里 `compaction/summary` 的 `replacedCount` 是按**日志窗口**
  * 算的（`context.ts` 用 `deriveMessages(log)` 的长度），不是按整段对话 —— 旧历史从没进过
  * 这份日志。读审计文件时要知道这个数只对「被记录的那一段」成立。
  */
+/**
+ * 单个 daemon 会话日志文件的轮转阈值（8 MiB）。两代合计上限仍由读取端
+ * 的 20 MiB 审计帽把关；这里管的是「写侧不会长到那个帽都读不动」。
+ */
+export const DAEMON_SESSION_LOG_ROTATE_BYTES = 8 * 1024 * 1024
+
 export function attachDaemonSessionLog(
   engine: QueryEngine,
   facts: DaemonSessionLogFacts,
+  options: { rotateAtBytes?: number } = {},
 ): SessionLog {
-  const log = new SessionLog(`daemon-${facts.sessionId}`, daemonSessionLogDir())
+  const log = new SessionLog(`daemon-${facts.sessionId}`, daemonSessionLogDir(), {
+    rotateAtBytes: options.rotateAtBytes ?? DAEMON_SESSION_LOG_ROTATE_BYTES,
+  })
   log.append({
     type: 'session/start',
     at: Date.now(),

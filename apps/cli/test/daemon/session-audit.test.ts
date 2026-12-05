@@ -246,3 +246,30 @@ describe('损坏日志的可见性', () => {
     expect(result.warnings).toBeUndefined()
   })
 })
+
+describe('多代日志合并读取', () => {
+  it('先读 .1 再读当前文件：旧事件在前、新事件在后', () => {
+    mkdirSync(LOG_DIR, { recursive: true })
+    const older: SessionEvent[] = [
+      {
+        type: 'session/start',
+        at: T0 - 10_000,
+        sessionId: 'sess-1',
+        provider: 'test',
+        model: 'model',
+      },
+      { type: 'tool/call', at: T0 - 9_000, id: 'old', name: 'Grep', input: {} },
+    ]
+    writeFileSync(
+      join(LOG_DIR, 'daemon-sess-1.1.jsonl'),
+      older.map((e) => JSON.stringify(e)).join('\n') + '\n',
+    )
+    writeDiskLog('sess-1', EVENTS)
+
+    const result = sessionAudit(undefined, META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.session.events).toBe(older.length + EVENTS.length)
+    expect(result.audit.session.startedAt).toBe(new Date(T0 - 10_000).toISOString())
+    expect(result.audit.tools.byName.find((t) => t.name === 'Grep')?.calls).toBe(1)
+  })
+})
