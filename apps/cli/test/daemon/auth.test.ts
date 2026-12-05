@@ -88,22 +88,46 @@ describe('authMiddleware', () => {
     expect(result).toBeNull()
   })
 
-  it('allows loopback connections without auth — 127.0.0.1', () => {
+  it('rejects a loopback request with no token — 127.0.0.1', () => {
+    // Loopback says *where* a request came from, not *who* sent it: another
+    // local process (or user) is also loopback. The token is the identity.
     const req = new Request('http://example.com/api/v1/sessions')
     const result = authMiddleware(req, VALID_TOKEN, '127.0.0.1')
-    expect(result).toBeNull()
+    expect(result).not.toBeNull()
+    expect(result!.status).toBe(401)
   })
 
-  it('allows loopback connections without auth — ::1', () => {
+  it('rejects a loopback request with no token — ::1', () => {
     const req = new Request('http://example.com/api/v1/sessions')
     const result = authMiddleware(req, VALID_TOKEN, '::1')
-    expect(result).toBeNull()
+    expect(result).not.toBeNull()
+    expect(result!.status).toBe(401)
   })
 
-  it('allows loopback connections without auth — ::ffff:127.0.0.1', () => {
+  it('rejects a loopback request with no token — ::ffff:127.0.0.1', () => {
     const req = new Request('http://example.com/api/v1/sessions')
     const result = authMiddleware(req, VALID_TOKEN, '::ffff:127.0.0.1')
-    expect(result).toBeNull()
+    expect(result).not.toBeNull()
+    expect(result!.status).toBe(401)
+  })
+
+  it('accepts a loopback request carrying the valid Bearer token', () => {
+    const req = new Request('http://example.com/api/v1/sessions', {
+      headers: { authorization: `Bearer ${VALID_TOKEN}` },
+    })
+    expect(authMiddleware(req, VALID_TOKEN, '127.0.0.1')).toBeNull()
+  })
+
+  it('accepts a query token for clients that cannot set WebSocket headers', () => {
+    const req = new Request(`http://example.com/api/v1/sessions/x/stream?token=${VALID_TOKEN}`)
+    expect(authMiddleware(req, VALID_TOKEN, '127.0.0.1')).toBeNull()
+  })
+
+  it('rejects a wrong query token', () => {
+    const req = new Request('http://example.com/api/v1/sessions/x/stream?token=nope')
+    const result = authMiddleware(req, VALID_TOKEN, '127.0.0.1')
+    expect(result).not.toBeNull()
+    expect(result!.status).toBe(403)
   })
 
   it('rejects a spoofed Host header from a non-loopback peer', () => {

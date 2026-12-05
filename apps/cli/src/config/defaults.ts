@@ -26,8 +26,9 @@ export const DEFAULT_CONFIG: MiphamConfig = {
   // 用户自定义权限规则（可选）：allow/deny 接入运行时 PermissionSystem。
   // mask 与 deny 互补、勿重叠（重叠则 deny 先触发、mask 轮不到 → 白做）：
   //   - mask（credential_masking，默认开启）管「可读但含机密」：.env / .ssh/id_* / *.pem / *.key…
-  //   - deny 管「根本不该碰」且未被 mask 覆盖的文件：.git-credentials / .npmrc / .kube/config…
-  // permissionRules: { deny: ['Read(**/.git-credentials)', 'Read(**/.npmrc)'] },
+  //     以及没有 key=value 形状的凭据库：.git-credentials / .npmrc / .kube/config / .docker/config.json / .pypirc
+  //   - deny 管「根本不该碰」的文件（可加在默认 mask 之外，例如二进制密钥库）
+  // permissionRules: { deny: ['Read(**/*.p12)', 'Read(**/*.jks)'] },
   providers: DEFAULT_PROVIDERS,
   marketplace: {
     strictKnownMarketplaces: [],
@@ -66,6 +67,14 @@ export const DEFAULT_CREDENTIAL_MASKING_CONFIG: CredentialMaskingConfig = {
     { path: '**/*.key', mode: 'full' },
     { path: '**/.netrc', mode: 'full' },
     { path: '**/credentials.*', mode: 'full' },
+    // Credential stores whose contents are not `key=value` text. Full-masking
+    // them is what breaks the prompt-injection → Read/Grep → WebFetch chain:
+    // the tool never returns the secret, so there is nothing to exfiltrate.
+    { path: '**/.git-credentials', mode: 'full' },
+    { path: '**/.npmrc', mode: 'full' },
+    { path: '**/.kube/config', mode: 'full' },
+    { path: '**/.docker/config.json', mode: 'full' },
+    { path: '**/.pypirc', mode: 'full' },
   ],
   output_scrubbing: {
     enabled: true,

@@ -80,12 +80,17 @@ const BLOCKED_PATTERNS = [
   // NOT blocked wholesale. The dangerous content inside a substitution (curl|sh,
   // base64 -d, python -c, eval, bash -c, source, …) is still caught by the specific
   // patterns below, which test the whole command string including inside $().
-  // Interpreter code execution (bypass vector) — covers python, python2, python3
-  /\bpython[23]?\s+-c\b/,
-  /\bpython[23]?\s+-m\b/,
-  /\bperl\s+-[ep]\b/,
-  /\bruby\s+-e\b/,
-  /\bnode\s+-e\b/,
+  // Interpreter code execution. Match the *behaviour* (an interpreter and an
+  // eval flag), not one spelling: versioned interpreters (`python3.11`), long
+  // options (`--eval`, `--print`), flag clusters (`-wE`, `-uc`) and `deno eval`
+  // all run code exactly like `python -c` or `node -e`.
+  /\bpython[\d.]*(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+-[A-Za-z]*c[A-Za-z]*\b/,
+  /\bpython[\d.]*(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+-[A-Za-z]*m[A-Za-z]*\b/,
+  /\bperl(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+-[A-Za-z]*[eE][A-Za-z]*\b/,
+  /\bruby(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+(?:-[A-Za-z]*e[A-Za-z]*|--eval\b)/,
+  /\b(?:node|nodejs|bun)(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+(?:-[A-Za-z]*[ep][A-Za-z]*|--eval\b|--print\b)/,
+  /\bdeno(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+eval\b/,
+  /\bphp(?:\s+-{1,2}[A-Za-z][\w=.-]*)*\s+-[A-Za-z]*r[A-Za-z]*\b/,
   // Reverse shell patterns
   /\bnc\s+.*-e\b/,
   /\bncat\s+.*-e\b/,

@@ -8,6 +8,28 @@ export {} // ensure module scope (prevents global name collisions)
 
 import { DAEMON_ENTRY, userArgs } from '../src/daemon/launch'
 
+/**
+ * Daemon HTTP calls authenticate even on loopback — the peer address is not an
+ * identity. The token file is created 0600 by the daemon; when it is absent
+ * (no daemon started yet) the call goes out unauthenticated and the daemon
+ * answers 401, which the caller reports.
+ */
+async function daemonFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const { readTokenFile } = await import('../src/daemon/auth')
+  const { join } = await import('node:path')
+  const { existsSync } = await import('node:fs')
+  const { homedir } = await import('node:os')
+  const tokenPath = join(homedir(), '.mipham', 'daemon.token')
+  const token = existsSync(tokenPath) ? readTokenFile(tokenPath) : ''
+  return fetch(input, {
+    ...init,
+    headers: {
+      ...((init.headers as Record<string, string> | undefined) ?? {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  })
+}
+
 async function runWorkflowCLI(): Promise<boolean> {
   const args = process.argv.slice(2)
   if (args[0] !== 'workflow') return false
@@ -550,7 +572,7 @@ async function runAttachCLI(): Promise<boolean> {
 
   let sessions: SessionInfo[] = []
   try {
-    const resp = await fetch(`http://127.0.0.1:${port}/api/v1/sessions`)
+    const resp = await daemonFetch(`http://127.0.0.1:${port}/api/v1/sessions`)
     const data = (await resp.json()) as { ok: boolean; data?: { sessions: SessionInfo[] } }
     if (data.ok && data.data) {
       sessions = data.data.sessions.filter((s) => s.status === 'active' || s.status === 'idle')
@@ -650,7 +672,7 @@ async function runAgentCLI(): Promise<boolean> {
   // ── mipham agents ──────────────────────────────────────────
   if (args[0] === 'agents') {
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/agents`)
+      const resp = await daemonFetch(`${baseUrl}/api/v1/agents`)
       const data = (await resp.json()) as {
         ok: boolean
         data?: {
@@ -720,7 +742,7 @@ async function runAgentCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/agents/${agentId}/message`, {
+      const resp = await daemonFetch(`${baseUrl}/api/v1/agents/${agentId}/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
@@ -746,7 +768,7 @@ async function runAgentCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/agents/${agentId}`, { method: 'DELETE' })
+      const resp = await daemonFetch(`${baseUrl}/api/v1/agents/${agentId}`, { method: 'DELETE' })
       const data = (await resp.json()) as { ok: boolean; error?: string }
       if (!data.ok) {
         console.error(`Error: ${data.error || 'Unknown error'}`)
@@ -762,7 +784,7 @@ async function runAgentCLI(): Promise<boolean> {
   // mipham agent <id> — show detail
   const agentId = target
   try {
-    const resp = await fetch(`${baseUrl}/api/v1/agents/${agentId}`)
+    const resp = await daemonFetch(`${baseUrl}/api/v1/agents/${agentId}`)
     const data = (await resp.json()) as {
       ok: boolean
       data?: {
@@ -844,7 +866,7 @@ async function runGoalCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/goals?session=${sessionId}`)
+      const resp = await daemonFetch(`${baseUrl}/api/v1/goals?session=${sessionId}`)
       const data = (await resp.json()) as {
         ok: boolean
         data?: {
@@ -897,7 +919,7 @@ async function runGoalCLI(): Promise<boolean> {
     const progress = current !== undefined && total !== undefined ? { current, total } : undefined
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/goals`, {
+      const resp = await daemonFetch(`${baseUrl}/api/v1/goals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, description, progress }),
@@ -923,7 +945,7 @@ async function runGoalCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/goals/${goalId}`, {
+      const resp = await daemonFetch(`${baseUrl}/api/v1/goals/${goalId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'completed' }),
@@ -949,7 +971,7 @@ async function runGoalCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/goals/${goalId}`, {
+      const resp = await daemonFetch(`${baseUrl}/api/v1/goals/${goalId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'paused' }),
@@ -1005,7 +1027,7 @@ async function runScheduleCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/schedules?session=${sessionId}`)
+      const resp = await daemonFetch(`${baseUrl}/api/v1/schedules?session=${sessionId}`)
       const data = (await resp.json()) as {
         ok: boolean
         data?: {
@@ -1055,7 +1077,7 @@ async function runScheduleCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/schedules`, {
+      const resp = await daemonFetch(`${baseUrl}/api/v1/schedules`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, cronExpr, prompt }),
@@ -1081,7 +1103,9 @@ async function runScheduleCLI(): Promise<boolean> {
     }
 
     try {
-      const resp = await fetch(`${baseUrl}/api/v1/schedules/${scheduleId}`, { method: 'DELETE' })
+      const resp = await daemonFetch(`${baseUrl}/api/v1/schedules/${scheduleId}`, {
+        method: 'DELETE',
+      })
       const data = (await resp.json()) as { ok: boolean; error?: string }
       if (!data.ok) {
         console.error(`Error: ${data.error || 'Unknown error'}`)

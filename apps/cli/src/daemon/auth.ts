@@ -129,26 +129,32 @@ export function listTokens(tokenPath: string): string[] {
 export function authMiddleware(
   request: Request,
   validToken: string,
-  peerAddress: string | undefined,
+  _peerAddress: string | undefined,
 ): Response | null {
   // Allow health endpoint without auth
   const url = new URL(request.url)
   if (url.pathname === '/api/v1/health') return null
 
-  // Trust only actual loopback connections (socket IP), never the spoofable Host header.
-  const isLoopback =
-    peerAddress === '127.0.0.1' || peerAddress === '::1' || peerAddress === '::ffff:127.0.0.1'
-  if (isLoopback) return null
-
+  // Loopback says *where* a request came from, not *who* sent it: another local
+  // process (or another user on a shared host) is also loopback. Only the token
+  // is an identity, so it is required from every peer — including 127.0.0.1.
+  //
+  // The query-string form exists for clients that cannot set headers on a
+  // WebSocket handshake (Node's undici `WebSocket` takes no init object; Bun's
+  // does, but the binary must work on both). The daemon logs `url.pathname`
+  // only, so the token never reaches the request log.
   const auth = request.headers.get('authorization')
-  if (!auth || !auth.startsWith('Bearer ')) {
+  let token: string | null = null
+  if (auth?.startsWith('Bearer ')) token = auth.slice(7)
+  else if (url.searchParams.has('token')) token = url.searchParams.get('token')
+
+  if (token === null) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing authorization header' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
     })
   }
 
-  const token = auth.slice(7)
   if (!verifyToken(validToken, token)) {
     return new Response(JSON.stringify({ ok: false, error: 'Invalid token' }), {
       status: 403,

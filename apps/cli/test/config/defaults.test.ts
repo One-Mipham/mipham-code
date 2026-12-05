@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config/defaults'
+import { DEFAULT_CONFIG, DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../src/config/defaults'
+import { matchCredentialFile } from '../../src/core/credential-masker'
 
 // Locks the "clean output" window style: thinking, scheduling notices, and the
 // slash-command picker are all OFF by default, so the chat shows only the user
@@ -17,5 +18,19 @@ describe('DEFAULT_CONFIG clean-output defaults', () => {
 
   it('disables the slash-command picker auto-popup by default', () => {
     expect(DEFAULT_CONFIG.showCommandPicker).toBe(false)
+  })
+})
+
+describe('default credential-file coverage (M2)', () => {
+  it('masks files that carry credentials without a key=value shape', () => {
+    for (const path of [
+      '/home/u/.git-credentials',
+      '/home/u/.npmrc',
+      '/home/u/.kube/config',
+      '/home/u/.docker/config.json',
+      '/home/u/.pypirc',
+    ]) {
+      expect(matchCredentialFile(path, DEFAULT_CREDENTIAL_MASKING_CONFIG), path).not.toBeNull()
+    }
   })
 })

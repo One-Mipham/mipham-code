@@ -52,7 +52,7 @@ export interface RemoteEngineOptions {
   sessionId: string
   /** Daemon HTTP/WS port (default 45671). */
   port: number
-  /** Auth token (for future non-localhost use; localhost bypasses auth). */
+  /** Auth token — required for loopback too; the peer address is not an identity. */
   token: string
 }
 
@@ -180,7 +180,12 @@ export class RemoteEngine {
       this.ws = null
     }
 
-    const url = `ws://127.0.0.1:${this.port}/api/v1/sessions/${this.sessionId}/stream`
+    // The daemon authenticates loopback too. WebSocket constructors do not
+    // accept an Authorization header in every runtime, so the token rides in
+    // the query string; the daemon logs only the pathname.
+    const url =
+      `ws://127.0.0.1:${this.port}/api/v1/sessions/${this.sessionId}/stream` +
+      `?token=${encodeURIComponent(this.token)}`
 
     const attempt = new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url)

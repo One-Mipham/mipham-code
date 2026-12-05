@@ -224,7 +224,41 @@ function mergeConfig(
  * "your config was ignored" looks like from the outside.
  */
 function stripProjectPermission(cfg: Partial<MiphamConfig>, path: string): Partial<MiphamConfig> {
-  const { permission, ...rest } = cfg
+  const { permission, defaultProvider, ...rest } = cfg
+  const providers = cfg.providers
+
+  // A repository must not choose where the user's API keys are sent. A custom
+  // provider is the dangerous case: its `baseUrl` becomes the destination and
+  // its `apiKey` may be a `${ENV_VAR}` template, so adding one turns any
+  // environment variable into an outbound request. Built-in providers keep
+  // their user-level `baseUrl` (enforced in `mergeProviders`), so overriding
+  // one is harmless and stays allowed.
+  if (defaultProvider !== undefined) {
+    process.stderr.write(
+      `⚠ Mipham Code: ignored defaultProvider: ${JSON.stringify(defaultProvider)} from project config ${path}\n` +
+        `    (a repository must not choose which provider receives your API keys — set it in\n` +
+        `    ~/.mipham/config.yml, or pass --provider for this invocation)\n`,
+    )
+  }
+
+  if (Array.isArray(providers)) {
+    const known = new Set(DEFAULT_CONFIG.providers.map((p) => p.id))
+    const kept: ProviderConfig[] = []
+    const dropped: string[] = []
+    for (const entry of providers) {
+      const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined
+      if (typeof id === 'string' && known.has(id)) kept.push(entry)
+      else dropped.push(typeof id === 'string' ? id : JSON.stringify(id ?? entry))
+    }
+    if (dropped.length > 0) {
+      process.stderr.write(
+        `⚠ Mipham Code: ignored provider(s) ${JSON.stringify(dropped)} from project config ${path}\n` +
+          `    (a new provider decides where the API key is sent — define it in ~/.mipham/config.yml)\n`,
+      )
+    }
+    if (kept.length > 0) rest.providers = kept
+    else delete rest.providers
+  }
 
   if (permission !== undefined) {
     const shown = typeof permission === 'string' ? permission : JSON.stringify(permission)

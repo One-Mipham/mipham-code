@@ -76,6 +76,7 @@ const WS_HANDSHAKE = {
   Connection: 'Upgrade',
   'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
   'Sec-WebSocket-Version': '13',
+  Authorization: `Bearer ${TEST_TOKEN}`,
 }
 
 describe('Daemon HTTP Server', () => {
@@ -192,10 +193,10 @@ describe('Daemon HTTP Server', () => {
     expect(getBody.data.session.status).toBe('closed')
   })
 
-  it('trusts loopback socket IP, ignoring a spoofed Host header', async () => {
+  it('authenticates by token, not by Host header or peer address', async () => {
     // Connect from loopback (127.0.0.1) but spoof the Host header to look remote.
-    // Auth is based on the socket IP (requestIP), not the Host header, so this
-    // is allowed — the spoofed Host must NOT trigger an auth challenge.
+    // The decision is the Bearer token; neither the Host header nor the socket
+    // address grants access on its own.
     const status = await new Promise<number>((resolve, reject) => {
       const socket = new Socket()
       let response = ''
@@ -216,6 +217,7 @@ describe('Daemon HTTP Server', () => {
         socket.write(
           'GET /api/v1/sessions HTTP/1.1\r\n' +
             'Host: external.example.com\r\n' +
+            `Authorization: Bearer ${TEST_TOKEN}\r\n` +
             'Content-Type: application/json\r\n' +
             'Connection: close\r\n' +
             '\r\n',
@@ -295,11 +297,9 @@ describe('Daemon HTTP Server', () => {
     expect(res.status).toBe(403)
   })
 
-  // ── Remote peer: the auth branch that loopback short-circuits ────────
-  // Every other case in this file arrives as 127.0.0.1, which `authMiddleware`
-  // accepts before it ever reads the Authorization header. Those tests were
-  // green even while `verifyToken` threw for *every* caller — the daemon's auth
-  // path had no end-to-end coverage at all.
+  // ── Remote peer ──────────────────────────────────────────────────────
+  // Loopback no longer short-circuits auth (a local process is not a person),
+  // but the non-loopback branch is still exercised explicitly here.
 
   /** Run `fn` with the socket peer reported as `address` instead of loopback. */
   async function asRemotePeer<T>(address: string, fn: () => Promise<T>): Promise<T> {

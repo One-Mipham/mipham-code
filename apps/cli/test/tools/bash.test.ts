@@ -123,6 +123,40 @@ describe('bash security policy — command word, not substring', () => {
 })
 
 // ============================================================
+// Interpreter eval — behaviour, not spelling (M1)
+// ============================================================
+
+describe('bash blocks interpreter eval in any spelling (M1)', () => {
+  const blocked = [
+    'node --eval "console.log(1)"',
+    'node --eval="console.log(1)"',
+    'node -p "1+1"',
+    'bun -e "console.log(1)"',
+    'python3.11 -c "print(1)"',
+    'python3.11 -m http.server',
+    'perl -E "say 1"',
+    'perl -wE "say 1"',
+    'ruby --eval "puts 1"',
+    'php -r "echo 1;"',
+    'deno eval "console.log(1)"',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  const allowed = ['python3.11 script.py', 'node script.js', 'ruby script.rb', 'php script.php']
+
+  for (const cmd of allowed) {
+    it(`allows ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
 // Command substitution — legitimate $( … ) / `…` must be allowed
 // (dangerous content inside them is caught by the specific patterns below)
 // ============================================================
