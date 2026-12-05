@@ -235,6 +235,9 @@ export interface StreamChunk {
 }
 
 // ── Config Types ──
+/** OS-level command sandbox for Bash/Git children: off | workspace | strict. */
+export type SandboxMode = 'off' | 'workspace' | 'strict'
+
 export interface MiphamConfig {
   version: string
   defaultProvider: string

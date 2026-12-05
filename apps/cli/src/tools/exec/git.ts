@@ -3,6 +3,7 @@ import type { CredentialMaskingConfig, ToolDefinition } from '../../shared/index
 import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../config/defaults'
 import { findWorktreeMarker } from '../../core/paths.ts'
 import { isWithin } from '../../security/path.ts'
+import { getSandboxCommand } from '../../security/sandbox'
 import type { Service } from '../../vajra'
 import { toolKey } from '../seam'
 import { withValidation } from '../validation'
@@ -358,7 +359,14 @@ export function createGitTool(
           spawnEnv = filterEnv(spawnEnv, credentialConfig)
         }
 
-        const proc = Bun.spawn(['git', ...argv], {
+        // Git hooks, filter drivers and credential helpers are repository-
+        // supplied code — the same arbitrary execution Bash gets. Wrap it too.
+        const sandboxed = getSandboxCommand('git', argv, ctx.cwd)
+        if (!sandboxed.ok) {
+          return { success: false, content: '', error: sandboxed.error }
+        }
+
+        const proc = Bun.spawn([sandboxed.file, ...sandboxed.args], {
           cwd: ctx.cwd,
           stdout: 'pipe',
           stderr: 'pipe',

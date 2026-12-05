@@ -14,7 +14,7 @@
  */
 
 import { ALL_MODES } from '../core/permission-config'
-import type { PermissionMode } from './types'
+import type { PermissionMode, SandboxMode } from './types'
 
 export interface UnknownArgument {
   kind: 'command' | 'option'
@@ -57,6 +57,7 @@ const KNOWN_FLAGS = [
   '--input-format',
   '--max-turns',
   '--cwd',
+  '--sandbox',
 ]
 
 /**
@@ -91,6 +92,7 @@ const VALUE_FLAGS = [
   '--input-format',
   '--max-turns',
   '--cwd',
+  '--sandbox',
 ]
 
 /**
@@ -404,4 +406,42 @@ export function parseCwdFlag(args: string[]): ParsedCwd {
     }
   }
   return { kind: 'ok', path: raw }
+}
+
+// ── 沙箱模式（`--sandbox`）──
+
+export type ParsedSandbox =
+  { kind: 'none' } | { kind: 'ok'; mode: SandboxMode } | { kind: 'error'; message: string }
+
+const SANDBOX_MODES: readonly SandboxMode[] = ['off', 'workspace', 'strict']
+
+/**
+ * `--sandbox off|workspace|strict`。
+ *
+ * 与 `--permission` 同形：值域闭合、拼错拒绝。**不**把未知值退回 `off` ——
+ * 一个拼错的沙箱开关被静默当成「关」，正是这个开关最危险的失效方式。
+ */
+export function parseSandboxFlag(args: string[]): ParsedSandbox {
+  const eqForm = args.find((a) => a.startsWith('--sandbox='))
+  if (eqForm) {
+    return {
+      kind: 'error',
+      message: `--sandbox takes its value as a separate argument: mipham --sandbox <off|workspace|strict> (got "${eqForm}")`,
+    }
+  }
+
+  const at = args.indexOf('--sandbox')
+  if (at === -1) return { kind: 'none' }
+
+  const raw = args[at + 1]
+  if (!raw || raw.startsWith('-')) {
+    return { kind: 'error', message: `Usage: mipham --sandbox <${SANDBOX_MODES.join('|')}>` }
+  }
+  if (!SANDBOX_MODES.includes(raw as SandboxMode)) {
+    return {
+      kind: 'error',
+      message: `Unknown sandbox mode: ${raw}\nValid modes: ${SANDBOX_MODES.join(', ')}`,
+    }
+  }
+  return { kind: 'ok', mode: raw as SandboxMode }
 }

@@ -30,7 +30,8 @@ import { parseWecomEnv } from './wecom/env.js'
 import type { WecomConfig } from './wecom/types.js'
 import { parseDingtalkEnv } from './dingtalk/env.js'
 import type { DingtalkConfig } from './dingtalk/types.js'
-import { loadConfig } from '../config/loader'
+import { loadConfig, loadSandboxMode } from '../config/loader'
+import { parseSandboxMode, setSandboxMode } from '../security/sandbox'
 import { miphamHome } from '../core/paths.ts'
 
 const MIPHAM_HOME = miphamHome()
@@ -125,6 +126,20 @@ export function getPort(): number {
  */
 export async function startDaemon(): Promise<{ port: number; token: string }> {
   mkdirSync(MIPHAM_HOME, { recursive: true, mode: 0o700 })
+
+  // Same resolution as the interactive path: env > user config, invalid env
+  // refused (the daemon must not silently start unsandboxed on a typo).
+  if (process.env.MIPHAM_SANDBOX) {
+    const fromEnv = parseSandboxMode(process.env.MIPHAM_SANDBOX)
+    if (fromEnv === null) {
+      throw new Error(
+        `Unknown MIPHAM_SANDBOX value: ${process.env.MIPHAM_SANDBOX} (use off|workspace|strict)`,
+      )
+    }
+    setSandboxMode(fromEnv)
+  } else {
+    setSandboxMode(loadSandboxMode())
+  }
 
   const hostname = getConfiguredBind()
   const port = await findAvailablePort(getConfiguredPort(), hostname)

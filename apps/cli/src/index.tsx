@@ -6,6 +6,7 @@ import * as readline from 'node:readline'
 import { App } from './ui/app'
 import {
   loadConfig,
+  loadSandboxMode,
   loadInferenceHookConfig,
   loadCredentialMaskingConfig,
   loadCrossSessionConfig,
@@ -38,7 +39,14 @@ import { generateSessionName } from './core/session-name'
 import { ExperienceRuleEngine } from './core/rule-engine.js'
 import { SessionLog } from './core/session-log'
 import { SessionStore } from './core/session-store'
-import type { PermissionLevel, PermissionMode, MiphamConfig, McpServerConfig } from './shared/types'
+import type {
+  PermissionLevel,
+  PermissionMode,
+  SandboxMode,
+  MiphamConfig,
+  McpServerConfig,
+} from './shared/types'
+import { setSandboxMode } from './security/sandbox'
 import { PermissionSystem } from './core/permission'
 import { LlmPermissionClassifier } from './core/permission-classifier'
 import { SkillsLoader } from './skills/loader'
@@ -125,6 +133,11 @@ interface RunOptions {
   }
   /** Tool-round budget per turn, from `--max-turns <n>`. */
   maxTurns?: number
+  /**
+   * OS command sandbox, resolved by the bin entry (`--sandbox` > `MIPHAM_SANDBOX`).
+   * When absent, the **user-level** config decides; project config cannot turn it off.
+   */
+  sandbox?: SandboxMode
   /** When set, launch TUI in remote mode connected to a daemon session. */
   remoteSession?: { sessionId: string; port: number; token: string }
 }
@@ -473,6 +486,10 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Load configuration
   const config = loadConfig()
+
+  // Resolve the OS sandbox mode once, before any tool can run: the flag/env
+  // (validated by the bin entry) wins over the user-level config.
+  setSandboxMode(options.sandbox ?? loadSandboxMode())
 
   // Permission policy is built **here**, before anything can describe it. Neither the
   // prompt nor the engine may read `config.permission`: org restrictions silently

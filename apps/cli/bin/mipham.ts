@@ -1322,6 +1322,8 @@ Flags:
   --cwd <dir>                Run the session in this directory (not with --resume/--continue)
   --permission <mode>        Start in this mode: ${ALL_MODES.join('|')}
                              (also accepted by 'mipham attach'; the daemon may clamp it)
+  --sandbox <mode>           OS sandbox for Bash/Git: off | workspace | strict (default: off)
+                             (MIPHAM_SANDBOX env and user config.yml 'sandbox:' also set it)
   --provider <id>            Start on this provider (overrides config.yml)
   --model <id>               Start on this model (overrides config.yml)
   --version, -v, -V          Print version
@@ -1613,6 +1615,29 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
     process.chdir(resolvedCwd)
   }
 
+  // Parse --sandbox <mode> / MIPHAM_SANDBOX: OS confinement for Bash and Git.
+  // Flag > env > user config (resolved in runApp). Refused rather than replaced:
+  // a mistyped sandbox switch must never degrade to "off" silently.
+  const { parseSandboxFlag } = await import('../src/shared/arg-validation')
+  const sandboxFlag = parseSandboxFlag(process.argv.slice(2))
+  if (sandboxFlag.kind === 'error') {
+    console.error(sandboxFlag.message)
+    process.exit(1)
+  }
+  let sandboxMode: 'off' | 'workspace' | 'strict' | undefined =
+    sandboxFlag.kind === 'ok' ? sandboxFlag.mode : undefined
+  if (sandboxMode === undefined && process.env.MIPHAM_SANDBOX) {
+    const { parseSandboxMode } = await import('../src/security/sandbox')
+    const fromEnv = parseSandboxMode(process.env.MIPHAM_SANDBOX)
+    if (fromEnv === null) {
+      console.error(
+        `Unknown MIPHAM_SANDBOX value: ${process.env.MIPHAM_SANDBOX}\nValid modes: off, workspace, strict`,
+      )
+      process.exit(1)
+    }
+    sandboxMode = fromEnv
+  }
+
   try {
     const { runApp } = await import('../src/index')
     await runApp({
@@ -1623,6 +1648,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
       model: modelFlag,
       print,
       maxTurns: maxTurnsFlag.kind === 'ok' ? maxTurnsFlag.turns : undefined,
+      sandbox: sandboxMode,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)

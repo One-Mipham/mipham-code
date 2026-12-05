@@ -246,6 +246,17 @@ export interface StreamChunk {
 }
 
 // ── Config Types ──
+/**
+ * OS-level command sandbox for Bash/Git children.
+ * - `off`       — run as before (default; package installs need network).
+ * - `workspace` — writes confined to the workspace + temp dirs; network allowed.
+ * - `strict`    — same write confinement, and network denied.
+ *
+ * Only an operator may choose it: CLI `--sandbox`, `MIPHAM_SANDBOX`, or the
+ * user-level `~/.mipham/config.yml`. A repository's own config cannot.
+ */
+export type SandboxMode = 'off' | 'workspace' | 'strict'
+
 export interface MiphamConfig {
   version: string
   defaultProvider: string

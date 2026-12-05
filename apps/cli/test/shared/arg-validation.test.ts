@@ -9,6 +9,7 @@ import {
   parsePermissionFlag,
   parseOutputFormat,
   parsePrintFlag,
+  parseSandboxFlag,
 } from '../../src/shared/arg-validation'
 import { ALL_MODES } from '../../src/core/permission-config'
 
@@ -410,5 +411,27 @@ describe('parseCwdFlag', () => {
 
   it('值不会被当成未知命令', () => {
     expect(detectUnknownArgument(['--cwd', '/tmp/repo', '-p', 'hi'])).toBeNull()
+  })
+})
+
+describe('parseSandboxFlag', () => {
+  it('接受三个模式', () => {
+    for (const mode of ['off', 'workspace', 'strict'] as const) {
+      expect(parseSandboxFlag(['--sandbox', mode])).toEqual({ kind: 'ok', mode })
+    }
+  })
+
+  it('未知模式 / 缺值 / = 形式是错误', () => {
+    expect(parseSandboxFlag(['--sandbox', 'strcit']).kind).toBe('error')
+    expect(parseSandboxFlag(['--sandbox']).kind).toBe('error')
+    expect(parseSandboxFlag(['--sandbox=strict']).kind).toBe('error')
+  })
+
+  it('未出现时返回 none', () => {
+    expect(parseSandboxFlag(['-p', 'hi'])).toEqual({ kind: 'none' })
+  })
+
+  it('值不会被当成未知命令', () => {
+    expect(detectUnknownArgument(['--sandbox', 'workspace', '-p', 'hi'])).toBeNull()
   })
 })

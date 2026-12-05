@@ -6,6 +6,7 @@ import { DANGEROUS_GIT_PATTERNS } from './git.ts'
 import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
+import { getSandboxCommand } from '../../security/sandbox'
 import { splitShellSegments, expandKnownPathVars } from '../../core/permission-rules'
 import type { Service } from '../../vajra'
 import { toolKey } from '../seam'
@@ -956,7 +957,15 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
           spawnEnv = filterEnv(spawnEnv, credentialConfig)
         }
 
-        const proc = Bun.spawn(['bash', '-c', command], {
+        // OS-level confinement, when the operator asked for it. A requested
+        // sandbox that cannot be built refuses the command — running it bare
+        // would be the one thing the operator explicitly did not choose.
+        const sandboxed = getSandboxCommand('bash', ['-c', command], ctx.cwd)
+        if (!sandboxed.ok) {
+          return { success: false, content: '', error: sandboxed.error }
+        }
+
+        const proc = Bun.spawn([sandboxed.file, ...sandboxed.args], {
           cwd: ctx.cwd,
           stdout: 'pipe',
           stderr: 'pipe',

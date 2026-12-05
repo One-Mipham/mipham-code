@@ -13,6 +13,7 @@ import type {
   BackgroundAgentConfig,
   CrossSessionConfig,
   PermissionRestrictions,
+  SandboxMode,
 } from '../shared/index.ts'
 import {
   DEFAULT_CONFIG,
@@ -25,6 +26,7 @@ import { getCredentialKey, encryptApiKey, decryptApiKey, ENC_PREFIX } from './cr
 import type { SettingsHooks } from '../core/hooks-config'
 import { wideningForbiddenEntries } from '../core/permission-config'
 import { miphamHome } from '../core/paths.ts'
+import { parseSandboxMode } from '../security/sandbox'
 import { MIPHAM_DIR } from '../shared/constants.ts'
 
 const MIPHAM_HOME = miphamHome()
@@ -59,6 +61,27 @@ function safeParseYaml(path: string, label: string): Partial<MiphamConfig> | nul
     process.stderr.write(`⚠ Mipham Code: failed to parse ${label} (${path}): ${msg}\n`)
     return null
   }
+}
+
+/**
+ * Sandbox mode from the **user-level** config only.
+ *
+ * Reading it from the project layer would let a cloned repository switch the
+ * sandbox off — the same reason telemetry consent cannot be granted by a
+ * project. `homeDir` is a test seam.
+ */
+export function loadSandboxMode(homeDir: string = MIPHAM_HOME): SandboxMode {
+  const path = join(homeDir, 'config.yml')
+  const parsed = safeParseYaml(path, 'config') as Record<string, unknown> | null
+  if (parsed === null || parsed.sandbox === undefined) return 'off'
+  const mode = parseSandboxMode(parsed.sandbox)
+  if (mode === null) {
+    process.stderr.write(
+      `⚠ Mipham Code: unknown sandbox mode in ${path}: ${JSON.stringify(parsed.sandbox)} — using "off".\n`,
+    )
+    return 'off'
+  }
+  return mode
 }
 
 /**
