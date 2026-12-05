@@ -584,6 +584,7 @@ export class SessionWorker {
         return 0
       }
     }
+    const usage = this.usageBuckets()
     return {
       estimatedTokens: read(() => ctx.getEstimatedTokens?.()),
       maxTokens: read(() => ctx.getMaxTokens?.()),
@@ -591,6 +592,43 @@ export class SessionWorker {
       messageCount: read(() => ctx.getMessages?.().length),
       checkpointCount: read(() => ctx.getCheckpoints?.().length),
       cachedTokens: read(() => ctx.getCacheStatus?.().cachedTokens),
+      ...(usage ? { usage } : {}),
+    }
+  }
+
+  /**
+   * This engine generation's four API token buckets, for attached clients.
+   *
+   * Omitted when the engine cannot report them: an attached `/cost` then leaves
+   * the billing section out rather than printing zeroes nobody measured. All four
+   * must be valid — a partial bucket set would be a franken-ledger.
+   */
+  private usageBuckets(): ServerStatsMessage['usage'] | undefined {
+    const engine = this.engine as QueryEngine & {
+      getUsageTracker?: () => {
+        getSummary?: () => {
+          apiInputTokens?: unknown
+          apiOutputTokens?: unknown
+          apiCacheReadTokens?: unknown
+          apiCacheWriteTokens?: unknown
+        }
+      }
+    }
+    const num = (value: unknown): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+    try {
+      const summary = engine.getUsageTracker?.().getSummary?.()
+      if (!summary) return undefined
+      const buckets = {
+        inputTokens: num(summary.apiInputTokens),
+        outputTokens: num(summary.apiOutputTokens),
+        cacheReadTokens: num(summary.apiCacheReadTokens),
+        cacheWriteTokens: num(summary.apiCacheWriteTokens),
+      }
+      if (Object.values(buckets).some((value) => value === undefined)) return undefined
+      return buckets as NonNullable<ServerStatsMessage['usage']>
+    } catch {
+      return undefined
     }
   }
 

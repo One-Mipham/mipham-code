@@ -142,6 +142,57 @@ describe('RemoteEngine — daemon 统计帧', () => {
     engine.close()
   })
 
+  it('四桶用量成为 tracker 的 summary；帧来之前不编 0', async () => {
+    const engine = makeEngine()
+    engine.getPermission().setMode('plan')
+    await tick()
+
+    // 正对照：还没有任何用量帧 → 不提供 getSummary，`/cost` 因此省略整个账单段。
+    expect(engine.getUsageTracker().getSummary).toBeUndefined()
+
+    FakeWebSocket.instances[0]!.deliver({
+      type: 'stats',
+      sessionId: 'sess-1',
+      estimatedTokens: 0,
+      maxTokens: 0,
+      compactionThreshold: 0,
+      messageCount: 0,
+      checkpointCount: 0,
+      cachedTokens: 0,
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 1 },
+    })
+
+    const summary = engine.getUsageTracker().getSummary?.()
+    expect(summary).toMatchObject({
+      apiInputTokens: 10,
+      apiOutputTokens: 5,
+      apiCacheReadTokens: 2,
+      apiCacheWriteTokens: 1,
+    })
+    engine.close()
+  })
+
+  it('usage 形状不对时整体忽略（不拼出半个账本）', async () => {
+    const engine = makeEngine()
+    engine.getPermission().setMode('plan')
+    await tick()
+
+    FakeWebSocket.instances[0]!.deliver({
+      type: 'stats',
+      sessionId: 'sess-1',
+      estimatedTokens: 0,
+      maxTokens: 0,
+      compactionThreshold: 0,
+      messageCount: 0,
+      checkpointCount: 0,
+      cachedTokens: 0,
+      usage: { inputTokens: 'lots', outputTokens: 5 },
+    })
+
+    expect(engine.getUsageTracker().getSummary).toBeUndefined()
+    engine.close()
+  })
+
   it('字段形状不对时原样忽略（daemon 与客户端各版本独立）', async () => {
     const engine = makeEngine()
     engine.getPermission().setMode('plan')

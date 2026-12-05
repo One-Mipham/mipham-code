@@ -396,6 +396,43 @@ describe('SessionWorker — 统计帧', () => {
     expect(stats).toHaveLength(2)
   })
 
+  it('stats 帧带四桶 API 用量（attach 的 /cost 靠它显示账单）', () => {
+    const engine = {
+      getPermission: () => new PermissionSystem('default'),
+      getContext: () => ({ getMessages: () => [] }),
+      getUsageTracker: () => ({
+        getSummary: () => ({
+          apiInputTokens: 100,
+          apiOutputTokens: 10,
+          apiCacheReadTokens: 5,
+          apiCacheWriteTokens: 0,
+          estimatedTokens: 0,
+          tools: {},
+        }),
+      }),
+    } as any
+    const worker = new SessionWorker(engine, makeDb() as any, { ...SESSION })
+    const ws = makeWs()
+    worker.addClient(ws as any)
+
+    expect(ws.sent[1]).toMatchObject({
+      type: 'stats',
+      usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 5, cacheWriteTokens: 0 },
+    })
+  })
+
+  it('引擎没有用量读数时 stats 帧不带 usage 字段（客户端据此省略账单段，而不是印 0）', () => {
+    const engine = {
+      getPermission: () => new PermissionSystem('default'),
+      getContext: () => ({ getMessages: () => [] }),
+    } as any
+    const worker = new SessionWorker(engine, makeDb() as any, { ...SESSION })
+    const ws = makeWs()
+    worker.addClient(ws as any)
+
+    expect(ws.sent[1]).not.toHaveProperty('usage')
+  })
+
   it('引擎没有这些读数时发 0，而不是让整轮崩掉', () => {
     const engine = {
       getPermission: () => new PermissionSystem('default'),

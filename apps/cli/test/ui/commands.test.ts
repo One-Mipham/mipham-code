@@ -187,6 +187,25 @@ describe('/cost session billing', () => {
     },
   }
 
+  it('attach 模式：账单段用同一套四桶，并明说数字来自 daemon 的当前引擎', async () => {
+    mockLoadPriceBook.mockReturnValue({ book: BOOK })
+    const ctx = ctxWith(summary()) as unknown as {
+      engine: { isRemote?: boolean }
+      providerId: string
+      modelId: string
+    }
+    ctx.engine.isRemote = true
+    const result = await getCommand('/cost')!(
+      ctx as unknown as Parameters<NonNullable<ReturnType<typeof getCommand>>>[0],
+      [],
+    )
+
+    expect(result.content).toContain('2,000')
+    // 重置边界必须说出来：这是本代引擎的读数，不是整段会话。
+    expect(result.content).toContain('live engine')
+    expect(result.content).toContain('this generation')
+  })
+
   it('按四桶显示会话用量，未配置价格时明说去哪里配', async () => {
     // 会让这条失败的改动：只显示 input/output，或把「没配价格」显示成 0 / 空白。
     mockLoadPriceBook.mockReturnValue({ book: { providers: {} } })

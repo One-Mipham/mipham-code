@@ -125,6 +125,19 @@ export class RemoteEngine {
     cachedTokens: number
   } | null = null
 
+  /**
+   * Four API token buckets of the daemon's current engine generation, as of the
+   * last `stats` frame that carried them (`usage`). `null` until such a frame
+   * arrives — an attached `/cost` must omit the billing section rather than
+   * print zeroes this side never measured.
+   */
+  private usageBuckets: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+  } | null = null
+
   /** Messages from the last `session_state` snapshot, parsed for local commands. */
   private snapshotMessages: Array<{ role: string; content: string }> = []
 
@@ -473,9 +486,35 @@ export class RemoteEngine {
   /** No-op: goals are managed by the daemon session. */
   setGoal(_goal: string, _opts?: unknown): void {}
 
-  /** Remote mode has no local usage tracker. */
-  getUsageTracker(): { getStats(): Record<string, number> } {
-    return { getStats: () => ({}) }
+  /**
+   * Remote mode has no local usage tracker. Once the daemon has reported the
+   * four buckets, a `getSummary` is exposed so `/cost` can show the session's
+   * billing section from the daemon's own numbers. No per-tool breakdown travels
+   * in a stats frame, so `tools` is empty — and the caller must not read it as
+   * "no tools were used".
+   */
+  getUsageTracker(): {
+    getStats(): Record<string, number>
+    getSummary?(): import('../core/usage-tracker').UsageSummary
+  } {
+    const buckets = this.usageBuckets
+    return {
+      getStats: () => ({}),
+      ...(buckets
+        ? {
+            getSummary: () => ({
+              apiInputTokens: buckets.inputTokens,
+              apiOutputTokens: buckets.outputTokens,
+              apiCacheReadTokens: buckets.cacheReadTokens,
+              apiCacheWriteTokens: buckets.cacheWriteTokens,
+              // Not reported by the daemon: an estimate this side never made is
+              // not the same as an estimate of zero, but nothing displays it.
+              estimatedTokens: 0,
+              tools: {},
+            }),
+          }
+        : {}),
+    }
   }
 
   /**
@@ -683,6 +722,22 @@ export class RemoteEngine {
       messageCount: patch.messageCount ?? current.messageCount,
       checkpointCount: patch.checkpointCount ?? current.checkpointCount,
       cachedTokens: patch.cachedTokens ?? current.cachedTokens,
+    }
+
+    // Usage is cumulative, not a set of independent counters: merging buckets
+    // from two frames would fabricate a ledger neither side ever measured. Take
+    // the whole object or none of it.
+    const usage = (msg as { usage?: Record<string, unknown> }).usage
+    if (usage && typeof usage === 'object') {
+      const buckets = {
+        inputTokens: num(usage.inputTokens),
+        outputTokens: num(usage.outputTokens),
+        cacheReadTokens: num(usage.cacheReadTokens),
+        cacheWriteTokens: num(usage.cacheWriteTokens),
+      }
+      if (Object.values(buckets).every((value) => value !== undefined)) {
+        this.usageBuckets = buckets as NonNullable<typeof this.usageBuckets>
+      }
     }
   }
 

@@ -125,6 +125,7 @@
     "cost": {
       "session_title": "── 会话计费（API 实报）──",
       "buckets": "输入 {input} · 缓存读 {cache_read} · 缓存写 {cache_write} · 输出 {output}",
+      "remote_scope": "计数来自 daemon 的当前引擎——只覆盖这一代；引擎重建后清零。",
       "cache_hit": "Prompt 缓存命中: {ratio}%",
       "estimate": "估算费用: ≈ {symbol}{amount}（{provider}/{model}，单价日期 {asOf}）",
       "estimate_no_date": "估算费用: ≈ {symbol}{amount}（{provider}/{model} 单价）",

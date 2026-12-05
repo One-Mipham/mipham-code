@@ -125,6 +125,7 @@
     "cost": {
       "session_title": "── Session billing (API-reported) ──",
       "buckets": "Input {input} · Cache read {cache_read} · Cache write {cache_write} · Output {output}",
+      "remote_scope": "Counts are the daemon's live engine — this generation only; they reset when its engine is rebuilt.",
       "cache_hit": "Prompt cache hit: {ratio}%",
       "estimate": "Cost estimate: ≈ {symbol}{amount} ({provider}/{model}, prices as of {asOf})",
       "estimate_no_date": "Cost estimate: ≈ {symbol}{amount} ({provider}/{model} prices)",

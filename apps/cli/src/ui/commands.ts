@@ -694,6 +694,11 @@ function sessionBillingLines(
   if (billedInput > 0) {
     lines.push(t('commands.cost.cache_hit', { ratio: hitRatio.toFixed(1) }))
   }
+  // Attached: the numbers are the daemon's current engine generation, not the
+  // session's whole history — say so where the numbers are, not in a doc.
+  if (ctx.engine.isRemote) {
+    lines.push(t('commands.cost.remote_scope'))
+  }
 
   const loaded = loadPriceBook()
   if (loaded.error !== undefined) {

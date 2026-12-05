@@ -116,6 +116,18 @@ export interface ServerStatsMessage {
   checkpointCount: number
   /** 当前由 provider prompt cache 提供的 token 数。 */
   cachedTokens: number
+  /**
+   * 本代引擎的四桶 API 用量（attach 的 `/cost` 靠它显示账单）。
+   *
+   * 可选：旧 daemon 不发，旧客户端也不读。字段名刻意与 `estimatedTokens`
+   * 区分——那是**上下文**的估算，这是 provider 实报的用量，两个量不能混。
+   */
+  usage?: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+  }
 }
 
 export type ServerMessage =
