@@ -3,6 +3,25 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.61 (2026-12-05)
+
+- Version sync with Mipham Code CLI 0.85.61
+- Added: `/audit export` writes a `mipham-audit/v1` report; daemon sessions can be audited and
+  priced over REST, including after idle eviction.
+- Added: per-turn usage snapshots and daemon session-log rotation keep evicted sessions priced.
+- Added: the session cost cap (`--max-cost`) carries earlier processes' spend across a daemon
+  restart, and each daemon session gets its own provider selection.
+- Added: scheduled wakeups now execute in daemon sessions, including ones persisted across a restart.
+- Added: marketplace skill installs are verified against their git blob digest; `/skill-doctor`
+  reports modified and missing files, and `--check-upstream` compares with the upstream branch tip.
+- Added: background Bash with `BashOutput`, parallel adjacent read-only tool calls, native Windows
+  support, an opt-in OS command sandbox, an image channel for tool results, LSP diagnostics,
+  CI orchestration flags, and `/rewind` restoring files alongside messages.
+- Added: the extension shares editor selections and diagnostics with the CLI through
+  `.mipham/editor-context/` (prefilled, never auto-submitted).
+- Fixed: idle engine eviction releases the engine; attached `/audit export` reports the daemon's
+  trail instead of a false "no log"; the cost cap is currency-aware.
+
 ## 0.85.60 (2026-12-04)
 
 - Version sync with Mipham Code CLI 0.85.60

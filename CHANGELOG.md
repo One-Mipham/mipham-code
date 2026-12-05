@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.61] — 2026-12-05
+
+### Added
+
+- **会话审计导出 `/audit export [path]`** —— 把本次会话落成 `mipham-audit/v1` JSON：工具调用与失败、
+  时间窗、仅含分类器裁决的权限台账（手动批准从不写入该台账，报告里逐字声明）、按用户价格表对四个
+  token 桶的估算。`no-price` / `incomplete` / `file-error` 分开表达，绝不印 0。
+- **daemon 的会话审计与用量出口** —— `GET /sessions/:id/audit`（活引擎用内存日志 + 用量；被驱逐后
+  回读磁盘日志，`usage: null` 与成本 `unavailable` 加 warnings 说明被跳过的行与没测到的引擎代）；
+  `GET /sessions/:id` 带四桶用量与费用帽状态；`GET /sessions?usage=1` 逐行附用量（活引擎走内存，
+  其余按序读盘，整次调用共享 8 MiB 扫描预算，没读到与预算耗尽各有明确原因，不是 0）。
+- **每回合用量快照与日志轮转** —— 每个回合结束（含出错与中断）向 daemon 会话日志追加一张本代累计
+  `usage/snapshot`，读侧按代取最后一张再相加；日志在 8 MiB 处轮转为 `<id>.1.jsonl`（只留一代），
+  读侧按 `.1` → 当前 合并后再过 20 MiB 审计帽。
+- **费用帽跨进程结转** —— daemon 首次在本进程建账时，把磁盘快照里此前进程的花费按各代自己记录的
+  provider/model 与当前价格表折算进账；任何一代不可定价（缺单价 / 币种不符 / 老日志无 model）则
+  整笔不结转，不拿能算的那部分冒充总额。
+- **attach 模式 `/cost` 显示四桶账单** —— stats 帧新增可选 `usage`；旧 daemon 不发则整段省略。
+  数字是本代引擎的读数，重置边界写在账单段里。
+- **daemon 会话的调度唤醒真正执行** —— worker 订阅引擎唤醒队列并在回合结束时排空（回合中到达的
+  唤醒保留，不撞 busy）；daemon 启动时把上一进程留下的条目接回：仍在未来者重新武装、下线期间
+  到期者交回模型并说明，会话已不存在则丢弃。
+- **市场 skill 安装完整性** —— 安装按 git blob sha1 校验下载字节，不符不落盘；`/skill-doctor`
+  报告被改过与缺失的安装；`--check-upstream` 与上游默认分支 tip 比对（默认 doctor 路径不联网）。
+- **会话费用帽** —— `--max-cost <amount> --max-cost-currency USD|CNY` 或 `limits.maxCost`；
+  请求前检查，算不出钱的请求一律拒绝并说明原因（无单价 / 币种不符 / 缺缓存单价），不做汇率换算。
+- **只读工具并发** —— `Read/Glob/Grep/Diagnostics/WebFetch/WebSearch/ListAgents/ToolSearch`
+  在静态权限链判为 `self` 时按相邻批并行执行，结果仍按 tool_use 原序交回；写类与 `ask` 保持串行。
+- **后台 Bash 与 `BashOutput`** —— 长命令后台运行，增量读取输出，可停止。
+- **原生 Windows 支持** —— Bash 按平台解析 shell（`pwsh` → `powershell` → `cmd`）、Grep 在 rg 缺失时
+  走 `findstr`、进程树用 `taskkill /T` 清理；CI 的 windows-smoke 真跑。
+- **可选 OS 命令沙箱** —— `--sandbox off|workspace|strict` 或用户级 `config.yml`；macOS
+  `sandbox-exec` / Linux `bubblewrap`，项目级配置不能关沙箱，平台不支持时 fail-closed 拒跑。
+- **图片通道** —— `Read` 读图片、`ComputerUse` 截图以 image block 送到模型；非视觉模型收到文本省略说明。
+- **非交互与 CI 编排** —— `-p/--print`、`--continue`、`--max-turns`、`--stream-json` 输入、`--cwd`。
+- **LSP 诊断** —— `Diagnostics` 工具，文件写入后自动注入诊断。
+- **`/rewind` 恢复文件** —— 回退消息的同时把工作区文件恢复到对应时刻。
+- **VS Code 扩展共享编辑器上下文** —— 选区与诊断经 `.mipham/editor-context/` 预填到输入框（不自动回车）。
+
+### Fixed
+
+- **每个会话有自己的 provider 选择** —— daemon 的共享 registry 改为「模板 + fork」：此前建第二个
+  会话、或任一会话里的 provider 回退，都会把另一会话下一次请求的模型静默换掉。
+- **空闲驱逐释放引擎** —— 此前只丢 worker，引擎连同上下文、日志缓冲与 provider fork 留到进程结束；
+  现在驱逐同时把捕获该引擎的唤醒处理器换成只闭包会话 id 的池路由处理器（显式关闭才摘除）。
+- **会话费用帽按币种比较** —— 帽子与模型单价币种不一致时拒绝请求并说明原因，不按汇率硬比。
+- **attach 模式的 `/audit export` 不再谎报「没有会话日志」** —— 改走 daemon 的 REST 出口；
+  读不到 daemon 时说「读不到」。
+- **worktree / fetch / Grep 的边界** —— 退出 worktree 的 git 调用限时；fetch 响应体设上限；
+  Grep 的 `include` 回退路径不再被忽略。
+
+### Security
+
+- **项目级 MCP 服务器需信任** —— 克隆的仓库不能替用户启动服务器；同时关掉两条执行旁路。
+- **审计修复 M1–M4**（中危）。
+- **cross-spawn 覆盖到 7.1.1**（GHSA-w3gc-668g-rf8f）。
+
+### Changed
+
+- **文档数字可机器校验** —— `sync-counts --check-table` 对着当次 vitest 报告逐行校验 `CLAUDE.md`
+  测试表的文件数与测试数，CI 每次运行。
+
 ## [0.85.60] — 2026-12-04
 
 ### Added
