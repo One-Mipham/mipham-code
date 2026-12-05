@@ -15,6 +15,7 @@ import { createAwakeTimer } from '../providers/fetch-utils'
 import type { ChatRequest } from '../providers/registry'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
+import { createSerialQueue, type SerialQueue } from './approval-queue'
 import { collectUserIntent } from './user-intent'
 import {
   deriveAllowRule,
@@ -104,6 +105,25 @@ const t = createT(bundles['en-US'] || (enUS as TranslationMap), enUS as Translat
 const MAX_TOOL_TURNS = 100
 /** `--max-turns` upper bound — one turn asking for more than this is a runaway. */
 const MAX_MAX_TOOL_TURNS = 1_000
+
+/**
+ * Tools that only observe and may therefore run in parallel.
+ *
+ * Membership is not enough on its own: the permission chain must also resolve
+ * to `self` for that exact input (no prompt, no deny). Anything that writes,
+ * spawns, consumes output (`BashOutput`), or runs an unknown tool (MCP) stays
+ * serial — their ordering is part of their meaning.
+ */
+export const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set([
+  'Read',
+  'Glob',
+  'Grep',
+  'Diagnostics',
+  'WebFetch',
+  'WebSearch',
+  'ListAgents',
+  'ToolSearch',
+])
 
 /**
  * How long a turn may go without producing anything it can act on (a text
@@ -226,6 +246,8 @@ export class QueryEngine {
    * which asks may become a prompt.
    */
   private approvalPrompter?: ApprovalPrompter
+  /** Prompts never overlap, even if two calls reach the prompter at once. */
+  private approvalGate: SerialQueue = createSerialQueue()
 
   /** Pending /loop re-invocation prompts, enqueued by the ScheduleWakeup timer. */
   private wakeupQueue: Array<{ prompt: string; noop: boolean }> = []
@@ -1180,9 +1202,10 @@ export class QueryEngine {
     // Execute any tools that were requested
     const toolCallRecords: ToolCallRecord[] = []
     const writtenThisRound: string[] = []
-    for (const toolUse of toolUses) {
-      const toolStart = Date.now()
-      const result = await this.executeTool(toolUse.name, toolUse.input, signal)
+    const roundResults = await this.executeToolRound(toolUses, signal)
+    for (let index = 0; index < toolUses.length; index++) {
+      const toolUse = toolUses[index]!
+      const { result, durationMs } = roundResults[index]!
       // 判据取 `result.success`，不取「有没有抛」：失败返回有八种形状（未知工具、
       // 权限拒绝、cwd 已删…），全都在这里汇成同一个 `success: false`。
       if (!result.success) this.pendingToolFailure = true
@@ -1201,7 +1224,7 @@ export class QueryEngine {
         input: toolUse.input,
         success: result.success,
         error: result.success ? undefined : result.error || 'Unknown error',
-        durationMs: Date.now() - toolStart,
+        durationMs,
       })
 
       // Add tool use + result to context
@@ -1662,8 +1685,10 @@ export class QueryEngine {
 
       // Execute tools and feed results back to the model for the next turn
       const writtenThisRound: string[] = []
-      for (const toolUse of toolUses) {
-        const result = await this.executeTool(toolUse.name, toolUse.input, signal)
+      const roundResults = await this.executeToolRound(toolUses, signal)
+      for (let index = 0; index < toolUses.length; index++) {
+        const toolUse = toolUses[index]!
+        const { result } = roundResults[index]!
         if (!result.success) this.pendingToolFailure = true
         if (result.success) writtenThisRound.push(...writtenPathsFor(toolUse.name, toolUse.input))
         budget.last = performance.now()
@@ -1701,6 +1726,84 @@ export class QueryEngine {
       this.injectLessonNudge()
     }
     // Max turns reached — safety limit, stop gracefully
+  }
+
+  /**
+   * May this call join a parallel batch?
+   *
+   * Two conditions, both necessary: the tool is on the read-only list, and the
+   * **static** permission chain answers `self` for this exact input. `ask`
+   * (a user rule, a deny rule, or anything the auto classifier might see) must
+   * stay sequential so prompts queue rather than race.
+   */
+  private canRunConcurrently(toolUse: {
+    id: string
+    name: string
+    input: Record<string, unknown>
+  }): boolean {
+    const tool = this.tools.get(toolUse.name)
+    if (!tool || !CONCURRENT_SAFE_TOOLS.has(tool.name)) return false
+    return this.permission.check(tool, toolUse.input) === 'self'
+  }
+
+  /**
+   * Run one round of tool calls, overlapping adjacent read-only calls.
+   *
+   * Results come back in **input order**, not completion order: the transcript
+   * appends one assistant tool_use message and one tool_result per call in the
+   * order the model wrote them, and the provider requires that pairing.
+   */
+  private async executeToolRound(
+    toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>,
+    signal?: AbortSignal,
+  ): Promise<Array<{ result: ToolResult; durationMs: number }>> {
+    const out: Array<{ result: ToolResult; durationMs: number }> = []
+    let index = 0
+
+    while (index < toolUses.length) {
+      if (this.canRunConcurrently(toolUses[index]!)) {
+        let end = index
+        while (end < toolUses.length && this.canRunConcurrently(toolUses[end]!)) end++
+        const batch = toolUses.slice(index, end)
+        const settled = await Promise.all(
+          batch.map(async (toolUse) => {
+            const started = Date.now()
+            const result = await this.executeToolSafely(toolUse.name, toolUse.input, signal)
+            return { result, durationMs: Date.now() - started }
+          }),
+        )
+        out.push(...settled)
+        index = end
+      } else {
+        const toolUse = toolUses[index]!
+        const started = Date.now()
+        const result = await this.executeToolSafely(toolUse.name, toolUse.input, signal)
+        out.push({ result, durationMs: Date.now() - started })
+        index++
+      }
+    }
+
+    return out
+  }
+
+  /**
+   * `executeTool` catches failures from the tool body, but the approval and
+   * gate stages run **before** its try block. In a parallel batch a rejection
+   * there must fail its own call rather than take down every sibling through
+   * `Promise.all`.
+   */
+  private async executeToolSafely(
+    name: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      return await this.executeTool(name, params, signal)
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : String(err).split('\n')[0] || 'Unknown error'
+      return { success: false, content: '', error: `Tool execution failed: ${message}` }
+    }
   }
 
   private async executeTool(
@@ -1749,7 +1852,9 @@ export class QueryEngine {
     const userIntent = collectUserIntent(this.context.getMessages())
     const decision = await this.permission.resolveApproval(tool, params, { signal, userIntent })
     if (decision.level === 'ask') {
-      const approval = await this.requestApproval(tool, params, decision, signal)
+      const approval = await this.approvalGate(() =>
+        this.requestApproval(tool, params, decision, signal),
+      )
       if (!approval.allowed) {
         // P1-4: Increment consecutive block counter; if limit exceeded,
         // tell the model to move on instead of retrying.
@@ -1813,7 +1918,9 @@ export class QueryEngine {
         // The gate must judge what will actually run: if a hook swapped the
         // params, the user is asked about the swapped call, not the one they
         // saw first.
-        const approval = await this.requestApproval(tool, effectiveParams, recheck, signal)
+        const approval = await this.approvalGate(() =>
+          this.requestApproval(tool, effectiveParams, recheck, signal),
+        )
         if (!approval.allowed) {
           return {
             success: false,
