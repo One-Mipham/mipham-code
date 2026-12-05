@@ -116,6 +116,14 @@ export interface DiscoveredSkill {
   name: string
   description: string
   path: string
+  /** Git blob id GitHub listed for this file; absent when the API omitted it. */
+  blobSha?: string
+}
+
+export interface SkillBlob {
+  path: string
+  /** Git blob id (sha1) — see `skills/provenance.ts` for the digest rule. */
+  blobSha?: string
 }
 
 /** Minimal fetch shape (ok/json/text) so discovery is testable without real network. */
@@ -129,7 +137,10 @@ export interface FetchLike {
 }
 
 /**
- * List every `SKILL.md` blob path in a repository via the GitHub trees API.
+ * List every `SKILL.md` blob in a repository via the GitHub trees API, with the
+ * blob id GitHub reports for it. The id is what `installFromMarketplace` checks
+ * the downloaded bytes against before writing them — the branch can move
+ * between listing and fetching, and this is the only thing that notices.
  *
  * **Throws** when the listing could not be obtained (network error, rate limit,
  * non-2xx, malformed JSON). Returning `[]` for those — as this did — made "the
@@ -138,20 +149,37 @@ export interface FetchLike {
  * `Skill "x" not found`. An empty array now means exactly one thing: the tree
  * answered, and it contains no `SKILL.md`.
  */
-export async function listSkillPaths(
+export async function listSkillBlobs(
   source: MarketplaceSource,
   fetchFn: FetchLike,
-): Promise<string[]> {
+): Promise<SkillBlob[]> {
   const url = `https://api.github.com/repos/${source.owner}/${source.repo}/git/trees/HEAD?recursive=1`
   const res = await fetchFn(url)
   if (!res.ok) {
     const status = typeof res.status === 'number' ? ` ${res.status}` : ''
     throw new Error(`GitHub API${status} for ${source.owner}/${source.repo}`)
   }
-  const data = (await res.json()) as { tree?: Array<{ path?: string; type?: string }> }
+  const data = (await res.json()) as {
+    tree?: Array<{ path?: string; type?: string; sha?: unknown }>
+  }
   return (data.tree ?? [])
     .filter((e) => e.type === 'blob' && e.path?.endsWith('SKILL.md'))
-    .map((e) => e.path!)
+    .map((e) => ({
+      path: e.path!,
+      // An unusable sha is treated as absent, not as a value to guess with: the
+      // installer refuses an unverifiable file rather than writing it blind.
+      ...(typeof e.sha === 'string' && /^[0-9a-f]{40}$/i.test(e.sha)
+        ? { blobSha: e.sha.toLowerCase() }
+        : {}),
+    }))
+}
+
+/** Paths only — kept for callers that do not need the digest. */
+export async function listSkillPaths(
+  source: MarketplaceSource,
+  fetchFn: FetchLike,
+): Promise<string[]> {
+  return (await listSkillBlobs(source, fetchFn)).map((b) => b.path)
 }
 
 /**
@@ -163,13 +191,15 @@ export async function discoverSkills(
   fetchFn: FetchLike,
   download: (url: string) => Promise<string>,
 ): Promise<DiscoveredSkill[]> {
-  const paths = await listSkillPaths(source, fetchFn)
+  const blobs = await listSkillBlobs(source, fetchFn)
   const skills = await Promise.all(
-    paths.map(async (path) => {
+    blobs.map(async ({ path, blobSha }) => {
       const rawUrl = `https://raw.githubusercontent.com/${source.owner}/${source.repo}/HEAD/${path}`
       try {
         const fm = parseSkillFrontmatter(await download(rawUrl))
-        return fm ? { name: fm.name, description: fm.description, path } : null
+        return fm
+          ? { name: fm.name, description: fm.description, path, ...(blobSha ? { blobSha } : {}) }
+          : null
       } catch {
         return null
       }
@@ -184,6 +214,8 @@ export interface FoundSkill {
   source: MarketplaceSource
   path: string
   rawUrl: string
+  /** Digest GitHub listed for the file at discovery time; absent = unverifiable. */
+  blobSha?: string
 }
 
 /**
@@ -220,6 +252,7 @@ export async function findSkillInMarketplaces(
         source,
         path: found.path,
         rawUrl: `https://raw.githubusercontent.com/${source.owner}/${source.repo}/HEAD/${found.path}`,
+        ...(found.blobSha ? { blobSha: found.blobSha } : {}),
       }
     }
   }

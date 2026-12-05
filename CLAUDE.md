@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：5,991 测试（5,986 passed + 5 skipped，466 文件）
+测试：6,013 测试（6,008 passed + 5 skipped，468 文件）
 
 ---
 
@@ -110,7 +110,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 466 个测试文件，5991 个测试
+│   │   ├── test/               # 468 个测试文件，6013 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -136,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（5991 个测试）
+pnpm test         # vitest run（6013 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -207,6 +207,8 @@ pnpm format       # Prettier
 **Mipham Exclusive（6）**: om-artifact, om-model-optimize, om-security, self-audit, doc-sync, save-to-wiki
 
 **「双轨运行时」已于 T4 删除**：`src/skills/{standard,mipham}/runtime.ts` 自 v0.1.0（`27609bf`）起生产零引用 —— `loader.ts` **从不加载它们**，是又一例「有定义、无施加点」。Skills 的实际生效路径只有 `loader.ts` 一条。
+
+**市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。
 
 ### Slash 命令系统（150 个）
 
@@ -336,7 +338,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | core            | 137     | 2274     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** 等                                                                                                                                         |
 | tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 39      | 297      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`）                                                                                        |
-| ui              | 62      | 652      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 62      | 655      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 14      | 229      | anthropic / openai-compat / registry / llm-replay / bootstrap                                                                                                                                                                        |
@@ -346,7 +348,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
 | shared          | 12      | 199      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 20      | 164      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags / **print-mode（非交互）** / **stream-json 多轮** / **CI flag 接线**                                                      |
-| skills          | 8       | 82       | sanitizer / marketplace / fork-executor / skill-assets                                                                                                                                                                               |
+| skills          | 10      | 101      | sanitizer / marketplace / provenance / fork-executor / skill-assets                                                                                                                                                                  |
 | config          | 14      | 168      | credential-crypto / loader-encryption / defaults / settings-json / preferences / model-context-window / sandbox-mode                                                                                                                 |
 | plugin          | 4       | 76       | claude-plugin / plugin-manager                                                                                                                                                                                                       |
 | artifacts       | 1       | 6        | manifest                                                                                                                                                                                                                             |
@@ -356,7 +358,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **466** | **5991** | 0 失败（5,986 passed + 5 skipped，466 文件）                                                                                                                                                                                         |
+| **合计**        | **468** | **6013** | 0 失败（6,008 passed + 5 skipped，468 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

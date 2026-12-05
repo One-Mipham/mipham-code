@@ -4804,6 +4804,39 @@ const skillDoctorCmd: CommandHandler = async (ctx) => {
     }
   }
 
+  // Installed-from-marketplace files carry a recorded digest. Recompute it so
+  // "this is still the bytes we fetched" has an answer that is not "trust the
+  // file". A local edit is reported as a fact, not as an accusation.
+  const { verifyInstalled } = await import('../skills/provenance')
+  const integrity = verifyInstalled()
+  if (integrity.error !== undefined) {
+    lines.push('', t('commands.skillDoctor.integrity_error', { error: integrity.error }))
+  }
+  if (integrity.checks.length > 0) {
+    lines.push('', t('commands.skillDoctor.integrity_header'))
+    const clean = integrity.checks.filter((c) => c.status === 'ok').length
+    if (clean > 0) {
+      lines.push(t('commands.skillDoctor.integrity_ok', { count: String(clean) }))
+    }
+    for (const check of integrity.checks) {
+      if (check.status === 'modified') {
+        lines.push(
+          t('commands.skillDoctor.integrity_modified', {
+            name: check.name,
+            source: check.source,
+          }),
+        )
+      } else if (check.status === 'missing') {
+        lines.push(
+          t('commands.skillDoctor.integrity_missing', {
+            name: check.name,
+            source: check.source,
+          }),
+        )
+      }
+    }
+  }
+
   return { content: lines.join('\n') }
 }
 

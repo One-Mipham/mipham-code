@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 
+// Isolate the provenance read from the real ~/.mipham/skills.
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, homedir: () => `${actual.tmpdir()}/mipham-test-skill-doctor` }
+})
+
 // commands.ts imports execSync at top level — mock it to avoid real side effects.
 const mockExecSync = vi.fn()
 vi.mock('node:child_process', () => ({ execSync: mockExecSync }))
@@ -24,6 +30,10 @@ const { getCommand } = commandsModule as {
   getCommand: (name: string) => ((ctx: unknown, args: string[]) => { content: string }) | undefined
 }
 import { loadSkillUsage } from '../../src/skills/usage'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { blobShaOf, recordProvenance } from '../../src/skills/provenance'
 
 function mkSkill(name: string, type: 'standard' | 'mipham' = 'standard') {
   return { name, type, description: `Description for ${name}`, version: '1.0.0' }
@@ -63,5 +73,61 @@ describe('/skill-doctor', () => {
   it('reports unavailable when there is no skills loader', async () => {
     const result = await getCommand('/skill-doctor')!({ version: '0.0.0' } as never, [])
     expect(result.content).toContain('unavailable')
+  })
+})
+
+describe('/skill-doctor 安装完整性', () => {
+  const SKILLS = join(homedir(), '.mipham', 'skills')
+
+  const setup = (): void => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(SKILLS, { recursive: true })
+  }
+
+  it('记录过的安装：一致 → 汇总；被改 → 点名 modified；文件没了 → missing', async () => {
+    setup()
+    const original = '---\nname: alpha\ndescription: x\n---\nbody\n'
+    writeFileSync(join(SKILLS, 'alpha.SKILL.md'), original + 'edited\n')
+    recordProvenance('alpha', {
+      source: 'owner/repo',
+      path: 'skills/alpha/SKILL.md',
+      blobSha: blobShaOf(original),
+      installedAt: 't',
+    })
+    recordProvenance('beta', {
+      source: 'owner/other',
+      blobSha: blobShaOf('never written'),
+      installedAt: 't',
+    })
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
+
+    expect(result.content).toContain('Install integrity')
+    expect(result.content).toContain('alpha')
+    expect(result.content).toContain('modified since install')
+    expect(result.content).toContain('owner/repo')
+    expect(result.content).toContain('beta')
+    expect(result.content).toContain('not installed')
+  })
+
+  it('全部一致时给一行正读（不是沉默）', async () => {
+    setup()
+    const content = '---\nname: alpha\n---\n'
+    writeFileSync(join(SKILLS, 'alpha.SKILL.md'), content)
+    recordProvenance('alpha', {
+      source: 'owner/repo',
+      blobSha: blobShaOf(content),
+      installedAt: 't',
+    })
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
+    expect(result.content).toContain('match their recorded digest')
+    expect(result.content).not.toContain('modified since install')
+  })
+
+  it('没有记录时不出现完整性格（不制造“0 项”噪音）', async () => {
+    setup()
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
+    expect(result.content).not.toContain('Install integrity')
   })
 })

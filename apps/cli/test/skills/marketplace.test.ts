@@ -7,6 +7,7 @@ import {
   addMarketplace,
   removeMarketplace,
   listSkillPaths,
+  listSkillBlobs,
   discoverSkills,
   findSkillInMarketplaces,
   DEFAULT_MARKETPLACES,
@@ -218,7 +219,49 @@ describe('listSkillPaths', () => {
   })
 })
 
+describe('listSkillBlobs', () => {
+  const sha = 'a'.repeat(40)
+
+  it('带出 tree 条目的 sha —— 下载后按它校验内容', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      okResponse({
+        tree: [
+          { path: 'eli5/SKILL.md', type: 'blob', sha },
+          { path: 'README.md', type: 'blob', sha: 'b'.repeat(40) },
+        ],
+      }),
+    )
+    expect(await listSkillBlobs({ owner: 'anthropics', repo: 'skills' }, fetchFn)).toEqual([
+      { path: 'eli5/SKILL.md', blobSha: sha },
+    ])
+  })
+
+  it('缺失或非法 sha 的条目仍然列出，但不带摘要（安装时拒绝，而不是猜）', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      okResponse({
+        tree: [
+          { path: 'no-sha/SKILL.md', type: 'blob' },
+          { path: 'bad-sha/SKILL.md', type: 'blob', sha: 'not-hex' },
+        ],
+      }),
+    )
+    const blobs = await listSkillBlobs({ owner: 'a', repo: 'b' }, fetchFn)
+    expect(blobs.map((b) => b.path)).toEqual(['no-sha/SKILL.md', 'bad-sha/SKILL.md'])
+    expect(blobs.every((b) => b.blobSha === undefined)).toBe(true)
+  })
+})
+
 describe('discoverSkills', () => {
+  it('把 blobSha 一并带出（供安装时校验）', async () => {
+    const sha = 'c'.repeat(40)
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(okResponse({ tree: [{ path: 'eli5/SKILL.md', type: 'blob', sha }] }))
+    const download = vi.fn().mockResolvedValue('---\nname: eli5\ndescription: Explain\n---\nbody')
+    const skills = await discoverSkills({ owner: 'anthropics', repo: 'skills' }, fetchFn, download)
+    expect(skills[0]!.blobSha).toBe(sha)
+  })
+
   it('discovers name and description from each SKILL.md', async () => {
     const fetchFn = vi
       .fn()

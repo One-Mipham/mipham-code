@@ -546,7 +546,12 @@
       "used_header": "Recently used:",
       "never": "never used",
       "days_ago": "{days}d ago",
-      "today": "today"
+      "today": "today",
+      "integrity_header": "Install integrity:",
+      "integrity_ok": "{count} installed skill(s) match their recorded digest",
+      "integrity_modified": "  ! {name} — modified since install ({source})",
+      "integrity_missing": "  ! {name} — recorded but not installed ({source})",
+      "integrity_error": "Could not read the install provenance — {error}"
     },
     "fix": {
       "title": "── Fix ──",

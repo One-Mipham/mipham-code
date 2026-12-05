@@ -546,7 +546,12 @@
       "used_header": "最近使用：",
       "never": "从未使用",
       "days_ago": "{days} 天前",
-      "today": "今天"
+      "today": "今天",
+      "integrity_header": "安装完整性：",
+      "integrity_ok": "{count} 个已安装技能与记录的摘要一致",
+      "integrity_modified": "  ! {name} —— 安装后被修改过（{source}）",
+      "integrity_missing": "  ! {name} —— 有安装记录但文件已不在（{source}）",
+      "integrity_error": "无法读取安装溯源记录 —— {error}"
     },
     "fix": {
       "title": "── 修复 ──",

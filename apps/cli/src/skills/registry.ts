@@ -23,8 +23,25 @@ import {
   isValidSkillName,
 } from './marketplace'
 import { miphamHome } from '../core/paths.ts'
+import { blobShaOf, forgetProvenance, recordProvenance } from './provenance'
 
 const SKILLS_DIR = miphamHome('skills')
+
+/**
+ * Record what was installed and return the note to append to the success
+ * message (empty when it worked). A metadata failure must not turn a written
+ * file into a failed install, but it must be visible — the digest is the only
+ * thing `/skill-doctor` can check later.
+ */
+function rememberInstall(name: string, content: string, source: string, repoPath?: string): string {
+  const recorded = recordProvenance(name, {
+    source,
+    ...(repoPath !== undefined ? { path: repoPath } : {}),
+    blobSha: blobShaOf(content),
+    installedAt: new Date().toISOString(),
+  })
+  return recorded.ok ? '' : `\n(note: install provenance was not recorded — ${recorded.error})`
+}
 
 // ═══════════════════════════════════════════════════════════════
 // Community Skill Registry
@@ -184,11 +201,12 @@ export async function installSkill(
     }
 
     writeFileSync(destPath, content, 'utf-8')
+    const note = rememberInstall(skillName, content, entry.url)
 
     return {
       success: true,
       name: skillName,
-      message: `Skill "${skillName}" installed to ${destPath}\nRun /reload-skills to activate it.`,
+      message: `Skill "${skillName}" installed to ${destPath}${note}\nRun /reload-skills to activate it.`,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -260,6 +278,32 @@ async function installFromMarketplace(
   mkdirSync(SKILLS_DIR, { recursive: true })
   try {
     const content = await downloadFile(found.rawUrl)
+
+    // Verify against the digest GitHub's listing reported *before* the download
+    // was requested. The branch can move between listing and fetching, and this
+    // is the only step that notices — nothing is written on a mismatch.
+    if (!found.blobSha) {
+      return {
+        success: false,
+        name: found.name,
+        message:
+          `Refusing to install "${found.name}": GitHub's listing did not include a content digest ` +
+          `for ${found.source.owner}/${found.source.repo}/${found.path}, so the download cannot be ` +
+          `verified. Nothing was written.`,
+      }
+    }
+    const actual = blobShaOf(content)
+    if (actual !== found.blobSha) {
+      return {
+        success: false,
+        name: found.name,
+        message:
+          `Refusing to install "${found.name}": the downloaded content does not match the digest ` +
+          `GitHub listed (expected ${found.blobSha}, got ${actual}). The branch may have moved ` +
+          `between listing and download, or the download was altered. Nothing was written.`,
+      }
+    }
+
     if (!content.includes('---')) {
       return {
         success: false,
@@ -268,10 +312,16 @@ async function installFromMarketplace(
       }
     }
     writeFileSync(destPath, content, 'utf-8')
+    const note = rememberInstall(
+      found.name,
+      content,
+      `${found.source.owner}/${found.source.repo}`,
+      found.path,
+    )
     return {
       success: true,
       name: found.name,
-      message: `Skill "${found.name}" installed from ${found.source.owner}/${found.source.repo} to ${destPath}\nRun /reload-skills to activate it.`,
+      message: `Skill "${found.name}" installed from ${found.source.owner}/${found.source.repo} to ${destPath}${note}\nRun /reload-skills to activate it.`,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -331,11 +381,12 @@ export async function installSkillFromUrl(
     }
 
     writeFileSync(destPath, content, 'utf-8')
+    const note = rememberInstall(name, content, url)
 
     return {
       success: true,
       name,
-      message: `Skill "${name}" installed from URL to ${destPath}\nRun /reload-skills to activate it.`,
+      message: `Skill "${name}" installed from URL to ${destPath}${note}\nRun /reload-skills to activate it.`,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -371,10 +422,14 @@ export function removeSkill(skillName: string): InstallResult {
   }
   try {
     unlinkSync(destPath)
+    // The provenance entry describes a file that no longer exists; leaving it
+    // would make the doctor report a permanent "missing" for a deliberate removal.
+    const forgotten = forgetProvenance(skillName)
+    const note = forgotten.ok ? '' : `\n(note: provenance was not cleared — ${forgotten.error})`
     return {
       success: true,
       name: skillName,
-      message: `Skill "${skillName}" removed. Run /reload-skills to refresh.`,
+      message: `Skill "${skillName}" removed.${note} Run /reload-skills to refresh.`,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
