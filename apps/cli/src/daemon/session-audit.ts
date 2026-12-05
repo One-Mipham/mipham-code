@@ -2,26 +2,35 @@
  * A daemon session's audit trail, in the same shape as the CLI's `/audit export`.
  *
  * The shape is reused deliberately (`summarizeAudit`), so an operator does not
- * have to learn a second reader for the same facts. What differs is where the
- * data lives: the session log and the usage tracker belong to the live engine
- * and are dropped with it, so "no engine in this process" is a real answer —
- * reported as `available: false` with the reason, never as a report full of
- * zeroes that reads like "nothing happened".
+ * have to learn a second reader for the same facts. Two sources, which answer
+ * different questions:
  *
- * Read-only: an engine is taken from the caller's cache, never built here.
+ * - the **live engine** (session log + usage tracker): the complete current
+ *   picture, including token usage;
+ * - the **on-disk daemon session log**: survives idle eviction and restarts,
+ *   and accumulates one window per engine generation. Token usage is not
+ *   written to that file, so a disk-sourced report says `usage: null` /
+ *   cost `unavailable` — never zeroes.
+ *
+ * Nothing here builds an engine: both paths are reads.
  */
 
+import { existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   rulingsInWindow,
   summarizeAudit,
   type AuditCost,
   type AuditReport,
+  type AuditSessionMeta,
 } from '../core/audit-export'
-import type { SessionEvent } from '../core/session-log'
+import { isValidEvent, type SessionEvent } from '../core/session-log'
 import type { UsageSummary } from '../core/usage-tracker'
 import { readClassifierRulings } from '../core/permission-audit'
 import { estimateCost, loadPriceBook } from '../providers/pricing'
+import { readRegularFileSync } from '../shared/regular-file'
 import { PACKAGE_VERSION } from '../shared/package-info'
+import { daemonSessionLogDir } from './engine-capabilities'
 
 export interface DaemonAuditMeta {
   id: string
@@ -41,64 +50,174 @@ export interface AuditSource {
 }
 
 const NO_ENGINE =
-  'no engine is live for this session in this process — the session log and usage are held ' +
-  'by the engine, and an idle one is evicted; the audit trail is only readable while it lives'
+  'no engine is live for this session in this process, and no session log was found on disk ' +
+  'for it — the trail is written by the engine while it runs'
 
-const NO_LOG = 'the live engine has no session log attached, so there is no audit trail to read'
+const NO_LOG = 'the live engine has no session log attached, and no on-disk log was found'
 
 const NO_EVENTS = 'the session log is empty — the session has produced no events yet'
 
-const SCOPE =
+const LIVE_SCOPE =
   'in-memory engine log and usage tracker for this process — resets when the engine is ' +
   'rebuilt (idle eviction) or the daemon restarts'
+
+const DISK_SCOPE =
+  'on-disk daemon session log — history outlives the engine; token usage is not recorded ' +
+  'there, so none is reported'
+
+/** Same cap as the insights reader: one pathological log must not become a huge sync read. */
+const MAX_LOG_BYTES = 20 * 1024 * 1024
+
+/** Session ids are UUIDs from the database; anything else never reaches a filename. */
+const SAFE_ID = /^[A-Za-z0-9_-]+$/
+
+export interface DiskLogInspection {
+  events: SessionEvent[]
+  skippedLines: number
+  /** Unreadable / oversized / unsafe id — distinct from "the file does not exist". */
+  error?: string
+}
+
+/**
+ * Read one session's daemon log from disk.
+ *
+ * Skips malformed lines (a torn final line is normal when the process died
+ * mid-append) but reports how many were skipped; a file that cannot be read at
+ * all, or is over the cap, is an error rather than a silently short report.
+ */
+export function readDaemonSessionLog(
+  sessionId: string,
+  opts: { maxBytes?: number } = {},
+): DiskLogInspection {
+  const maxBytes = opts.maxBytes ?? MAX_LOG_BYTES
+  if (!SAFE_ID.test(sessionId)) {
+    return {
+      events: [],
+      skippedLines: 0,
+      error: 'session id contains characters that cannot name a log file',
+    }
+  }
+
+  const path = join(daemonSessionLogDir(), `daemon-${sessionId}.jsonl`)
+  if (!existsSync(path)) return { events: [], skippedLines: 0 }
+
+  let size: number
+  try {
+    size = statSync(path).size
+  } catch (err) {
+    return { events: [], skippedLines: 0, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (size > maxBytes) {
+    return {
+      events: [],
+      skippedLines: 0,
+      error: `log is ${size} bytes, above the ${maxBytes}-byte audit cap`,
+    }
+  }
+
+  const raw = readRegularFileSync(path)
+  if (raw === null) return { events: [], skippedLines: 0, error: `${path}: not a readable file` }
+
+  const events: SessionEvent[] = []
+  let skippedLines = 0
+  for (const line of raw.split('\n')) {
+    const text = line.trim()
+    if (!text) continue
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (isValidEvent(parsed)) events.push(parsed)
+      else skippedLines++
+    } catch {
+      skippedLines++
+    }
+  }
+  return { events, skippedLines }
+}
+
+function reportMeta(meta: DaemonAuditMeta, now: number): AuditSessionMeta {
+  return {
+    id: meta.id,
+    ...(meta.name !== undefined ? { name: meta.name } : {}),
+    provider: meta.provider,
+    model: meta.model,
+    cwd: meta.cwd,
+    version: PACKAGE_VERSION,
+    generatedAt: new Date(now).toISOString(),
+  }
+}
+
+function validTimes(events: SessionEvent[]): number[] {
+  return events.map((e) => e.at).filter((at) => Number.isFinite(at) && at > 0)
+}
 
 export function sessionAudit(
   engine: AuditSource | undefined,
   meta: DaemonAuditMeta,
   now: number = Date.now(),
 ): DaemonSessionAudit {
-  if (!engine) return { available: false, reason: NO_ENGINE }
+  const liveLog = engine?.getContext().getLog?.()
+  const liveEvents = liveLog?.events() ?? []
 
-  const log = engine.getContext().getLog?.()
-  if (!log) return { available: false, reason: NO_LOG }
-
-  const events = log.events()
-  if (events.length === 0) return { available: false, reason: NO_EVENTS }
-
-  const usage = engine.getUsageTracker().getSummary()
-  const loaded = loadPriceBook()
-  const cost: AuditCost = loaded.error
-    ? { kind: 'file-error', error: loaded.error }
-    : estimateCost(loaded.book, meta.provider, meta.model, {
-        inputTokens: usage.apiInputTokens,
-        outputTokens: usage.apiOutputTokens,
-        cacheReadTokens: usage.apiCacheReadTokens,
-        cacheWriteTokens: usage.apiCacheWriteTokens,
-      })
-
-  const times = events.map((e) => e.at).filter((at) => Number.isFinite(at) && at > 0)
-  const firstAt = times.length > 0 ? Math.min(...times) : now
-  // The ledger is machine-wide; with no usable timestamp nothing can be
-  // attributed to this session, so nothing is claimed.
-  const rulings = times.length > 0 ? rulingsInWindow(readClassifierRulings(), firstAt, now) : []
-
-  return {
-    available: true,
-    scope: SCOPE,
-    audit: summarizeAudit({
-      events,
-      rulings,
-      usage,
-      cost,
-      meta: {
-        id: meta.id,
-        ...(meta.name !== undefined ? { name: meta.name } : {}),
-        provider: meta.provider,
-        model: meta.model,
-        cwd: meta.cwd,
-        version: PACKAGE_VERSION,
-        generatedAt: new Date(now).toISOString(),
-      },
-    }),
+  // A live engine that has logged anything is the most complete source: it
+  // carries usage that the on-disk file never records.
+  if (engine && liveEvents.length > 0) {
+    const usage = engine.getUsageTracker().getSummary()
+    const loaded = loadPriceBook()
+    const cost: AuditCost = loaded.error
+      ? { kind: 'file-error', error: loaded.error }
+      : estimateCost(loaded.book, meta.provider, meta.model, {
+          inputTokens: usage.apiInputTokens,
+          outputTokens: usage.apiOutputTokens,
+          cacheReadTokens: usage.apiCacheReadTokens,
+          cacheWriteTokens: usage.apiCacheWriteTokens,
+        })
+    const times = validTimes(liveEvents)
+    const firstAt = times.length > 0 ? Math.min(...times) : now
+    return {
+      available: true,
+      scope: LIVE_SCOPE,
+      audit: summarizeAudit({
+        events: liveEvents,
+        // The ledger is machine-wide; with no usable timestamp nothing can be
+        // attributed to this session, so nothing is claimed.
+        rulings: times.length > 0 ? rulingsInWindow(readClassifierRulings(), firstAt, now) : [],
+        usage,
+        cost,
+        meta: reportMeta(meta, now),
+      }),
+    }
   }
+
+  // No live events — fall back to the on-disk trail, which may hold previous
+  // engine generations' windows.
+  const disk = readDaemonSessionLog(meta.id)
+  if (disk.error !== undefined) {
+    return { available: false, reason: `could not read the daemon session log: ${disk.error}` }
+  }
+  if (disk.events.length > 0) {
+    const times = validTimes(disk.events)
+    const firstAt = times.length > 0 ? Math.min(...times) : now
+    const lastAt = times.length > 0 ? Math.max(...times) : now
+    return {
+      available: true,
+      scope: DISK_SCOPE,
+      audit: summarizeAudit({
+        events: disk.events,
+        // Window ends at the last logged event, not "now": this session has no
+        // live engine, so later rulings belong to something else.
+        rulings: times.length > 0 ? rulingsInWindow(readClassifierRulings(), firstAt, lastAt) : [],
+        usage: null,
+        cost: {
+          kind: 'unavailable',
+          reason:
+            'token usage is tracked in memory per engine and is not written to the session log',
+        },
+        meta: reportMeta(meta, now),
+      }),
+    }
+  }
+
+  if (!engine) return { available: false, reason: NO_ENGINE }
+  if (!liveLog) return { available: false, reason: NO_LOG }
+  return { available: false, reason: NO_EVENTS }
 }

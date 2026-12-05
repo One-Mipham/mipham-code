@@ -21,7 +21,15 @@ import type { ClassifierRulingRecord } from './permission-audit'
 import type { CostResult } from '../providers/pricing'
 import type { UsageSummary } from './usage-tracker'
 
-export type AuditCost = CostResult | { kind: 'file-error'; error: string }
+export type AuditCost =
+  | CostResult
+  | { kind: 'file-error'; error: string }
+  /**
+   * The source did not measure usage at all (e.g. a report rebuilt from a
+   * session log on disk, whose token counts were never written there). Distinct
+   * from `no-price`: that one has usage and lacks a rate.
+   */
+  | { kind: 'unavailable'; reason?: string }
 
 export interface AuditSessionMeta {
   id: string
@@ -55,7 +63,8 @@ export interface AuditReport {
     note: string
     rulings: ClassifierRulingRecord[]
   }
-  usage: UsageSummary
+  /** `null` = this source never measured usage — not the same as measured zero. */
+  usage: UsageSummary | null
   cost: AuditCost
 }
 
@@ -84,7 +93,7 @@ const UNMATCHED = '(unmatched tool)'
 export function summarizeAudit(input: {
   events: SessionEvent[]
   rulings: ClassifierRulingRecord[]
-  usage: UsageSummary
+  usage: UsageSummary | null
   cost: AuditCost
   meta: AuditSessionMeta
 }): AuditReport {
@@ -208,6 +217,8 @@ function formatCost(cost: AuditCost): string {
       return `Cost estimate: cannot estimate — price book is missing ${cost.missing.join(', ')}`
     case 'file-error':
       return `Cost estimate: cannot read the price file — ${cost.error}`
+    case 'unavailable':
+      return `Cost estimate: unavailable${cost.reason ? ` — ${cost.reason}` : ''}`
   }
 }
 
@@ -221,7 +232,9 @@ export function formatAuditSummary(report: AuditReport, path: string): string {
     `Events: ${report.session.events} · messages ${report.messages.user} user / ${report.messages.assistant} assistant`,
     `Tools: ${report.tools.calls} calls · ${report.tools.failures} failures${report.tools.unknownOutcome > 0 ? ` · ${report.tools.unknownOutcome} outcome unknown` : ''}`,
     `Permission: ${allowed} allowed · ${denied} denied (${report.permission.note})`,
-    `Usage: input ${report.usage.apiInputTokens.toLocaleString()} · cache read ${report.usage.apiCacheReadTokens.toLocaleString()} · cache write ${report.usage.apiCacheWriteTokens.toLocaleString()} · output ${report.usage.apiOutputTokens.toLocaleString()}`,
+    report.usage === null
+      ? 'Usage: not measured in this process (this report was built from a log)'
+      : `Usage: input ${report.usage.apiInputTokens.toLocaleString()} · cache read ${report.usage.apiCacheReadTokens.toLocaleString()} · cache write ${report.usage.apiCacheWriteTokens.toLocaleString()} · output ${report.usage.apiOutputTokens.toLocaleString()}`,
     formatCost(report.cost),
     `Wrote ${path}`,
   ]

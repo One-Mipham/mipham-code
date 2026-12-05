@@ -233,3 +233,35 @@ describe('formatAuditSummary', () => {
     expect(out).toContain('classifier')
   })
 })
+
+describe('报告可以来自「没有本进程用量」的来源（磁盘日志）', () => {
+  const base = {
+    events: [{ type: 'session/start' as const, at: T0, sessionId: 'sess-1' }],
+    rulings: [],
+    meta: meta(),
+  }
+
+  it('usage=null 原样保留（「没测」不是 0）', () => {
+    const report = summarizeAudit({ ...base, usage: null, cost: { kind: 'unavailable' } })
+    expect(report.usage).toBeNull()
+  })
+
+  it('用量未测时说明是「没测」，不印 input 0', () => {
+    const report = summarizeAudit({ ...base, usage: null, cost: { kind: 'unavailable' } })
+    const out = formatAuditSummary(report, '/tmp/a.json')
+    expect(out).toContain('not measured')
+    expect(out).not.toContain('input 0')
+  })
+
+  it('成本 unavailable 与 no-price / file-error 分开表达，不印 $0', () => {
+    const report = summarizeAudit({
+      ...base,
+      usage: null,
+      cost: { kind: 'unavailable', reason: 'no live engine' },
+    })
+    const out = formatAuditSummary(report, '/tmp/a.json')
+    expect(out).toContain('unavailable')
+    expect(out).toContain('no live engine')
+    expect(out).not.toContain('$0')
+  })
+})

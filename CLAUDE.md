@@ -72,7 +72,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：6,062 测试（6,057 passed + 5 skipped，476 文件）
+测试：6,071 测试（6,066 passed + 5 skipped，476 文件）
 
 ---
 
@@ -110,7 +110,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 476 个测试文件，6062 个测试
+│   │   ├── test/               # 476 个测试文件，6071 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -136,7 +136,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6062 个测试）
+pnpm test         # vitest run（6071 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -216,7 +216,7 @@ pnpm format       # Prettier
 
 按分类：Session & Identity / Workflow / Tools & Skills / Model & Provider / Project / Code Quality / History / GitHub / Environment / Account / Agents / Artifact / Other（总数随版本演进，以 `/help` 实际列出为准）。
 
-**会话审计导出（`/audit export [path]`，2026-12-05）**：`core/audit-export.ts` 把本次会话落成一份 JSON（`mipham-audit/v1`），三个来源各带自己的边界、不合并成一个「可信」总分 —— 会话日志给工具调用/失败/时间窗（`tool/call` 与 message 内嵌 `tool_use` 两种形状都数；重启时合成的 in-flight 结果记为 `unknownOutcome`，不算失败）；`~/.mipham/permission-audit.jsonl` 只有**分类器裁决**（手动批准/拒绝从未写入该台账，报告里逐字声明，且只带出本会话时间窗内的裁决）；成本是**当前模型单价表**对四个 token 桶的估算，`no-price` / `incomplete` / `file-error` 分开表达，绝不印 0。文件 0600、原子写；attached 到 daemon 时明说只覆盖本地进程的日志。daemon 侧同形状的出口是 `GET /api/v1/sessions/:id/audit`（活引擎的内存日志 + 用量 + 价格表）；**无活引擎 / 无日志 / 空日志一律 `available:false` 加原因**，不导出一份看着像「什么都没发生」的空报告。
+**会话审计导出（`/audit export [path]`，2026-12-05）**：`core/audit-export.ts` 把本次会话落成一份 JSON（`mipham-audit/v1`），三个来源各带自己的边界、不合并成一个「可信」总分 —— 会话日志给工具调用/失败/时间窗（`tool/call` 与 message 内嵌 `tool_use` 两种形状都数；重启时合成的 in-flight 结果记为 `unknownOutcome`，不算失败）；`~/.mipham/permission-audit.jsonl` 只有**分类器裁决**（手动批准/拒绝从未写入该台账，报告里逐字声明，且只带出本会话时间窗内的裁决）；成本是**当前模型单价表**对四个 token 桶的估算，`no-price` / `incomplete` / `file-error` 分开表达，绝不印 0。文件 0600、原子写；attached 到 daemon 时明说只覆盖本地进程的日志。daemon 侧同形状的出口是 `GET /api/v1/sessions/:id/audit`：有活引擎时用其内存日志 + 用量 + 价格表；**没有活引擎时回读磁盘 `daemon-sessions/daemon-<id>.jsonl`**（跨引擎代际累积），此时 `usage: null`、成本 `unavailable`（日志里没记用量，绝不印 0）；两处都没有才 `available:false` 加原因。报告字段因此允许 `usage: null`（null ≠ 0）与 `cost.kind: 'unavailable'`（≠ `no-price`）。
 
 ### 记忆系统
 
@@ -339,9 +339,9 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 139     | 2288     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** 等                                                                                                 |
+| core            | 139     | 2291     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** 等                                                                                                 |
 | tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
-| daemon          | 42      | 315      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
+| daemon          | 42      | 321      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 62      | 658      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
@@ -362,7 +362,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 23      | 159      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **476** | **6062** | 0 失败（6,057 passed + 5 skipped，476 文件）                                                                                                                                                                                         |
+| **合计**        | **476** | **6071** | 0 失败（6,066 passed + 5 skipped，476 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

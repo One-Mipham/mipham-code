@@ -155,7 +155,7 @@ describe('/audit export', () => {
     // The 08:00 denial happened before this session started and is not exported.
     expect(report.permission.rulings).toHaveLength(1)
     expect(report.permission.rulings[0]!.tool).toBe('Read')
-    expect(report.usage.apiInputTokens).toBe(1000)
+    expect(report.usage!.apiInputTokens).toBe(1000)
     expect(report.cost.kind).toBe('ok')
 
     expect(content).toContain('Wrote ' + outPath)

@@ -11,7 +11,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionEvent } from '../../src/core/session-log'
 import type { UsageSummary } from '../../src/core/usage-tracker'
-import { sessionAudit } from '../../src/daemon/session-audit'
+import { readDaemonSessionLog, sessionAudit } from '../../src/daemon/session-audit'
 
 /**
  * daemon 的会话审计出口：复用 CLI `/audit export` 的同一个 `summarizeAudit`
@@ -123,7 +123,7 @@ describe('sessionAudit', () => {
       permissionMode: 'default',
     })
     expect(result.audit.tools).toMatchObject({ calls: 1, failures: 1 })
-    expect(result.audit.usage.apiInputTokens).toBe(1000)
+    expect(result.audit.usage!.apiInputTokens).toBe(1000)
     expect(result.audit.cost.kind).toBe('ok')
   })
 
@@ -158,5 +158,69 @@ describe('sessionAudit', () => {
     if (!result.available) throw new Error('unreachable')
     expect(result.audit.permission.rulings).toHaveLength(1)
     expect(result.audit.permission.rulings[0]!.tool).toBe('Read')
+  })
+})
+
+const LOG_DIR = join(HOME, 'daemon-sessions')
+
+function writeDiskLog(id: string, events: SessionEvent[]): void {
+  mkdirSync(LOG_DIR, { recursive: true })
+  writeFileSync(
+    join(LOG_DIR, `daemon-${id}.jsonl`),
+    events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  )
+}
+
+describe('无活引擎时的磁盘回读', () => {
+  it('读到历史窗口：usage=null、cost=unavailable（日志里没有用量）', () => {
+    writeDiskLog('sess-1', EVENTS)
+
+    const result = sessionAudit(undefined, META)
+    expect(result.available).toBe(true)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.scope).toContain('on-disk')
+    expect(result.audit.session.events).toBe(EVENTS.length)
+    expect(result.audit.tools).toMatchObject({ calls: 1, failures: 1 })
+    expect(result.audit.usage).toBeNull()
+    expect(result.audit.cost).toMatchObject({ kind: 'unavailable' })
+  })
+
+  it('活引擎日志为空时同样回读磁盘，且不冒充用量', () => {
+    writeDiskLog('sess-1', EVENTS)
+
+    const result = sessionAudit(engine([]), META)
+    if (!result.available) throw new Error('unreachable')
+    expect(result.audit.session.events).toBe(EVENTS.length)
+    expect(result.audit.usage).toBeNull()
+  })
+})
+
+describe('readDaemonSessionLog', () => {
+  it('缺文件是「没有」，不是错误', () => {
+    expect(readDaemonSessionLog('missing-session')).toEqual({ events: [], skippedLines: 0 })
+  })
+
+  it('坏行跳过并计数，好行保留', () => {
+    mkdirSync(LOG_DIR, { recursive: true })
+    writeFileSync(
+      join(LOG_DIR, 'daemon-sess-1.jsonl'),
+      ['not json', JSON.stringify(EVENTS[0])].join('\n') + '\n',
+    )
+    const read = readDaemonSessionLog('sess-1')
+    expect(read.events).toHaveLength(1)
+    expect(read.skippedLines).toBe(1)
+  })
+
+  it('不安全的 id 不碰文件系统', () => {
+    const read = readDaemonSessionLog('../../etc/passwd')
+    expect(read.events).toEqual([])
+    expect(read.error).toBeDefined()
+  })
+
+  it('超过上限报错，不截断后冒充完整', () => {
+    writeDiskLog('sess-1', EVENTS)
+    const read = readDaemonSessionLog('sess-1', { maxBytes: 10 })
+    expect(read.events).toEqual([])
+    expect(read.error).toContain('cap')
   })
 })
