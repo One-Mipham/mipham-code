@@ -105,6 +105,13 @@ export class OpenAICompatProvider implements ProviderInstance {
     // Track incremental tool calls and reasoning content across streaming deltas
     const pendingToolCalls = new Map<number, { id: string; name: string; arguments: string }>()
     let reasoningContent = ''
+    // A cleanly closed connection and a finished reply are otherwise the same
+    // stream. `[DONE]` or any `finish_reason` is the server saying it finished;
+    // without one the reply was cut on the way (proxy timeout, dropped socket)
+    // and must not be reported as a normal stop. The Anthropic path already
+    // distinguishes these (`sawTerminalEvent`); this path used to emit a plain
+    // stop either way, so a damaged answer looked complete.
+    let sawTerminal = false
 
     // Streaming idle timeout: scaled by reasoning effort so long thinking passes
     // (DeepSeek V4 / reasoning models) aren't mistaken for a stalled connection.
@@ -166,6 +173,7 @@ export class OpenAICompatProvider implements ProviderInstance {
           if (!trimmed || !trimmed.startsWith('data:')) continue
           const data = trimmed.slice(5).replace(/^ /, '')
           if (data === '[DONE]') {
+            sawTerminal = true
             // Emit any pending tool calls before stopping
             for (const [idx, tc] of pendingToolCalls) {
               // A nameless call is still a call the model wrote. Dropping it made
@@ -259,6 +267,12 @@ export class OpenAICompatProvider implements ProviderInstance {
               reasoningContent += delta.reasoning_content
             }
 
+            // Any finish_reason is the server declaring the reply finished —
+            // including ones this code has no branch for (`content_filter`,
+            // future values). Recorded before the branches so the trailing stop
+            // never mistakes it for a cut connection.
+            if (choice.finish_reason) sawTerminal = true
+
             if (choice.finish_reason === 'tool_calls') {
               // Emit fully accumulated tool calls
               for (const [idx, tc] of pendingToolCalls) {
@@ -299,7 +313,16 @@ export class OpenAICompatProvider implements ProviderInstance {
         }
       }
 
-      yield { type: 'stop', reasoning_content: reasoningContent }
+      // The loop can leave here two ways: after a terminal marker (normal stop,
+      // already yielded by the branch above) or because the connection closed
+      // without one. Only the second is a damaged reply. Tool calls accumulated
+      // on that path are dropped by not being emitted — the same treatment as
+      // the `length` branch, since their arguments were cut mid-JSON.
+      yield {
+        type: 'stop',
+        reasoning_content: reasoningContent,
+        ...(sawTerminal ? {} : { truncated: true, truncationCause: 'connection' as const }),
+      }
     } finally {
       await reader.cancel().catch(() => {})
     }

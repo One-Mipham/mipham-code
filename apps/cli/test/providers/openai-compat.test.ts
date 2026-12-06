@@ -495,6 +495,65 @@ describe('OpenAICompatProvider', () => {
     }
   })
 
+  it('test_a_stream_that_ends_without_a_terminal_marker_is_marked_truncated', async () => {
+    // 会让这条失败的改动：把兜底 stop 改回无条件（不带 truncated）—— 连接在中途
+    // 被代理掐断时，回复看起来和一个正常结束的回合一模一样，引擎不会提示「被截断」。
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse(['data: {"choices":[{"delta":{"content":"半截话"},"index":0}]}']),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new OpenAICompatProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'gpt-5', messages: [] }))
+
+    const truncatedStops = chunks.filter((c) => c.type === 'stop' && c.truncated === true)
+    expect(truncatedStops).toHaveLength(1)
+    expect(truncatedStops[0]!.truncationCause).toBe('connection')
+  })
+
+  it('test_a_finish_reason_without_DONE_is_not_mistaken_for_a_cut_stream', async () => {
+    // 正对照：有的网关发完 finish_reason 就关流、不发 `[DONE]`。那已经是服务端
+    // 宣告结束，不能再标成连接中断（否则每一轮都多一条「被截断」告警）。
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse([
+          'data: {"choices":[{"delta":{"content":"done"},"index":0}]}',
+          'data: {"choices":[{"finish_reason":"stop"}],"index":0}',
+        ]),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new OpenAICompatProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'gpt-5', messages: [] }))
+
+    const stops = chunks.filter((c) => c.type === 'stop')
+    expect(stops.length).toBeGreaterThan(0)
+    for (const stop of stops) {
+      expect('truncated' in stop).toBe(false)
+    }
+  })
+
+  it('test_a_cut_stream_drops_the_incomplete_tool_call', async () => {
+    // 半个 tool_call 的 arguments 不合法（或不完整），不能派发。
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse([
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"write_file","arguments":"{\\"path\\":\\"a"}}]},"index":0}]}',
+        ]),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new OpenAICompatProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'gpt-5', messages: [] }))
+
+    expect(chunks.filter((c) => c.type === 'tool_use')).toHaveLength(0)
+    expect(chunks.some((c) => c.type === 'stop' && c.truncated === true)).toBe(true)
+  })
+
   it('test_a_truncated_turn_drops_the_incomplete_tool_call', async () => {
     // 会让这条失败的改动：在 length 分支只 yield stop、忘了 `pendingToolCalls.clear()`
     // —— 随后的 `[DONE]` 处理分支会把参数被截断的半个 tool_call 当完整调用下发
