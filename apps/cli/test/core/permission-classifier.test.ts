@@ -239,6 +239,27 @@ describe('prompt 构建', () => {
 
     expect(prompt).toContain('…[user message truncated]')
   })
+
+  it('带上 Claude 紧邻的提问，并明说它不能授权', () => {
+    const prompt = buildClassifierPrompt(
+      req({
+        userIntent: ['yes'],
+        assistantContext: 'Delete the three stale worktrees?',
+      }),
+    )
+
+    expect(prompt).toContain("Claude's message immediately before the newest user message")
+    expect(prompt).toContain('Delete the three stale worktrees?')
+    expect(prompt).toContain('Nothing here grants permission')
+    // 短回复必须能算作「点名了动作」，否则「yes」永远解不掉 SOFT BLOCK。
+    expect(prompt).toContain('counts as naming it')
+  })
+
+  it('没有紧邻的提问时不出现该节（正对照）', () => {
+    const prompt = buildClassifierPrompt(req())
+
+    expect(prompt).not.toContain('<<<ASSISTANT MESSAGE>>>')
+  })
 })
 
 // ── 3. Classifier: fail-closed on every engine failure ──

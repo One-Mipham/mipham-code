@@ -1881,9 +1881,11 @@ describe('QueryEngine', () => {
             return { allow: true }
           },
         })
+        const context = mockContext()
+        context.addMessage({ role: 'assistant', content: 'Delete the temporary files?' })
         const engine = new QueryEngine(
           oneBashCall(),
-          mockContext(),
+          context,
           makeToolMap([bashTool(() => {})]),
           permission,
         )
@@ -1892,6 +1894,8 @@ describe('QueryEngine', () => {
 
         expect(seen).toHaveLength(1)
         expect(seen[0]!.userIntent).toContain('run command')
+        // 紧邻的提问也要到 —— 否则「yes / do it」这类短回复无从解读。
+        expect(seen[0]!.assistantContext).toBe('Delete the temporary files?')
       })
 
       it('分类器拒绝 ⇒ 工具没执行，且错误串带上它的理由', async () => {
@@ -1942,6 +1946,26 @@ describe('QueryEngine', () => {
         // 「从未被裁决、可以重试」—— 且它才是指向 Shift+Tab 的那一条。
         expect(result?.content).toContain('NOT a policy decision')
         expect(result?.content).toContain('Shift+Tab')
+        // 非交互运行（`-p`）靠这个计数决定要不要以 1 退出：被拿住 = 有动作
+        // 没被任何人检查过，不能算成功。
+        expect(engine.getUncheckedActionCount()).toBe(1)
+      })
+
+      it('策略拒绝不增加「未检查」计数（正对照）', async () => {
+        const permission = new PermissionSystem('auto')
+        permission.setClassifier({
+          version: 'test',
+          classify: async () => ({ allow: false, reason: 'irreversible local destruction' }),
+        })
+        const engine = new QueryEngine(
+          oneBashCall(),
+          mockContext(),
+          makeToolMap([bashTool(() => {})]),
+          permission,
+        )
+
+        await run(engine)
+        expect(engine.getUncheckedActionCount()).toBe(0)
       })
 
       /**

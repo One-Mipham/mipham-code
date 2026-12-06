@@ -33,6 +33,11 @@ export const MAX_USER_INTENT_CHARS = 4000
 
 const TRUNCATION_MARKER = '…[truncated]'
 
+/** Cap on the assistant question shown alongside a short user reply. */
+export const MAX_ASSISTANT_CONTEXT_CHARS = 2000
+
+const EARLIER_TEXT_MARKER = '…[earlier text omitted]'
+
 /** Plain text of a message, skipping everything that is not user prose. */
 function messageText(content: Message['content']): string {
   if (typeof content === 'string') return content
@@ -88,4 +93,49 @@ export function collectUserIntent(
   }
 
   return kept.reverse()
+}
+
+/**
+ * Claude's message immediately before the newest user message, or `undefined`.
+ *
+ * The user often answers a question rather than restating it: Claude asks
+ * "Delete the three stale worktrees under `.claude/worktrees`?" and the user
+ * replies "yes". The classifier only receives user messages, so it saw "yes"
+ * with no question and could not tell what was approved — a SOFT BLOCK that the
+ * user had in fact cleared.
+ *
+ * Only **one** assistant message is included, it is labelled as context that
+ * grants nothing, and tool output is still excluded: the user is the only
+ * authority, and this function must not become a channel for assistant prose or
+ * fetched text to look like it.
+ *
+ * The tail is kept when the message is long — the question is the last thing
+ * Claude says, and the beginning of a long answer is not what the user replied
+ * to.
+ */
+export function collectAssistantContext(
+  messages: Message[],
+  opts: { maxChars?: number } = {},
+): string | undefined {
+  const maxChars = opts.maxChars ?? MAX_ASSISTANT_CONTEXT_CHARS
+
+  let lastUser = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'user') {
+      lastUser = i
+      break
+    }
+  }
+  if (lastUser <= 0) return undefined
+
+  for (let i = lastUser - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (!message || message.role !== 'assistant') continue
+    const text = messageText(message.content).trim()
+    if (!text) return undefined
+    if (text.length <= maxChars) return text
+    const room = Math.max(0, maxChars - EARLIER_TEXT_MARKER.length - 1)
+    return `${EARLIER_TEXT_MARKER}\n${text.slice(text.length - room)}`
+  }
+  return undefined
 }

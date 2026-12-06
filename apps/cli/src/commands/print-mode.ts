@@ -18,6 +18,47 @@ export type { OutputFormat }
 /** 引擎在 print 模式下唯一被使用的能力（测试用假对象即可，不碰网络）。 */
 export interface PrintEngine {
   process(input: string, signal?: AbortSignal): AsyncIterable<StreamChunk>
+  /**
+   * How many tool calls the last turn held back because `auto` mode's safety
+   * check could not run. Optional so test doubles (and engines that predate the
+   * counter) keep compiling; absent is treated as zero.
+   */
+  getUncheckedActionCount?(): number
+}
+
+/**
+ * Opt out of failing a run whose actions were never checked.
+ *
+ * The default is to fail: a caller that asked for work and got exit 0 should be
+ * able to trust that nothing was silently skipped. A caller who genuinely does
+ * not care can say so explicitly rather than getting a false success.
+ */
+export const UNCHECKED_ACTIONS_OPT_OUT_ENV = 'MIPHAM_DISABLE_UNCHECKED_ACTIONS_ERROR'
+
+/** The error text for a run with unchecked actions, or undefined when there are none. */
+function uncheckedActionsError(engine: PrintEngine): string | undefined {
+  const count = engine.getUncheckedActionCount?.() ?? 0
+  if (count <= 0) return undefined
+  if (process.env[UNCHECKED_ACTIONS_OPT_OUT_ENV] === '1') return undefined
+  return (
+    `${count} tool call${count === 1 ? '' : 's'} did not run because auto mode's safety ` +
+    `check could not run (classifier unreachable, timed out, or unreadable). The result ` +
+    `is incomplete. Set ${UNCHECKED_ACTIONS_OPT_OUT_ENV}=1 to treat this as success.`
+  )
+}
+
+/** Turn an unchecked-action count into this turn's error, if any. */
+function noteUncheckedActions(
+  engine: PrintEngine,
+  turn: TurnResult,
+  io: PrintIo,
+  format: OutputFormat,
+): void {
+  if (turn.error) return
+  const message = uncheckedActionsError(engine)
+  if (!message) return
+  turn.error = message
+  if (format === 'text') io.stderr(`✗ ${message}\n`)
 }
 
 export interface PrintIo {
@@ -164,6 +205,7 @@ export async function runPrint(engine: PrintEngine, opts: PrintOptions): Promise
   }
 
   const turn = await consumeTurn(engine, prompt, opts.format, io, opts.signal)
+  noteUncheckedActions(engine, turn, io, opts.format)
   if (opts.format === 'json') io.stdout(jsonResult(opts.sessionId, turn))
 
   return { exitCode: turn.error ? 1 : 0, text: turn.text, error: turn.error }
@@ -194,6 +236,7 @@ export async function runPrintStream(
 
       const turn = await consumeTurn(engine, prompt, opts.format, io, opts.signal)
       turns++
+      noteUncheckedActions(engine, turn, io, opts.format)
       if (opts.format === 'json') io.stdout(jsonResult(opts.sessionId, turn, { turn: turns }))
       if (turn.error) return { exitCode: 1, turns, error: turn.error }
     }

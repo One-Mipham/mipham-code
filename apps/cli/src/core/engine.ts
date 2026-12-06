@@ -17,7 +17,7 @@ import type { BudgetStatus, CostBudget } from './budget'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
 import { createSerialQueue, type SerialQueue } from './approval-queue'
-import { collectUserIntent } from './user-intent'
+import { collectAssistantContext, collectUserIntent } from './user-intent'
 import {
   deriveAllowRule,
   isPromptable,
@@ -628,6 +628,18 @@ export class QueryEngine {
   /** Pending task notifications from background agents (cleared after draining). */
   private pendingTaskNotifications: Array<StreamChunk> = []
 
+  /**
+   * Tool calls this turn held back because `auto` mode's safety check could not
+   * run (classifier unreachable, timed out, or unreadable) — **not** a policy
+   * refusal. Reset at the start of every `process()` turn.
+   *
+   * The distinction matters to automation: in `-p` the turn can otherwise end
+   * with exit 0 and a result that quietly lacks the action nobody checked. The
+   * count is exposed through `getUncheckedActionCount()` so the print renderer
+   * can turn that into a non-zero exit.
+   */
+  private uncheckedActionCount = 0
+
   /** Track files touched by tools for rules matching. */
   private trackTouchedFile(toolName: string, params: Record<string, unknown>): void {
     if (toolName === 'Bash') {
@@ -926,6 +938,14 @@ export class QueryEngine {
   }
 
   /**
+   * How many tool calls the turn just ended held back because `auto` mode's
+   * safety check could not run. Zero is the ordinary case.
+   */
+  getUncheckedActionCount(): number {
+    return this.uncheckedActionCount
+  }
+
+  /**
    * A chat seam that goes through `llmChat`, so anything handed an `Llm`
    * (sub-agents, tools, the review gate) is charged to this session's ledger
    * exactly like the main loop. Handing out `this.llm` directly would let those
@@ -967,6 +987,9 @@ export class QueryEngine {
     // v2.1.229 alignment: reject whitespace-only messages before they reach the
     // provider API (which would otherwise 400 on an empty/blank message).
     if (!userInput.trim()) return
+
+    // Per-turn count; the print renderer reads it right after this turn ends.
+    this.uncheckedActionCount = 0
 
     // Review gate state is per turn: a new user message starts a new write
     // generation, so a gate that passed the previous turn runs again if this
@@ -1938,14 +1961,27 @@ export class QueryEngine {
     // The user's own recent messages travel with the call: `auto` mode's SOFT
     // BLOCK rules are defined in terms of "did the user explicitly ask for
     // this", and without the transcript the classifier could only answer "no"
-    // (see `core/user-intent.ts`).
+    // (see `core/user-intent.ts`). Claude's immediately preceding message goes
+    // too, so a short reply ("yes") can be read against the question it answers
+    // — labelled as context that grants nothing.
     const userIntent = collectUserIntent(this.context.getMessages())
-    const decision = await this.permission.resolveApproval(tool, params, { signal, userIntent })
+    const assistantContext = collectAssistantContext(this.context.getMessages())
+    const decision = await this.permission.resolveApproval(tool, params, {
+      signal,
+      userIntent,
+      assistantContext,
+    })
     if (decision.level === 'ask') {
       const approval = await this.approvalGate(() =>
         this.requestApproval(tool, params, decision, signal),
       )
       if (!approval.allowed) {
+        // `auto` mode held this back because its classifier never ruled — not
+        // because a rule refused it. The call did not run, and for a non-
+        // interactive run that must not end as a plain success.
+        if (decision.source === 'classifier' && decision.retryable) {
+          this.uncheckedActionCount++
+        }
         // P1-4: Increment consecutive block counter; if limit exceeded,
         // tell the model to move on instead of retrying.
         const limitExceeded = this.permission.incrementBlockCounter()

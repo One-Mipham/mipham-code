@@ -5,6 +5,7 @@ import {
   type PrintEngine,
   type PrintIo,
   type OutputFormat,
+  UNCHECKED_ACTIONS_OPT_OUT_ENV,
 } from '../../src/commands/print-mode'
 import { QueryEngine } from '../../src/core/engine'
 import { ContextManager } from '../../src/core/context'
@@ -227,5 +228,75 @@ describe('runPrint — stream-json', () => {
       .map((l) => JSON.parse(l))
     expect(lines.map((l) => l.type)).toEqual(['text', 'tool_use', 'stop'])
     expect(lines[1].toolUse.name).toBe('Read')
+  })
+})
+
+describe('runPrint — unchecked auto-mode actions', () => {
+  /** 假引擎：正常流 + 一个「本回合有过未检查动作」的计数。 */
+  function engineWithUnchecked(chunks: StreamChunk[], count: number): PrintEngine {
+    return {
+      async *process() {
+        for (const chunk of chunks) yield chunk
+      },
+      getUncheckedActionCount: () => count,
+    }
+  }
+
+  const runEngine = (engine: PrintEngine, format: OutputFormat) => {
+    const { io, out, err } = capture()
+    return runPrint(engine, { prompt: 'do it', format, sessionId: 's', io }).then((result) => ({
+      result,
+      out: out.join(''),
+      err: err.join(''),
+    }))
+  }
+
+  it('有未检查动作时以退出码 1 结束，并在 stderr 说明原因', async () => {
+    const { result, err } = await runEngine(
+      engineWithUnchecked([{ type: 'text', content: 'done' }, { type: 'stop' }], 2),
+      'text',
+    )
+
+    expect(result.exitCode).toBe(1)
+    expect(result.error).toContain('did not run')
+    expect(result.error).toContain('MIPHAM_DISABLE_UNCHECKED_ACTIONS_ERROR=1')
+    expect(err).toContain('did not run')
+  })
+
+  it('json 模式下 is_error 为 true，且错误写进 payload', async () => {
+    const { out } = await runEngine(
+      engineWithUnchecked([{ type: 'text', content: 'done' }, { type: 'stop' }], 1),
+      'json',
+    )
+
+    const payload = JSON.parse(out.trim())
+    expect(payload.is_error).toBe(true)
+    expect(payload.subtype).toBe('error')
+    expect(payload.error).toContain('did not run')
+  })
+
+  it('计数为 0 时仍是成功（正对照）', async () => {
+    const { result } = await runEngine(
+      engineWithUnchecked([{ type: 'text', content: 'done' }, { type: 'stop' }], 0),
+      'text',
+    )
+
+    expect(result.exitCode).toBe(0)
+    expect(result.error).toBeUndefined()
+  })
+
+  it('设置 MIPHAM_DISABLE_UNCHECKED_ACTIONS_ERROR=1 时按成功处理', async () => {
+    const previous = process.env[UNCHECKED_ACTIONS_OPT_OUT_ENV]
+    process.env[UNCHECKED_ACTIONS_OPT_OUT_ENV] = '1'
+    try {
+      const { result } = await runEngine(
+        engineWithUnchecked([{ type: 'text', content: 'done' }, { type: 'stop' }], 3),
+        'text',
+      )
+      expect(result.exitCode).toBe(0)
+    } finally {
+      if (previous === undefined) delete process.env[UNCHECKED_ACTIONS_OPT_OUT_ENV]
+      else process.env[UNCHECKED_ACTIONS_OPT_OUT_ENV] = previous
+    }
   })
 })
