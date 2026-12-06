@@ -159,6 +159,62 @@ describe('engine review gate', () => {
     expect(warnings[0]!.content).toContain('boom')
   })
 
+  it('turn already aborted: never calls the runner and stays silent', async () => {
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine(writeTurnChats(), runner)
+
+    const state = engine as unknown as {
+      reviewWriteOps: number
+      turnWrites: Set<string>
+      turnPrompt: string
+      stopCheck: (
+        roundsLeft: number,
+        signal?: AbortSignal,
+      ) => Promise<{ block: unknown; systemMessage?: string }>
+    }
+    state.reviewWriteOps = 1
+    state.turnWrites.add('/repo/a.ts')
+    state.turnPrompt = 'build it'
+
+    const controller = new AbortController()
+    controller.abort()
+    const result = await state.stopCheck(1, controller.signal)
+
+    // The user cancelled the turn: no review, and no "could not run" notice —
+    // the reviewer would only throw "Aborted" at an already-aborted signal.
+    expect(runner).not.toHaveBeenCalled()
+    expect(result.block).toBeNull()
+    expect(result.systemMessage).toBeUndefined()
+  })
+
+  it('aborted mid-review: the runner error is not reported as a gate failure', async () => {
+    const controller = new AbortController()
+    const runner = vi.fn<ReviewRunner>(async () => {
+      controller.abort()
+      return { status: 'error' as const, message: 'Aborted' }
+    })
+    const { engine } = buildEngine(writeTurnChats(), runner)
+
+    const state = engine as unknown as {
+      reviewWriteOps: number
+      turnWrites: Set<string>
+      turnPrompt: string
+      stopCheck: (
+        roundsLeft: number,
+        signal?: AbortSignal,
+      ) => Promise<{ block: unknown; systemMessage?: string }>
+    }
+    state.reviewWriteOps = 1
+    state.turnWrites.add('/repo/a.ts')
+    state.turnPrompt = 'build it'
+
+    const result = await state.stopCheck(1, controller.signal)
+
+    expect(runner).toHaveBeenCalledTimes(1)
+    expect(result.block).toBeNull()
+    expect(result.systemMessage).toBeUndefined()
+  })
+
   it('roundsLeft <= 0: FAIL surfaces a warning instead of a block', async () => {
     const runner = vi
       .fn<ReviewRunner>()

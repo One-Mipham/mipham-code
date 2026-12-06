@@ -3306,6 +3306,16 @@ export class QueryEngine {
       return { block: null }
     }
 
+    // A cancelled turn has nothing to review. The user aborted it (Esc / Ctrl+C,
+    // or submitting the next message while the turn was still finishing), so the
+    // reviewer would start against an already-aborted signal and throw "Aborted"
+    // — which this method would then report as "review gate could not run". That
+    // turns the user's own cancel into a malfunction notice.
+    if (signal?.aborted) {
+      this.reviewedAtOps = this.reviewWriteOps
+      return { block: null }
+    }
+
     if (this.reviewRounds >= gate.maxRounds) {
       this.reviewedAtOps = this.reviewWriteOps
       return {
@@ -3343,6 +3353,9 @@ export class QueryEngine {
 
     if (result.status === 'error') {
       this.reviewedAtOps = this.reviewWriteOps
+      // The abort landed while the reviewer was running: the turn was cancelled
+      // under it, so this is not a gate failure and must not be reported as one.
+      if (signal?.aborted) return { block: null }
       return {
         block: null,
         systemMessage: t('errors.review_gate_error', { message: result.message }),
