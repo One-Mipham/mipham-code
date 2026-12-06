@@ -4,6 +4,14 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.63 (2026-12-06)
+
+- Version sync with Mipham Code CLI 0.85.63
+- Added: the end-of-turn independent review is visible — the TUI shows "Running independent review…"
+  between the chat and the input while it runs.
+- Fixed: a cancelled turn (Esc / Ctrl+C, or sending the next message while the turn was finishing) is
+  no longer reported as "Review gate could not run: Aborted."; only genuine reviewer failures warn.
+
 ## 0.85.62 (2026-12-06)
 
 - Version sync with Mipham Code CLI 0.85.62
