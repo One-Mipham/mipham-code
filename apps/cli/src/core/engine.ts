@@ -563,6 +563,8 @@ export class QueryEngine {
   private verificationBlocked = false
   /** Review gate: last FAIL findings, carried into the next review round. */
   private lastReviewFindings?: string
+  /** Review gate: told `true` while the reviewer runs, `false` when it ends. */
+  private reviewActivityListener?: (active: boolean) => void
   /** A tool call failed since the last nudge check. */
   private pendingToolFailure = false
   /** 本轮用户输入 —— 数字出处判定里它是合法的出处之一。 */
@@ -683,6 +685,18 @@ export class QueryEngine {
   /** Wire the review gate. Absent/disabled means the gate never runs. */
   setReviewGate(config: ReviewGateConfig): void {
     this.reviewGate = config
+  }
+
+  /**
+   * Tell the UI when the reviewer starts and stops.
+   *
+   * The gate runs *after* the answer is already on screen, and its sub-agent
+   * makes its own round trips — so a turn that is still working looks exactly
+   * like a finished one. Without this signal the user's only clue is the
+   * generic loading spinner, and submitting the next message aborts the review.
+   */
+  setReviewActivityListener(listener: ((active: boolean) => void) | null): void {
+    this.reviewActivityListener = listener ?? undefined
   }
 
   /**
@@ -3325,6 +3339,10 @@ export class QueryEngine {
     }
 
     this.reviewRounds++
+    // Announce the review: the answer is already on screen, and the reviewer's
+    // sub-agent has its own round trips, so without this the turn looks finished
+    // and the user cancels it (which is exactly the abort we no longer report).
+    this.reviewActivityListener?.(true)
     let result
     try {
       result = await gate.runner({
@@ -3343,6 +3361,8 @@ export class QueryEngine {
         status: 'error' as const,
         message: err instanceof Error ? err.message : String(err),
       }
+    } finally {
+      this.reviewActivityListener?.(false)
     }
 
     if (result.status === 'pass') {

@@ -215,6 +215,30 @@ describe('engine review gate', () => {
     expect(result.systemMessage).toBeUndefined()
   })
 
+  it('announces review activity while the reviewer runs', async () => {
+    const phases: boolean[] = []
+    let release!: () => void
+    const runner = vi.fn<ReviewRunner>(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: 'pass' })
+        }),
+    )
+    const { engine } = buildEngine(writeTurnChats(), runner)
+    engine.setReviewActivityListener((active) => phases.push(active))
+
+    const done = collect(engine.process('build it'))
+    await vi.waitFor(() => expect(runner).toHaveBeenCalled())
+
+    // The answer is already on screen at this point; the UI needs its own
+    // signal, or the turn looks finished while the reviewer is still working.
+    expect(phases).toEqual([true])
+
+    release()
+    await done
+    expect(phases).toEqual([true, false])
+  })
+
   it('roundsLeft <= 0: FAIL surfaces a warning instead of a block', async () => {
     const runner = vi
       .fn<ReviewRunner>()

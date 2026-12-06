@@ -490,6 +490,9 @@ export function App({
   // Reasoning/thinking transparency: accumulate reasoning tokens and surface them
   // as a live "thinking" indicator instead of silently dropping them.
   const [thinkingText, setThinkingText] = useState('')
+  // True while the end-of-turn reviewer runs. The answer is already on screen,
+  // so this is the only sign the turn has not finished yet.
+  const [reviewActive, setReviewActive] = useState(false)
   const thinkingRef = useRef('')
   const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [agentProgress, setAgentProgress] = useState<AgentProgress | null>(null)
@@ -1034,6 +1037,9 @@ export function App({
           // Flush any remaining stream buffer before finishing
           flushStreamBuffer()
           setIsLoading(false)
+          // Safety net: the engine clears this in a finally, but a turn that
+          // ends without the listener firing must not leave the line stuck.
+          setReviewActive(false)
           abortRef.current = null
           // Clear all progress/tool indicators
           agentProgressRef.current = null
@@ -1108,6 +1114,15 @@ export function App({
     const qe = engine // narrow to QueryEngine for the cleanup closure
     qe.setOnWakeupEnqueued(() => setWakeupTick((t) => t + 1))
     return () => qe.setOnWakeupEnqueued(null)
+  }, [engine])
+
+  // The end-of-turn reviewer runs after the answer is already rendered. Show it,
+  // so a turn that is still working does not look finished.
+  useEffect(() => {
+    if (!('setReviewActivityListener' in engine)) return
+    const qe = engine // narrow to QueryEngine for the cleanup closure
+    qe.setReviewActivityListener((active) => setReviewActive(active))
+    return () => qe.setReviewActivityListener(null)
   }, [engine])
 
   // ── /loop wakeup restore after a restart ──
@@ -1593,6 +1608,7 @@ export function App({
               )
               return indicator ? <Text dimColor>{indicator}</Text> : null
             })()}
+            {reviewActive ? <Text dimColor>{t('ui.status.reviewing')}</Text> : null}
 
             {/* Input with separator lines */}
             {pendingApproval ? (

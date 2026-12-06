@@ -850,7 +850,8 @@
       "left_for_agents": "ctrl+g agents to manage",
       "mipham_modes": "Mipham",
       "update_available": "Update available · v{version}",
-      "update_installed_restart": "Update installed · Restart to apply"
+      "update_installed_restart": "Update installed · Restart to apply",
+      "reviewing": "Running independent review…"
     },
     "wizard": {
       "header_subtitle": " — Configuration Wizard",
