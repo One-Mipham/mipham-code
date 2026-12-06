@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.62] — 2026-12-06
+
+### Fixed
+
+- **连接中断的回复不再假装完整** —— OpenAI 兼容路径此前把「流在没有 `[DONE]`、也没有
+  `finish_reason` 的情况下关闭」当成正常结束，被代理或网络掐断的回答看起来与完整回答一模一样。
+  现在以 `[DONE]` 或任一 `finish_reason` 作为服务端宣告结束；两者都没有时回合标记为
+  `truncated`（原因 `connection`），半截的 `tool_call` 不派发。Anthropic 路径早已如此。
+- **`-p`/SDK 不再把「谁都没检查过」报成成功** —— `auto` 模式下分类器无法运行而扣下的工具调用
+  不属于策略拒绝；非交互运行此前仍以退出码 0 结束。引擎现在按回合计数这类扣留，`-p` 据此输出
+  `is_error: true` 并以 1 退出；设置 `MIPHAM_DISABLE_UNCHECKED_ACTIONS_ERROR=1` 可显式按成功处理。
+- **短回复 `yes` 可以解除 SOFT BLOCK 了** —— 分类器此前只收到用户原话，看不到 Claude 紧邻的
+  提问，因而无法判断「yes」同意的是什么。现在把 Claude 紧邻的一条消息（仅文本、上限 2,000 字符、
+  超长留尾）作为**上下文**交给分类器，并明确它不授予任何权限；只有用户回复对上那句提问并点名
+  动作时才算数。
+
 ## [0.85.61] — 2026-12-05
 
 ### Added

@@ -3,6 +3,18 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.62 (2026-12-06)
+
+- Version sync with Mipham Code CLI 0.85.62
+- Fixed: an OpenAI-compatible stream that ends without `[DONE]` or a `finish_reason` is now
+  reported as truncated (cause: connection) instead of looking like a complete reply; a partially
+  accumulated tool call is not dispatched.
+- Fixed: `-p`/SDK runs now end with `is_error: true` and exit 1 when `auto` mode could not check an
+  action; set `MIPHAM_DISABLE_UNCHECKED_ACTIONS_ERROR=1` to opt out.
+- Fixed: the `auto`-mode classifier now receives Claude's immediately preceding message as
+  non-authoritative context, so a short reply such as "yes" can clear a SOFT BLOCK that named the
+  action.
+
 ## 0.85.61 (2026-12-05)
 
 - Version sync with Mipham Code CLI 0.85.61
