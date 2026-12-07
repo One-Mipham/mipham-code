@@ -3,6 +3,19 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.64 (2026-12-07)
+
+- Version sync with Mipham Code CLI 0.85.64
+- Fixed: the `default` and `acceptEdits` permission text now says approval-gated tools pause and ask
+  the user, instead of claiming they are blocked; the denial text is mode-specific, and a parity
+  test ties the prompt to the runtime promptable modes.
+- Fixed: the permission block now tells the model to run runnable code to verify it, that an
+  approval prompt is not a denial, and that unverified expected output must be labelled as such;
+  `plan` mode gets no run hint.
+- Fixed: the weekly mutation-testing dry run no longer fails because tests called `process.chdir()`
+  (unsupported in Stryker's worker threads); tests use cwd/chdir spies, with an AST guard banning
+  direct calls.
+
 ## 0.85.63 (2026-12-06)
 
 - Version sync with Mipham Code CLI 0.85.63

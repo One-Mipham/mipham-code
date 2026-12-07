@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.64] — 2026-12-07
+
+### Fixed
+
+- **权限提示不再说「Bash 被禁止」** —— `default` / `acceptEdits` 档实际会为需审批的工具弹窗，但权限块把
+  它们写成「被阻断」，模型因此跳过验证、手写预期输出而不编译代码。现在两档明确说需审批的工具会暂停
+  询问用户；拒绝文案按模式区分（plan 阻断、auto 分类器裁决、bypass 从不拒绝）；新增 parity 守卫把
+  提示词与 `isPromptable` 钉在一起。
+- **可运行代码先跑再报结果** —— 权限块新增验证提示：优先运行代码验证；Bash 审批弹窗不是拒绝
+  （default/acceptEdits）；没能运行时不得把预期输出当事实，要标注未验证并说明如何验证。plan 档不给
+  该提示（执行被禁止）。
+- **变异测试的 dry run 不再因 `process.chdir` 失败** —— Stryker 的 vitest runner 在 worker 线程里跑测试，
+  `process.chdir()` 会抛 "not supported in workers"，预跑在测试任何变异体之前就退出。测试改用 cwd/chdir
+  spy，并新增 AST 守卫禁止测试代码直接调用 `process.chdir`（注释与字符串不误报）。
+
 ## [0.85.63] — 2026-12-06
 
 ### Added
