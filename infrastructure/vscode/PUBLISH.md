@@ -137,6 +137,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.63 实测（2026-12-06）：`.vsix` **98,368 B** / sha256 `bacf62fd…` / 10 文件 / 包内 `0.85.63`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为评审闸门误报修复 + 收尾评审可见，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`09:46:03Z` 首个探针即**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.63`、`LastUpdatedDateString` = `Sun, 06 Dec 2026 09:39:53 GMT`、`0.85.63` 命中 **6** 次、内嵌 `"version":"0.85.63"`、`PublisherName` = `miphamai`；同刻 API `versions[]` 114 → **115 条**（计数用 flags 63；flags 914 带 `0x200` 只回 1 条，本轮再次复现）、`versions[0].version` = `0.85.63`、`flags` = `validated`、`lastUpdated` = `2026-12-06T09:39:53.127Z`。上传时刻与形态②未被探针捕获 ⇒ 不记实测窗口；公开页登记 `09:39:53Z` 到首个探针 `09:46:03Z` 已是 ③ ⇒ **窗口 ≤6 分 10 秒**（上限，不是实测时长）。
 
+0.85.64 实测（2026-12-07）：`.vsix` **98,830 B** / sha256 `9a0b4ab9…` / 10 文件 / 包内 `0.85.64`（本地 `npx --no-install @vscode/vsce package` 打包，10 文件解包清单 234,960 B；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为权限提示与审批行为对齐 + 先跑代码再报结果，扩展本体不变 ⇒ 包内仍 10 文件。**Marketplace 校验中**：上传后首探仍为上一版，待校验完成后回填读数。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
