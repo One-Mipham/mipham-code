@@ -238,13 +238,26 @@ export function buildPermissionBlock(mode: string): string {
           ? 'The permission layer does not deny calls in this mode.'
           : "When a tool is denied, **STOP retrying** — the user declined that exact call. If the task genuinely needs the tool, ask the user to allow it (/permissions) or switch modes with Shift+Tab, then wait for the user's answer."
 
+  // Fixing the permission text only removes the false belief that Bash is
+  // unavailable; the model still has to prefer running the code. `plan` gets
+  // no hint — its own gate forbids execution, and "prefer running it" there
+  // would contradict the mode. `default`/`acceptEdits` are the only modes where
+  // the run needs an approval prompt, so only they may say a prompt is not a
+  // denial.
+  const verificationHint =
+    mode === 'plan'
+      ? ''
+      : mode === 'default' || mode === 'acceptEdits'
+        ? 'When you write runnable code, prefer running it to verify. A Bash approval prompt is not a denial — it is how the user grants the call. If you could not run the code, do not present expected output as fact: label it unverified and say what would verify it.'
+        : 'When you write runnable code, prefer running it to verify. If you could not run the code, do not present expected output as fact: label it unverified and say what would verify it.'
+
   // The tail used to name `bypassPermissions` as the Shift+Tab destination. That
   // was true while the wheel carried it and became false the moment `auto`
   // replaced it — and this string is *advice the model repeats to the user*, so
   // staying stale makes it promise a keypress that does nothing. `bypassPermissions`
   // is still reachable, but only by naming it in config; saying so is what keeps
   // the model from offering it as a way out.
-  return `## Permission Context\n\n${description}\n\n${denialAdvice} Note that Shift+Tab's wheel does not reach bypassPermissions — that mode is set in config, so do not offer it as a keypress. Independently of permissions, after a turn that writes files this session runs an independent review gate and a verification baseline unless they are turned off (both are on by default; /status reports their state): expect findings to fix, and report checks as Verified or Not verified.`
+  return `## Permission Context\n\n${description}\n\n${verificationHint ? `${verificationHint}\n\n` : ''}${denialAdvice} Note that Shift+Tab's wheel does not reach bypassPermissions — that mode is set in config, so do not offer it as a keypress. Independently of permissions, after a turn that writes files this session runs an independent review gate and a verification baseline unless they are turned off (both are on by default; /status reports their state): expect findings to fix, and report checks as Verified or Not verified.`
 }
 
 /** Level label used in each prompt part's provenance comment. */

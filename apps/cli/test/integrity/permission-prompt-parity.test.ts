@@ -57,3 +57,40 @@ describe('权限段文案与运行时审批行为对等', () => {
     expect(buildPermissionBlock('bypass')).toBe('')
   })
 })
+
+/**
+ * P1：可运行代码的验证指引。
+ *
+ * 把权限文案改对只解决了「模型以为自己不能跑」；还缺一句「能跑就去跑」。
+ * 这条必须与执行权限绑定：`plan` 禁止执行 ⇒ 不能给「优先实跑」的指令；
+ * `auto` / `bypassPermissions` 可以跑但不会弹窗 ⇒ 不得说「弹窗不是拒绝」。
+ */
+const VERIFICATION_CASES = [
+  { mode: 'default', hintsRun: true, mentionsPrompt: true },
+  { mode: 'acceptEdits', hintsRun: true, mentionsPrompt: true },
+  { mode: 'auto', hintsRun: true, mentionsPrompt: false },
+  { mode: 'bypassPermissions', hintsRun: true, mentionsPrompt: false },
+  { mode: 'plan', hintsRun: false, mentionsPrompt: false },
+] as const
+
+describe('验证指引与执行权限对等', () => {
+  it.each(VERIFICATION_CASES)(
+    '$mode 的验证指引与其执行权限一致',
+    ({ mode, hintsRun, mentionsPrompt }) => {
+      const block = buildPermissionBlock(mode)
+
+      if (hintsRun) {
+        expect(block).toMatch(/prefer running it to verify/i)
+        expect(block).toMatch(/label it unverified/i)
+      } else {
+        expect(block).not.toMatch(/prefer running it to verify/i)
+      }
+
+      if (mentionsPrompt) {
+        expect(block).toMatch(/approval prompt is not a denial/i)
+      } else {
+        expect(block).not.toMatch(/approval prompt is not a denial/i)
+      }
+    },
+  )
+})
