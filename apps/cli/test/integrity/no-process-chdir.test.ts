@@ -61,7 +61,9 @@ function chdirCallLines(file: string): number[] {
 }
 
 describe('测试代码不得直接调用 process.chdir（Stryker worker 线程不支持）', () => {
-  it('全量测试源码里零调用；需要换 cwd 的用 cwd/chdir spy', () => {
+  // CI 的 coverage 跑下解析 481 个测试文件会超过默认 5s（本机约 0.7s）。
+  // 这是同一份源码的墙钟差异 —— 只放宽这一条，不缩短扫描范围。
+  it('全量测试源码里零调用；需要换 cwd 的用 cwd/chdir spy', { timeout: 60_000 }, () => {
     const problems = sourceFiles(TEST_ROOT).flatMap((file) =>
       chdirCallLines(file).map((line) => `${relative(TEST_ROOT, file)}:${line}`),
     )
