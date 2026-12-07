@@ -17,7 +17,6 @@ import { loadVerificationConfig } from '../../src/config/loader'
 const HOME = homedir()
 const MIPHAM_HOME = join(HOME, '.mipham')
 const CWD = join(HOME, 'proj')
-const originalCwd = process.cwd()
 
 function writeSettings(path: string, doc: unknown): void {
   writeFileSync(path, JSON.stringify(doc))
@@ -31,7 +30,6 @@ describe('loadVerificationConfig', () => {
   })
 
   afterEach(() => {
-    process.chdir(originalCwd)
     rmSync(HOME, { recursive: true, force: true })
   })
 
@@ -46,8 +44,12 @@ describe('loadVerificationConfig', () => {
 
   it('ignores a project-level verification key', () => {
     writeSettings(join(CWD, '.mipham', 'settings.json'), { verification: { enabled: false } })
-    process.chdir(CWD)
-    expect(loadVerificationConfig()).toEqual({ enabled: true })
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(CWD)
+    try {
+      expect(loadVerificationConfig()).toEqual({ enabled: true })
+    } finally {
+      cwdSpy.mockRestore()
+    }
   })
 
   it('returns defaults for a malformed settings file', () => {

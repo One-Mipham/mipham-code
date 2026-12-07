@@ -2,7 +2,16 @@
  * Content honesty: stale, misleading, or unimplemented claims in command output.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  afterAll,
+  type MockInstance,
+} from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -100,12 +109,14 @@ describe('/crsi meta does not advertise an unimplemented flag', () => {
 
 describe('/security quick scan', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'mipham-security-'))
-  const prev = process.cwd()
-  afterEach(() => process.chdir(prev))
+  let cwdSpy: MockInstance
+  beforeEach(() => {
+    cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tmp)
+  })
+  afterEach(() => cwdSpy.mockRestore())
   afterAll(() => rmSync(tmp, { recursive: true, force: true }))
   it('does not report package.json presence as a security pass', async () => {
     writeFileSync(join(tmp, 'package.json'), '{}')
-    process.chdir(tmp)
     const result = await getCommand('/security')!({} as never, [])
     expect(result.content).not.toContain('dependencies manageable')
     expect(result.content).not.toContain('TLS')
@@ -180,14 +191,14 @@ describe('/effort label', () => {
 
 describe('/ide preserves existing editor settings', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'mipham-ide-'))
-  const prev = process.cwd()
+  let cwdSpy: MockInstance
   beforeEach(() => {
     mkdirSync(join(tmp, '.vscode'), { recursive: true })
     writeFileSync(join(tmp, '.vscode', 'settings.json'), JSON.stringify({ 'editor.fontSize': 14 }))
-    process.chdir(tmp)
+    cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tmp)
   })
   afterEach(() => {
-    process.chdir(prev)
+    cwdSpy.mockRestore()
     rmSync(tmp, { recursive: true, force: true })
   })
 

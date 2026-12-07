@@ -8,7 +8,7 @@
  * and reported, and a plain JSON file is merged rather than replaced.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,17 +21,16 @@ vi.mock('node:child_process', async (importOriginal) => ({
 const { ideCmd } = await import('../../src/commands/environment')
 
 let dir = ''
-let previousCwd = ''
+let cwdSpy: MockInstance
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'mipham-ide-'))
-  previousCwd = process.cwd()
-  process.chdir(dir)
+  cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
   mkdirSync(join(dir, '.vscode'), { recursive: true })
 })
 
 afterEach(() => {
-  process.chdir(previousCwd)
+  cwdSpy.mockRestore()
   rmSync(dir, { recursive: true, force: true })
 })
 

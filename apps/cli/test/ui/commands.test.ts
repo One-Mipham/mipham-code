@@ -2413,8 +2413,7 @@ describe('/config — auto-compact row', () => {
 describe('/prompt-audit — broad ask-first / always-delegate / settled answers', () => {
   it('flags the three patterns and leaves stop-early guidance alone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mipham-audit-'))
-    const previousCwd = process.cwd()
-    process.chdir(dir)
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
     try {
       writeFileSync(
         join(dir, 'CLAUDE.md'),
@@ -2436,7 +2435,7 @@ describe('/prompt-audit — broad ask-first / always-delegate / settled answers'
       // a finding.
       expect(content).toContain('3 finding(s)')
     } finally {
-      process.chdir(previousCwd)
+      cwdSpy.mockRestore()
       rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -2922,14 +2921,21 @@ describe('/resume and /cd session-directory state', () => {
 
   it('/cd asks the footer to refresh its git branch', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mipham-cd-'))
-    const before = process.cwd()
+    let fakeCwd = process.cwd()
+    const cwdSpy = vi.spyOn(process, 'cwd').mockImplementation(() => fakeCwd)
+    // `/cd` 自己会调 `process.chdir`；worker 线程里那是硬错误。把它改成只更新
+    // fakeCwd，`process.cwd()` 仍能读回切换后的目录。
+    const chdirSpy = vi.spyOn(process, 'chdir').mockImplementation((next: string) => {
+      fakeCwd = next
+    })
     const ctx = mkCtx() as ReturnType<typeof mkCtx> & { setGitBranch?: ReturnType<typeof vi.fn> }
     ctx.setGitBranch = vi.fn()
     try {
       await getCommand('/cd')!(ctx as never, [dir])
       expect(ctx.setGitBranch).toHaveBeenCalledTimes(1)
     } finally {
-      process.chdir(before)
+      cwdSpy.mockRestore()
+      chdirSpy.mockRestore()
       rmSync(dir, { recursive: true, force: true })
     }
   })

@@ -251,16 +251,6 @@ const INSTRUMENTED = isInstrumented(SRC)
 /** 一段写在**测试文件里**的样本 —— 不随沙箱变，故可当探测器的正对照。 */
 const PRISTINE_SAMPLE = `const rooted = ${GIT_ROOTED}\n`
 
-/**
- * 本文件是否正跑在 Stryker 的沙箱里（判据：路径里有 `.stryker-tmp/`）。
- *
- * 行为段在沙箱里的失败**与仪器化无关**：Stryker 让测试跑在 **worker** 里，而
- * `process.chdir()` 在 worker 线程直接抛 `not supported in workers`。
- * 这是同一趟干跑暴露出来的**第二处**（第一处是形状段的仪器化）—— 前一处挡住后一处，
- * 修掉前半才看得见它。
- */
-const UNDER_STRYKER = /[\\/]\.stryker-tmp[\\/]/.test(import.meta.dirname)
-
 describe('CRSI 沙箱：目标仓库写在命令字符串里（变异体抹不掉）', () => {
   it('探测器自证：它分得开源码与仪器化产物（否则下面的「跳过」是无条件沉默）', () => {
     // 正对照：一段已知**未**仪器化的文本 ⇒ 必须判 false（它是真源码里那条串本身）。
@@ -274,19 +264,18 @@ describe('CRSI 沙箱：目标仓库写在命令字符串里（变异体抹不�
 /**
  * 行为段：cwd 是**另一棵真有 .git 的仓库**，沙箱照样只动交给它的那棵。
  *
- * 变异沙箱里跳过（`process.chdir()` 在 worker 里不被支持）。那一趟里这条不变量**仍有击杀者，
- * 但不在本文件**：`-C` 那条模板的两个变异体是被 `crsi-sandbox.test.ts` / `crsi-modify.test.ts`
- * 杀掉的（各自的夹具都建在自建临时仓库上）—— 归属见文件头「第三巡」那条回读记录。
+ * 用 `vi.spyOn(process, 'cwd')` 而不是 `process.chdir()`：Stryker 的 vitest-runner
+ * 把测试跑在 worker 线程里，chdir 会直接抛 `not supported in workers`。spy 在两种
+ * 跑池下行为一致，变异沙箱里这条也能真跑。
  */
-describe.skipIf(UNDER_STRYKER)('CRSI 沙箱：cwd 在别处时也只动交给它的那棵', () => {
+describe('CRSI 沙箱：cwd 在别处时也只动交给它的那棵', () => {
   it('process.cwd() 是**另一棵真有 .git 的仓库**时，沙箱照样只动交给它的那棵', () => {
     // 为什么这半条不可省：静态段只证明「字符串长得对」，证明不了 `git -C '<path>'`
     // 的参数序与引号真的成立（写成 `-c`、或把 `-C` 放到子命令之后，文本判据都看不出来）。
     // 诱饵**带 .git**，比 Stryker 那个沙箱更强（那里连 .git 都没有）。
     //
-    // 这条**只在变异沙箱之外**跑（见上）：抹掉 `-C` 的变异体会让工作树落到诱饵仓库上，
-    // 于是下面 `decoyBranches()` 当场红 —— 但**变异那趟不是靠本文件抓它**，而是靠
-    // `crsi-sandbox.test.ts` / `crsi-modify.test.ts` 的夹具（归属见文件头）。
+    // 抹掉 `-C` 的变异体会让工作树落到诱饵仓库上，于是下面 `decoyBranches()` 当场红
+    // —— 这条在变异沙箱里现在也真跑（cwd 用 spy，不再 chdir）。
     const decoy = realpathSync(mkdtempSync(join(tmpdir(), 'crsi-guard-decoy-')))
     git(['init', '-q'], decoy)
     git(['config', 'user.email', 'crsi-guard@test.invalid'], decoy)
@@ -297,11 +286,10 @@ describe.skipIf(UNDER_STRYKER)('CRSI 沙箱：cwd 在别处时也只动交给它
     git(['commit', '-q', '-m', 'decoy'], decoy)
     const decoyBranches = () => branchSet(decoy)
 
-    const cwdBefore = process.cwd()
     const decoyBefore = decoyBranches()
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(decoy)
     try {
-      process.chdir(decoy)
-      // 前件自证：chdir 真的生效了（否则这条测试测的还是 OUTER，白跑）。
+      // 前件自证：被测代码读到的 cwd 真是诱饵（否则这条测试测的还是 OUTER，白跑）。
       expect(realpathSync(process.cwd())).toBe(decoy)
 
       const sandbox = new CrsiSandbox(OUTER)
@@ -310,7 +298,7 @@ describe.skipIf(UNDER_STRYKER)('CRSI 沙箱：cwd 在别处时也只动交给它
       expect(decoyBranches()).toEqual(decoyBefore) // 诱饵：零痕迹
       sandbox.removeWorktree()
     } finally {
-      process.chdir(cwdBefore)
+      cwdSpy.mockRestore()
       rmSync(decoy, { recursive: true, force: true })
     }
     expect(branchSet()).toEqual(BASELINE_BRANCHES)

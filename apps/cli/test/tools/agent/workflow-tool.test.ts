@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi, type MockInstance } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -16,18 +16,19 @@ import { workflowTool } from '../../../src/tools/agent/workflow'
  */
 describe('Workflow tool', () => {
   let dir: string
-  let originalCwd: string
+  let cwdSpy: MockInstance
 
   beforeAll(() => {
-    originalCwd = process.cwd()
     // The tool persists `.last-run.json` under `process.cwd()`; point that at a
     // scratch directory so running the test does not write into the repo.
+    // A spy, not `process.chdir()`: Stryker's vitest-runner runs tests in
+    // worker threads, where chdir throws.
     dir = mkdtempSync(join(tmpdir(), 'mipham-workflow-tool-'))
-    process.chdir(dir)
+    cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
   })
 
   afterAll(() => {
-    process.chdir(originalCwd)
+    cwdSpy.mockRestore()
     rmSync(dir, { recursive: true, force: true })
   })
 

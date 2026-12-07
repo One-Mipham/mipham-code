@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -70,17 +70,25 @@ function mkCtx(options: { remote?: boolean } = {}) {
 }
 
 let dir: string
-let originalCwd: string
+let fakeCwd: string
+let cwdSpy: MockInstance
+let chdirSpy: MockInstance
 
 beforeEach(() => {
-  originalCwd = process.cwd()
+  fakeCwd = process.cwd()
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'mipham-cd-')))
+  cwdSpy = vi.spyOn(process, 'cwd').mockImplementation(() => fakeCwd)
+  // `/cd` 自己会调 `process.chdir`；worker 线程里那是硬错误。只更新 fakeCwd。
+  chdirSpy = vi.spyOn(process, 'chdir').mockImplementation((next: string) => {
+    fakeCwd = next
+  })
   h.loadSettingsJson.mockReset()
   h.loadSettingsJson.mockReturnValue({ permissions: { allow: [], deny: [] }, hooks: {} })
 })
 
 afterEach(() => {
-  process.chdir(originalCwd)
+  cwdSpy.mockRestore()
+  chdirSpy.mockRestore()
   rmSync(dir, { recursive: true, force: true })
 })
 
