@@ -1,14 +1,18 @@
 import { describe, it, expect } from 'vitest'
 import {
+  appendHandoffRecord,
   classifyHandoff,
   computeDamage,
+  handoffPath,
   normalizeTitle,
   pairedStats,
+  readHandoffs,
   renderLessonsBlock,
   selectEligibleSignals,
+  type HandoffRecord,
 } from '../../src/core/crsi-handoff'
 import { loadAlwaysOnLessonsBlock } from '../../src/core/crsi-producer'
-import { writeFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -124,5 +128,23 @@ describe('classifyHandoff', () => {
   it('阈值随噪声抬升：噪声 10 ⇒ 阈值 20；噪声 20 ⇒ 阈值 40', () => {
     expect(classifyHandoff({ meanDiff: 30, noise: 20, n: 2, headroom: 'ok' })).toBe('inconclusive')
     expect(classifyHandoff({ meanDiff: 40, noise: 20, n: 2, headroom: 'ok' })).toBe('better')
+  })
+})
+
+describe('handoff 台账', () => {
+  it('追加后可读回，坏行跳过', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'handoff-ledger-')), 'handoffs.jsonl')
+    const rec = {
+      id: '1',
+      timestamp: 't',
+      skillName: 'safe-coding',
+      sinceCommit: 'abc',
+    } as HandoffRecord
+    appendHandoffRecord(rec, file)
+    writeFileSync(file, readFileSync(file, 'utf-8') + 'not json\n')
+    expect(readHandoffs(file).map((r) => r.id)).toEqual(['1'])
+  })
+  it('默认路径落在 ~/.mipham/crsi/handoffs.jsonl', () => {
+    expect(handoffPath()).toMatch(/crsi[\\/]handoffs\.jsonl$/)
   })
 })
