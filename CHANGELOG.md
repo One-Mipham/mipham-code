@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.65] — 2026-12-10
+
+### Fixed
+
+- **斜杠命令参数支持带引号的拖入路径** —— `/cd`、`/add-dir`、`/plugin install` 等把参数按空白
+  切分，拖入的 `"/Users/me/My Project"` 被切成多段，命令只拿到截断后的第一段。现在参数解析认令牌
+  **起始**的 `"` / `'` 并整段保留；令牌**中段**的引号（`what's`）与反斜杠（`C:\Users\me`）按字面量
+  处理；未闭合引号跑到行尾。（CC 2.1.339-028）
+
 ## [0.85.64] — 2026-12-07
 
 ### Fixed

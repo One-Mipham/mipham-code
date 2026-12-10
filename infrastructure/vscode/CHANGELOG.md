@@ -3,6 +3,14 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.65 (2026-12-10)
+
+- Version sync with Mipham Code CLI 0.85.65
+- Fixed: slash-command arguments now honour quotes, so a path dragged in from the OS
+  (`/cd "/Users/me/My Project"`) stays one argument for `/cd`, `/add-dir` and `/plugin install`
+  instead of being split at the space. A quote mid-token and backslashes are left literal, so
+  `what's` and `C:\Users\me` are unaffected. (CC 2.1.339-028)
+
 ## 0.85.64 (2026-12-07)
 
 - Version sync with Mipham Code CLI 0.85.64
