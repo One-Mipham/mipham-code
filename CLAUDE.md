@@ -73,7 +73,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **跨代接力（handoff）** `/crsi handoff` — `core/crsi-handoff.ts`：单步点火量具（Weco Level 2）—— 把合并前与合并后的脚手架当两个改进器，同模型 / skill / 任务电池各跑一遍，两臂**只让常驻教训块不同**（旧 = `git show <since>^:apps/cli/crsi-lessons.md`，新 = 工作树文件，均过同一 `selectResidentLessons` 选择点）；配对差均值 vs `max(20, 2×噪声)` 出四态 `better|not-better|inconclusive|unmeasurable`（n=1 恒 `inconclusive`，`null ≠ 0 ≠ 100`）；`--since` 默认取最后一条 `filePath === crsi-lessons.md` 的 probation 记录，信号按归一化标题防泄漏选入；**饱和电池**（每题基线恒过）判 `no-headroom` 并另给次级「伤害差」读数，**永不进裁决**；sealed 结构上不进（`loadPerformanceTasks()` 只取 gate）；只记台账 `~/.mipham/crsi/handoffs.jsonl`，**不拦合并**
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|handoff [--skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：6,164 测试（6,159 passed + 5 skipped，481 文件）
+测试：6,210 测试（6,205 passed + 5 skipped，483 文件）
 
 ---
 
@@ -111,7 +111,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 481 个测试文件，6164 个测试
+│   │   ├── test/               # 483 个测试文件，6210 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -137,7 +137,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6164 个测试）
+pnpm test         # vitest run（6210 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；~31 分钟，**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -340,10 +340,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 139     | 2314     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** 等                                                                                                 |
+| core            | 140     | 2354     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** 等                                                                                                 |
 | tools           | 44      | 769      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 364      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 62      | 661      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 63      | 667      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 15      | 144      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 238      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
@@ -363,7 +363,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 25      | 172      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **481** | **6164** | 0 失败（6,159 passed + 5 skipped，481 文件）                                                                                                                                                                                         |
+| **合计**        | **483** | **6210** | 0 失败（6,205 passed + 5 skipped，483 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

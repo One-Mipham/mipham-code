@@ -518,14 +518,12 @@ it('两臂相同 ⇒ inconclusive', async () => {
     k: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure,
     },
   })
@@ -538,14 +536,12 @@ it('基线每题全过 ⇒ no-headroom，且伤害差仍记录', async () => {
     k: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure,
     },
   })
@@ -563,14 +559,12 @@ it('一臂测量 null ⇒ 该对排除；0 对 ⇒ unmeasurable', async () => {
     k: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure,
     },
   })
@@ -584,14 +578,12 @@ it('空模型闸 failed ⇒ 该对排除', async () => {
     k: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure: vi.fn().mockResolvedValue(bad),
     },
   })
@@ -629,14 +621,12 @@ it('预算在第二对前用尽 ⇒ pairsMeasured=1, budgetExhausted', async () 
     budget: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure,
     },
   })
@@ -656,14 +646,12 @@ it('把 damage 改成任意数，verdict 不变（伤害差永不进判定）', 
       k: 1,
       now: 't',
       deps: {
-        produce: vi
-          .fn()
-          .mockResolvedValue({
-            filePath: 'f',
-            originalContent: 'o',
-            newContent: 'n',
-            description: 'd',
-          }),
+        produce: vi.fn().mockResolvedValue({
+          filePath: 'f',
+          originalContent: 'o',
+          newContent: 'n',
+          description: 'd',
+        }),
         measure,
       },
     })
@@ -688,14 +676,12 @@ it('token 部分缺失 ⇒ tokens null，tokenAccounting 降级', async () => {
     k: 1,
     now: 't',
     deps: {
-      produce: vi
-        .fn()
-        .mockResolvedValue({
-          filePath: 'f',
-          originalContent: 'o',
-          newContent: 'n',
-          description: 'd',
-        }),
+      produce: vi.fn().mockResolvedValue({
+        filePath: 'f',
+        originalContent: 'o',
+        newContent: 'n',
+        description: 'd',
+      }),
       measure: vi.fn().mockResolvedValue(noTokens),
     },
   })
