@@ -11,9 +11,17 @@ import {
   readLessonsAt,
   renderLessonsBlock,
   resolveHandoffTarget,
+  runHandoff,
   selectEligibleSignals,
   type HandoffRecord,
+  type PreparedHandoff,
 } from '../../src/core/crsi-handoff'
+import type { Llm } from '../../src/providers/llm'
+import type {
+  PerformanceTask,
+  SkillDeltaSample,
+  TaskEvidence,
+} from '../../src/core/task-performance'
 import { LESSONS_FILE, loadAlwaysOnLessonsBlock } from '../../src/core/crsi-producer'
 import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -279,5 +287,200 @@ describe('readLessonsAt（默认 git 实现）', () => {
       .mockReturnValueOnce('')
       .mockReturnValueOnce('## a: x\n')
     expect(readLessonsAt('/r', 'abc')).toEqual({ content: '## a: x' })
+  })
+})
+
+const sample = (
+  base: number[],
+  post: number[],
+  evidence?: TaskEvidence[],
+  tokens = 10,
+): SkillDeltaSample => ({
+  skillName: 'safe-coding',
+  baselineScores: base,
+  postScores: post,
+  baselineTokens: base.map(() => tokens),
+  postTokens: post.map(() => tokens),
+  ...(evidence ? { taskEvidence: evidence } : {}),
+})
+
+const prepared = (over: Partial<PreparedHandoff> = {}): PreparedHandoff => ({
+  root: '/r',
+  skillName: 'safe-coding',
+  sinceCommit: 'abc',
+  targetFile: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+  oldContent: '## a: x\n- 严重度: critical\n- 建议: s\n',
+  newContent: '## a: x\n- 严重度: critical\n- 建议: s\n\n## b: y\n- 严重度: critical\n- 建议: t\n',
+  oldBlock: 'OLD',
+  newBlock: 'NEW',
+  identical: false,
+  oldLessons: { count: 1, chars: 10 },
+  newLessons: { count: 2, chars: 20, dirty: false },
+  eligible: [{ category: 'p', title: 'c', suggestion: 's', evidence: [] }],
+  requested: 1,
+  tasks: [{ id: 't1' } as PerformanceTask],
+  ...over,
+})
+
+const two = (): PreparedHandoff =>
+  prepared({
+    eligible: [
+      { category: 'p', title: 'c', suggestion: 's', evidence: [] },
+      { category: 'p', title: 'd', suggestion: 's', evidence: [] },
+    ],
+    requested: 2,
+  })
+const ev = (base: [number, number], post: [number, number]) => [
+  { id: 't1', basePass: base[0], baseSeen: 1, postPass: post[0], postSeen: 1 },
+  { id: 't2', basePass: base[1], baseSeen: 1, postPass: post[1], postSeen: 1 },
+]
+const prop = () =>
+  vi.fn().mockResolvedValue({
+    filePath: 'f',
+    originalContent: 'o',
+    newContent: 'n',
+    description: 'd',
+  })
+
+describe('runHandoff', () => {
+  it('两臂都更高、headroom 存在 ⇒ better', async () => {
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce(sample([50], [50], ev([0, 1], [0, 1])))
+      .mockResolvedValueOnce(sample([50], [70], ev([0, 1], [0, 1])))
+      .mockResolvedValueOnce(sample([50], [50], ev([0, 1], [0, 1])))
+      .mockResolvedValueOnce(sample([50], [70], ev([0, 1], [0, 1])))
+    const rec = await runHandoff(two(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.aggregate.verdict).toBe('better')
+  })
+
+  it('两臂相同 ⇒ inconclusive', async () => {
+    const measure = vi.fn().mockResolvedValue(sample([50], [50], ev([0, 1], [0, 1])))
+    const rec = await runHandoff(two(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.aggregate.verdict).toBe('inconclusive')
+  })
+
+  it('基线每题全过 ⇒ no-headroom，且伤害差仍记录', async () => {
+    const measure = vi.fn().mockResolvedValue(sample([100], [50], ev([1, 1], [0, 1])))
+    const rec = await runHandoff(two(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.aggregate.verdict).toBe('unmeasurable')
+    expect(rec.reason).toBe('no-headroom')
+    expect(rec.aggregate.damageNew).toBeGreaterThan(0)
+  })
+
+  it('一臂测量 null ⇒ 该对排除；0 对 ⇒ unmeasurable', async () => {
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce(sample([50], [50], ev([0, 1], [0, 1])))
+      .mockResolvedValueOnce(null)
+    const rec = await runHandoff(prepared(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.pairs[0]?.reason).toBe('measure-null')
+    expect(rec.aggregate.verdict).toBe('unmeasurable')
+  })
+
+  it('空模型闸 failed ⇒ 该对排除', async () => {
+    const bad = { ...sample([50], [50], ev([0, 1], [0, 1])), nullModelPassed: 1, nullModelTotal: 4 }
+    const rec = await runHandoff(prepared(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure: vi.fn().mockResolvedValue(bad) },
+    })
+    expect(rec.pairs[0]?.reason).toBe('null-model')
+  })
+
+  it('eligible=0 ⇒ no-eligible-signals，零次 produce', async () => {
+    const produce = vi.fn()
+    const rec = await runHandoff(prepared({ eligible: [] }), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce, measure: vi.fn() },
+    })
+    expect(rec.reason).toBe('no-eligible-signals')
+    expect(produce).not.toHaveBeenCalled()
+  })
+
+  it('identical ⇒ identical-scaffold，零次 produce/measure', async () => {
+    const produce = vi.fn()
+    const measure = vi.fn()
+    const rec = await runHandoff(prepared({ identical: true }), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce, measure },
+    })
+    expect(rec.reason).toBe('identical-scaffold')
+    expect(produce).not.toHaveBeenCalled()
+    expect(measure).not.toHaveBeenCalled()
+  })
+
+  it('预算在第二对前用尽 ⇒ pairsMeasured=1, budgetExhausted', async () => {
+    const measure = vi.fn().mockResolvedValue(sample([50], [50], ev([0, 1], [0, 1])))
+    const rec = await runHandoff(two(), {} as Llm, {
+      k: 1,
+      budget: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.measured).toBe(1)
+    expect(rec.budgetExhausted).toBe(true)
+  })
+
+  it('把 damage 改成任意数，verdict 不变（伤害差永不进判定）', async () => {
+    const runWith = async (evidence: TaskEvidence[]) => {
+      const measure = vi
+        .fn()
+        .mockResolvedValueOnce(sample([50], [50], evidence))
+        .mockResolvedValueOnce(sample([50], [80], evidence))
+        .mockResolvedValueOnce(sample([50], [50], evidence))
+        .mockResolvedValueOnce(sample([50], [80], evidence))
+      const rec = await runHandoff(two(), {} as Llm, {
+        k: 1,
+        now: 't',
+        deps: { produce: prop(), measure },
+      })
+      return { verdict: rec.aggregate.verdict, damage: rec.aggregate.damageNew }
+    }
+    const clean = await runWith(ev([0, 1], [0, 1]))
+    const damaged = await runWith(ev([1, 0], [0, 0]))
+    expect(clean.verdict).toBe('better')
+    expect(damaged.verdict).toBe('better')
+    expect(clean.damage).toBe(0)
+    expect(damaged.damage).toBeGreaterThan(0)
+  })
+
+  it('token 部分缺失 ⇒ tokens null，tokenAccounting 降级', async () => {
+    const noTokens = {
+      skillName: 'safe-coding',
+      baselineScores: [50],
+      postScores: [80],
+      taskEvidence: ev([0, 1], [0, 1]),
+    }
+    const rec = await runHandoff(prepared(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure: vi.fn().mockResolvedValue(noTokens) },
+    })
+    expect(rec.aggregate.tokensOld).toBeNull()
+    expect(rec.aggregate.tokenAccounting).toBe('none')
+  })
+
+  it('源码不含合并闸/待批准状态的引用（结构性守卫）', () => {
+    const src = readFileSync(join(import.meta.dirname, '../../src/core/crsi-handoff.ts'), 'utf-8')
+    expect(src).not.toMatch(/crsi-modify|approvePending|setPendingVerdict|setPendingProbation/)
   })
 })

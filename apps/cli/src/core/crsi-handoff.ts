@@ -5,6 +5,7 @@
  * 设计见 `docs/superpowers/specs/2026-12-10-crsi-handoff-design.md`。
  */
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
@@ -12,19 +13,30 @@ import {
   collectSkillFiles,
   extractCrsiLessonSummaries,
   LESSONS_FILE,
+  produceProseProposal,
   selectResidentLessons,
   type CrsiSignal,
+  type ProseTargetContextProvider,
 } from './crsi-producer'
 import { readSignals } from './crsi-inbox'
-import { computeMinEffect } from './improvement-track'
+import {
+  buildImprovementReport,
+  computeMinEffect,
+  normalizeProblemKey,
+  readImprovements,
+  renderSimBlock,
+} from './improvement-track'
 import { miphamHome } from './paths'
 import { appendRegularFileSync, readRegularFileSync } from '../shared/regular-file'
 import {
   loadPerformanceTasks,
+  measureSkillDeltaRepeated,
   resolveSkillName,
   type PerformanceTask,
+  type SkillDeltaSample,
   type TaskEvidence,
 } from './task-performance'
+import type { Llm } from '../providers/llm'
 
 export type HandoffVerdict = 'better' | 'not-better' | 'inconclusive' | 'unmeasurable'
 
@@ -359,6 +371,259 @@ export function prepareHandoff(input: {
       eligible: selectEligibleSignals(readSig(), old.content ?? '', newContent, input.requested),
       requested: input.requested,
       tasks,
+    },
+  }
+}
+
+// ── 运行阶段：两臂、预算、headroom、聚合 ──
+
+export interface HandoffRunOptions {
+  k: number
+  budget?: number
+  model?: string
+  now: string
+  deps?: {
+    produce?: typeof produceProseProposal
+    measure?: typeof measureSkillDeltaRepeated
+  }
+}
+
+/** 两臂 token 只有两个数组都在时才算数；缺席 = null（绝不补 0）。 */
+function tokensOf(sample: SkillDeltaSample): number | null {
+  if (!sample.baselineTokens || !sample.postTokens) return null
+  return (
+    sample.baselineTokens.reduce((a, b) => a + b, 0) + sample.postTokens.reduce((a, b) => a + b, 0)
+  )
+}
+
+function signalKeyOf(signal: CrsiSignal): string {
+  return `${signal.category}::${signal.title}`
+}
+
+/**
+ * 跑一次 handoff：两臂只差 `lessonsBlock`，模型、目标 skill、SIM 块与任务电池全部冻住。
+ * 证据只进台账；判定里的 `better` 要求 n≥2 且配对均值差过 `max(20, 2×噪声)`。
+ */
+export async function runHandoff(
+  prepared: PreparedHandoff,
+  llm: Llm,
+  opts: HandoffRunOptions,
+): Promise<HandoffRecord> {
+  const base: HandoffRecord = {
+    id: randomUUID(),
+    timestamp: opts.now,
+    skillName: prepared.skillName,
+    sinceCommit: prepared.sinceCommit,
+    oldLessons: prepared.oldLessons,
+    newLessons: prepared.newLessons,
+    requested: prepared.requested,
+    eligible: prepared.eligible.length,
+    measured: 0,
+    k: opts.k,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.budget !== undefined ? { budget: opts.budget } : {}),
+    budgetExhausted: false,
+    headroom: 'unknown',
+    pairs: [],
+    aggregate: {
+      meanDiff: null,
+      noise: null,
+      noiseUnestimated: false,
+      minEffect: null,
+      verdict: 'unmeasurable',
+      tokensOld: null,
+      tokensNew: null,
+      tokenAccounting: 'none',
+      damageOld: null,
+      damageNew: null,
+      damageDiff: null,
+    },
+  }
+
+  if (prepared.identical) return { ...base, reason: 'identical-scaffold' }
+  if (prepared.eligible.length === 0) return { ...base, reason: 'no-eligible-signals' }
+
+  const produce = opts.deps?.produce ?? produceProseProposal
+  const measure = opts.deps?.measure ?? measureSkillDeltaRepeated
+  // 两臂共用同一份目标上下文 —— 唯一允许变化的只有 lessonsBlock。
+  const targetOf: ProseTargetContextProvider = () => ({
+    simBlock: renderSimBlock(readImprovements(), undefined, {
+      model: opts.model,
+      skill: prepared.skillName,
+    }),
+    taskIds: prepared.tasks.map((t) => t.id),
+  })
+
+  const pairs: HandoffPairReading[] = []
+  const diffs: number[] = []
+  const countedEvidence: TaskEvidence[] = []
+  let spent = 0
+  let budgetExhausted = false
+
+  for (const signal of prepared.eligible) {
+    if (opts.budget !== undefined && spent >= opts.budget) {
+      budgetExhausted = true
+      break
+    }
+
+    const reading: HandoffPairReading = {
+      signalKey: signalKeyOf(signal),
+      measurable: false,
+      deltaOld: null,
+      deltaNew: null,
+      diff: null,
+      tokensOld: null,
+      tokensNew: null,
+      nullModel: 'untested',
+      damageOld: null,
+      damageNew: null,
+      damageDiff: null,
+    }
+
+    let failed: HandoffPairReading['reason']
+    const arms: Array<{ block: string; side: 'old' | 'new' }> = [
+      { block: prepared.oldBlock, side: 'old' },
+      { block: prepared.newBlock, side: 'new' },
+    ]
+    const armReadings: Array<{
+      delta: number
+      tokens: number | null
+      damage: number | null
+      nullModel: 'passed' | 'failed' | 'untested'
+      evidence?: TaskEvidence[]
+    }> = []
+    const pairEvidence: TaskEvidence[] = []
+
+    for (const arm of arms) {
+      const proposal = await produce(
+        signal,
+        llm,
+        [prepared.targetFile],
+        (p) => readFileSync(join(prepared.root, p), 'utf-8'),
+        arm.block,
+        targetOf,
+      )
+      if (!proposal) {
+        failed = 'proposal-null'
+        break
+      }
+      const sample = await measure(
+        llm,
+        {
+          filePath: prepared.targetFile,
+          originalContent: proposal.originalContent,
+          newContent: proposal.newContent,
+        },
+        { k: opts.k },
+      )
+      if (!sample) {
+        failed = 'measure-null'
+        break
+      }
+      const report = buildImprovementReport(sample, [prepared.targetFile], undefined, {
+        problemKey: normalizeProblemKey(`handoff: ${signal.category}: ${signal.title}`),
+        rationale: 'handoff arm',
+        ...(opts.model ? { model: opts.model } : {}),
+      })
+      armReadings.push({
+        delta: report.deltaMean,
+        tokens: tokensOf(sample),
+        damage: computeDamage(sample.taskEvidence),
+        nullModel: report.nullModelGate ?? 'untested',
+      })
+      if (report.nullModelGate === 'failed') {
+        failed = 'null-model'
+        break
+      }
+      if (sample.taskEvidence) pairEvidence.push(...sample.taskEvidence)
+    }
+
+    if (failed) {
+      reading.reason = failed
+      pairs.push(reading)
+      continue
+    }
+
+    const [oldR, newR] = armReadings as [(typeof armReadings)[0], (typeof armReadings)[0]]
+    reading.measurable = true
+    reading.deltaOld = oldR.delta
+    reading.deltaNew = newR.delta
+    reading.diff = newR.delta - oldR.delta
+    reading.tokensOld = oldR.tokens
+    reading.tokensNew = newR.tokens
+    reading.nullModel =
+      oldR.nullModel === 'passed' && newR.nullModel === 'passed' ? 'passed' : 'untested'
+    reading.damageOld = oldR.damage
+    reading.damageNew = newR.damage
+    reading.damageDiff =
+      oldR.damage !== null && newR.damage !== null ? oldR.damage - newR.damage : null
+    pairs.push(reading)
+    diffs.push(reading.diff)
+    countedEvidence.push(...pairEvidence)
+    spent += (oldR.tokens ?? 0) + (newR.tokens ?? 0)
+  }
+
+  const headroomEvidence = countedEvidence.filter((e) => e.baseSeen > 0)
+  let headroom: Headroom = 'unknown'
+  if (headroomEvidence.length > 0) {
+    headroom = headroomEvidence.some((e) => e.basePass < e.baseSeen) ? 'ok' : 'none'
+  }
+
+  const stats = pairedStats(diffs)
+  const countable = pairs.filter((p) => p.measurable)
+  const tokenPairs = countable.map((p) => [p.tokensOld, p.tokensNew] as const)
+  const allTokens = tokenPairs.length > 0 && tokenPairs.every(([a, b]) => a !== null && b !== null)
+  const anyTokens = tokenPairs.some(([a, b]) => a !== null || b !== null)
+  const tokenAccounting: HandoffRecord['aggregate']['tokenAccounting'] = allTokens
+    ? 'full'
+    : anyTokens
+      ? 'partial'
+      : 'none'
+  const tokenSum = (side: 'tokensOld' | 'tokensNew'): number | null =>
+    allTokens ? countable.reduce((acc, p) => acc + (p[side] ?? 0), 0) : null
+
+  const damageSum = (side: 'damageOld' | 'damageNew'): number | null =>
+    countable.length > 0 && countable.every((p) => p[side] !== null)
+      ? countable.reduce((acc, p) => acc + (p[side] ?? 0), 0)
+      : null
+  const damageOld = damageSum('damageOld')
+  const damageNew = damageSum('damageNew')
+  const damageDiff = damageOld !== null && damageNew !== null ? damageOld - damageNew : null
+
+  const verdict = classifyHandoff({
+    meanDiff: stats.mean,
+    noise: stats.noise,
+    n: stats.n,
+    headroom,
+  })
+  const reason: HandoffUnmeasurableReason | undefined =
+    headroom === 'none'
+      ? 'no-headroom'
+      : stats.n === 0
+        ? budgetExhausted
+          ? 'budget-exhausted'
+          : 'all-pairs-unmeasurable'
+        : undefined
+
+  return {
+    ...base,
+    measured: countable.length,
+    budgetExhausted,
+    headroom,
+    ...(reason ? { reason } : {}),
+    pairs,
+    aggregate: {
+      meanDiff: stats.mean,
+      noise: stats.noise,
+      noiseUnestimated: stats.noiseUnestimated,
+      minEffect: stats.n === 0 ? null : computeMinEffect(stats.noise ?? 0),
+      verdict,
+      tokensOld: tokenSum('tokensOld'),
+      tokensNew: tokenSum('tokensNew'),
+      tokenAccounting,
+      damageOld,
+      damageNew,
+      damageDiff,
     },
   }
 }
