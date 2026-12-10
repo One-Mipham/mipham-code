@@ -3,6 +3,16 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.66 (2026-12-10)
+
+- Version sync with Mipham Code CLI 0.85.66
+- Added: `/crsi handoff` — a Weco Level-2 ignition gauge that pits the pre-merge and
+  post-merge resident-lesson block against each other as two improvers over the same
+  model, skill and frozen task battery. `better` needs a paired mean diff over
+  `max(20, 2×noise)`; a saturated battery reads `no-headroom` with a secondary damage
+  reading that never enters the verdict; truncated or instrument-failed runs cap at
+  `inconclusive`; evidence is ledger-only and never blocks a merge.
+
 ## 0.85.65 (2026-12-10)
 
 - Version sync with Mipham Code CLI 0.85.65

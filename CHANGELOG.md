@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.66] — 2026-12-10
+
+### Added
+
+- **`/crsi handoff` 点火量具（Weco Level 2）** —— 把合并前/后的脚手架当作两个改进器，两臂只差
+  常驻教训块（模型、目标 skill、SIM 块、任务电池与 k 全部冻住），配对均值差过
+  `max(20, 2×配对噪声)` 才判 `better`。饱和电池（基线每题全过）判 `unmeasurable (no-headroom)`，
+  另给「伤害差」次级读数（永不进裁决）；预算截断或存在不可测对时判定上限 `inconclusive`；
+  sealed 题结构上不参与；证据只记台账 `~/.mipham/crsi/handoffs.jsonl`，不拦合并。
+
 ## [0.85.65] — 2026-12-10
 
 ### Fixed
