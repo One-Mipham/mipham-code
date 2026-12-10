@@ -8404,8 +8404,54 @@ export function looksLikeSlashCommand(input: string): boolean {
   return input.trim().startsWith('/')
 }
 
+/**
+ * Split a slash-command line into argv-style tokens.
+ *
+ * Whitespace-separated, but a token that *starts* with `"` or `'` is taken
+ * whole, so a path pasted or dragged in from the OS (`/cd "/Users/me/My
+ * Project"`) survives the space instead of being torn at it (CC 2.1.339-028).
+ *
+ * Two boundaries are deliberate:
+ *  - a quote in the *middle* of a token is literal, so `what's` / `it's` stay
+ *    words rather than opening an unterminated quote that swallows the rest;
+ *  - backslashes are left untouched, so a Windows path (`C:\Users\me`) is not
+ *    read as an escape sequence.
+ *
+ * An unterminated quote runs to the end of the line rather than throwing.
+ */
+function splitCommandArgs(input: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let has = false // a token is in progress (distinguishes `""` from no token)
+  let quote: '"' | "'" | null = null
+  for (const ch of input) {
+    if (quote !== null) {
+      if (ch === quote) quote = null
+      else cur += ch
+      continue
+    }
+    if ((ch === '"' || ch === "'") && !has) {
+      quote = ch
+      has = true
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (has) {
+        out.push(cur)
+        cur = ''
+        has = false
+      }
+      continue
+    }
+    cur += ch
+    has = true
+  }
+  if (has) out.push(cur)
+  return out
+}
+
 export function parseSlashCommand(input: string): { command: string; args: string[] } {
-  const parts = input.trim().split(/\s+/)
+  const parts = splitCommandArgs(input)
   const command = parts[0]?.toLowerCase() || ''
   const args = parts.slice(1)
   return { command, args }

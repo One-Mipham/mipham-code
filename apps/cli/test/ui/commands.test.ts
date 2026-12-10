@@ -1354,6 +1354,39 @@ describe('slash command public API', () => {
     })
   })
 
+  it('parseSlashCommand keeps a quoted path whole (dragged-in path)', () => {
+    // A path dragged in from the OS arrives quoted; a bare split tore it at the
+    // space and the command received `"/Users/me/My` (CC 2.1.339-028).
+    expect(parseSlashCommand('/cd "/Users/me/My Project"')).toEqual({
+      command: '/cd',
+      args: ['/Users/me/My Project'],
+    })
+    expect(parseSlashCommand("/add-dir '/c/Program Files'")).toEqual({
+      command: '/add-dir',
+      args: ['/c/Program Files'],
+    })
+    // Empty quoted token still counts as an argument (not silently dropped).
+    expect(parseSlashCommand('/cd ""')).toEqual({ command: '/cd', args: [''] })
+  })
+
+  it('parseSlashCommand leaves mid-token quotes and backslashes literal', () => {
+    // An apostrophe inside a word is not the start of a quote.
+    expect(parseSlashCommand("/goal fix what's broken")).toEqual({
+      command: '/goal',
+      args: ['fix', "what's", 'broken'],
+    })
+    // Backslashes survive, so a Windows path is not read as an escape.
+    expect(parseSlashCommand('/cd C:\\Users\\me')).toEqual({
+      command: '/cd',
+      args: ['C:\\Users\\me'],
+    })
+    // An unterminated quote runs to end of line rather than throwing.
+    expect(parseSlashCommand('/cd "/unterminated path')).toEqual({
+      command: '/cd',
+      args: ['/unterminated path'],
+    })
+  })
+
   it('getCommand returns undefined for unknown commands', () => {
     expect(getCommand('/nonexistent-command-xyz')).toBeUndefined()
   })
