@@ -2318,8 +2318,11 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
     ...(model ? { model } : {}),
     now: new Date().toISOString(),
   })
-  appendHandoffRecord(record)
-  return { content: `${renderHandoffReport(record)}\n台账: ${handoffPath()}` }
+  const written = appendHandoffRecord(record)
+  const ledgerLine = written
+    ? `台账: ${handoffPath()}`
+    : `台账未写入: ${handoffPath()} 不是普通文件（本次读数只在上方）`
+  return { content: `${renderHandoffReport(record)}\n${ledgerLine}` }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {

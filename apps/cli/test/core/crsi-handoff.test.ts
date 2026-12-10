@@ -32,6 +32,12 @@ import { tmpdir } from 'node:os'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 
+const { readImprovementsMock } = vi.hoisted(() => ({ readImprovementsMock: vi.fn(() => []) }))
+vi.mock('../../src/core/improvement-track', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/improvement-track')>()
+  return { ...actual, readImprovements: readImprovementsMock }
+})
+
 const sig = (category: string, title: string) => ({
   category,
   title,
@@ -145,6 +151,17 @@ describe('classifyHandoff', () => {
     expect(classifyHandoff({ meanDiff: 30, noise: 20, n: 2, headroom: 'ok' })).toBe('inconclusive')
     expect(classifyHandoff({ meanDiff: 40, noise: 20, n: 2, headroom: 'ok' })).toBe('better')
   })
+  it('覆盖不完整（预算截断 / 有对不可测）⇒ 不给出 better 或 not-better', () => {
+    expect(
+      classifyHandoff({ meanDiff: 99, noise: 0, n: 2, headroom: 'ok', coverageComplete: false }),
+    ).toBe('inconclusive')
+    expect(
+      classifyHandoff({ meanDiff: -99, noise: 0, n: 2, headroom: 'ok', coverageComplete: false }),
+    ).toBe('inconclusive')
+    expect(
+      classifyHandoff({ meanDiff: 99, noise: 0, n: 2, headroom: 'ok', coverageComplete: true }),
+    ).toBe('better')
+  })
 })
 
 describe('handoff 台账', () => {
@@ -156,9 +173,13 @@ describe('handoff 台账', () => {
       skillName: 'safe-coding',
       sinceCommit: 'abc',
     } as HandoffRecord
-    appendHandoffRecord(rec, file)
+    expect(appendHandoffRecord(rec, file)).toBe(true)
     writeFileSync(file, readFileSync(file, 'utf-8') + 'not json\n')
     expect(readHandoffs(file).map((r) => r.id)).toEqual(['1'])
+  })
+  it('路径存在但不是普通文件 ⇒ 返回 false，不假装写入', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'handoff-ledger-dir-'))
+    expect(appendHandoffRecord({ id: 'x' } as HandoffRecord, dir)).toBe(false)
   })
   it('默认路径落在 ~/.mipham/crsi/handoffs.jsonl', () => {
     expect(handoffPath()).toMatch(/crsi[\\/]handoffs\.jsonl$/)
@@ -332,6 +353,16 @@ const two = (): PreparedHandoff =>
     ],
     requested: 2,
   })
+
+const three = (): PreparedHandoff =>
+  prepared({
+    eligible: [
+      { category: 'p', title: 'c', suggestion: 's', evidence: [] },
+      { category: 'p', title: 'd', suggestion: 's', evidence: [] },
+      { category: 'p', title: 'e', suggestion: 's', evidence: [] },
+    ],
+    requested: 3,
+  })
 const ev = (base: [number, number], post: [number, number]) => [
   { id: 't1', basePass: base[0], baseSeen: 1, postPass: post[0], postSeen: 1 },
   { id: 't2', basePass: base[1], baseSeen: 1, postPass: post[1], postSeen: 1 },
@@ -440,6 +471,58 @@ describe('runHandoff', () => {
     })
     expect(rec.measured).toBe(1)
     expect(rec.budgetExhausted).toBe(true)
+  })
+
+  it('预算截断（2 对强正差、第 3 对被砍）⇒ inconclusive，不是 better', async () => {
+    const old = () => sample([50], [50], ev([0, 1], [0, 1]))
+    const better = () => sample([50], [80], ev([0, 1], [0, 1]))
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce(old())
+      .mockResolvedValueOnce(better())
+      .mockResolvedValueOnce(old())
+      .mockResolvedValueOnce(better())
+    const rec = await runHandoff(three(), {} as Llm, {
+      k: 1,
+      budget: 80,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.budgetExhausted).toBe(true)
+    expect(rec.measured).toBe(2)
+    expect(rec.aggregate.meanDiff).toBe(30)
+    expect(rec.aggregate.verdict).toBe('inconclusive')
+  })
+
+  it('有对因测量失败被排除（剩 2 对强正差）⇒ inconclusive，不是 better', async () => {
+    const old = () => sample([50], [50], ev([0, 1], [0, 1]))
+    const better = () => sample([50], [80], ev([0, 1], [0, 1]))
+    const measure = vi
+      .fn()
+      .mockResolvedValueOnce(old())
+      .mockResolvedValueOnce(better())
+      .mockResolvedValueOnce(old())
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(old())
+      .mockResolvedValueOnce(better())
+    const rec = await runHandoff(three(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(rec.pairs[1]?.reason).toBe('measure-null')
+    expect(rec.aggregate.verdict).toBe('inconclusive')
+  })
+
+  it('SIM 块只冻结一次（两臂共享同一份，不被中途重读）', async () => {
+    readImprovementsMock.mockClear()
+    const measure = vi.fn().mockResolvedValue(sample([50], [50], ev([0, 1], [0, 1])))
+    await runHandoff(two(), {} as Llm, {
+      k: 1,
+      now: 't',
+      deps: { produce: prop(), measure },
+    })
+    expect(readImprovementsMock).toHaveBeenCalledTimes(1)
   })
 
   it('把 damage 改成任意数，verdict 不变（伤害差永不进判定）', async () => {
@@ -552,6 +635,33 @@ describe('renderHandoffReport', () => {
     expect(text).toContain('伤害差（非点火证据）')
     expect(text).toContain('不拦合并')
     expect(text).toContain('unmeasurable')
+  })
+
+  it('token 记账完整度写在报告里（不完整 ⇒ budget 只是近似止损）', () => {
+    const text = renderHandoffReport({
+      ...record(),
+      aggregate: { ...record().aggregate, tokenAccounting: 'none' },
+    })
+    expect(text).toContain('token 记账: none')
+    expect(text).toContain('近似止损')
+  })
+
+  it('k<3 ⇒ 标注统计功效不足；结尾声明信号防泄漏的残留风险', () => {
+    const text = renderHandoffReport(record())
+    expect(text).toContain('统计功效不足')
+    expect(text).toContain('残留风险')
+  })
+
+  it('覆盖不完整且判定 inconclusive ⇒ 报告说明降级原因', () => {
+    const { reason: _drop, ...rest } = record()
+    const text = renderHandoffReport({
+      ...rest,
+      measured: 1,
+      headroom: 'ok',
+      budgetExhausted: true,
+      aggregate: { ...record().aggregate, verdict: 'inconclusive', meanDiff: 30 },
+    })
+    expect(text).toContain('覆盖不完整')
   })
 })
 

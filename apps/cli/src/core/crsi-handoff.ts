@@ -175,14 +175,26 @@ export function classifyHandoff(input: {
   noise: number | null
   n: number
   headroom: Headroom
+  /**
+   * 覆盖是否完整：预算截断或存在不可测对时，已测那部分只能作读数，
+   * 不得给出 `better`/`not-better`（spec §5 反目标：截断/量具故障的运行给出 better 算失败）。
+   */
+  coverageComplete?: boolean
 }): HandoffVerdict {
   if (input.headroom === 'none') return 'unmeasurable'
   if (input.n === 0 || input.meanDiff === null) return 'unmeasurable'
   if (input.n === 1) return 'inconclusive'
   const threshold = computeMinEffect(input.noise ?? 0)
-  if (input.meanDiff >= threshold) return 'better'
-  if (input.meanDiff <= -threshold) return 'not-better'
-  return 'inconclusive'
+  const directional: HandoffVerdict =
+    input.meanDiff >= threshold
+      ? 'better'
+      : input.meanDiff <= -threshold
+        ? 'not-better'
+        : 'inconclusive'
+  if ((input.coverageComplete ?? true) === false && directional !== 'inconclusive') {
+    return 'inconclusive'
+  }
+  return directional
 }
 
 /** 台账路径：`~/.mipham/crsi/handoffs.jsonl`。 */
@@ -190,10 +202,13 @@ export function handoffPath(): string {
   return miphamHome('crsi', 'handoffs.jsonl')
 }
 
-/** 追加一条读数。原子写、0600；每次运行一条，`id`/`timestamp` 区分。 */
-export function appendHandoffRecord(record: HandoffRecord, path = handoffPath()): void {
+/**
+ * 追加一条读数。原子写、0600；每次运行一条，`id`/`timestamp` 区分。
+ * 返回是否真的写入 —— 路径存在但不是普通文件时 `false`，调用方不得印「台账: 路径」。
+ */
+export function appendHandoffRecord(record: HandoffRecord, path = handoffPath()): boolean {
   mkdirSync(dirname(path), { recursive: true })
-  appendRegularFileSync(path, JSON.stringify(record) + '\n', { mode: 0o600 })
+  return appendRegularFileSync(path, JSON.stringify(record) + '\n', { mode: 0o600 })
 }
 
 /** 读台账；坏行跳过（与 signal-inbox 同一口径）。 */
@@ -446,13 +461,15 @@ export async function runHandoff(
   const produce = opts.deps?.produce ?? produceProseProposal
   const measure = opts.deps?.measure ?? measureSkillDeltaRepeated
   // 两臂共用同一份目标上下文 —— 唯一允许变化的只有 lessonsBlock。
-  const targetOf: ProseTargetContextProvider = () => ({
+  // SIM 块在开跑前**只读一次**（spec §8.3）：中途重读会让两臂看到不同的台账。
+  const frozenTarget = {
     simBlock: renderSimBlock(readImprovements(), undefined, {
       model: opts.model,
       skill: prepared.skillName,
     }),
     taskIds: prepared.tasks.map((t) => t.id),
-  })
+  }
+  const targetOf: ProseTargetContextProvider = () => frozenTarget
 
   const pairs: HandoffPairReading[] = []
   const diffs: number[] = []
@@ -590,11 +607,13 @@ export async function runHandoff(
   const damageNew = damageSum('damageNew')
   const damageDiff = damageOld !== null && damageNew !== null ? damageOld - damageNew : null
 
+  const coverageComplete = countable.length === prepared.eligible.length && !budgetExhausted
   const verdict = classifyHandoff({
     meanDiff: stats.mean,
     noise: stats.noise,
     n: stats.n,
     headroom,
+    coverageComplete,
   })
   const reason: HandoffUnmeasurableReason | undefined =
     headroom === 'none'
@@ -645,6 +664,9 @@ export function renderHandoffReport(record: HandoffRecord): string {
     `旧脚手架: ${record.oldLessons.count} 条常驻 / ${record.oldLessons.chars} 字符 · 新脚手架: ${record.newLessons.count} 条常驻 / ${record.newLessons.chars} 字符${record.newLessons.dirty ? '（工作树已修改）' : ''}`,
     `配对: requested ${record.requested} · eligible ${record.eligible} · measured ${record.measured}${record.budgetExhausted ? ' · 预算用尽' : ''}`,
   ]
+  if (record.k < 3) {
+    lines.push(`⚠ k=${record.k} < 3：统计功效不足（结论多为 inconclusive，属诚实读数）`)
+  }
 
   record.pairs.forEach((p, i) => {
     if (!p.measurable) {
@@ -667,6 +689,17 @@ export function renderHandoffReport(record: HandoffRecord): string {
     )
   }
 
+  if (
+    a.verdict === 'inconclusive' &&
+    (record.measured < record.eligible || record.budgetExhausted)
+  ) {
+    lines.push('覆盖不完整（预算截断或存在不可测对）⇒ 判定上限 inconclusive，已测部分只作读数')
+  }
+
+  lines.push(
+    `token 记账: ${a.tokenAccounting}${a.tokenAccounting === 'full' ? '' : '（不完整 ⇒ budget 只是近似止损）'}`,
+  )
+
   if (a.damageOld !== null && a.damageNew !== null && a.damageDiff !== null) {
     const rel =
       a.damageDiff > 0
@@ -683,7 +716,7 @@ export function renderHandoffReport(record: HandoffRecord): string {
 
   lines.push(
     '',
-    '说明: better 才构成点火证据；inconclusive 是读数，不是失败；伤害差不是点火证据；本读数不拦合并。',
+    '说明: better 才构成点火证据；inconclusive 是读数，不是失败；伤害差不是点火证据；防泄漏按规范化标题覆盖旧或新教训，教训被完全重写且标题词全不剩属残留风险（不假装覆盖）；本读数不拦合并。',
   )
   return lines.join('\n')
 }

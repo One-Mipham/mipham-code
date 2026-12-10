@@ -52,7 +52,7 @@ beforeEach(() => {
   })
   prepare.mockReset().mockReturnValue({ ok: true, prepared: { skillName: 'safe-coding' } })
   run.mockReset().mockResolvedValue({ pairs: [], aggregate: { verdict: 'inconclusive' } })
-  append.mockReset()
+  append.mockReset().mockReturnValue(true)
   renderReport.mockReset().mockReturnValue('REPORT')
   renderPreview.mockReset().mockReturnValue('PREVIEW dry-run 调用 未写台账')
   handoffPath.mockReset().mockReturnValue('/home/me/.mipham/crsi/handoffs.jsonl')
@@ -101,6 +101,12 @@ describe('/crsi handoff', () => {
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ requested: 3 }))
     expect(append).toHaveBeenCalledTimes(1)
     expect(content).toContain('台账')
+  })
+
+  it('台账路径不是普通文件 ⇒ 明说未写入，不印「台账: 路径」', async () => {
+    append.mockReturnValue(false)
+    const { content } = await handoff()(mkCtx(), ['--skill', 'safe-coding'])
+    expect(content).toContain('台账未写入')
   })
 
   it('eligible=0 的读数仍追加台账（错误才不追加）', async () => {
