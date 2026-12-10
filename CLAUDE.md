@@ -5,7 +5,7 @@ prompt-exclude:
   - Provider 层（12 家，按字母序）
   - 工具层（33 个工具）
   - Skills 系统（28 个内置技能）
-  - Slash 命令系统（150 个）
+  - Slash 命令系统（151 个）
   - 记忆系统
   - 遥测与崩溃上报（T1 CLI 侧 + T1b 接收端）
   - 核心引擎
@@ -70,8 +70,9 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **任务表现评估 + 改进轨** `/crsi bench` — `core/task-performance.ts`（LLM 生成代码 → 冻结测试判定 → 分数；skill 注入）+ `core/improvement-track.ts`（多次采样 → 噪声自适应 `minEffect = max(20, 2×噪声)` → verdict improved/regressed/inconclusive + Wilson 改进率 + 台账 `~/.mipham/crsi/improvements.jsonl`）；`/crsi modify` 只拦 regressed（倒退才拦，因果归因/最小效应量/误提升预算/改进率四项）；空模型闸（空程序也能通过的题不计入改进，`improved` 降级为 `inconclusive`）；SIM（`problemKey`/`rationale` 按复发问题分组，`/crsi stats` 出视图）+ RSI Tax（逐采样 token 成本，`/crsi stats` 给合计与 0-token eval 基线；只记录不进裁决）。**量具三态**：`uncertain`（无文本且无 usage ⇒ 仪器故障）与 `fail` 分开计数，`measurable === false` 时分数是「未测得」而不是 100，`measureSkillDeltaRepeated` 返回 `null`、任务表现奖励源抛错
 - **捕获率 + 留出集** `/crsi bench --capture|--sealed` — `core/capture-rate.ts`（纯算术：`Σ(on−off)/Σ(100−off)`，headroom 与配对剔除、题级重采样区间；无题可计 ⇒ `null`，不是 0 也不是 1）+ `core/capture-measure.ts`（off/on 两臂编排 + 参考解臂零 LLM 本地判上界 + 正对照取 **off 臂**：真率非 null 时对照必然可算）。任务电池 17 题分 `gate`(14)/`sealed`(3)，**sealed 永不进裁定**（`--capture` 并排作过拟合旁证，`--sealed` 独立读面）
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照为 0 ∧ 每轮可测 ∧ 有率
+- **跨代接力（handoff）** `/crsi handoff` — `core/crsi-handoff.ts`：单步点火量具（Weco Level 2）—— 把合并前与合并后的脚手架当两个改进器，同模型 / skill / 任务电池各跑一遍，两臂**只让常驻教训块不同**（旧 = `git show <since>^:apps/cli/crsi-lessons.md`，新 = 工作树文件，均过同一 `selectResidentLessons` 选择点）；配对差均值 vs `max(20, 2×噪声)` 出四态 `better|not-better|inconclusive|unmeasurable`（n=1 恒 `inconclusive`，`null ≠ 0 ≠ 100`）；`--since` 默认取最后一条 `filePath === crsi-lessons.md` 的 probation 记录，信号按归一化标题防泄漏选入；**饱和电池**（每题基线恒过）判 `no-headroom` 并另给次级「伤害差」读数，**永不进裁决**；sealed 结构上不进（`loadPerformanceTasks()` 只取 gate）；只记台账 `~/.mipham/crsi/handoffs.jsonl`，**不拦合并**
 
-CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
+CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|handoff [--skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
 测试：6,164 测试（6,159 passed + 5 skipped，481 文件）
 
 ---
@@ -212,7 +213,7 @@ pnpm format       # Prettier
 
 **市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。**上游漂移（`/skill-doctor --check-upstream`）**：`skills/upstream.ts` 按记录里的 `owner/repo` + `path` 查 GitHub tree API 的当前 blob 摘要（每仓库一次 listing），分型 `current` / `changed` / `gone` / `unreachable` / `not-checkable` —— 网络失败不能读成「上游没变」，URL 安装没有可比较对象也不能读成「已是最新」；默认 doctor 路径不联网，显式 flag 才查，且比较对象是默认分支 tip 而非安装时的那个提交。
 
-### Slash 命令系统（150 个）
+### Slash 命令系统（151 个）
 
 按分类：Session & Identity / Workflow / Tools & Skills / Model & Provider / Project / Code Quality / History / GitHub / Environment / Account / Agents / Artifact / Other（总数随版本演进，以 `/help` 实际列出为准）。
 

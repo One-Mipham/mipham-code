@@ -69,6 +69,15 @@ import {
   splitLessonBlocks,
   pendingToInsights,
 } from '../core/crsi-inbox'
+import {
+  appendHandoffRecord,
+  handoffPath,
+  prepareHandoff,
+  renderHandoffPreview,
+  renderHandoffReport,
+  resolveHandoffTarget,
+  runHandoff,
+} from '../core/crsi-handoff'
 import { prefilterProposal } from '../core/proposal-guard'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
 import {
@@ -2231,6 +2240,86 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     lines.push('', `❌ 失败任务: ${report.failures.join(', ')}`)
   }
   return { content: lines.join('\n') }
+}
+
+function positiveIntArg(args: string[], flag: string, fallback: number): number {
+  const i = args.indexOf(flag)
+  if (i < 0) return fallback
+  const n = Number(args[i + 1])
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback
+}
+
+function optionalPositiveIntArg(args: string[], flag: string): number | undefined {
+  const i = args.indexOf(flag)
+  if (i < 0) return undefined
+  const n = Number(args[i + 1])
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : undefined
+}
+
+/**
+ * `/crsi handoff`：记录「合并后的脚手架是不是更好的改进器」。
+ * 只追加台账、不拦合并；错误发生在实验之前时不写台账，eligible=0/块相同等读照写。
+ */
+const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
+  const skillIdx = args.indexOf('--skill')
+  const skillName = skillIdx >= 0 ? args[skillIdx + 1] : undefined
+  if (!skillName) {
+    return {
+      content:
+        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--dry-run]',
+    }
+  }
+
+  const requested = positiveIntArg(args, '--signals', 3)
+  const k = positiveIntArg(args, '--k', 5)
+  const budget = optionalPositiveIntArg(args, '--budget')
+
+  let root = process.cwd()
+  try {
+    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+  } catch {
+    // 非 git 目录 → 回退 cwd
+  }
+
+  const target = resolveHandoffTarget(root, skillName)
+  if (!target.ok) return { content: `❌ ${target.error}` }
+
+  const sinceIdx = args.indexOf('--since')
+  const since =
+    sinceIdx >= 0
+      ? args[sinceIdx + 1]
+      : readProbations()
+          .filter((r) => r.filePath === LESSONS_FILE)
+          .at(-1)?.commitHash
+  if (!since) {
+    return {
+      content: '❌ 没有可用的 --since：先合并一次教训修改，或显式传 --since <sha>。',
+    }
+  }
+
+  const preparedResult = prepareHandoff({
+    root,
+    skillName,
+    targetFile: target.filePath,
+    sinceCommit: since,
+    requested,
+  })
+  if (!preparedResult.ok) return { content: `❌ ${preparedResult.error}` }
+
+  if (args.includes('--dry-run')) {
+    return { content: renderHandoffPreview(preparedResult.prepared, k) }
+  }
+
+  const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  const model = measurementModel(ctx)
+  const record = await runHandoff(preparedResult.prepared, llm, {
+    k,
+    ...(budget !== undefined ? { budget } : {}),
+    ...(model ? { model } : {}),
+    now: new Date().toISOString(),
+  })
+  appendHandoffRecord(record)
+  return { content: `${renderHandoffReport(record)}\n台账: ${handoffPath()}` }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -7804,6 +7893,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi prose-clear': 'Tools & Skills',
     '/crsi eval': 'Tools & Skills',
     '/crsi bench': 'Tools & Skills',
+    '/crsi handoff': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
     '/crsi critique': 'Tools & Skills',
@@ -8026,6 +8116,7 @@ registry.set('/crsi prose-clear', crsiProseClearCmd)
 registry.set('/crsi lessons', crsiLessonsCmd)
 registry.set('/crsi eval', crsiEvalCmd)
 registry.set('/crsi bench', crsiBenchCmd)
+registry.set('/crsi handoff', crsiHandoffCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -8285,6 +8376,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi eval': 'Run the ground-truth CRSI eval harness and record the score',
   '/crsi bench':
     'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，均需 --skill）',
+  '/crsi handoff':
+    'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',
