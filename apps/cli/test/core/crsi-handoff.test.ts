@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   appendHandoffRecord,
   classifyHandoff,
@@ -6,15 +6,21 @@ import {
   handoffPath,
   normalizeTitle,
   pairedStats,
+  prepareHandoff,
   readHandoffs,
+  readLessonsAt,
   renderLessonsBlock,
+  resolveHandoffTarget,
   selectEligibleSignals,
   type HandoffRecord,
 } from '../../src/core/crsi-handoff'
-import { loadAlwaysOnLessonsBlock } from '../../src/core/crsi-producer'
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { LESSONS_FILE, loadAlwaysOnLessonsBlock } from '../../src/core/crsi-producer'
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+
+vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 
 const sig = (category: string, title: string) => ({
   category,
@@ -146,5 +152,132 @@ describe('handoff 台账', () => {
   })
   it('默认路径落在 ~/.mipham/crsi/handoffs.jsonl', () => {
     expect(handoffPath()).toMatch(/crsi[\\/]handoffs\.jsonl$/)
+  })
+})
+
+const tempRoot = (lessons = ''): string => {
+  const root = mkdtempSync(join(tmpdir(), 'handoff-root-'))
+  mkdirSync(join(root, 'apps', 'cli'), { recursive: true })
+  writeFileSync(join(root, LESSONS_FILE), lessons)
+  return root
+}
+
+describe('resolveHandoffTarget', () => {
+  it('按 frontmatter name 精确匹配；找不到返回错误', () => {
+    const root = mkdtempSync(join(tmpdir(), 'handoff-skill-'))
+    mkdirSync(join(root, 'apps/cli/skills/standard'), { recursive: true })
+    writeFileSync(
+      join(root, 'apps/cli/skills/standard/safe-coding.SKILL.md'),
+      '---\nname: safe-coding\n---\n\nbody\n',
+    )
+    const got = resolveHandoffTarget(root, 'safe-coding')
+    expect(got.ok).toBe(true)
+    if (got.ok) expect(got.filePath).toBe('apps/cli/skills/standard/safe-coding.SKILL.md')
+    expect(resolveHandoffTarget(root, 'nope').ok).toBe(false)
+  })
+})
+
+describe('prepareHandoff', () => {
+  const base = {
+    skillName: 'safe-coding',
+    targetFile: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+    sinceCommit: 'abc',
+    requested: 3,
+  }
+
+  it('旧版文件在父提交不存在 ⇒ 空块（合法），不是错误', () => {
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot('## warning: b\n- 严重度: warning\n- 建议: y\n'),
+      deps: {
+        readLessonsAt: () => ({ content: null }),
+        readSignals: () => [],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) expect(got.prepared.oldBlock).toBe('')
+  })
+
+  it('git 读取报错 ⇒ ok:false，不静默当空', () => {
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot(),
+      deps: { readLessonsAt: () => ({ content: null, error: 'bad commit' }) },
+    })
+    expect(got).toEqual({ ok: false, error: 'bad commit' })
+  })
+
+  it('两版常驻块逐字相同 ⇒ identical:true', () => {
+    const warningLesson = '## warning: b\n- 严重度: warning\n- 建议: y\n'
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot(warningLesson),
+      deps: {
+        readLessonsAt: () => ({ content: warningLesson }),
+        readSignals: () => [],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) expect(got.prepared.identical).toBe(true)
+  })
+
+  it('该 skill 没有绑定 gate 题 ⇒ ok:false，并列出可测 skill', () => {
+    const got = prepareHandoff({
+      ...base,
+      skillName: 'code-review',
+      root: tempRoot(),
+      deps: {
+        readLessonsAt: () => ({ content: null }),
+        readSignals: () => [],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(false)
+    if (!got.ok) expect(got.error).toContain('safe-coding')
+  })
+})
+
+describe('readLessonsAt（默认 git 实现）', () => {
+  const mockGit = vi.mocked(execFileSync)
+
+  beforeEach(() => mockGit.mockReset())
+
+  it('坏 commit ⇒ error', () => {
+    mockGit.mockImplementationOnce(() => {
+      throw new Error('bad')
+    })
+    const got = readLessonsAt('/r', 'bad')
+    expect(got.content).toBeNull()
+    expect(got.error).toContain('不在本仓')
+  })
+
+  it('根提交（无父）⇒ error', () => {
+    mockGit.mockReturnValueOnce('').mockImplementationOnce(() => {
+      throw new Error('no parent')
+    })
+    const got = readLessonsAt('/r', 'abc')
+    expect(got.content).toBeNull()
+    expect(got.error).toContain('根提交')
+  })
+
+  it('父提交里没有该文件 ⇒ content:null 且无 error', () => {
+    mockGit
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('')
+      .mockImplementationOnce(() => {
+        throw new Error('no file')
+      })
+    expect(readLessonsAt('/r', 'abc')).toEqual({ content: null })
+  })
+
+  it('正常读取 ⇒ 内容（首尾空白裁掉）', () => {
+    mockGit
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('## a: x\n')
+    expect(readLessonsAt('/r', 'abc')).toEqual({ content: '## a: x' })
   })
 })
