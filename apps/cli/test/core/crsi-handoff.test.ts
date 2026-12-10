@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
+  classifyHandoff,
+  computeDamage,
   normalizeTitle,
+  pairedStats,
   renderLessonsBlock,
   selectEligibleSignals,
 } from '../../src/core/crsi-handoff'
@@ -62,5 +65,64 @@ describe('renderLessonsBlock', () => {
     const file = join(dir, 'crsi-lessons.md')
     writeFileSync(file, content)
     expect(renderLessonsBlock(content)).toBe(loadAlwaysOnLessonsBlock(file))
+  })
+})
+
+describe('computeDamage', () => {
+  it('只算两臂都 seen>0 的题，累加丢失的通过数', () => {
+    expect(
+      computeDamage([
+        { id: 'a', basePass: 5, baseSeen: 5, postPass: 3, postSeen: 5 }, // 2
+        { id: 'b', basePass: 4, baseSeen: 5, postPass: 5, postSeen: 5 }, // 0
+        { id: 'c', basePass: 5, baseSeen: 5, postPass: 5, postSeen: 0 }, // 排除
+      ]),
+    ).toBe(2)
+  })
+
+  it('缺席或没有可算的题 ⇒ null（不是 0）', () => {
+    expect(computeDamage(undefined)).toBeNull()
+    expect(
+      computeDamage([{ id: 'c', basePass: 5, baseSeen: 5, postPass: 5, postSeen: 0 }]),
+    ).toBeNull()
+  })
+})
+
+describe('pairedStats', () => {
+  it('n=2 给均值与样本标准差', () => {
+    expect(pairedStats([2, 4])).toEqual({
+      mean: 3,
+      noise: Math.SQRT2,
+      n: 2,
+      noiseUnestimated: false,
+    })
+  })
+  it('n=1 给均值、噪声 0 且标未估计', () => {
+    expect(pairedStats([50])).toEqual({ mean: 50, noise: 0, n: 1, noiseUnestimated: true })
+  })
+  it('n=0 全 null', () => {
+    expect(pairedStats([])).toEqual({ mean: null, noise: null, n: 0, noiseUnestimated: false })
+  })
+})
+
+describe('classifyHandoff', () => {
+  it('无 headroom ⇒ unmeasurable，即使差值很大', () => {
+    expect(classifyHandoff({ meanDiff: 99, noise: 0, n: 3, headroom: 'none' })).toBe('unmeasurable')
+  })
+  it('n=0 ⇒ unmeasurable', () => {
+    expect(classifyHandoff({ meanDiff: null, noise: null, n: 0, headroom: 'ok' })).toBe(
+      'unmeasurable',
+    )
+  })
+  it('n=1 ⇒ inconclusive，即使差值很大', () => {
+    expect(classifyHandoff({ meanDiff: 99, noise: 0, n: 1, headroom: 'ok' })).toBe('inconclusive')
+  })
+  it('过阈值 ⇒ better；反向过阈值 ⇒ not-better；中间 ⇒ inconclusive', () => {
+    expect(classifyHandoff({ meanDiff: 20, noise: 0, n: 2, headroom: 'ok' })).toBe('better')
+    expect(classifyHandoff({ meanDiff: -20, noise: 0, n: 2, headroom: 'ok' })).toBe('not-better')
+    expect(classifyHandoff({ meanDiff: 19.9, noise: 0, n: 2, headroom: 'ok' })).toBe('inconclusive')
+  })
+  it('阈值随噪声抬升：噪声 10 ⇒ 阈值 20；噪声 20 ⇒ 阈值 40', () => {
+    expect(classifyHandoff({ meanDiff: 30, noise: 20, n: 2, headroom: 'ok' })).toBe('inconclusive')
+    expect(classifyHandoff({ meanDiff: 40, noise: 20, n: 2, headroom: 'ok' })).toBe('better')
   })
 })

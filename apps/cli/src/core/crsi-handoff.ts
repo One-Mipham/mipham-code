@@ -10,6 +10,8 @@ import {
   extractCrsiLessonSummaries,
   selectResidentLessons,
 } from './crsi-producer'
+import { computeMinEffect } from './improvement-track'
+import type { TaskEvidence } from './task-performance'
 
 export type HandoffVerdict = 'better' | 'not-better' | 'inconclusive' | 'unmeasurable'
 
@@ -49,4 +51,55 @@ export function selectEligibleSignals(
     picked.push(signals[i]!)
   }
   return picked
+}
+
+/**
+ * 次级读数（已选 B）：本臂相对基线的伤害 = 丢失的通过次数。
+ * 只算两臂都 `seen > 0` 的题；没有任何可算题 ⇒ null（不是 0）。
+ * **永不进判定** —— 它只回答「哪一版破坏面更小」。
+ */
+export function computeDamage(evidence: TaskEvidence[] | undefined): number | null {
+  if (!evidence) return null
+  let damage = 0
+  let counted = 0
+  for (const e of evidence) {
+    if (e.baseSeen <= 0 || e.postSeen <= 0) continue
+    counted++
+    damage += Math.max(0, e.basePass - e.postPass)
+  }
+  return counted > 0 ? damage : null
+}
+
+/** 配对差值的均值与样本标准差（n−1）。n=1 时噪声不可估，显式标记而不是当 0 用。 */
+export function pairedStats(diffs: number[]): {
+  mean: number | null
+  noise: number | null
+  n: number
+  noiseUnestimated: boolean
+} {
+  const n = diffs.length
+  if (n === 0) return { mean: null, noise: null, n: 0, noiseUnestimated: false }
+  const mean = diffs.reduce((a, b) => a + b, 0) / n
+  if (n === 1) return { mean, noise: 0, n: 1, noiseUnestimated: true }
+  const variance = diffs.reduce((a, d) => a + (d - mean) ** 2, 0) / (n - 1)
+  return { mean, noise: Math.sqrt(variance), n, noiseUnestimated: false }
+}
+
+/**
+ * 点火判定：无 headroom / 无配对 ⇒ unmeasurable；单对 ⇒ inconclusive（方向性旁证，不是证据）；
+ * 其余按 `max(20, 2×噪声)` 与配对均值差比较。伤害差不在入参里 —— 结构上不可能影响判定。
+ */
+export function classifyHandoff(input: {
+  meanDiff: number | null
+  noise: number | null
+  n: number
+  headroom: Headroom
+}): HandoffVerdict {
+  if (input.headroom === 'none') return 'unmeasurable'
+  if (input.n === 0 || input.meanDiff === null) return 'unmeasurable'
+  if (input.n === 1) return 'inconclusive'
+  const threshold = computeMinEffect(input.noise ?? 0)
+  if (input.meanDiff >= threshold) return 'better'
+  if (input.meanDiff <= -threshold) return 'not-better'
+  return 'inconclusive'
 }
