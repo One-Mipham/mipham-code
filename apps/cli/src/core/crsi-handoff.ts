@@ -627,3 +627,78 @@ export async function runHandoff(
     },
   }
 }
+
+// ── 渲染 ──
+
+function signed(n: number | null): string {
+  if (n === null) return '未测得'
+  return `${n >= 0 ? '+' : ''}${n.toFixed(1)}`
+}
+
+/**
+ * 报告：判定、覆盖、逐对读数、伤害差（单独一行并标注「非点火证据」）、结尾诚实边界。
+ * 台账路径由 CLI 追加 —— 渲染器不知道自己的调用方。
+ */
+export function renderHandoffReport(record: HandoffRecord): string {
+  const lines: string[] = [
+    `## 🔥 handoff 点火测试（skill: ${record.skillName}, since: ${record.sinceCommit.slice(0, 7)}, k=${record.k}）`,
+    `旧脚手架: ${record.oldLessons.count} 条常驻 / ${record.oldLessons.chars} 字符 · 新脚手架: ${record.newLessons.count} 条常驻 / ${record.newLessons.chars} 字符${record.newLessons.dirty ? '（工作树已修改）' : ''}`,
+    `配对: requested ${record.requested} · eligible ${record.eligible} · measured ${record.measured}${record.budgetExhausted ? ' · 预算用尽' : ''}`,
+  ]
+
+  record.pairs.forEach((p, i) => {
+    if (!p.measurable) {
+      lines.push(`  #${i + 1} [${p.signalKey}] 不可测（${p.reason ?? 'unknown'}）`)
+      return
+    }
+    lines.push(
+      `  #${i + 1} [${p.signalKey}] old ${signed(p.deltaOld)} | new ${signed(p.deltaNew)} | diff ${signed(p.diff)} · tokens ${p.tokensOld ?? '未测得'}/${p.tokensNew ?? '未测得'}`,
+    )
+  })
+
+  const a = record.aggregate
+  const reasonSuffix = record.reason ? `（${record.reason}）` : ''
+  if (a.meanDiff === null) {
+    lines.push(`均值差: 未测得${reasonSuffix}`)
+  } else {
+    const noise = a.noiseUnestimated ? '未估计（n=1）' : (a.noise ?? 0).toFixed(1)
+    lines.push(
+      `均值差: ${signed(a.meanDiff)} · 配对噪声: ${noise} · 阈值: ${(a.minEffect ?? 0).toFixed(1)} ⇒ ${a.verdict}${reasonSuffix}`,
+    )
+  }
+
+  if (a.damageOld !== null && a.damageNew !== null && a.damageDiff !== null) {
+    const rel =
+      a.damageDiff > 0
+        ? `新臂少弄坏 ${a.damageDiff}`
+        : a.damageDiff < 0
+          ? `新臂多弄坏 ${-a.damageDiff}`
+          : '两臂相同'
+    lines.push(
+      `伤害差（非点火证据）: old 丢失 ${a.damageOld} 题 · new 丢失 ${a.damageNew} 题（${rel}）`,
+    )
+  } else {
+    lines.push('伤害差（非点火证据）: 未测得')
+  }
+
+  lines.push(
+    '',
+    '说明: better 才构成点火证据；inconclusive 是读数，不是失败；伤害差不是点火证据；本读数不拦合并。',
+  )
+  return lines.join('\n')
+}
+
+/** 预览：只读准备结果，不调 LLM、不写台账；先让人看清这次会烧多少调用。 */
+export function renderHandoffPreview(prepared: PreparedHandoff, k: number): string {
+  const tasks = prepared.tasks.length
+  const estimated = prepared.eligible.length * 2 * (2 * k * tasks + 1)
+  const eligible = prepared.eligible.map(signalKeyOf).join(', ') || '（无）'
+  return [
+    `## 🔎 handoff 预览（dry-run，skill: ${prepared.skillName}）`,
+    `旧常驻块: ${prepared.oldBlock.length} 字符 · 新常驻块: ${prepared.newBlock.length} 字符${prepared.identical ? '（相同 ⇒ 会短路，不跑）' : ''}`,
+    `eligible 信号（${prepared.eligible.length}/${prepared.requested}）: ${eligible}`,
+    `gate 题数: ${tasks} · k=${k} · 估算 ≈ ${estimated} 次 LLM 调用`,
+    '',
+    '说明: dry-run 未调用 LLM，未写台账。',
+  ].join('\n')
+}

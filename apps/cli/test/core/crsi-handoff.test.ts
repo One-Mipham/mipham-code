@@ -9,6 +9,8 @@ import {
   prepareHandoff,
   readHandoffs,
   readLessonsAt,
+  renderHandoffPreview,
+  renderHandoffReport,
   renderLessonsBlock,
   resolveHandoffTarget,
   runHandoff,
@@ -482,5 +484,82 @@ describe('runHandoff', () => {
   it('源码不含合并闸/待批准状态的引用（结构性守卫）', () => {
     const src = readFileSync(join(import.meta.dirname, '../../src/core/crsi-handoff.ts'), 'utf-8')
     expect(src).not.toMatch(/crsi-modify|approvePending|setPendingVerdict|setPendingProbation/)
+  })
+})
+
+const record = (): HandoffRecord => ({
+  id: 'x',
+  timestamp: 't',
+  skillName: 'safe-coding',
+  sinceCommit: 'abc1234def',
+  oldLessons: { count: 1, chars: 10 },
+  newLessons: { count: 2, chars: 20, dirty: false },
+  requested: 2,
+  eligible: 2,
+  measured: 2,
+  k: 1,
+  budgetExhausted: false,
+  headroom: 'none',
+  reason: 'no-headroom',
+  pairs: [
+    {
+      signalKey: 'p::c',
+      measurable: true,
+      deltaOld: 0,
+      deltaNew: 10,
+      diff: 10,
+      tokensOld: 5,
+      tokensNew: 5,
+      nullModel: 'passed',
+      damageOld: 1,
+      damageNew: 2,
+      damageDiff: -1,
+    },
+    {
+      signalKey: 'p::d',
+      measurable: true,
+      deltaOld: 0,
+      deltaNew: 10,
+      diff: 10,
+      tokensOld: 5,
+      tokensNew: 5,
+      nullModel: 'passed',
+      damageOld: 0,
+      damageNew: 0,
+      damageDiff: 0,
+    },
+  ],
+  aggregate: {
+    meanDiff: 10,
+    noise: 0,
+    noiseUnestimated: false,
+    minEffect: 20,
+    verdict: 'unmeasurable',
+    tokensOld: 10,
+    tokensNew: 10,
+    tokenAccounting: 'full',
+    damageOld: 1,
+    damageNew: 2,
+    damageDiff: -1,
+  },
+})
+
+describe('renderHandoffReport', () => {
+  it('报告包含判定、覆盖、无 headroom 说明、伤害差标注与不拦合并', () => {
+    const text = renderHandoffReport(record())
+    expect(text).toContain('requested 2')
+    expect(text).toContain('no-headroom')
+    expect(text).toContain('伤害差（非点火证据）')
+    expect(text).toContain('不拦合并')
+    expect(text).toContain('unmeasurable')
+  })
+})
+
+describe('renderHandoffPreview', () => {
+  it('预览给出估算调用数且声明未调用 LLM', () => {
+    const text = renderHandoffPreview(prepared(), 5)
+    expect(text).toContain('dry-run')
+    expect(text).toContain('调用')
+    expect(text).toContain('未写台账')
   })
 })
