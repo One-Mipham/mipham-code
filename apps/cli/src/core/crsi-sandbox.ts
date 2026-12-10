@@ -131,6 +131,7 @@ export const PROTECTED_ROLES = {
   ],
   evaluator: [
     'apps/cli/test/',
+    'apps/cli/src/core/crsi-handoff.ts',
     'apps/cli/src/core/eval-harness.ts',
     'apps/cli/src/core/behavior-tasks.ts',
     'apps/cli/src/core/behavior-tasks.json',
@@ -175,6 +176,7 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
   'apps/cli/src/core/task-performance-tasks.json',
   'apps/cli/src/core/improvement-track.ts',
   'apps/cli/src/core/reward-fn.ts',
+  'apps/cli/src/core/crsi-handoff.ts',
   'apps/cli/src/core/crsi-sandbox.ts',
   'apps/cli/src/core/crsi-producer.ts',
   'apps/cli/src/core/rule-engine.ts',
