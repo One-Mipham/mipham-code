@@ -141,6 +141,10 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.65 实测（2026-12-10）：`.vsix` **99,190 B** / sha256 `48a79fc0…` / 10 文件 / 包内 `0.85.65`（本地 `npx --no-install @vscode/vsce package` 打包，10 文件解包清单 236,512 B；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为斜杠命令参数引号感知，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`02:01Z` 首探为**形态②**（公开页 `LastUpdatedDateString` 已跳到 `Thu, 10 Dec 2026 01:54:41 GMT`、`Version` 仍 `0.85.64`、`0.85.65` 命中 0、API `versions[]` 116 条）；`02:08Z` 转**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.65`、`LastUpdatedDateString` = `Thu, 10 Dec 2026 02:03:33 GMT`、`0.85.65` 命中 **6** 次、内嵌 `"version":"0.85.65"`、`PublisherName` = `miphamai`；同刻 API `versions[]` 116 → **117 条**、`versions[0].version` = `0.85.65`、`flags` = `validated`、`lastUpdated` = `2026-12-10T02:03:33.06Z`。**校验窗口 ≈8 分 52 秒**（起点是公开页登记的 `01:54:41Z`，不是点击上传的时刻）。
 
+0.85.66 实测（2026-12-10）：`.vsix` **99,623 B** / sha256 `ab8a87cc…` / 10 文件 / 包内 `0.85.66`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 `/crsi handoff` 点火量具，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：API（flags 63）`versions[]` 117 → **118 条**、`versions[0].version` = `0.85.66`、`flags` = `validated`、`lastUpdated` = `2026-12-10T14:48:17.27Z`；公开页 `LastUpdatedDateString` = `Thu, 10 Dec 2026 14:48:17 GMT`（与 API 同值）。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
+
+0.85.67 实测（2026-12-11）：`.vsix` **99,707 B** / sha256 `0e630087…` / **10** 文件 / 包内 `0.85.67`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为指令载荷上限移到 `prompt-exclude` 之后，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`08:22:46Z` 探针为**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.67`、`LastUpdatedDateString` = `Fri, 11 Dec 2026 08:22:46 GMT`、`0.85.67` 命中 **6** 次、内嵌 `"version":"0.85.67"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 118 → **119 条**、`versions[0].version` = `0.85.67`、`flags` = `validated`、`lastUpdated` = `2026-12-11T08:22:46.187Z`。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
