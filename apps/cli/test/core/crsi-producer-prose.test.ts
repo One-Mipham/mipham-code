@@ -172,6 +172,22 @@ describe('generateProseContent', () => {
     const llm = textLlm('')
     expect(await generateProseContent(SIGNAL, llm, 'f.md', 'old', '', EMPTY_TARGET)).toBeNull()
   })
+
+  // 真实 provider 只认自己的模型 id：传 `'prose'` 会被 400（DeepSeek:
+  // "The supported API model names are … but you passed prose"）。空串是
+  // `ProviderRegistry.chat` 的回退语义（`req.model || activeModelId`）。
+  it('请求的 model 留空 —— 交给 registry 回退到 active model', async () => {
+    const seen: string[] = []
+    const llm: Llm = {
+      chat: async function* (req) {
+        seen.push(req.model)
+        yield { type: 'text', content: '# body\n' }
+        yield { type: 'stop' }
+      },
+    }
+    await generateProseContent(SIGNAL, llm, 'f.md', 'old', '', EMPTY_TARGET)
+    expect(seen).toEqual([''])
+  })
 })
 
 function twoStageLlm(filePath: string, newContent: string): Llm {

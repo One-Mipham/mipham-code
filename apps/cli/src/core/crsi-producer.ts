@@ -712,7 +712,10 @@ function buildSelectSkillPrompt(signal: CrsiSignal, skillFiles: string[]): strin
 async function collectLlmText(llm: Llm, prompt: string): Promise<string> {
   let text = ''
   const req = {
-    model: 'prose',
+    // 空串 ⇒ `ProviderRegistry.chat` 回退到 active model。传 `'prose'` 会把
+    // 这个内部算子名当成模型 id 发给真实 provider（DeepSeek 直接 400），
+    // 而桩 Llm 不校验模型名，所以单测一直没咬到。
+    model: '',
     messages: [{ role: 'user' as const, content: prompt }],
     systemPrompt: '',
   }
