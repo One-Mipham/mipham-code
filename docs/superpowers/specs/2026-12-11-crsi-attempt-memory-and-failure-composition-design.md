@@ -145,12 +145,22 @@ export interface FailureComposition {
 
 ```ts
 export interface CrsiDecision {
-  /** improvement record 的 id；闸门拒绝时为 `gate:<sha1(filePath + newContent)>`。 */
+  /**
+   * 三种命名空间：
+   * - `<improvement record id>`：测量过的尝试；
+   * - `gate:<sha1(filePath + newContent)>`：闸门拒绝（无测量记录）；
+   * - `proposal:<sha1(filePath + newContent)>`：未测量的提议上的人类决定
+   *   （`--pending` / `--rule` / `--crossover` / 默认 lessons / 非 skill 文件）。
+   */
   id: string
   source: 'human' | 'gate'
   decision: 'approved' | 'rejected'
+  /** 批准之后合并可能失败：`merge-failed` 与 `approved` 是两种事实（SIM 要分开说）。 */
+  outcome?: 'merged' | 'merge-failed'
   /** 人类理由（`--reject` 可选参数）或闸门的确定性错误串；截断 200 字符。 */
   reason?: string
+  /** SIM 的分组键（与 ImprovementRecord 同一把 `normalizeProblemKey`）；缺席即不分组。 */
+  problemKey?: string
   filePath?: string
   description?: string
   timestamp: string
@@ -211,6 +221,21 @@ export interface CrsiDecision {
 - **受保护文件**：`improvement-track.ts`、`crsi-modify.ts`、`task-performance.ts` 均在
   `PROTECTED_ROLES.evaluator|selfImprovement` 内 —— 本批由人编辑，自改进环仍不能改它们。
 
+### 4.5 Builder check 裁决（2026-12-11）
+
+| #   | 问题                        | 裁决                                                                                                                                                                                                      |
+| --- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 闸门拒绝怎么到达提议者      | 决定台账加 `problemKey`；SIM 增加有界「最近闸门拒绝」段（≤3 条：日期 · 原因 · 文件），与问题组并列渲染。无 diff 的闸门拒绝只给原因，不伪造 diff                                                           |
+| 2   | 存哪份 diff                 | 存 apply 时的**单文件 diff**，不存 `getDiff()` 的整树 diff —— 后者含 `bundled-skills.ts` 再生成，2,000 字符帽会被它吃光。在 `runCrsiModification` 覆盖 `applied.diff` 之前留一份 `fileDiff`               |
+| 3   | 未测量提议的人类决定 id     | 用 `proposal:<sha1(filePath + newContent)>`；五条 `runCrsiModification` 调用点都 `setPendingDecisionTarget`                                                                                               |
+| 4   | 哪些失败分支算 gate         | 只记**候选质量问题**：blast radius / 保护路径 / 合并收敛 / 测试失败 / anchor 回归 / 方向性 regret / reward 回归 / 命令级 pre-sandbox 失败。**不记**量具不可用与仪器故障 —— 那是仪器坏了，不是候选的负证据 |
+| 5   | 全截断/仪器故障时构成不可见 | 测量仍返回 `null`（不造分数）；命令打印 `⚠️ 未测到（全部截断/仪器故障）`，并落一条 gate 决定 `reason: measurement-unavailable`。构成数字不伪造，保留「未测」语义                                          |
+| 6   | 「最近一次」按什么序        | 按**时间**最近的一次测量尝试，强制进入渲染集（若被 `maxAttempts` 挤出，替换该组最旧一行）；不按 `priorityOrder` 首行，否则「上次改了什么」会指向更早的尝试                                                |
+| 7   | `failureDigest` 跨 k 聚合   | 取 k 轮失败题的**并集**（去重题 id），每个 id 保留首个非空 detail；顺序按题 id；≤3 题。构成计数是**题次**（跨轮累加），digest 是**去重题**，两者刻意不同                                                  |
+| 8   | 同时命中多类                | 优先级 `passed` > `uncertain` > `truncated` > `wrong`；`seen = passed + wrong` 恒成立。`passed && truncated` 记 passed；`!code && usageReported` 记 `wrong`（标签「答错/无效」，不冒充仪器故障）          |
+| 9   | SIM 总预算                  | 新增 `SIM_MAX_BLOCK_CHARS = 6000`（整块渲染串）。超限丢弃序：① 第 2 组之后的 `failureDigest`；② 第 1 组之后的 diff；③ 退回现有 `maxGroups` / `maxAttempts`。决定行很小，不丢                              |
+| 10  | 批准后合并失败              | `CrsiDecision.outcome = 'merge-failed'`；SIM 渲染「批准（合并失败）」，不读成一次成功合并                                                                                                                 |
+
 ---
 
 ## 五、验证
@@ -224,9 +249,16 @@ export interface CrsiDecision {
    - `failureDigest` 只取内容失败、每臂 ≤3 题、总长 ≤240。
 3. `test/core/crsi-modify.test.ts`
    - `--reject 理由` 落 human 决定；approve 落 human 决定；blast radius 拒绝落 gate 决定。
-4. 提示词测试：SIM 块含 diff/决定/失败题；无历史时与旧提示词逐字相同；块长 ≤ 帽。
-5. `cd apps/cli && pnpm test` 全量；`pnpm exec eslint` + `prettier --check` 改动文件。
-6. 手工（不进 CI）：一次真实 `/crsi propose --prose` 走完 propose → measure → reject(理由)，
+   - 量具不可用 / 仪器故障**不**落 gate 决定（仪器坏了不是候选的负证据）。
+   - 批准后合并失败落 `outcome:'merge-failed'`。
+   - 未测量提议的决定使用 `proposal:<sha1>` 命名空间。
+4. 提示词测试：SIM 块含 diff/决定/失败题；无历史时与旧提示词逐字相同；块长 ≤ `SIM_MAX_BLOCK_CHARS`；
+   超限时按 §4.5 #9 的丢弃序，且决定行不丢。
+5. 分类与聚合：`passed && truncated` 记 passed；`!code && usageReported` 记 wrong；
+   `seen = passed + wrong` 恒成立；digest 取并集、构成计题次；时间最近的尝试强制入渲染。
+6. 全截断：测量返回 `null`，命令有「未测到」警告，决定台账有 `measurement-unavailable` 行。
+7. `cd apps/cli && pnpm test` 全量；`pnpm exec eslint` + `prettier --check` 改动文件。
+8. 手工（不进 CI）：一次真实 `/crsi propose --prose` 走完 propose → measure → reject(理由)，
    再跑第二次同问题提议，确认 SIM 中出现上次 diff 与拒绝理由。
 
 ---
