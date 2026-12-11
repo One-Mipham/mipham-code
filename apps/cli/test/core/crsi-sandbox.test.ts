@@ -614,6 +614,20 @@ describe('PROTECTED_ROLES (语义保护清单)', () => {
     expect(isProtectedPath('apps/cli/src/core/crsi-managed-rules.ts')).toBe(false)
     expect(isProtectedPath('apps/cli/crsi-lessons.md')).toBe(false)
   })
+
+  // 「评分器跑得起来」与「评分器本身」是同一道边界：`runTests()` 在 worktree 里跑
+  // `pnpm test`，改 test 脚本 / vitest 配置 / workspace 枚举，都能让整套测试空跑通过。
+  it('测试运行配置位于保护域（改配置 = 换评分器）', () => {
+    const runnerConfigs = [
+      'package.json',
+      'apps/cli/package.json',
+      'apps/cli/vitest.config.ts',
+      'apps/telemetry/package.json',
+      'apps/telemetry/vitest.config.ts',
+      'pnpm-workspace.yaml',
+    ]
+    for (const f of runnerConfigs) expect(isProtectedPath(f)).toBe(true)
+  })
 })
 
 describe('merge() 的回退目标', () => {

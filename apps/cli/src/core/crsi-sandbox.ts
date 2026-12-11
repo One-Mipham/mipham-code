@@ -139,6 +139,14 @@ export const PROTECTED_ROLES = {
     'apps/cli/src/core/task-performance-tasks.json',
     'apps/cli/src/core/improvement-track.ts',
     'apps/cli/src/core/reward-fn.ts',
+    // 「评分器本身」与「评分器怎么跑」是同一道边界：runTests() 在 worktree 里跑
+    // `pnpm test`，改 test 脚本 / vitest 配置 / workspace 枚举就能让测试空跑通过。
+    'package.json',
+    'apps/cli/package.json',
+    'apps/cli/vitest.config.ts',
+    'apps/telemetry/package.json',
+    'apps/telemetry/vitest.config.ts',
+    'pnpm-workspace.yaml',
   ],
   selfImprovement: [
     'apps/cli/src/agent/effectiveness-tracker.ts',
@@ -185,6 +193,12 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
   'apps/cli/src/core/preflight-checker.ts',
   'apps/cli/src/agent/recoverable-failure.ts',
   'apps/cli/src/agent/crsi-provenance-bridge.ts',
+  'package.json',
+  'apps/cli/package.json',
+  'apps/cli/vitest.config.ts',
+  'apps/telemetry/package.json',
+  'apps/telemetry/vitest.config.ts',
+  'pnpm-workspace.yaml',
 ]
 
 /** 是否命中只读边界。前缀匹配，目录条目以 `/` 结尾。 */
