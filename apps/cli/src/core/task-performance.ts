@@ -99,6 +99,102 @@ export interface TaskPerformanceResult {
   uncertain?: boolean
 }
 
+/**
+ * 一次测量的失败构成（题次，不是去重题数；跨 k 次采样累加）。
+ *
+ * 分类优先级 `passed > uncertain > truncated > wrong`，`seen = passed + wrong`
+ * 恒成立。`truncated` 是过程失败（输出上限），`uncertain` 是仪器故障 ——
+ * 两者都不进 `seen`；把仪器故障记成答错会把一次上游事故读成候选缺陷。
+ */
+export interface FailureComposition {
+  /** 冻结测试通过（即使流上还带了 truncated 标记，通过就是通过）。 */
+  passed: number
+  /** 交付了代码但测试失败（内容失败）。`!code && usageReported` 也记这里。 */
+  wrong: number
+  /** 输出上限截断（过程失败）；不计分。 */
+  truncated: number
+  /** 仪器/上游故障；不计分，也不计入「真的量到」。 */
+  uncertain: number
+  /** 真的量到的题次 = passed + wrong。truncated/uncertain 不在此列。 */
+  seen: number
+}
+
+export type TaskOutcomeClass = 'passed' | 'uncertain' | 'truncated' | 'wrong'
+
+/** 单题的构成归类。优先级写死在一处，构成与摘要必须用同一把尺子。 */
+export function classifyTaskResult(r: TaskPerformanceResult): TaskOutcomeClass {
+  if (r.passed) return 'passed'
+  if (r.uncertain) return 'uncertain'
+  if (r.truncated) return 'truncated'
+  return 'wrong'
+}
+
+export function composeFailureComposition(results: TaskPerformanceResult[]): FailureComposition {
+  const c: FailureComposition = { passed: 0, wrong: 0, truncated: 0, uncertain: 0, seen: 0 }
+  for (const r of results) {
+    switch (classifyTaskResult(r)) {
+      case 'passed':
+        c.passed++
+        break
+      case 'uncertain':
+        c.uncertain++
+        break
+      case 'truncated':
+        c.truncated++
+        break
+      case 'wrong':
+        c.wrong++
+        break
+    }
+  }
+  c.seen = c.passed + c.wrong
+  return c
+}
+
+export function mergeFailureCompositions(
+  a: FailureComposition,
+  b: FailureComposition,
+): FailureComposition {
+  return {
+    passed: a.passed + b.passed,
+    wrong: a.wrong + b.wrong,
+    truncated: a.truncated + b.truncated,
+    uncertain: a.uncertain + b.uncertain,
+    seen: a.seen + b.seen,
+  }
+}
+
+const FAILURE_DIGEST_MAX_TASKS = 3
+const FAILURE_DIGEST_MAX_CHARS = 240
+const FAILURE_DETAIL_MAX_CHARS = 80
+
+/**
+ * 逐题失败摘要：去重题 id、内容失败优先、每 id 首个非空 detail 首行。
+ *
+ * 与构成计数刻意不同：构成是**题次**（跨 k 累加），摘要是**去重题**。
+ * 空白结果返回 `undefined`（缺席），不是空串 —— 空串会被读成「量到了、没失败」。
+ */
+export function composeFailureDigest(results: TaskPerformanceResult[]): string | undefined {
+  const byId = new Map<string, { priority: 0 | 1; detail: string }>()
+  for (const r of results) {
+    const cls = classifyTaskResult(r)
+    if (cls !== 'wrong' && cls !== 'truncated') continue
+    const priority: 0 | 1 = cls === 'wrong' ? 0 : 1
+    const detail = (r.detail ?? '').split('\n')[0]!.trim().slice(0, FAILURE_DETAIL_MAX_CHARS)
+    const cur = byId.get(r.id)
+    if (!cur || priority < cur.priority || (!cur.detail && detail)) {
+      byId.set(r.id, { priority, detail })
+    }
+  }
+  if (byId.size === 0) return undefined
+  const entries = [...byId.entries()]
+    .sort((a, b) => a[1].priority - b[1].priority || a[0].localeCompare(b[0]))
+    .slice(0, FAILURE_DIGEST_MAX_TASKS)
+  let out = entries.map(([id, v]) => (v.detail ? `${id}: ${v.detail}` : id)).join('; ')
+  if (out.length > FAILURE_DIGEST_MAX_CHARS) out = `${out.slice(0, FAILURE_DIGEST_MAX_CHARS - 1)}…`
+  return out
+}
+
 /** 空模型闸的读数：`passed` = 空程序也能通过的题数。 */
 export interface NullModelCheck {
   total: number
@@ -287,6 +383,12 @@ export interface SkillDelta {
   baseline: TaskPerformanceReport
   post: TaskPerformanceReport
   delta: number
+  /** 两臂失败构成（同生同灭）；缺席 = 旧调用点 / 未测。 */
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+  /** 两臂逐题失败摘要；缺席 = 没有可列的失败题。 */
+  baselineFailureDigest?: string
+  postFailureDigest?: string
 }
 
 interface ResolvedSkillProposal {
@@ -364,11 +466,17 @@ export async function measureSkillDelta(
   // 任一侧没测到 ⇒ 没有可比的 delta（不是 0，也不是「持平」）。
   if (!baseline.measurable || !post.measurable) return null
 
+  const baselineFailureDigest = composeFailureDigest(baseline.results)
+  const postFailureDigest = composeFailureDigest(post.results)
   return {
     skillName: resolved.skillName,
     baseline,
     post,
     delta: post.score - baseline.score,
+    baselineComposition: composeFailureComposition(baseline.results),
+    postComposition: composeFailureComposition(post.results),
+    ...(baselineFailureDigest ? { baselineFailureDigest } : {}),
+    ...(postFailureDigest ? { postFailureDigest } : {}),
   }
 }
 
@@ -419,6 +527,12 @@ export interface SkillDeltaSample {
    * k 次采样下这是方向性信号，不是统计结论。空数组 = 测得、一题都没修好（不是缺席）。
    */
   fixedTasks?: string[]
+  /** 两臂失败构成（题次，跨 k 累加）；同生同灭。缺席 = 旧样本。 */
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+  /** 两臂逐题失败摘要（去重题，内容失败优先）；各自缺席 = 没有可列的失败题。 */
+  baselineFailureDigest?: string
+  postFailureDigest?: string
 }
 
 /**
@@ -441,6 +555,10 @@ export async function measureSkillDeltaRepeated(
   const postDurations: number[] = []
   const baselineTokens: number[] = []
   const postTokens: number[] = []
+  // 构成与摘要在**原始 results** 上算；`perTask` 只收真的量到的采样，
+  // 不能拿来算构成（会把 truncated / uncertain 静默丢掉）。
+  const baselineResults: TaskPerformanceResult[] = []
+  const postResults: TaskPerformanceResult[] = []
   // 逐题累计：只累计**真的量到**的采样（截断 / 仪器故障不是答错）。
   const perTask = new Map<
     string,
@@ -468,6 +586,7 @@ export async function measureSkillDeltaRepeated(
     // 进而产出假的 regressed（拦掉一次合法合并）或假的 improved。
     if (!r.measurable) return null
     acc('base', r)
+    baselineResults.push(...r.results)
     baselineScores.push(r.score)
     baselineDurations.push(r.durationMs)
     if (r.tokensUsed !== undefined) baselineTokens.push(r.tokensUsed)
@@ -478,6 +597,7 @@ export async function measureSkillDeltaRepeated(
     })
     if (!r.measurable) return null
     acc('post', r)
+    postResults.push(...r.results)
     postScores.push(r.score)
     postDurations.push(r.durationMs)
     if (r.tokensUsed !== undefined) postTokens.push(r.tokensUsed)
@@ -495,6 +615,8 @@ export async function measureSkillDeltaRepeated(
 
   // 空模型闸在最后一次采样后算一次：与模型无关，重复跑只是重复同一组测试。
   const nullCheck = runNullModelCheck(resolved.skillName)
+  const baselineFailureDigest = composeFailureDigest(baselineResults)
+  const postFailureDigest = composeFailureDigest(postResults)
 
   return {
     skillName: resolved.skillName,
@@ -510,5 +632,9 @@ export async function measureSkillDeltaRepeated(
     nullModelTotal: nullCheck.total,
     fixedTasks,
     taskEvidence,
+    baselineComposition: composeFailureComposition(baselineResults),
+    postComposition: composeFailureComposition(postResults),
+    ...(baselineFailureDigest ? { baselineFailureDigest } : {}),
+    ...(postFailureDigest ? { postFailureDigest } : {}),
   }
 }

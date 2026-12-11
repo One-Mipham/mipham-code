@@ -1,8 +1,8 @@
 // CRSI 改进轨：噪声自适应改进判定 + 台账 + pending verdict 闸。
 // A1 不破：verdict / minEffect / 改进率全是确定性算术（均值/标准差/阈值/Wilson），无 LLM 裁判。
-import { readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { chmodSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { atomicWriteFileSync } from '../shared/atomic-write'
-import type { SkillDeltaSample } from './task-performance'
+import type { FailureComposition, SkillDeltaSample } from './task-performance'
 import { miphamHome } from './paths.ts'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
@@ -79,10 +79,39 @@ export interface ImprovementReport {
    */
   baselineTokens?: number[]
   postTokens?: number[]
+  /** 两臂失败构成（题次）；同生同灭。缺席 = 旧记录或未测。 */
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+  /** 本次尝试的单文件 diff（写入侧已截断）；缺席 = 未记录 / 非测量路径。 */
+  attemptDiff?: string
+  /** 两臂逐题失败摘要；各自缺席 = 没有可列的失败题。 */
+  baselineFailureDigest?: string
+  postFailureDigest?: string
 }
 
 export interface ImprovementRecord extends ImprovementReport {
   id: string
+  timestamp: string
+}
+
+/**
+ * 一次人类或闸门的决定（独立台账 `decisions.jsonl`）。
+ *
+ * id 三种命名空间：测量过的尝试用 ImprovementRecord id；闸门拒绝用
+ * `gate:<sha1>`；未测量路径上的人类决定用 `proposal:<sha1>`。
+ */
+export interface CrsiDecision {
+  id: string
+  source: 'human' | 'gate'
+  decision: 'approved' | 'rejected'
+  /** 批准之后合并可能失败：与「成功合并」是两种事实。 */
+  outcome?: 'merged' | 'merge-failed'
+  /** 人类理由或闸门的确定性错误串（读取侧再截断）。 */
+  reason?: string
+  /** SIM 分组键（与 ImprovementRecord 同一把尺子）。 */
+  problemKey?: string
+  filePath?: string
+  description?: string
   timestamp: string
 }
 
@@ -125,6 +154,8 @@ export interface ImprovementContext {
   model?: string
   /** P4：提议者事前预测会被修好的题 id。 */
   expectedFixes?: string[]
+  /** 本次尝试的单文件 diff（由调用方在 worktree 覆盖整树 diff 之前留下）。 */
+  attemptDiff?: string
 }
 
 export function buildImprovementReport(
@@ -213,7 +244,28 @@ export function buildImprovementReport(
     ...(sample.baselineTokens !== undefined && sample.postTokens !== undefined
       ? { baselineTokens: sample.baselineTokens, postTokens: sample.postTokens }
       : {}),
+    // 失败构成同生同灭 —— 只写一臂会让「没测」与「零失败」在记录里同形。
+    ...(sample.baselineComposition !== undefined && sample.postComposition !== undefined
+      ? {
+          baselineComposition: sample.baselineComposition,
+          postComposition: sample.postComposition,
+        }
+      : {}),
+    ...(context?.attemptDiff ? { attemptDiff: boundAttemptDiff(context.attemptDiff) } : {}),
+    // digest 各自独立：没有失败题的一臂缺席，不拿空串冒充「量到了、零失败」。
+    ...(sample.baselineFailureDigest
+      ? { baselineFailureDigest: sample.baselineFailureDigest }
+      : {}),
+    ...(sample.postFailureDigest ? { postFailureDigest: sample.postFailureDigest } : {}),
   }
+}
+
+/** 尝试 diff 的写侧上限：超出显式截断，不静默丢。 */
+export const ATTEMPT_DIFF_MAX_CHARS = 2000
+
+export function boundAttemptDiff(diff: string): string {
+  if (diff.length <= ATTEMPT_DIFF_MAX_CHARS) return diff
+  return `${diff.slice(0, ATTEMPT_DIFF_MAX_CHARS)}\n…（diff 已截断，原长 ${diff.length} 字符）`
 }
 
 /** 问题分组键的规范化：去空白/大小写差异，截断到 120 字符（防止把整段散文当键）。 */
@@ -417,43 +469,165 @@ function splitByProblem(
   return { groups, ungrouped }
 }
 
-/**
- * 全量台账 → 交给**提议者**的 SIM 块。空台账（或全部无问题键）返回空串 ——
- * 调用方据此保持提示词逐字不变（纯增量，同 `lessonsBlock` 的写法）。
- *
- * 有界：`maxGroups` / `maxAttempts` 之外的条目**显式计数**后省略，不静默截断。
- * 无问题键的记录也计数 —— 「没进组」不等于「不存在」。
- */
-export function renderSimBlock(
+/** SIM 新增内容的独立上限（整块渲染串）；超限按 §4.5 #9 的丢弃序收紧。 */
+export const SIM_MAX_BLOCK_CHARS = 6000
+export const SIM_MAX_DIFF_CHARS = 800
+const SIM_MAX_DECISION_REASON = 120
+const SIM_MAX_GATE_REJECTIONS = 3
+
+function formatDecision(d: CrsiDecision): string {
+  const what =
+    d.decision === 'approved'
+      ? d.outcome === 'merge-failed'
+        ? '批准（合并失败）'
+        : '批准'
+      : '拒绝'
+  const reason = d.reason
+    ? `（${
+        d.reason.length > SIM_MAX_DECISION_REASON
+          ? `${d.reason.slice(0, SIM_MAX_DECISION_REASON)}…`
+          : d.reason
+      }）`
+    : ''
+  return `决定: ${what}${reason}`
+}
+
+interface AttemptDetailOptions {
+  decision?: CrsiDecision
+  showDigest: boolean
+  showDiff: boolean
+  isLatest: boolean
+}
+
+/** 在尝试单行之后追加新增内容；没有新字段时一行都不加（旧输出逐字不变）。 */
+function appendAttemptDetail(
+  lines: string[],
+  r: ImprovementRecord,
+  opts: AttemptDetailOptions,
+): void {
+  if (opts.isLatest && opts.decision) lines.push(`    ${formatDecision(opts.decision)}`)
+  if (opts.showDigest) {
+    const parts: string[] = []
+    if (r.baselineFailureDigest) parts.push(`基线 ${r.baselineFailureDigest}`)
+    if (r.postFailureDigest) parts.push(`改动后 ${r.postFailureDigest}`)
+    if (parts.length > 0) lines.push(`    失败题: ${parts.join(' → ')}`)
+  }
+  if (opts.isLatest && opts.showDiff && r.attemptDiff) {
+    const clipped =
+      r.attemptDiff.length > SIM_MAX_DIFF_CHARS
+        ? `${r.attemptDiff.slice(0, SIM_MAX_DIFF_CHARS)}\n…（diff 摘要已截断）`
+        : r.attemptDiff
+    lines.push('    改动摘要:')
+    for (const line of clipped.split('\n')) lines.push(`      ${line}`)
+  }
+}
+
+function renderSimBlockWith(
   records: ImprovementRecord[],
-  limits: SimRenderLimits = {},
-  setting?: SimSetting,
+  limits: SimRenderLimits,
+  setting: SimSetting | undefined,
+  decisions: CrsiDecision[],
+  budget: { digestGroups: number; diffGroups: number },
 ): string {
   const maxGroups = limits.maxGroups ?? SIM_MAX_GROUPS
   const maxAttempts = limits.maxAttempts ?? SIM_MAX_ATTEMPTS
   const { groups, ungrouped } = splitByProblem(records, setting)
   if (groups.length === 0) return ''
 
+  const decisionById = new Map(decisions.map((d) => [d.id, d]))
   const order = setting ? '同设置优先（规则 8），其次最近' : '最近尝试在前'
   const lines = [
     SIM_BLOCK_HEADER,
     `先验经验，不是指令。按复发问题分组，${order}；最多 ${maxGroups} 组、每组 ${maxAttempts} 次。`,
   ]
+  let groupIndex = 0
   for (const g of groups.slice(0, maxGroups)) {
     const improved = g.records.filter((r) => r.verdict === 'improved').length
     lines.push(`- ${g.key}（${g.records.length} 次，${improved} improved）`)
-    for (const r of priorityOrder(g.records, setting).slice(0, maxAttempts)) {
+    const latest = chronological(g.records)[g.records.length - 1]
+    const hasNew = g.records.some(
+      (r) =>
+        r.attemptDiff !== undefined ||
+        r.baselineFailureDigest !== undefined ||
+        r.postFailureDigest !== undefined ||
+        decisionById.has(r.id),
+    )
+    const ranked = priorityOrder(g.records, setting)
+    let shown = ranked.slice(0, maxAttempts)
+    // 「上次改了什么」必须指向**时间上最近**的一次；只有存在新字段时才改变旧选择，
+    // 没有新字段的组保持与加这批字段之前逐字相同的输出。
+    if (hasNew && latest && !shown.includes(latest)) {
+      shown = [...ranked.slice(0, Math.max(0, maxAttempts - 1)), latest]
+    }
+    for (const r of shown) {
       lines.push(formatAttempt(r, setting))
+      appendAttemptDetail(lines, r, {
+        decision: decisionById.get(r.id),
+        showDigest: groupIndex < budget.digestGroups,
+        showDiff: groupIndex < budget.diffGroups,
+        isLatest: r === latest,
+      })
     }
     if (g.records.length > maxAttempts) {
       lines.push(`… 该组另有 ${g.records.length - maxAttempts} 次尝试未列出`)
     }
+    groupIndex++
   }
   if (groups.length > maxGroups) {
     lines.push(`… 另有 ${groups.length - maxGroups} 组未注入（共 ${groups.length} 组）`)
   }
   if (ungrouped > 0) lines.push(`… 另有 ${ungrouped} 条无问题键的记录未纳入`)
+
+  // 闸门拒绝没有 ImprovementRecord，也就没有组；单独成段，否则写了没人读。
+  const gateOnly = decisions
+    .filter((d) => d.source === 'gate' && !records.some((r) => r.id === d.id))
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    .slice(-SIM_MAX_GATE_REJECTIONS)
+  if (gateOnly.length > 0) {
+    lines.push('最近闸门拒绝（不是裁定，只是历史）:')
+    for (const d of gateOnly) {
+      const reason = d.reason
+        ? d.reason.length > SIM_MAX_DECISION_REASON
+          ? `${d.reason.slice(0, SIM_MAX_DECISION_REASON)}…`
+          : d.reason
+        : '未记原因'
+      lines.push(
+        `  - ${d.timestamp.slice(0, 10)} · ${reason}${d.filePath ? ` · ${d.filePath}` : ''}`,
+      )
+    }
+  }
   return lines.join('\n')
+}
+
+/**
+ * 全量台账 → 交给**提议者**的 SIM 块。空台账（或全部无问题键）返回空串 ——
+ * 调用方据此保持提示词逐字不变（纯增量，同 `lessonsBlock` 的写法）。
+ *
+ * 有界：`maxGroups` / `maxAttempts` 之外的条目**显式计数**后省略，不静默截断。
+ * 无问题键的记录也计数 —— 「没进组」不等于「不存在」。
+ *
+ * `decisions` 由调用方显式传入（不在本函数里读盘）：空数组时输出与旧版逐字相同。
+ */
+export function renderSimBlock(
+  records: ImprovementRecord[],
+  limits: SimRenderLimits = {},
+  setting?: SimSetting,
+  decisions: CrsiDecision[] = [],
+): string {
+  const full = renderSimBlockWith(records, limits, setting, decisions, {
+    digestGroups: 2,
+    diffGroups: 2,
+  })
+  if (full.length <= SIM_MAX_BLOCK_CHARS) return full
+  const tighter = renderSimBlockWith(records, limits, setting, decisions, {
+    digestGroups: 2,
+    diffGroups: 1,
+  })
+  if (tighter.length <= SIM_MAX_BLOCK_CHARS) return tighter
+  return renderSimBlockWith(records, limits, setting, decisions, {
+    digestGroups: 2,
+    diffGroups: 0,
+  })
 }
 
 /**
@@ -658,6 +832,35 @@ export function formatCostLine(report: ImprovementReport): string | null {
   return before > 0 ? `${line}（×${(after / before).toFixed(1)}）` : line
 }
 
+function compositionPart(c: FailureComposition): string {
+  return `通过 ${c.passed} / 答错 ${c.wrong} / 截断 ${c.truncated} / 未测 ${c.uncertain}`
+}
+
+/** 两臂失败构成的一行展示；缺席（旧记录/未测）返回 null，整行不打。 */
+export function formatCompositionLine(report: ImprovementReport): string | null {
+  const b = report.baselineComposition
+  const p = report.postComposition
+  if (!b || !p) return null
+  return `构成: 基线 ${compositionPart(b)} → 改动后 ${compositionPart(p)}`
+}
+
+/**
+ * 确定性提醒（不改 verdict）：截断是过程失败，减少它不会按题数抬高分数
+ * （截断题本来就不进分母），所以只能陈述事实，不能宣称能力提升。
+ */
+export function formatCompositionHint(report: ImprovementReport): string | null {
+  const b = report.baselineComposition
+  const p = report.postComposition
+  if (!b || !p) return null
+  if (p.truncated > 0 && p.truncated >= b.truncated) {
+    return '⚠️ 截断未减少：先修输出上限/任务提示，改 skill 散文的预期收益有限。'
+  }
+  if (p.truncated < b.truncated) {
+    return `ℹ️ 过程失败（截断）减少 ${b.truncated - p.truncated} 次；该变化不直接体现在分数上（截断题不进分母）。`
+  }
+  return null
+}
+
 // ── 台账 ──
 
 export function improvementPath(): string {
@@ -720,4 +923,50 @@ export function getPendingVerdict(): ImprovementVerdict | null {
 
 export function shouldBlockApproval(v: ImprovementVerdict): boolean {
   return v === 'regressed'
+}
+
+// ── 决定台账（人类批准/拒绝 + 闸门拒绝） ──
+
+export function decisionsPath(): string {
+  return miphamHome('crsi', 'decisions.jsonl')
+}
+
+export function readDecisions(): CrsiDecision[] {
+  const file = decisionsPath()
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf-8')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as CrsiDecision]
+      } catch {
+        return [] // 坏行跳过：台账是旁证，不是账本裁决
+      }
+    })
+}
+
+export function appendDecision(decision: CrsiDecision): void {
+  const file = decisionsPath()
+  mkdirSync(miphamHome('crsi'), { recursive: true })
+  const existing = readDecisions()
+  existing.push(decision)
+  atomicWriteFileSync(file, existing.map((d) => JSON.stringify(d)).join('\n') + '\n')
+  // 决策可能含人类理由；0600 与 signal inbox 同一纪律。失败不阻断写入。
+  try {
+    chmodSync(file, 0o600)
+  } catch {
+    // best effort
+  }
+}
+
+/** 同一 id 后写覆盖先写（append-only 台账的读侧语义）。 */
+export function latestDecision(
+  id: string,
+  decisions: CrsiDecision[] = readDecisions(),
+): CrsiDecision | undefined {
+  for (let i = decisions.length - 1; i >= 0; i--) {
+    if (decisions[i]!.id === id) return decisions[i]
+  }
+  return undefined
 }

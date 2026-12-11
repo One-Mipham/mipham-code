@@ -35,6 +35,8 @@ import {
   rejectPending,
   hasPending,
   setPendingProbation,
+  setPendingDecisionTarget,
+  proposalDecisionId,
 } from '../core/crsi-modify'
 import {
   settleProbation,
@@ -118,6 +120,9 @@ import {
   setPendingVerdict,
   getPendingVerdict,
   shouldBlockApproval,
+  formatCompositionLine,
+  formatCompositionHint,
+  readDecisions,
 } from '../core/improvement-track'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
 import { getPreference, setPreference } from '../config/preferences'
@@ -1428,9 +1433,23 @@ function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefine
  */
 async function measureModification(
   ctx: Parameters<CommandHandler>[0],
-  params: { description: string; filePath: string; originalContent: string; newContent: string },
+  params: {
+    description: string
+    filePath: string
+    originalContent: string
+    newContent: string
+    /** 单文件 diff（来自沙箱 apply 时；调用方传入，测量侧只负责落账）。 */
+    attemptDiff?: string
+  },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  // 先登记提议级 id：非 skill / 没量到的情况也有一条决定归属；测到后覆盖为记录 id。
+  setPendingDecisionTarget({
+    id: proposalDecisionId(params.filePath, params.newContent),
+    filePath: params.filePath,
+    description: params.description,
+    problemKey: normalizeProblemKey(params.description),
+  })
   let improvementLine = ''
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
   setPendingProbation(null)
@@ -1451,9 +1470,18 @@ async function measureModification(
         problemKey: normalizeProblemKey(params.description),
         rationale: params.description,
         model: measurementModel(ctx),
+        ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
+      const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
       setPendingVerdict(report.verdict)
-      appendImprovement({ ...report, id: randomUUID(), timestamp: new Date().toISOString() })
+      appendImprovement(record)
+      // 测到了 ⇒ 决定挂到这条记录上（覆盖上面那条提议级 id）。
+      setPendingDecisionTarget({
+        id: record.id,
+        filePath: params.filePath,
+        description: params.description,
+        problemKey: normalizeProblemKey(params.description),
+      })
       const rate = improvementRate(readImprovements())
       const label =
         report.verdict === 'improved'
@@ -1467,12 +1495,16 @@ async function measureModification(
       // 空模型闸：只在闸失败时出声；它解释了 verdict 为什么被降级。
       const nullLine = formatNullModelLine(report)
       const taxLine = formatRsiTaxLine(report)
+      const compositionLine = formatCompositionLine(report)
+      const compositionHint = formatCompositionHint(report)
       improvementLine =
         `\n📊 改进判定: ${label} (delta ${sign}${report.deltaMean.toFixed(1)}, 噪声 ${report.noise.toFixed(1)}, 阈值 ${report.minEffect.toFixed(1)})` +
         `\n   改进率: ${rate.improved}/${rate.total} (${(rate.rate * 100).toFixed(0)}%, Wilson 95% [${(rate.lo * 100).toFixed(0)}%, ${(rate.hi * 100).toFixed(0)}%])` +
         (costLine ? `\n${costLine}` : '') +
         (taxLine ? `\n${taxLine}` : '') +
         (nullLine ? `\n${nullLine}` : '') +
+        (compositionLine ? `\n${compositionLine}` : '') +
+        (compositionHint ? `\n${compositionHint}` : '') +
         (report.verdict === 'regressed' ? '\n   ⚠️ 任务表现倒退：--approve 将被拒绝。' : '')
     }
   } catch {
@@ -1496,7 +1528,8 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     return { content: `✅ ${r.message}${probationNote}` }
   }
   if (args[0] === '--reject') {
-    const r = rejectPending()
+    const reason = args.slice(1).join(' ').trim()
+    const r = rejectPending(reason || undefined)
     setPendingVerdict(null)
     return { content: r.success ? `✅ ${r.message}` : `⚠️ ${r.message}` }
   }
@@ -1574,6 +1607,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       filePath,
       originalContent,
       newContent: integration.content,
+      ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     const conflictNote = integration.conflicts.length > 0 ? ` · 丢弃冲突 ${conflictList}` : ''
     return {
@@ -1644,6 +1678,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     filePath,
     originalContent,
     newContent,
+    ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
   })
 
   return {
@@ -1714,16 +1749,24 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: 'pending 里的教训都已并入 crsi-lessons.md。' }
     }
 
+    const inboxDescription = `CRSI inbox: ${fresh.length} 条收件箱教训`
+    const inboxContent = `${current.trimEnd()}\n\n${fresh.join('\n')}\n`
     const result = await runCrsiModification({
-      description: `CRSI inbox: ${fresh.length} 条收件箱教训`,
+      description: inboxDescription,
       filePath: LESSONS_FILE,
       originalContent: current,
-      newContent: `${current.trimEnd()}\n\n${fresh.join('\n')}\n`,
+      newContent: inboxContent,
       blastRadius: [LESSONS_FILE],
     })
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
+    setPendingDecisionTarget({
+      id: proposalDecisionId(LESSONS_FILE, inboxContent),
+      filePath: LESSONS_FILE,
+      description: inboxDescription,
+      problemKey: normalizeProblemKey(inboxDescription),
+    })
     return {
       content:
         `✅ 已把 ${fresh.length} 条收件箱教训送进沙箱并跑过测试。审阅 diff：\n` +
@@ -1768,10 +1811,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       (filePath, originalContent) => {
         const skill = resolveSkillName(filePath, originalContent)
         return {
-          simBlock: renderSimBlock(readImprovements(), undefined, {
-            model: measurementModel(ctx),
-            skill,
-          }),
+          simBlock: renderSimBlock(
+            readImprovements(),
+            undefined,
+            {
+              model: measurementModel(ctx),
+              skill,
+            },
+            readDecisions(),
+          ),
           // P4：该 skill 绑定的可测任务 —— 提议者只能从这些 id 里预测会被修好的题。
           // 非 skill 文件 / 未绑定任务 ⇒ 空数组（不是「没预测」，是「无从预测」）。
           taskIds: skill
@@ -1807,6 +1855,14 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
 
+    // 提议级 id 先登记：测量为 null / 抛错时，人类决定仍有归属。
+    setPendingDecisionTarget({
+      id: proposalDecisionId(proposal.filePath, proposal.newContent),
+      filePath: proposal.filePath,
+      description: proposal.description,
+      problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+    })
+
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
     // 调用点）⇒ ε 曾在 A 流程登记、判定侧在 B 流程，两端永不相遇。这里补上测量。
     // 成本：每次提案多 10 次 LLM 调用（k=5 × 前/后两臂，同手工路径 :867 的注释）。
@@ -1830,10 +1886,18 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             model: measurementModel(ctx),
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,
+            ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
           },
         )
+        const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
         setPendingVerdict(report.verdict)
-        appendImprovement({ ...report, id: randomUUID(), timestamp: new Date().toISOString() })
+        appendImprovement(record)
+        setPendingDecisionTarget({
+          id: record.id,
+          filePath: proposal.filePath,
+          description: proposal.description,
+          problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+        })
         if (report.predictionHit !== undefined) {
           predictionLine =
             `\n🎯 ε 预测命中: ${report.predictionHit ? '命中 ✅' : '未命中 ⚠️'}` +
@@ -1849,6 +1913,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         // 空模型闸同理：两条渲染路径都接。
         const nullLine = formatNullModelLine(report)
         if (nullLine) predictionLine += `\n${nullLine}`
+        // 失败构成同理：两条渲染路径都接；提醒只陈述事实，不改 verdict。
+        const compositionLine = formatCompositionLine(report)
+        if (compositionLine) predictionLine += `\n${compositionLine}`
+        const compositionHint = formatCompositionHint(report)
+        if (compositionHint) predictionLine += `\n${compositionHint}`
       }
     } catch {
       // 测量失败（LLM 不可用等）不阻断提案流程 —— 与手工路径 :889 的处置一致。
@@ -1919,6 +1988,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 固化失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
+    setPendingDecisionTarget({
+      id: proposalDecisionId(proposal.filePath, proposal.newContent),
+      filePath: proposal.filePath,
+      description: proposal.description,
+      problemKey: normalizeProblemKey(proposal.description),
+    })
 
     return {
       content:
@@ -1953,6 +2028,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 合并失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
+    setPendingDecisionTarget({
+      id: proposalDecisionId(proposal.filePath, proposal.newContent),
+      filePath: proposal.filePath,
+      description: proposal.description,
+      problemKey: normalizeProblemKey(proposal.description),
+    })
 
     // 档位迁移：**只呈现、不判定**，与 ε 命中 / 代价 / 事前风险 / 净变化同一纪律
     //（见 crsi-producer.ts 的 formatSeverityShift）。落点在**人类真正做决定的那一刻** ——
@@ -1993,6 +2074,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   if (!result.applied || result.phase === 'failed') {
     return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
   }
+  setPendingDecisionTarget({
+    id: proposalDecisionId(proposal.filePath, proposal.newContent),
+    filePath: proposal.filePath,
+    description: proposal.description,
+    problemKey: normalizeProblemKey(proposal.description),
+  })
 
   return {
     content:

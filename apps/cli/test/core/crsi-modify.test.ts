@@ -10,7 +10,9 @@ import {
   approvePending,
   rejectPending,
   hasPending,
+  setPendingDecisionTarget,
 } from '../../src/core/crsi-modify'
+import { readDecisions } from '../../src/core/improvement-track'
 import type { CrsiProposal } from '../../src/core/crsi-modify'
 import { appendEvalScore, runEval } from '../../src/core/eval-harness'
 
@@ -61,6 +63,7 @@ afterAll(() => {
 beforeEach(() => {
   // 清空 rewards 日志，避免跨运行残留的旧分数（如 gap 表上线前的 100）触发假退化。
   rmSync(join(homedir(), '.mipham', 'crsi', 'eval-scores.jsonl'), { force: true })
+  rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
 })
 
 afterEach(() => {
@@ -583,5 +586,53 @@ describe('量具不可用时不得记成「判它差」', () => {
     )
     expect(result.phase).toBe('passed')
     expect(result.rewardNote).toBeUndefined()
+  })
+})
+
+describe('决定台账接线', () => {
+  it('blast radius 拒绝落 gate 决定', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      { description: 'no blast', filePath: WORKTREE_FILE, newContent: 'no-blast\n' },
+      sandbox,
+    )
+    expect(result.phase).toBe('failed')
+    const decisions = readDecisions()
+    expect(decisions).toHaveLength(1)
+    expect(decisions[0]!.source).toBe('gate')
+    expect(decisions[0]!.id).toMatch(/^gate:/)
+    expect(decisions[0]!.reason).toContain('blast radius')
+  })
+
+  it('人类拒绝理由落 human 决定', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: 'pending-reason',
+        filePath: WORKTREE_FILE,
+        newContent: 'reject-reason\n',
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(hasPending()).toBe(true)
+    // 命令侧在测量成功后登记记录 id；这里直接模拟。
+    setPendingDecisionTarget({
+      id: 'r1',
+      filePath: WORKTREE_FILE,
+      description: 'pending-reason',
+    })
+    const r = rejectPending('方向不对')
+    expect(r.success).toBe(true)
+    const d = readDecisions().at(-1)!
+    expect(d.source).toBe('human')
+    expect(d.decision).toBe('rejected')
+    expect(d.reason).toBe('方向不对')
   })
 })

@@ -24,6 +24,8 @@ vi.mock('../../src/core/crsi-modify', () => ({
   rejectPending: vi.fn(() => ({ success: true, message: '' })),
   hasPending: vi.fn(() => false),
   setPendingProbation: vi.fn(),
+  setPendingDecisionTarget: vi.fn(),
+  proposalDecisionId: vi.fn(() => 'proposal:test'),
 }))
 
 // 测量是可选的第二步；本文件只关心闸那一段，故让它恒空（不跑 LLM、不写账本）。

@@ -61,6 +61,11 @@ export interface CrsiModificationResult {
   testResult?: CrsiTestResult
   /** Git diff of the change */
   diff?: string
+  /**
+   * 单文件 diff（apply 时生成）。`runCrsiModification` 随后会把 `diff` 覆盖为
+   * 整树 diff，其中含测试时重新生成的 `bundled-skills.ts`；尝试记忆要的是这一份。
+   */
+  fileDiff?: string
   /** Error message if something failed */
   error?: string
   /**
@@ -509,9 +514,11 @@ export class CrsiSandbox {
       result.phase = 'applied'
       this.sessionReport.summary.applied++
 
-      // Generate diff
+      // Generate diff（单文件；另存一份 fileDiff —— 上层会把 diff 覆盖为整树 diff）
       try {
-        result.diff = runIn(this.worktreePath, `git diff -- "${normalizedFilePath}"`)
+        const perFileDiff = runIn(this.worktreePath, `git diff -- "${normalizedFilePath}"`)
+        result.diff = perFileDiff
+        result.fileDiff = perFileDiff
       } catch {
         // Diff generation is best-effort
       }

@@ -12,8 +12,9 @@
  * 不自动产出改动候选（producer 是独立的下一步）。
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { CrsiSandbox, validateBlastRadius, validateMergeConvergence } from './crsi-sandbox'
+import { appendDecision, normalizeProblemKey, type CrsiDecision } from './improvement-track'
 import type { CrsiModificationResult } from './crsi-sandbox'
 import {
   appendEvalScore,
@@ -84,6 +85,54 @@ let pendingProbation: PendingProbation | null = null
 /** 待合并改动的目标文件 —— `approvePending` 用它登记「没有随机仪器」的那句话。 */
 let pendingFilePath: string | null = null
 
+/**
+ * 待批准的这次改动要记进哪条决定（测量记录的 id，或未测量路径的 proposal id）。
+ * 与 `pendingSandbox` 同生命周期；`approvePending` / `rejectPending` 消费后清空。
+ */
+export interface PendingDecisionTarget {
+  id: string
+  filePath?: string
+  description?: string
+  problemKey?: string
+}
+
+let pendingDecisionTarget: PendingDecisionTarget | null = null
+
+export function setPendingDecisionTarget(target: PendingDecisionTarget | null): void {
+  pendingDecisionTarget = target
+}
+
+/** 未测量路径（--pending / --rule / --crossover / 默认 lessons）的提议级 id。 */
+export function proposalDecisionId(filePath: string, newContent: string): string {
+  return `proposal:${createHash('sha1').update(filePath).update('\0').update(newContent).digest('hex')}`
+}
+
+function gateDecisionId(filePath: string, newContent: string): string {
+  return `gate:${createHash('sha1').update(filePath).update('\0').update(newContent).digest('hex')}`
+}
+
+/**
+ * 闸门拒绝落账。只用于**候选质量问题** —— 量具不可用 / 仪器故障不是候选的负证据，
+ * 不在这里记（否则会把一次基础设施事故喂成「这个方向被拒过」）。
+ */
+function recordGateDecision(proposal: CrsiProposal, reason: string): void {
+  const decision: CrsiDecision = {
+    id: gateDecisionId(proposal.filePath, proposal.newContent),
+    source: 'gate',
+    decision: 'rejected',
+    reason: reason.slice(0, 200),
+    ...(proposal.description ? { problemKey: normalizeProblemKey(proposal.description) } : {}),
+    filePath: proposal.filePath,
+    description: proposal.description,
+    timestamp: new Date().toISOString(),
+  }
+  try {
+    appendDecision(decision)
+  } catch {
+    // 台账是旁证，写入失败不改变裁定
+  }
+}
+
 /** 设置/清空待合并的试用期基线（清空用 `null`）。 */
 export function setPendingProbation(probation: PendingProbation | null): void {
   pendingProbation = probation
@@ -98,9 +147,12 @@ export async function runCrsiModification(
   sandbox: CrsiSandbox = new CrsiSandbox(),
   opts?: { rewardFn?: RewardFn },
 ): Promise<CrsiModificationResult> {
+  // 新改动开始 ⇒ 上一条 pending 的决定目标已失效；本路径若被闸门拒绝会另记 gate 决定。
+  pendingDecisionTarget = null
   // 完整覆盖闸：自修改必须声明 blastRadius，否则 fail-closed（在 worktree 之前，零副作用）。
   const blastRadiusError = validateBlastRadius(proposal)
   if (blastRadiusError) {
+    recordGateDecision(proposal, blastRadiusError)
     return {
       modification: {
         id: 'crsi-mod-rejected-blast-radius',
@@ -121,6 +173,7 @@ export async function runCrsiModification(
   // 位置与 blast radius 闸同序 —— 都在 worktree 之前，纯字符串比较、零磁盘 I/O、零副作用。
   const convergenceError = validateMergeConvergence(proposal)
   if (convergenceError) {
+    recordGateDecision(proposal, convergenceError)
     return {
       modification: {
         id: 'crsi-mod-rejected-merge-convergence',
@@ -154,6 +207,7 @@ export async function runCrsiModification(
 
   // apply 失败（受保护路径 / 路径穿越 / 内容不一致）——不跑测试，直接回滚。
   if (!applied.applied) {
+    recordGateDecision(proposal, applied.error ?? 'apply failed')
     sandbox.rollback()
     applied.phase = 'failed' // rollback() 会把 phase 置为 'rolled-back'；恢复为 'failed'
     return applied
@@ -169,6 +223,7 @@ export async function runCrsiModification(
     // 而没有任何原因 —— 真实运行（2026-11-25）里那条原因正是
     // `sh: vitest: command not found`，被吞掉后修复无从下手。
     applied.error = `Sandbox tests failed (${testResult.failedTests} failed):\n${testResult.output.slice(-1500)}`
+    recordGateDecision(proposal, `Sandbox tests failed (${testResult.failedTests} failed)`)
     return applied
   }
 
@@ -215,6 +270,7 @@ export async function runCrsiModification(
     sandbox.rollback()
     applied.phase = 'failed'
     applied.error = `Anchor regression: ${anchors.join(', ')}`
+    recordGateDecision(proposal, applied.error)
     return applied
   }
   // 第二道闸（GUARD，2611.23476）：有逐契约历史时看**方向性 regret** ——
@@ -234,6 +290,7 @@ export async function runCrsiModification(
       sandbox.rollback()
       applied.phase = 'failed'
       applied.error = `Directional regret gate (${rewardFn.name}): ${gate.reason}`
+      recordGateDecision(proposal, applied.error)
       return applied
     }
     // 过闸也要让人看见两侧的数：修好 3 条、弄坏 1 条是**放行**，但读者有权知道
@@ -252,6 +309,7 @@ export async function runCrsiModification(
       sandbox.rollback()
       applied.phase = 'failed'
       applied.error = `Reward regression (${rewardFn.name}): score ${report.score} < last ${last}`
+      recordGateDecision(proposal, applied.error)
       return applied
     }
   }
@@ -280,11 +338,30 @@ export function approvePending(): {
   const sandbox = pendingSandbox
   const probation = pendingProbation
   const filePath = pendingFilePath
+  const target = pendingDecisionTarget
   pendingSandbox = null
   pendingProbation = null
   pendingFilePath = null
+  pendingDecisionTarget = null
   const merged = sandbox.merge()
   sandbox.finalize()
+  // 决定先于试用期登记：即使 merge 失败，人类「批准过」这个事实也要留下。
+  if (target) {
+    try {
+      appendDecision({
+        id: target.id,
+        source: 'human',
+        decision: 'approved',
+        outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
+        ...(target.problemKey ? { problemKey: target.problemKey } : {}),
+        ...(target.filePath ? { filePath: target.filePath } : {}),
+        ...(target.description ? { description: target.description } : {}),
+        timestamp: new Date().toISOString(),
+      })
+    } catch {
+      // 台账写入失败不改变合并结果
+    }
+  }
   if (merged.success && merged.commitHash) {
     if (probation) {
       openProbation({ ...probation, commitHash: merged.commitHash })
@@ -298,14 +375,32 @@ export function approvePending(): {
   return merged
 }
 
-/** 人类拒绝：丢弃 worktree。 */
-export function rejectPending(): { success: boolean; message: string } {
+/** 人类拒绝：丢弃 worktree；`reason` 可选，落进决定台账供下一次提议参考。 */
+export function rejectPending(reason?: string): { success: boolean; message: string } {
   if (!pendingSandbox) {
     return { success: false, message: '没有待批准的修改。先运行 /crsi modify。' }
   }
   const sandbox = pendingSandbox
+  const target = pendingDecisionTarget
   pendingSandbox = null
   pendingProbation = null
   pendingFilePath = null
+  pendingDecisionTarget = null
+  if (target) {
+    try {
+      appendDecision({
+        id: target.id,
+        source: 'human',
+        decision: 'rejected',
+        ...(reason ? { reason: reason.slice(0, 200) } : {}),
+        ...(target.problemKey ? { problemKey: target.problemKey } : {}),
+        ...(target.filePath ? { filePath: target.filePath } : {}),
+        ...(target.description ? { description: target.description } : {}),
+        timestamp: new Date().toISOString(),
+      })
+    } catch {
+      // 台账写入失败不改变拒绝结果
+    }
+  }
   return sandbox.rollback()
 }

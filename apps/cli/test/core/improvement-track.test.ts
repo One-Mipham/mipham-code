@@ -32,6 +32,11 @@ import {
   setPendingVerdict,
   getPendingVerdict,
   shouldBlockApproval,
+  formatCompositionLine,
+  formatCompositionHint,
+  appendDecision,
+  readDecisions,
+  latestDecision,
   MIN_EFFECT_FLOOR,
   NOISE_K,
 } from '../../src/core/improvement-track'
@@ -39,6 +44,7 @@ import type { ImprovementRecord } from '../../src/core/improvement-track'
 
 beforeEach(() => {
   rmSync(join(homedir(), '.mipham', 'crsi', 'improvements.jsonl'), { force: true })
+  rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
   setPendingVerdict(null)
 })
 
@@ -1228,5 +1234,141 @@ describe('规则 8 组级排序：同设置证据的组整体靠前', () => {
       undefined,
     )
     expect(groupHeaders(block)[0]).toContain('hot')
+  })
+})
+
+describe('失败构成与尝试记忆（A+B）', () => {
+  const BASE = { skillName: 's', baselineScores: [0, 0, 0], postScores: [100, 100, 100] }
+
+  const record = (over: Partial<ImprovementRecord> = {}): ImprovementRecord => ({
+    id: 'r1',
+    timestamp: '2026-12-11T00:00:00Z',
+    skillName: 's',
+    changeSet: ['f'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [100],
+    deltaMean: 100,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    problemKey: 'p',
+    ...over,
+  })
+
+  it('构成与摘要进记录；缺席保持缺席', () => {
+    const baselineComposition = { passed: 0, wrong: 1, truncated: 1, uncertain: 0, seen: 1 }
+    const postComposition = { passed: 1, wrong: 0, truncated: 1, uncertain: 0, seen: 1 }
+    const withAll = buildImprovementReport(
+      {
+        ...BASE,
+        baselineComposition,
+        postComposition,
+        baselineFailureDigest: 't: boom',
+      },
+      ['f'],
+    )
+    expect(withAll.baselineComposition).toEqual(baselineComposition)
+    expect(withAll.postComposition).toEqual(postComposition)
+    expect(withAll.baselineFailureDigest).toBe('t: boom')
+    expect(withAll.postFailureDigest).toBeUndefined()
+
+    const legacy = buildImprovementReport(BASE, ['f'])
+    expect(legacy.baselineComposition).toBeUndefined()
+    expect(legacy.postComposition).toBeUndefined()
+  })
+
+  it('构成展示与确定性提醒（截断未减少 / 减少）', () => {
+    const same = buildImprovementReport(
+      {
+        ...BASE,
+        baselineComposition: { passed: 0, wrong: 1, truncated: 1, uncertain: 0, seen: 1 },
+        postComposition: { passed: 1, wrong: 0, truncated: 1, uncertain: 0, seen: 1 },
+      },
+      ['f'],
+    )
+    expect(formatCompositionLine(same)).toBe(
+      '构成: 基线 通过 0 / 答错 1 / 截断 1 / 未测 0 → 改动后 通过 1 / 答错 0 / 截断 1 / 未测 0',
+    )
+    expect(formatCompositionHint(same)).toContain('截断未减少')
+
+    const fewer = buildImprovementReport(
+      {
+        ...BASE,
+        baselineComposition: { passed: 0, wrong: 2, truncated: 2, uncertain: 0, seen: 2 },
+        postComposition: { passed: 2, wrong: 0, truncated: 0, uncertain: 0, seen: 2 },
+      },
+      ['f'],
+    )
+    expect(formatCompositionHint(fewer)).toContain('减少 2 次')
+    expect(formatCompositionHint(buildImprovementReport(BASE, ['f']))).toBeNull()
+  })
+
+  it('决定台账：append / read / 同 id 后写覆盖先写', () => {
+    appendDecision({
+      id: 'r1',
+      source: 'human',
+      decision: 'rejected',
+      reason: '方向不对',
+      timestamp: '2026-12-11T00:00:00Z',
+    })
+    appendDecision({
+      id: 'r1',
+      source: 'human',
+      decision: 'approved',
+      outcome: 'merged',
+      timestamp: '2026-12-12T00:00:00Z',
+    })
+    expect(readDecisions()).toHaveLength(2)
+    expect(latestDecision('r1')?.decision).toBe('approved')
+    expect(latestDecision('missing')).toBeUndefined()
+  })
+
+  it('SIM 渲染最近一次改动、决定与失败题', () => {
+    const rec = record({
+      attemptDiff: '--- a\n+++ b\n+new line',
+      baselineFailureDigest: 't1: boom',
+      postFailureDigest: 't2: still',
+    })
+    appendDecision({
+      id: 'r1',
+      source: 'human',
+      decision: 'rejected',
+      reason: '方向不对',
+      timestamp: '2026-12-12T00:00:00Z',
+    })
+    const block = renderSimBlock([rec], undefined, undefined, readDecisions())
+    expect(block).toContain('决定: 拒绝（方向不对）')
+    expect(block).toContain('失败题: 基线 t1: boom → 改动后 t2: still')
+    expect(block).toContain('改动摘要:')
+    expect(block).toContain('+new line')
+  })
+
+  it('闸门拒绝没有记录时单独成段', () => {
+    appendDecision({
+      id: 'gate:abc',
+      source: 'gate',
+      decision: 'rejected',
+      reason: 'blast radius 未声明',
+      filePath: 'apps/cli/skills/x.SKILL.md',
+      timestamp: '2026-12-12T00:00:00Z',
+    })
+    const block = renderSimBlock([record()], undefined, undefined, readDecisions())
+    expect(block).toContain('最近闸门拒绝')
+    expect(block).toContain('blast radius 未声明')
+  })
+
+  it('旧记录（无新字段）不出现新增段落', () => {
+    const block = renderSimBlock([record()], undefined, undefined, [])
+    expect(block).not.toContain('改动摘要:')
+    expect(block).not.toContain('决定:')
+    expect(block).not.toContain('失败题:')
+    expect(block).not.toContain('最近闸门拒绝')
+  })
+
+  it('过长的 diff 在渲染侧显式截断', () => {
+    const rec = record({ attemptDiff: 'x'.repeat(5000) })
+    const block = renderSimBlock([rec], undefined, undefined, [])
+    expect(block).toContain('diff 摘要已截断')
   })
 })

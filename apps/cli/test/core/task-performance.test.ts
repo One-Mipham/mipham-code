@@ -10,7 +10,11 @@ import {
   measureSkillDeltaRepeated,
   countEmptySolutionPasses,
   runNullModelCheck,
+  classifyTaskResult,
+  composeFailureComposition,
+  composeFailureDigest,
 } from '../../src/core/task-performance'
+import type { TaskPerformanceResult } from '../../src/core/task-performance'
 
 /** 按请求里的 prompt 返回该题的手写参考解 —— 让「答对全部题」与电池大小解耦。 */
 function oracleForRequest(req: ChatRequest): string {
@@ -734,5 +738,48 @@ describe('measureSkillDeltaRepeated — 默认采样次数', () => {
     expect(s!.baselineScores).toHaveLength(5)
     expect(s!.postScores).toHaveLength(5)
     expect(s!.taskEvidence![0]!.baseSeen).toBe(5)
+  })
+})
+
+describe('失败构成（B）', () => {
+  const result = (over: Partial<TaskPerformanceResult>): TaskPerformanceResult => ({
+    id: 't',
+    description: 'd',
+    passed: false,
+    ...over,
+  })
+
+  it('优先级：passed > uncertain > truncated > wrong', () => {
+    expect(classifyTaskResult(result({ passed: true, truncated: true }))).toBe('passed')
+    expect(classifyTaskResult(result({ uncertain: true, truncated: true }))).toBe('uncertain')
+    expect(classifyTaskResult(result({ truncated: true }))).toBe('truncated')
+    expect(classifyTaskResult(result({ detail: 'assert failed' }))).toBe('wrong')
+  })
+
+  it('构成计数：truncated / uncertain 不进 seen', () => {
+    const c = composeFailureComposition([
+      result({ id: 'a', passed: true }),
+      result({ id: 'b', truncated: true }),
+      result({ id: 'c', uncertain: true }),
+      result({ id: 'd', detail: 'assert failed' }),
+    ])
+    expect(c).toEqual({ passed: 1, wrong: 1, truncated: 1, uncertain: 1, seen: 2 })
+  })
+
+  it('摘要：去重题 id、内容失败优先、最多 3 题、首行 detail', () => {
+    const d = composeFailureDigest([
+      result({ id: 'a', detail: 'first line\nstack trace' }),
+      result({ id: 'a', detail: 'second detail' }),
+      result({ id: 'b', truncated: true, detail: 'truncated detail' }),
+      result({ id: 'c', detail: 'c-err' }),
+      result({ id: 'd', detail: 'd-err' }),
+    ])
+    // a 保留首个 detail；内容失败 a/c/d 填满 3 个位置 ⇒ 截断题 b 不入选。
+    expect(d).toBe('a: first line; c: c-err; d: d-err')
+  })
+
+  it('没有失败题 ⇒ 摘要缺席（undefined，不是空串）', () => {
+    expect(composeFailureDigest([result({ id: 'a', passed: true })])).toBeUndefined()
+    expect(composeFailureDigest([result({ id: 'a', uncertain: true })])).toBeUndefined()
   })
 })
