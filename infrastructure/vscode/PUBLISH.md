@@ -145,6 +145,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.67 实测（2026-12-11）：`.vsix` **99,707 B** / sha256 `0e630087…` / **10** 文件 / 包内 `0.85.67`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为指令载荷上限移到 `prompt-exclude` 之后，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`08:22:46Z` 探针为**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.67`、`LastUpdatedDateString` = `Fri, 11 Dec 2026 08:22:46 GMT`、`0.85.67` 命中 **6** 次、内嵌 `"version":"0.85.67"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 118 → **119 条**、`versions[0].version` = `0.85.67`、`flags` = `validated`、`lastUpdated` = `2026-12-11T08:22:46.187Z`。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
 
+0.85.68 实测（2026-12-11）：`.vsix` **100,324 B** / sha256 `e84f7dde…` / **10** 文件 / 包内 `0.85.68`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 CRSI 尝试记忆与失败构成，扩展本体不变 ⇒ 包内仍 10 文件。Marketplace 上架由用户在网页完成，探针读数待回填。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
