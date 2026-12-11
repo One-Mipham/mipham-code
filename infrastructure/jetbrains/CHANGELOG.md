@@ -4,6 +4,13 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.67 (2026-12-11)
+
+- Version sync with Mipham Code CLI 0.85.67
+- Fixed: the per-file instruction cap is now applied after `prompt-exclude`
+  stripping, so live rules past 40,000 characters in a large `CLAUDE.md` are no
+  longer silently dropped from the system prompt.
+
 ## 0.85.66 (2026-12-10)
 
 - Version sync with Mipham Code CLI 0.85.66
