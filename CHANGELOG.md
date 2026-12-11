@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.68] — 2026-12-11
+
+### Added
+
+- **CRSI 尝试记忆与失败构成** —— 闸门与人工裁决写入 `~/.mipham/crsi/decisions.jsonl`；SIM 块
+  显示最近一次尝试的**单文件 diff**（上限 2,000 字符，带显式截断标记）、决定与拒绝理由，以及
+  失败构成（通过 / 答错 / 截断 / 未测）。归因优先级 `通过 > 未测 > 截断 > 答错`：过程失败
+  （截断）与内容失败（答错）分开计数，仪器故障（未测）不冒充候选缺陷；跨采样合并后，重试的
+  失败摘要只取答错样本。
+
+### Fixed
+
+- **`/crsi propose --prose` 使用当前活动模型** —— 此前把字面量 `prose` 当 model id 发给
+  provider，DeepSeek 端点以 400 拒绝，prose 提案永远生成失败；现在留空走 registry 的
+  active model 回退。
+
+### Security
+
+- **测试运行配置纳入保护域** —— `package.json`、`vitest.config.ts`（CLI / telemetry）与
+  `pnpm-workspace.yaml` 加入 evaluator 保护角色：改这些文件等于换评分器。
+
 ## [0.85.67] — 2026-12-11
 
 ### Fixed

@@ -4,6 +4,21 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.68 (2026-12-11)
+
+- Version sync with Mipham Code CLI 0.85.68
+- Added: CRSI attempt memory and failure composition — gate and human decisions are
+  written to `~/.mipham/crsi/decisions.jsonl`; the SIM block shows the latest
+  attempt's single-file diff (capped at 2,000 characters with an explicit
+  truncation marker), the decision and rejection reason, and the failure
+  composition (passed / wrong / truncated / uncertain). Attribution order is
+  `passed > uncertain > truncated > wrong`, so process failures, content
+  failures and instrument failures are never conflated.
+- Fixed: `/crsi propose --prose` now uses the active model instead of sending the
+  literal `prose` as a model id (DeepSeek rejected that request with 400).
+- Security: test-runner configuration (`package.json`, `vitest.config.ts` for CLI
+  and telemetry, `pnpm-workspace.yaml`) is now in the evaluator protected set.
+
 ## 0.85.67 (2026-12-11)
 
 - Version sync with Mipham Code CLI 0.85.67
