@@ -1,8 +1,19 @@
 name: Dependabot auto-merge
 
+# 为什么改为 workflow_run：
+# 旧版用 pull_request_target + `gh pr merge --auto`，但 auto-merge 要求 base 分支有
+# required status checks 的保护规则；本仓 main 没有保护（solo 例外），于是每条
+# Dependabot PR 的 `dependabot` check 都红在 "Protected branch rules not configured"。
+# 现在改为在 CI 完成且成功之后直接 squash merge —— 时机由 CI 的 conclusion 给出，
+# 不再依赖 auto-merge API，也不给 main 加会挡住直接推送的保护规则。
+#
+# 安全边界：workflow_run 跑在默认分支上下文、不需要 checkout 任何 PR 代码；
+# 只对「CI 由 pull_request 触发」的事件生效，并在合并前核对 PR 作者与分支前缀。
+
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
 
 permissions:
   contents: write
@@ -10,12 +21,49 @@ permissions:
 
 jobs:
   dependabot:
+    name: Merge green Dependabot PR
     runs-on: ubuntu-latest
-    # 仅 Dependabot PR；pull_request_target 跑在 base 分支上下文，故不 checkout PR 代码（防不可信代码执行）
-    if: github.actor == 'dependabot[bot]'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
     steps:
-      - name: Enable auto-merge (squash when CI passes)
-        run: gh pr merge --auto --squash "$PR_URL"
+      - name: Squash-merge the PR whose CI just passed
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          PR=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+            --jq '[.[] | select(.state == "open")][0].number // empty')
+          if [ -z "$PR" ]; then
+            echo "No open PR for $HEAD_SHA — nothing to do."
+            exit 0
+          fi
+
+          AUTHOR=$(gh pr view "$PR" --repo "$REPO" --json author --jq '.author.login')
+          HEAD_REF=$(gh pr view "$PR" --repo "$REPO" --json headRefName --jq '.headRefName')
+          STATE=$(gh pr view "$PR" --repo "$REPO" --json state --jq '.state')
+          echo "PR #$PR by $AUTHOR ($HEAD_REF, $STATE)"
+
+          if [ "$STATE" != "OPEN" ]; then
+            echo "PR is not open — skipping."
+            exit 0
+          fi
+          if [ "$AUTHOR" != "dependabot[bot]" ]; then
+            echo "Not a Dependabot PR — skipping."
+            exit 0
+          fi
+          case "$HEAD_REF" in
+            dependabot/*) ;;
+            *) echo "Unexpected head ref — skipping."; exit 0 ;;
+          esac
+
+          for attempt in 1 2 3; do
+            if gh pr merge "$PR" --repo "$REPO" --squash --delete-branch; then
+              exit 0
+            fi
+            echo "merge attempt $attempt failed; retrying in 10s"
+            sleep 10
+          done
+          exit 1
