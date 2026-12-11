@@ -284,6 +284,14 @@ function instructionPartText(inst: InstructionFile): string | null {
   if (inst.frontmatter['prompt-exclude-header']) {
     content = stripLeadingBlockquote(content)
   }
+  // Cap **after** exclusion — the ceiling is about what enters the prompt, and a
+  // file may declare tens of thousands of characters as `prompt-exclude`. Capping
+  // the raw body first dropped the live rules that sat past the cap while the
+  // excluded appendix was about to be discarded anyway: measured 2026-12-11, the
+  // last bullet of this repo's own `关键约束` (`禁止自动提交`) never reached the
+  // prompt, and the marker reported 42,836 characters for a file whose payload is
+  // 5,361. Both are consequences of measuring the wrong object.
+  content = capInstructionContent(content, inst.path)
   return `<!-- ${LEVEL_LABELS[inst.level] || inst.level} (${inst.path}) -->\n${content}`
 }
 
@@ -339,7 +347,7 @@ export function capInstructionContent(content: string, path: string): string {
   const num = (n: number) => n.toLocaleString('en-US')
   return (
     safeSlice(content, INSTRUCTION_FILE_MAX_CHARS) +
-    `\n\n⚠ [truncated] ${path} is ${num(content.length)} characters; only the first ` +
+    `\n\n⚠ [truncated] ${path}'s payload is ${num(content.length)} characters; only the first ` +
     `${num(INSTRUCTION_FILE_MAX_CHARS)} were loaded. Trim the file, or move doc-only ` +
     'sections under a `prompt-exclude` frontmatter key.'
   )
@@ -834,9 +842,10 @@ Never omit it or present the work as purely human-authored.`)
       if (raw === null) continue
       try {
         const { data, content } = parseFrontmatter(raw)
-        const next = capInstructionContent(content, inst.path)
-        if (next !== inst.content) {
-          inst.content = next
+        // Diff the **raw body**: capping now happens at render time (after
+        // `prompt-exclude`), so a capped copy must never be what we compare to.
+        if (content !== inst.content) {
+          inst.content = content
           changed.push(inst.path)
         }
         inst.privacy = (data.privacy as InstructionFile['privacy']) || 'project'
@@ -866,7 +875,7 @@ Never omit it or present the work as purely human-authored.`)
         level,
         privacy: (data.privacy as InstructionFile['privacy']) || 'project',
         language: (data.language as string) || 'en-US',
-        content: capInstructionContent(content, path),
+        content: content,
         frontmatter: data,
       })
     } catch {

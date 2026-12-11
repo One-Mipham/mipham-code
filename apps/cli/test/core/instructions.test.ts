@@ -254,18 +254,59 @@ describe('capInstructionContent', () => {
   it('加载链真的用上了它（不是只导出了个函数）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mipham-instr-cap-'))
     try {
-      writeFileSync(join(dir, 'CLAUDE.md'), 'HEAD-RULE\n' + 'x'.repeat(CAP + 100))
+      // 原文必须超过 CAP + 1_000 —— 否则「错误地报原文长度」也会落进下面的区间，
+      // 那两条断言就守不住「sizeReport 与提示同一投影」这件事。
+      writeFileSync(join(dir, 'CLAUDE.md'), 'HEAD-RULE\n' + 'x'.repeat(CAP + 5_000))
       const loader = new InstructionsLoader()
       loader.loadAll(dir)
       const file = loader.list().find((f) => f.path === join(dir, 'CLAUDE.md'))
       expect(file).toBeDefined()
-      expect(file!.content).toContain('[truncated]')
+      // 存的是**原文**：截断发生在渲染那一刻（排除之后），不是加载那一刻。
+      expect(file!.content).not.toContain('[truncated]')
+      expect(file!.content.length).toBeGreaterThan(CAP)
       // sizeReport 读的是同一份投影 ⇒ 报出来的长度也就是实际发出去的长度。
       const report = loader.sizeReport()
       const entry = report.files.find((f) => f.path === join(dir, 'CLAUDE.md'))
       expect(entry).toBeDefined()
       expect(entry!.chars).toBeGreaterThan(CAP)
       expect(entry!.chars).toBeLessThan(CAP + 1_000)
+      // 而且那句「被截了」真的进了载荷，不是只活在报告里。
+      expect(loader.buildSystemPrompt()).toContain('[truncated]')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // ============================================================
+  // 截断与 `prompt-exclude` 的**先后顺序**（2026-12-11）。
+  //
+  // 旧实现把上限压在本仓文件的**原始正文**上，而 `prompt-exclude` 是在渲染时才
+  // 剥段的 ⇒ 一个「顶部大段被排除、尾部才是活规则」的文件会被拦腰砍断：被砍掉的
+  // 恰恰是活规则，而本来要丢的附录还没轮到被丢。实测（本仓 `CLAUDE.md`）：
+  // `关键约束` 最后一条 `禁止自动提交` 从未进过系统提示，同时告警按 42,836 报
+  // 「只装载了前 40,000」—— 而该文件实际载荷是 5,361。
+  //
+  // 判据必须是**两向**的：活规则要在、标记不该出现。
+  // ============================================================
+  it('prompt-exclude 的巨段先排除、再判上限：尾部活规则不得被截掉', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-instr-order-'))
+    try {
+      writeFileSync(
+        join(dir, 'CLAUDE.md'),
+        '---\nprompt-exclude:\n  - 附录\n---\n' +
+          '## 附录\n' +
+          'x'.repeat(CAP + 2_000) +
+          '\n\n## 关键约束\n- 禁止自动提交\n',
+      )
+      const loader = new InstructionsLoader()
+      loader.loadAll(dir)
+      const prompt = loader.buildSystemPrompt()
+
+      const entry = loader.sizeReport().files.find((f) => f.path === join(dir, 'CLAUDE.md'))
+      expect(entry, '本文件没被装载进来——判据会退化成空和').toBeDefined()
+      expect(entry!.chars, '被排除的附录仍计入了载荷长度').toBeLessThan(CAP)
+      expect(prompt, '尾部活规则没进载荷——截断跑在了排除之前').toContain('禁止自动提交')
+      expect(prompt, '把本来要丢弃的附录砍了一刀，还报给模型看').not.toContain('[truncated]')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
