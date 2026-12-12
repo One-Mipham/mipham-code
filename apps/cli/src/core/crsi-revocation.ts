@@ -29,9 +29,14 @@ export interface RevokedLesson {
   title: string
 }
 
-interface SnapshotEntry {
+export interface SnapshotEntry {
   key: string
   title: string
+  /**
+   * 首次进入常驻集的时刻。30 天复核的钟从这里起算 —— 每次同步只刷新
+   * 「现在还有什么」，不重置年龄，否则「一直在的教训」会被读成「刚加的」。
+   */
+  firstSeenAt?: string
 }
 
 interface Snapshot {
@@ -83,6 +88,11 @@ export function recordRevocations(
   return fresh.length
 }
 
+/** 读常驻快照（供复核等只读消费方）。文件缺失/损坏时返回空数组。 */
+export function readResidentSnapshot(path = residentSnapshotPath()): SnapshotEntry[] {
+  return readSnapshot(path)?.lessons ?? []
+}
+
 function readSnapshot(path: string): Snapshot | null {
   const raw = readRegularFileSync(path)
   if (!raw) return null
@@ -111,6 +121,8 @@ export interface SyncResult {
   recorded: number
   /** 当前文件里的教训条数（快照的新内容）。 */
   total: number
+  /** 旧快照里没有首见时间、本次补上的条数（它们的年龄从此刻起算）。 */
+  backfilled: number
 }
 
 /**
@@ -125,12 +137,22 @@ export function syncRevocations(
 ): SyncResult {
   const snapshotPath = opts.snapshotPath ?? residentSnapshotPath()
   const ledgerPath = opts.ledgerPath ?? revocationLedgerPath()
-  const current = extractCrsiLessonSummaries(currentLessons).map((s) => ({
-    key: revocationKey(s.title, s.suggestion),
-    title: s.title,
-  }))
-
+  const at = opts.at ?? new Date().toISOString()
   const previous = readSnapshot(snapshotPath)
+  const previousByKey = new Map(previous?.lessons.map((e) => [e.key, e]) ?? [])
+  let backfilled = 0
+
+  const current = extractCrsiLessonSummaries(currentLessons).map((s) => {
+    const key = revocationKey(s.title, s.suggestion)
+    const prior = previousByKey.get(key)
+    if (prior && !prior.firstSeenAt) backfilled++
+    return {
+      key,
+      title: s.title,
+      firstSeenAt: prior?.firstSeenAt ?? at,
+    }
+  })
+
   let recorded = 0
   if (previous) {
     const present = new Set(current.map((e) => e.key))
@@ -141,8 +163,8 @@ export function syncRevocations(
   }
 
   writeSnapshot(snapshotPath, {
-    updatedAt: opts.at ?? new Date().toISOString(),
+    updatedAt: at,
     lessons: current,
   })
-  return { recorded, total: current.length }
+  return { recorded, total: current.length, backfilled }
 }

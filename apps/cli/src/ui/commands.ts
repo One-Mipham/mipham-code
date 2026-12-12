@@ -85,6 +85,7 @@ import {
   runHandoff,
 } from '../core/crsi-handoff'
 import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
+import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-review'
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { prefilterProposal } from '../core/proposal-guard'
@@ -2709,6 +2710,47 @@ const crsiProseClearCmd: CommandHandler = () => {
  *
  * 读的是**当前磁盘上的文件**（不是启动时那份快照）：刚改完 `- 严重度:` 就该看到新名册。
  */
+/**
+ * `/crsi review [--confirm <序号|all>]` —— 教训 30 天复核。
+ *
+ * 只列到期项、只记复核：不降级、不删除、不拦注入。年龄锚在常驻快照的
+ * `firstSeenAt`（首次驻留），复核记录只重置计时。先 `syncRevocations` 再算 ——
+ * 快照是首见时间的唯一来源，同时把「人删掉的教训」记进撤回台账（与 propose 同路径）。
+ */
+const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
+  const { readFileSync } = await import('node:fs')
+  const lessonsPath = findLessonsFile(process.cwd())
+  const lessons = lessonsPath ? readFileSync(lessonsPath, 'utf-8') : ''
+
+  syncRevocations(lessons)
+  const result = dueLessons(lessons)
+
+  const confirmIdx = args.indexOf('--confirm')
+  if (confirmIdx < 0) return { content: buildReviewReport(result) }
+
+  const selector = args[confirmIdx + 1]
+  if (!selector) {
+    return { content: '用法：/crsi review [--confirm <序号|all>]' }
+  }
+  if (result.due.length === 0) {
+    return { content: `没有到期未复核的教训，无需记录。\n\n${buildReviewReport(result)}` }
+  }
+
+  let picks = result.due
+  if (selector !== 'all') {
+    const n = Number(selector)
+    if (!Number.isInteger(n) || n < 1 || n > result.due.length) {
+      return { content: `序号无效：${selector}（有效范围 1–${result.due.length}，或 all）` }
+    }
+    picks = [result.due[n - 1]!]
+  }
+
+  const recorded = recordReviews(picks.map((p) => ({ key: p.key, title: p.title })))
+  return {
+    content: `已记录复核：${recorded} 条。\n\n${buildReviewReport(dueLessons(lessons))}`,
+  }
+}
+
 const crsiLessonsCmd: CommandHandler = async () => {
   // 目标文件按仓库根解析 —— 与 `/crsi propose` 同一口径（那里的 filePath 是仓库根相对）
   let root = process.cwd()
@@ -8455,6 +8497,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi eval': 'Tools & Skills',
     '/crsi bench': 'Tools & Skills',
     '/crsi handoff': 'Tools & Skills',
+    '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
     '/crsi critique': 'Tools & Skills',
@@ -8675,6 +8718,7 @@ registry.set('/crsi modify', crsiModifyCmd)
 registry.set('/crsi propose', crsiProposeCmd)
 registry.set('/crsi prose-clear', crsiProseClearCmd)
 registry.set('/crsi lessons', crsiLessonsCmd)
+registry.set('/crsi review', crsiReviewCmd)
 registry.set('/crsi eval', crsiEvalCmd)
 registry.set('/crsi bench', crsiBenchCmd)
 registry.set('/crsi handoff', crsiHandoffCmd)
@@ -8937,6 +8981,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi eval': 'Run the ground-truth CRSI eval harness and record the score',
   '/crsi bench':
     'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，均需 --skill）',
+  '/crsi review': '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时',
   '/crsi handoff':
     'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
