@@ -71,13 +71,35 @@ const BLOCKED_PATTERNS = [
   rmRecursiveOn(String.raw`['"]?%(?:USERPROFILE|HOMEPATH|HOMEDRIVE)%`, 'i'),
   // Filesystem manipulation
   /\bmkfs\./,
-  /\bdd\s+if=/,
+  // A `dd` whose *source* is a raw disk reads the whole device (exfiltration);
+  // one whose *destination* is a raw disk destroys it. `/dev/zero`,
+  // `/dev/urandom` and `/dev/null` are ordinary helpers and stay allowed —
+  // the previous blanket `dd if=` refused `dd if=/dev/zero of=./image`, which
+  // is how a floor gets switched off.
+  /\bdd\b[^\n;&|]*\bif=\s*['"]?\/dev\/(?:rdisk|sd|hd|vd|xvd|nvme|mmcblk|disk|loop|ram|fd|mapper|dm-|zvol)/,
+  /\bdd\b[^\n;&|]*\bof=\s*['"]?\/dev\/(?:rdisk|sd|hd|vd|xvd|nvme|mmcblk|disk|loop|ram|fd|mapper|dm-|zvol)/,
   // Fork bomb
   /:\s*\(\s*\)\s*\{\s*:\s*\|/,
   // Recursive root chmod
   /\bchmod\s+.*(?:777|o\+w|a\+w)\s+\//,
   // Direct block device write
   />\s*\/dev\/sd[a-z]/,
+  // Device erasure and partition-table destruction.
+  /\b(?:wipefs|blkdiscard)\b/,
+  /\bdiskutil\s+(?:eraseDisk|eraseVolume|partitionDisk|zeroDisk|secureErase|reformat)\b/i,
+  /\bzpool\s+destroy\b/,
+  /\bparted\b[^\n;&|]*\s(?:mklabel|mktable|rm)\b/,
+  /\bnvme\s+format\b/,
+  /\bsgdisk\b[^\n;&|]*(?:--zap|--clear)\b/,
+  /\bmdadm\b[^\n;&|]*--zero-superblock\b/,
+  /\bcryptsetup\s+(?:erase|luksErase)\b/i,
+  // `env -S "cmd args"` splits the string into the command and its arguments,
+  // so the command name sits inside a quoted token the word scanner skips.
+  // The pattern names the blocklist commands that have no other text signature.
+  /\benv\s+(?:-S|--split-string)(?:=|\s+)[^\n;&|]*\b(?:shutdown|reboot|halt|poweroff|init|telinit|mkfs|mkswap|wipefs|blkdiscard)\b/,
+  // `crontab -r` removes every crontab for the user. `-l` / `-e` / installing a
+  // file are ordinary and stay allowed.
+  /\bcrontab\b[^\n;&|]*\s-[A-Za-z]*r[A-Za-z]*(?=\s|$)/,
   // SSH private key theft
   /\bcat\s+.*\/\.ssh\/id_/,
   // NOTE: command substitution ($( … ) / `…`) is a legitimate Bash feature, so it is
@@ -99,9 +121,10 @@ const BLOCKED_PATTERNS = [
   /\bnc\s+.*-e\b/,
   /\bncat\s+.*-e\b/,
   /\bexec\s+\d+<>/,
-  // Download + pipe to interpreter
-  /\bcurl\s+.*\|\s*(?:ba)?sh\b/,
-  /\bwget\s+.*\|\s*(?:ba)?sh\b/,
+  // Download + pipe to interpreter. `sh` and `bash` were the only shells
+  // covered; `| zsh` runs the same payload. The optional path accepts
+  // `/bin/zsh` and friends.
+  /\b(?:curl|wget)\s+[^\n;&|]*\|\s*(?:\S*\/)?(?:ba|z|da|k|a|fi|c|tc)?sh\b/,
   /\bcurl\s+.*\|\s*python/,
   /\bwget\s+.*\|\s*python/,
   // Download + execute
@@ -174,6 +197,19 @@ interface BlockVerdict {
 }
 
 /**
+ * The command name without its directory or Windows extension.
+ *
+ * `/sbin/shutdown` runs exactly the `shutdown` the blocklist names; matching only
+ * the bare spelling left every absolute path a one-word bypass.
+ */
+function commandBase(word: string): string {
+  const trimmed = word.replace(/[\\/]+$/, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  const base = cut >= 0 ? trimmed.slice(cut + 1) : trimmed
+  return base.replace(/\.exe$/i, '')
+}
+
+/**
  * Classify a command against the static policy, keeping *which* rule fired.
  *
  * The reason is the point: a bare "rejected by security policy" is
@@ -195,10 +231,11 @@ function classifyBlocked(command: string): BlockVerdict | null {
     ...commandWords(normalized),
     ...commandWords(sanitized),
   ]) {
-    if (BLOCKED_COMMANDS.includes(word)) {
+    const base = commandBase(word)
+    if (BLOCKED_COMMANDS.includes(word) || BLOCKED_COMMANDS.includes(base)) {
       return {
         reason: 'blocked-command',
-        message: `Command "${word}" rejected by security policy.`,
+        message: `Command "${base}" rejected by security policy.`,
       }
     }
   }
@@ -486,8 +523,105 @@ const LEADING_SHELL_KEYWORDS = new Set([
   'time',
   'coproc',
 ])
-/** Wrappers that run a command of their own; the wrapped words are re-scanned. */
-const WRAPPERS = new Set(['command', 'builtin'])
+/**
+ * Wrappers that run a command of their own; the wrapped words are re-scanned.
+ *
+ * `command` / `builtin` were the only entries, so `sudo shutdown -h now` produced
+ * the command word `sudo` and the blocklist never saw `shutdown`. The option
+ * sets below are the options that consume a following argument (`sudo -u root`,
+ * `env -u VAR`, `nice -n 10`); without them the argument would be mistaken for
+ * the command word.
+ */
+const WRAPPERS = new Set([
+  'command',
+  'builtin',
+  'sudo',
+  'doas',
+  'env',
+  'nohup',
+  'nice',
+  'ionice',
+  'stdbuf',
+  'xargs',
+])
+
+const WRAPPER_OPTIONS_WITH_ARG: Record<string, ReadonlySet<string>> = {
+  sudo: new Set([
+    '-u',
+    '--user',
+    '-g',
+    '--group',
+    '-p',
+    '--prompt',
+    '-C',
+    '--close-from',
+    '-h',
+    '--host',
+    '-r',
+    '--role',
+    '-t',
+    '--type',
+    '-U',
+    '--other-user',
+    '-D',
+    '--chdir',
+  ]),
+  doas: new Set(['-u', '-C']),
+  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']),
+  nice: new Set(['-n', '--adjustment']),
+  ionice: new Set([
+    '-c',
+    '--class',
+    '-n',
+    '--classdata',
+    '-p',
+    '--pid',
+    '-P',
+    '--pgid',
+    '-u',
+    '--uid',
+  ]),
+  stdbuf: new Set(['-i', '-o', '-e', '--input', '--output', '--error']),
+  xargs: new Set([
+    '-n',
+    '--max-args',
+    '-I',
+    '--replace',
+    '-P',
+    '--max-procs',
+    '-L',
+    '--max-lines',
+    '-s',
+    '--max-chars',
+    '-E',
+    '-e',
+    '--eof',
+    '-d',
+    '--delimiter',
+    '-a',
+    '--arg-file',
+  ]),
+}
+
+/** Skip a wrapper's own options (and their arguments) to reach its command word. */
+function skipWrapperOptions(tokens: string[], start: number, wrapper: string): number {
+  const withArg = WRAPPER_OPTIONS_WITH_ARG[wrapper]
+  let i = start
+  while (i < tokens.length) {
+    const token = tokens[i]!
+    if (LEADING_ASSIGNMENT.test(token)) {
+      i++
+      continue
+    }
+    if (token === '--') {
+      i++
+      break
+    }
+    if (!token.startsWith('-')) break
+    i += withArg?.has(token) && i + 1 < tokens.length ? 2 : 1
+  }
+  return i
+}
 const LEADING_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const CD_COMMANDS = new Set(['cd', 'pushd'])
 
@@ -693,7 +827,7 @@ export function commandWords(command: string, depth = 0): string[] {
         continue
       }
       if (WRAPPERS.has(word)) {
-        i++
+        i = skipWrapperOptions(tokens, i + 1, word)
         continue
       }
       break
@@ -745,10 +879,9 @@ function changeDirectoryTargets(words: string[], depth = 0): string[] {
   const cmd = words[i]
   if (cmd === undefined) return out
 
-  if (WRAPPERS.has(cmd)) {
-    return changeDirectoryTargets(words.slice(i + 1), depth + 1)
-  }
-
+  // `env` has its own `-C` / `--chdir` handling and must be read before the
+  // generic wrapper branch below: `env` is itself a wrapper now, so the generic
+  // branch would skip its options and never inspect the `-C` target.
   if (cmd === 'env') {
     i++
     while (i < words.length) {
@@ -780,6 +913,10 @@ function changeDirectoryTargets(words: string[], depth = 0): string[] {
       break
     }
     return out.concat(changeDirectoryTargets(words.slice(i), depth + 1))
+  }
+
+  if (WRAPPERS.has(cmd)) {
+    return changeDirectoryTargets(words.slice(i + 1), depth + 1)
   }
 
   if (!CD_COMMANDS.has(cmd)) return out
