@@ -802,10 +802,10 @@ export function improvementRate(records: ImprovementRecord[]): {
  * 与 `improvementRate` 的 `total === 0 → 0` 刻意不同 —— 后者是既有 CLI 展示契约，
  * 调用方若需要 null 语义就走这里。
  */
-export function rateWithCI(
-  hits: number,
-  total: number,
-): { rate: number | null; lo: number | null; hi: number | null } {
+export type RateWithCI =
+  { rate: number; lo: number; hi: number } | { rate: null; lo: null; hi: null }
+
+export function rateWithCI(hits: number, total: number): RateWithCI {
   if (total === 0) return { rate: null, lo: null, hi: null }
   const { lo, hi } = wilsonInterval(hits, total)
   return { rate: hits / total, lo, hi }
@@ -888,7 +888,11 @@ export function summarizeByOrigin(
     b.measured.total += 1
     if (r.verdict === 'improved') b.measured.improved += 1
   }
-  const origins = ORIGIN_ORDER.filter((o) => bucket.has(o)).map((o) => bucket.get(o)!)
+  // 契约：只返回至少一个计数非零的来源（零桶不冒充成一行）。
+  const origins = ORIGIN_ORDER.map((o) => bucket.get(o)).filter(
+    (b): b is OriginSummary =>
+      b !== undefined && (b.human.total > 0 || b.gateRejected > 0 || b.measured.total > 0),
+  )
   return { origins, missing: { decisions: missingDecisions, records: missingRecords } }
 }
 

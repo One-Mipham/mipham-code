@@ -88,6 +88,15 @@ describe('summarizeByOrigin', () => {
     expect(out.missing).toEqual({ decisions: 2, records: 1 })
   })
 
+  it('零计数桶不返回（gate 但 decision 非 rejected 的行不产生来源行）', () => {
+    const out = summarizeByOrigin(
+      [dec({ id: 'x', origin: 'rule', source: 'gate', decision: 'approved' })],
+      [],
+    )
+    expect(out.origins).toEqual([])
+    expect(out.missing).toEqual({ decisions: 0, records: 0 })
+  })
+
   it('空台账 ⇒ 空 origins、missing 0/0', () => {
     expect(summarizeByOrigin([], [])).toEqual({
       origins: [],

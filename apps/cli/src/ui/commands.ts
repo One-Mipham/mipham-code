@@ -128,6 +128,7 @@ import {
   readDecisions,
   summarizeByOrigin,
   rateWithCI,
+  type RateWithCI,
   type CrsiProposalOrigin,
 } from '../core/improvement-track'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
@@ -1313,11 +1314,8 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   const rollup = summarizeByOrigin(readDecisions(), records)
   lines.push('', '### 按来源（产出者）')
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`
-  const fmtRate = (
-    r: { rate: number | null; lo: number | null; hi: number | null },
-    hits: number,
-    total: number,
-  ) => (r.rate === null ? '—' : `${hits}/${total} = ${pct(r.rate)} [${pct(r.lo!)}, ${pct(r.hi!)}]`)
+  const fmtRate = (r: RateWithCI, hits: number, total: number) =>
+    r.rate === null ? '—' : `${hits}/${total} = ${pct(r.rate)} [${pct(r.lo)}, ${pct(r.hi)}]`
   const rows = rollup.origins.filter(
     (o) => o.human.total > 0 || o.gateRejected > 0 || o.measured.total > 0,
   )

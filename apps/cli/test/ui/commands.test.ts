@@ -1559,6 +1559,8 @@ const h = vi.hoisted(() => ({
   setPendingDecisionTarget: vi.fn(),
   produceCrsiProposal: vi.fn(),
   produceCrossoverProposal: vi.fn(),
+  produceRuleProposal: vi.fn(),
+  readPendingLessons: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => ({
@@ -1572,6 +1574,7 @@ vi.mock('../../src/core/crsi-producer', async (importOriginal) => ({
   produceProseProposal: h.produceProseProposal,
   produceCrsiProposal: h.produceCrsiProposal,
   produceCrossoverProposal: h.produceCrossoverProposal,
+  produceRuleProposal: h.produceRuleProposal,
   collectSkillFiles: h.collectSkillFiles,
   selectCrsiSignal: h.selectCrsiSignal,
   proseProposalId: h.proseProposalId,
@@ -1596,6 +1599,18 @@ vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   readImprovements: h.readImprovements,
   readDecisions: h.readDecisions,
 }))
+
+vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-inbox')>()
+  return {
+    ...actual,
+    // 默认走真身（既有 --pending 用例靠真文件驱动）；只有显式 mockReturnValue 的用例才被代理。
+    readPendingLessons: (...a: Parameters<typeof actual.readPendingLessons>) =>
+      h.readPendingLessons.getMockImplementation()
+        ? h.readPendingLessons(...a)
+        : actual.readPendingLessons(...a),
+  }
+})
 
 const PROSE_FILE = 'apps/cli/skills/research/SKILL.md'
 
@@ -3181,10 +3196,17 @@ describe('提案路径的来源（origin）', () => {
     h.appendImprovement.mockClear()
     h.produceCrsiProposal.mockReturnValue(LESSONS_PROPOSAL)
     h.produceCrossoverProposal.mockResolvedValue(LESSONS_PROPOSAL)
+    h.produceRuleProposal.mockReturnValue(LESSONS_PROPOSAL)
+    h.readPendingLessons.mockReturnValue('## inbox: 合成\n正文\n')
   })
 
   afterEach(() => {
     rmSync(rootDir, { recursive: true, force: true })
+    // 文件级 mock 不在本 describe 内泄漏：后续任何走到 propose 的用例应看到真身的行为（空提议）。
+    h.produceCrsiProposal.mockReset()
+    h.produceCrossoverProposal.mockReset()
+    h.produceRuleProposal.mockReset()
+    h.readPendingLessons.mockReset()
   })
 
   it('默认教训路径 ⇒ run 与 target 都带 lessons', async () => {
@@ -3220,6 +3242,26 @@ describe('提案路径的来源（origin）', () => {
     expect(proseTargets).toHaveLength(2) // 提议级 + 测量后覆盖
     const record = h.appendImprovement.mock.calls[0]?.[0] as { origin?: string }
     expect(record.origin).toBe('prose')
+  })
+
+  it('--pending ⇒ run 与 target 都带 pending', async () => {
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--pending'])
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'pending',
+    })
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'pending' }),
+    )
+  })
+
+  it('--rule ⇒ run 与 target 都带 rule', async () => {
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--rule'])
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'rule',
+    })
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'rule' }),
+    )
   })
 
   it('手工路径测量为 null ⇒ 提议级 target 仍带 manual', async () => {
