@@ -97,11 +97,6 @@ const KEPT_UNWIRED_METHODS: Array<{ file: string; symbol: string; why: string }>
     symbol: 'checkBashCommand',
     why: '生产的 bash 危险命令防线是 `core/crsi-managed-rules.ts` 的 managed 规则（`MANAGED_DANGEROUS_RE`，8 条行为缺口，eval 冻结判定）+ permission 层。本方法的 4 条正则与之不一致且更窄（`;\\s*(rm|cat|sh|bash)` 会拦掉 `ls; cat file` 这类正常链式命令）⇒ 接上等于双门不同判据。',
   },
-  {
-    file: 'src/security/gate.ts',
-    symbol: 'checkPromptInjection',
-    why: '**有意不接**。它的输入面是**用户自己敲的字**，子串匹配必然误伤（用户贴一份提示注入报告、或问「ignore previous instructions 是什么意思」都会被拦）。本仓库对提示注入的防线是红队 + eval harness（`/crsi red-team`、`core/eval-harness.ts` 冻结契约），不是输入子串门。',
-  },
   // 同一类形状的第二组：**事件声明了、被注册了、被 `/hooks` 列出来了，但没有派发点**。
   // 上面三条的成因是「有更强的替代防线」，这两条的成因是「emit 端还没写」——
   // 后果比缺一个方法更坏一格：用户在 settings.json 里写的 hook 会被正常列出并计入

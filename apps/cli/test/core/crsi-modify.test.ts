@@ -404,6 +404,42 @@ describe('runCrsiModification', () => {
     expect(spy).not.toHaveBeenCalled()
     expect(sandbox.getDiff()).toBe('')
   })
+
+  it('含危险不可见字符的提案被内容闸拒绝，且不创建 worktree', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const spy = vi.spyOn(sandbox, 'createWorktree')
+    const result = await runCrsiModification(
+      {
+        description: 'zero width',
+        filePath: WORKTREE_FILE,
+        newContent: 'a​b\n',
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(result.applied).toBe(false)
+    expect(result.phase).toBe('failed')
+    expect(result.error).toContain('Content screen rejected: hidden-unicode')
+    expect(spy).not.toHaveBeenCalled()
+    expect(hasPending()).toBe(false)
+  })
+
+  it('内容闸拒绝落 gate 决定，并带调用方传入的 origin', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      {
+        description: 'credential',
+        filePath: WORKTREE_FILE,
+        newContent: `sk-ant-${'c'.repeat(30)}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+      { origin: 'prose' },
+    )
+    expect(result.phase).toBe('failed')
+    expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'prose' })
+    expect(readDecisions().at(-1)!.reason).toContain('credential-shape')
+  })
 })
 
 describe('pending registry', () => {

@@ -33,6 +33,7 @@ import {
 } from './eval-harness'
 import { mechanismSentinel, type RewardFn, type ScoreReport } from './reward-fn'
 import { openProbation, recordNoInstrument } from './probation'
+import { validateProposalContent } from './crsi-screener'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -204,6 +205,27 @@ export async function runCrsiModification(
       applied: false,
       phase: 'failed',
       error: convergenceError,
+    }
+  }
+
+  // 内容闸（第三道 pre-worktree 闸）：写回进常驻上下文的内容必须过确定性筛查。
+  // 位置与 blast radius / 收敛闸同序 —— 纯字符串比较、零磁盘 I/O、零副作用。
+  const contentError = validateProposalContent(proposal)
+  if (contentError) {
+    recordGateDecision(proposal, contentError, origin)
+    return {
+      modification: {
+        id: 'crsi-mod-rejected-content-screen',
+        description: proposal.description,
+        filePath: proposal.filePath,
+        newContent: proposal.newContent,
+        originalContent: proposal.originalContent ?? '',
+        crsiInsightId: proposal.crsiInsightId,
+        timestamp: new Date().toISOString(),
+      },
+      applied: false,
+      phase: 'failed',
+      error: contentError,
     }
   }
 

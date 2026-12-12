@@ -6,9 +6,13 @@
  *
  * - `redactCredentialLeak` — **已接线**（`core/behavior-tasks.ts`、
  *   `core/credential-masker/output-scrub.ts`）。
- * - 其余三个 `check*` 方法 — **生产零调用点**，唯一消费者是
- *   `test/security/penetration/`。因此 CI 的 `penetration-test` job 全绿只说明
- *   **这些判定函数被自己测过**，不说明生产有这三道防线。三条各自的去路（为什么不接、
+ * - `checkPromptInjection` — **已接线**（`core/crsi-screener.ts` 的写回闸）。
+ *   注意它的输入面在那里是 **CRSI 写回的 lessons / skill 散文**，不是用户自己敲的字；
+ *   对用户输入做子串匹配仍会误伤（贴一份注入报告、问「这句话什么意思」），所以
+ *   原始「不接用户输入」的判断依然成立。
+ * - 其余两个 `check*` 方法（`checkPathTraversal` / `checkBashCommand`）— **生产零调用点**，
+ *   唯一消费者是 `test/security/penetration/`。因此 CI 的 `penetration-test` job 全绿
+ *   只说明**这些判定函数被自己测过**，不说明生产有那两道防线。两条各自的去路（为什么不接、
  *   生产另有哪条防线）登记在
  *   `test/integrity/unwired-disposition.test.ts` 的 `KEPT_UNWIRED_METHODS` 里，
  *   由机器两向强制（存在 + 生产零引用）。

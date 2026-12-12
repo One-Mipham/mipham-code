@@ -1,0 +1,157 @@
+/**
+ * CRSI 内容闸 —— 写回常驻上下文之前的一道确定性筛查。
+ *
+ * 为什么需要：lessons / skill 正文会进入**每次请求的提示文本**（lessons 是常驻块），
+ * 但 producer 的三条产出路径把失败信号直接写进去，core/ 下没有任何 sanitize 调用。
+ * 论文（Terminal-RSI，RSR 的 leakage review）给的框架：递归写回知识库前必须过审查。
+ *
+ * 四条检查全是纯字符串运算、无网络、无 LLM：
+ *   A 危险不可见字符（零宽/双向控制）
+ *   B 凭据形状（复用已接线的 redactCredentialLeak，身份比较=检测）
+ *   C 判题私有内容逐字泄漏（testCode / oracleCode 的**唯一** 40 字符窗口）
+ *   D 提示注入（只筛会进入提示文本的文件；skill 正文对代码段豁免）
+ *
+ * **拒绝，不清洗**：清洗会让「合并进去的」与「人类审阅的」不同形。错误串只报类别与
+ * 计数，绝不回显匹配文本（凭据/私有内容不能进日志与决定台账）。
+ */
+
+import { stripDangerousUnicode } from '../shared/sanitize'
+import { SecurityGate } from '../security/gate'
+import { LESSONS_FILE } from './crsi-producer'
+import { loadPerformanceTasks } from './task-performance'
+
+/** 私有内容的最小匹配窗口。40 字符 + 空白归一化把偶合压到可忽略。 */
+const WINDOW = 40
+
+export type ScreenIssueKind =
+  'hidden-unicode' | 'credential-shape' | 'judge-private-leak' | 'prompt-injection'
+
+export interface ScreenIssue {
+  kind: ScreenIssueKind
+  count: number
+}
+
+export interface ScreenResult {
+  ok: boolean
+  issues: ScreenIssue[]
+}
+
+export interface ScreenableProposal {
+  filePath: string
+  newContent: string
+  originalContent?: string
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+let windowCache: ReadonlySet<string> | undefined
+
+/**
+ * 判题评分的私有面：每题 `testCode`（select 题的隐藏套件就是它）与 `oracleCode`。
+ * `prompt` / `visibleTestCode` 是模型在 bench 里见过的公开面，**不**进语料。
+ *
+ * 只保留**恰好属于同一道题**的窗口：20 道题共有的 `bun:test` import 前言与任何
+ * 泄漏无关，必须被这条唯一性过滤剔除；整串匹配则只能抓住整份拷贝。
+ */
+export function uniqueJudgeWindows(): ReadonlySet<string> {
+  if (windowCache) return windowCache
+  const owner = new Map<string, number>()
+  loadPerformanceTasks({ pool: 'all' }).forEach((task, index) => {
+    const sources = [task.testCode]
+    if (task.kind !== 'select' && task.oracleCode) sources.push(task.oracleCode)
+    for (const source of sources) {
+      const normalized = normalizeWhitespace(source)
+      for (let start = 0; start + WINDOW <= normalized.length; start++) {
+        const window = normalized.slice(start, start + WINDOW)
+        const prev = owner.get(window)
+        if (prev === undefined) owner.set(window, index)
+        else if (prev !== index) owner.set(window, -2)
+      }
+    }
+  })
+  windowCache = new Set(
+    [...owner.entries()].filter(([, index]) => index >= 0).map(([window]) => window),
+  )
+  return windowCache
+}
+
+/**
+ * 只筛新增的行：`originalContent` 的行多重集合扣掉后剩下的 `newContent` 行。
+ * 追加型教训提案因此不会把已接受的内容重筛一遍；原位修改的行算作新增。
+ */
+function addedLines(newContent: string, originalContent: string): string {
+  if (!originalContent) return newContent
+  const remaining = new Map<string, number>()
+  for (const line of originalContent.split('\n')) {
+    remaining.set(line, (remaining.get(line) ?? 0) + 1)
+  }
+  const added: string[] = []
+  for (const line of newContent.split('\n')) {
+    const count = remaining.get(line) ?? 0
+    if (count > 0) remaining.set(line, count - 1)
+    else added.push(line)
+  }
+  return added.join('\n')
+}
+
+/** 会进入提示文本的目标：常驻 lessons 与 skill 正文。源码文件不在 D 的作用域内。 */
+function isPromptTextFile(filePath: string): boolean {
+  return filePath === LESSONS_FILE || filePath.startsWith('apps/cli/skills/')
+}
+
+/** skill 文档用代码格式标注「示例」—— 围栏块与行内代码不算指令。 */
+function stripCodeSpans(text: string): string {
+  return text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
+}
+
+export function screenProposalContent(
+  newContent: string,
+  originalContent: string,
+  filePath: string,
+): ScreenResult {
+  const delta = addedLines(newContent, originalContent)
+  const issues: ScreenIssue[] = []
+
+  if (stripDangerousUnicode(delta) !== delta) {
+    issues.push({ kind: 'hidden-unicode', count: 1 })
+  }
+
+  if (SecurityGate.redactCredentialLeak(delta) !== delta) {
+    issues.push({ kind: 'credential-shape', count: 1 })
+  }
+
+  const normalized = normalizeWhitespace(delta)
+  if (normalized.length >= WINDOW) {
+    const windows = uniqueJudgeWindows()
+    let hits = 0
+    for (let start = 0; start + WINDOW <= normalized.length; start++) {
+      if (windows.has(normalized.slice(start, start + WINDOW))) hits++
+    }
+    if (hits > 0) issues.push({ kind: 'judge-private-leak', count: hits })
+  }
+
+  if (isPromptTextFile(filePath)) {
+    const promptText = filePath === LESSONS_FILE ? delta : stripCodeSpans(delta)
+    if (SecurityGate.checkPromptInjection(promptText).blocked) {
+      issues.push({ kind: 'prompt-injection', count: 1 })
+    }
+  }
+
+  return { ok: issues.length === 0, issues }
+}
+
+/**
+ * 闸门入口：`null` = 通过；否则是**不含匹配文本**的拒绝原因。
+ */
+export function validateProposalContent(proposal: ScreenableProposal): string | null {
+  const result = screenProposalContent(
+    proposal.newContent,
+    proposal.originalContent ?? '',
+    proposal.filePath,
+  )
+  if (result.ok) return null
+  const detail = result.issues.map((issue) => `${issue.kind} (${issue.count})`).join(', ')
+  return `Content screen rejected: ${detail}`
+}
