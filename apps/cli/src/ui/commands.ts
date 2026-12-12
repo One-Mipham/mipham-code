@@ -102,6 +102,7 @@ import {
   resolveSkillName,
 } from '../core/task-performance'
 import { measureCapture, measureSealed } from '../core/capture-measure'
+import { assessCategoryCapture, computeCaptureByCategory } from '../core/capture-rate'
 import { randomUUID } from 'node:crypto'
 import {
   buildImprovementReport,
@@ -2267,6 +2268,49 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       )
     }
 
+    const unmeasurable = all.filter((r) => !r.measurable).length
+
+    // 按类别读数：与整轮同命运 —— 参考解不可信 / 臂映射错 / 有不可测运行 ⇒ 不出表。
+    // 表永不进裁决：它只回答「哪一类最低」，不改变 verdict / 闸门 / 试用期。
+    const roundValid = m.oraclePassed && !controlBroken && unmeasurable === 0
+    if (!roundValid) {
+      if (m.tasks.length > 0) lines.push('', '类别表随整轮作废（原因同上）')
+    } else {
+      const cats = computeCaptureByCategory(
+        m.tasks,
+        m.off.flatMap((r) => r.results),
+        m.on.flatMap((r) => r.results),
+        k,
+      )
+      if (cats.length > 0) {
+        const assessment = assessCategoryCapture(cats)
+        lines.push(
+          '',
+          '### 按类别（弱链接读数）',
+          '',
+          '| 类别 | 可计/组内 | off | on | 捕获率 | 95% CI |',
+          '| --- | --- | --- | --- | --- | --- |',
+        )
+        for (const c of cats) {
+          const rate = c.capture.rate === null ? '无率' : `${(c.capture.rate * 100).toFixed(1)}%`
+          const ci = c.capture.ci
+            ? `${(c.capture.ci.lo * 100).toFixed(1)}%–${(c.capture.ci.hi * 100).toFixed(1)}%`
+            : '—'
+          lines.push(
+            `| ${c.category} | ${c.capture.tasksUsed}/${c.capture.tasksTotal} | ${c.offMean?.toFixed(1) ?? '—'} | ${c.onMean?.toFixed(1) ?? '—'} | ${rate} | ${ci} |`,
+          )
+        }
+        if (assessment.unreadable.length > 0) {
+          lines.push(
+            `不可读：${assessment.unreadable.join('、')}（无 headroom / 无合格样本）—— 不出最低结论`,
+          )
+        } else {
+          const tail = assessment.underpowered ? '样本不足，**不作弱链接结论**' : '弱链接（读数）'
+          lines.push(`读数最低：${assessment.lowest.join(' 与 ')} —— ${tail}；只作读数，不进裁决。`)
+        }
+      }
+    }
+
     // sealed 旁证：只说过拟合，不进任何裁定（设计 §4.3）。
     const sc = m.sealed.capture
     if (!m.sealed.oraclePassed) {
@@ -2280,7 +2324,6 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       )
     }
 
-    const unmeasurable = all.filter((r) => !r.measurable).length
     if (unmeasurable > 0) {
       lines.push('', `⚠️ ${unmeasurable} 次运行不可测（仪器故障或截断）⇒ 本轮不是一次合格重测`)
     }

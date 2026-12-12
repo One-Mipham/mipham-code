@@ -28,6 +28,8 @@ vi.mock('../../src/core/capture-measure', () => ({
   measureSealed: (...a: unknown[]) => measureSealedOnly(...a),
 }))
 
+import { loadPerformanceTasks } from '../../src/core/task-performance'
+
 const { getCommand } = (await import('../../src/ui/commands')) as unknown as {
   getCommand: (
     name: string,
@@ -67,10 +69,15 @@ const captureStub = (rate: number | null, extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
+const gate = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding')
+const gateIds = gate.map((t) => t.id)
+const results = (passed: boolean) => gateIds.map((id) => ({ id, passed, description: id }))
+
 function measurement(over: Record<string, unknown> = {}) {
   return {
-    off: [runStub(0), runStub(0), runStub(0)],
-    on: [runStub(50), runStub(50), runStub(50)],
+    tasks: gate,
+    off: [0, 1, 2].map(() => runStub(0, { results: results(false) })),
+    on: [0, 1, 2].map(() => runStub(50, { results: results(true) })),
     capture: captureStub(0.5),
     oraclePassed: true,
     controlRate: 0,
@@ -149,6 +156,43 @@ describe('捕获率何时有裁定资格', () => {
     await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
 
     expect(settle).not.toHaveBeenCalled()
+  })
+})
+
+describe('按类别读数（弱链接表）', () => {
+  it('有效轮 ⇒ 出类别表；可计 n<5 时标注样本不足', async () => {
+    measure.mockResolvedValue(measurement())
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
+    expect(content).toContain('按类别')
+    expect(content).toContain('读数最低')
+    expect(content).toContain('样本不足，**不作弱链接结论**')
+    expect(content).toContain('只作读数，不进裁决')
+  })
+
+  it('整轮无效 ⇒ 类别表随整轮作废，不展示任何类别率', async () => {
+    measure.mockResolvedValue(measurement({ oraclePassed: false }))
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
+    expect(content).toContain('类别表随整轮作废')
+    expect(content).not.toContain('按类别')
+  })
+
+  it('某类无 headroom ⇒ 明说不可读，且不出最低结论', async () => {
+    const judgmentOff = [0, 1, 2].map(() =>
+      runStub(0, {
+        results: gate.map((t) => ({
+          id: t.id,
+          passed: t.category === 'judgment',
+          description: t.id,
+        })),
+      }),
+    )
+    measure.mockResolvedValue(measurement({ off: judgmentOff }))
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
+    expect(content).toContain('不可读')
+    expect(content).not.toContain('读数最低')
   })
 })
 
