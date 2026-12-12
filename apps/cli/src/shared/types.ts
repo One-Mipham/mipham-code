@@ -738,6 +738,12 @@ export interface ToolContext {
    */
   subAgentServices?: import('../agent/services').SubAgentServices
   llm?: import('../providers/llm').Llm
+  /**
+   * Reveal a deferred built-in tool so the next request advertises it. Set by
+   * `Engine.executeTool`; absent when a context is built by hand (tests, daemon
+   * stubs) — ToolSearch then reports the match without claiming it is loaded.
+   */
+  loadDeferredTool?: (name: string) => boolean
   /** Files read this session — used by Write tool to check read-before-write */
   readFiles?: Set<string>
   /**

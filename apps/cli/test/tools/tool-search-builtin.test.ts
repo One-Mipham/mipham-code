@@ -133,3 +133,60 @@ describe('ToolSearch: pasted MCP names', () => {
     expect(sibling).toBeLessThan(proseOnly)
   })
 })
+
+describe('ToolSearch 加载延迟加载的内置工具', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const deferredCtx = (load: ReturnType<typeof vi.fn>) =>
+    ({
+      toolRegistry: new Map([
+        ['Artifact', tool('Artifact')],
+        ['ToolSearch', tool('ToolSearch')],
+        ['Read', tool('Read')],
+      ]),
+      loadDeferredTool: load,
+    }) as unknown as ToolContext
+
+  it('命中延迟工具：调用加载钩子，并说明从下一轮起可调用', async () => {
+    stubEmptyServer()
+    const load = vi.fn(() => true)
+
+    const res = await toolSearchTool.execute!({ query: 'artifact' }, deferredCtx(load))
+
+    expect(load).toHaveBeenCalledWith('Artifact')
+    expect(res.content).toContain('Artifact')
+    expect(res.content).toContain('next turn')
+  })
+
+  it('空查询列出延迟工具但不加载它们（列清单不是加载动作）', async () => {
+    stubEmptyServer()
+    const load = vi.fn(() => true)
+
+    const res = await toolSearchTool.execute!({ query: '' }, deferredCtx(load))
+
+    expect(load).not.toHaveBeenCalled()
+    expect(res.content).toContain('Artifact')
+  })
+
+  it('没有命中时不调用加载钩子（也不声称加载了什么）', async () => {
+    stubEmptyServer()
+    const load = vi.fn(() => true)
+
+    const res = await toolSearchTool.execute!({ query: 'kubernetes' }, deferredCtx(load))
+
+    expect(load).not.toHaveBeenCalled()
+    expect(res.content).not.toContain('next turn')
+  })
+
+  it('已常驻的内置工具仍按「直接调用」回答，不经过延迟加载钩子', async () => {
+    stubEmptyServer()
+    const load = vi.fn(() => true)
+
+    const res = await toolSearchTool.execute!({ query: 'read' }, deferredCtx(load))
+
+    expect(load).not.toHaveBeenCalled()
+    expect(res.content).toContain('already available')
+  })
+})

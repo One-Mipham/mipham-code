@@ -74,7 +74,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **退休候选报表** `/crsi stats` — `core/crsi-retirement.ts`：只读、只列、不删。教训按「档位来历 + 逐条合并证据」列出（lesson 级不可测：lessons 不是 skill，块级证据只有 handoff），受管理规则按有效性读数列出；「未测量 ≠ 无用」逐字写明，删除仍由人决定
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|handoff [--skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：6,494 测试（6,489 passed + 5 skipped，501 文件）
+测试：6,508 测试（6,503 passed + 5 skipped，503 文件）
 
 ---
 
@@ -112,7 +112,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 501 个测试文件，6494 个测试
+│   │   ├── test/               # 503 个测试文件，6508 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -138,7 +138,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6494 个测试）
+pnpm test         # vitest run（6508 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；12 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -203,6 +203,8 @@ pnpm format       # Prettier
 | Artifact（1）   | artifact                                                                                                   |
 | Computer（1）   | computer-use                                                                                               |
 | Scheduling（4） | schedule-wakeup, cron-create, cron-delete, cron-list                                                       |
+
+**内置工具延迟加载**：11 个低频工具（`ScheduleWakeup` / `CronCreate` / `CronDelete` / `CronList` / `Workflow` / `Artifact` / `ComputerUse` / `EnterWorktree` / `ExitWorktree` / `SendMessage` / `ListAgents`）默认**不下发**——提示里只列名字，`ToolSearch` 命中后经 `Engine.loadDeferredTool` 加载，下一轮起可调用（空查询只列清单、不加载）。隐藏的是**广告**不是执行；会话内有效，重启/恢复后重新按需加载。受限 profile 的 `tools` allow-list 是上限：加载不能绕过它。
 
 工具结果可携带图片（`ToolResult.images`）：`Read` 读图片文件、`ComputerUse` 截图都以 image block 送到模型，正文只留说明；非视觉模型收到的是文本省略说明（不会发出会 400 的 image 块）。图片在 token 估计里按每张 1,600 计，会话日志随 tool_result 一起往返。
 
@@ -345,8 +347,8 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 150     | 2516     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 45      | 820      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 152     | 2526     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 45      | 824      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 364      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 64      | 703      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 19      | 183      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
@@ -368,7 +370,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 25      | 174      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **501** | **6494** | 0 失败（6,489 passed + 5 skipped，501 文件）                                                                                                                                                                                         |
+| **合计**        | **503** | **6508** | 0 失败（6,503 passed + 5 skipped，503 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

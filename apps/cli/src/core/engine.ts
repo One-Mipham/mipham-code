@@ -67,6 +67,7 @@ import { DreamEngine } from './dream-engine.js'
 import { ConstitutionLoader } from './constitution-loader.js'
 import { SelfCritique } from './self-critique.js'
 import type { HarnessProfile } from './harness-profile'
+import { isDeferredTool } from './deferred-tools'
 import {
   INITIAL_STUCK_STATE,
   nextStuckState,
@@ -551,6 +552,8 @@ export class QueryEngine {
   /** Review gate: config + runner. Absent means the gate is off. */
   private reviewGate?: ReviewGateConfig
   private harnessProfileSource?: () => HarnessProfile
+  /** Deferred built-ins the model has loaded this session via ToolSearch. */
+  private loadedDeferredTools = new Set<string>()
   private stuckState: StuckState = INITIAL_STUCK_STATE
   /** Review gate: reviews spent this turn. */
   private reviewRounds = 0
@@ -2120,6 +2123,7 @@ export class QueryEngine {
         backgroundAgentRegistry: getBackgroundAgentRegistry(),
         permissionSystem: this.permission,
         ruleEngine: this.ruleEngine,
+        loadDeferredTool: (toolName: string) => this.loadDeferredTool(toolName),
         subAgentServices: this.getSubAgentServices(),
         // The seam, not the raw one: a sub-agent chats through `llmChat`, so
         // this session's ledger is charged. Handing out `this.llm` here let
@@ -2309,6 +2313,9 @@ export class QueryEngine {
         // call already in flight still executes, and the Model switch back
         // re-advertises the full set on the next request.
         .filter((t) => allowedSet === null || allowedSet.has(t.name))
+        // Deferred tools stay out until ToolSearch loads them; execution is
+        // unaffected — only the advertisement is.
+        .filter((t) => !isDeferredTool(t.name) || this.loadedDeferredTools.has(t.name))
         .map((t) => ({
           name: t.name,
           description: t.description,
@@ -2334,6 +2341,21 @@ export class QueryEngine {
    */
   setHarnessProfileSource(source: () => HarnessProfile): void {
     this.harnessProfileSource = source
+  }
+
+  /**
+   * Reveal one deferred built-in tool on the next request. Returns false for a
+   * name that is not deferred or not registered — the caller (ToolSearch) must
+   * not claim it loaded something that does not exist.
+   */
+  loadDeferredTool(name: string): boolean {
+    if (!isDeferredTool(name) || !this.tools.has(name)) return false
+    // A narrowed profile is an allow-list: loading must not be a back door
+    // around it, or ToolSearch would report tools the request never carries.
+    const allowed = this.harnessProfileSource?.().tools
+    if (allowed !== null && allowed !== undefined && !allowed.includes(name)) return false
+    this.loadedDeferredTools.add(name)
+    return true
   }
 
   /** 当前注入的 LLM 缝（未接线时 undefined，消费方回退 registry）。 */

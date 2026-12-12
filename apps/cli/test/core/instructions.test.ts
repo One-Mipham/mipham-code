@@ -40,6 +40,16 @@ describe('parseFrontmatter', () => {
 })
 
 describe('InstructionsLoader.buildSystemPrompt', () => {
+  it('names deferred tools so they are discoverable through ToolSearch', () => {
+    const full = new InstructionsLoader().buildSystemPrompt()
+    const compact = new InstructionsLoader().buildSystemPrompt('compact')
+    expect(full).toContain('## Deferred Tools')
+    expect(full).toContain('Artifact')
+    expect(full).toContain('ToolSearch')
+    // Capability info, not a scaffold: both densities keep it.
+    expect(compact).toContain('## Deferred Tools')
+  })
+
   it('compact density drops the long process checklist but keeps safety rules', () => {
     const full = new InstructionsLoader().buildSystemPrompt()
     const compact = new InstructionsLoader().buildSystemPrompt('compact')
