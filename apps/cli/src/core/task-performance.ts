@@ -127,6 +127,10 @@ export function renderTaskPrompt(task: PerformanceTask): string {
 /**
  * 从自由文本里取选择：**恰好一个**独立出现的 label 才算数。
  * 容忍 `A.` / `答案：B` / 大小写；`AB`、`A or B`、空串、选项外的字母一律 `null`（不猜）。
+ *
+ * 已知假阴性（spec 从严的代价）：解释里出现独立的英文冠词 `a` 等字母时会被当成
+ * 第二个 label ⇒ `null`。提示词已要求「只输出字母，不要解释」；这类读数让
+ * judgment 捕获率偏低，是已知方向性偏差，不是判题走偏。
  */
 export function parseSelection(text: string, labels: string[]): string | null {
   const allowed = new Set(labels.map((l) => l.toUpperCase()))
@@ -278,6 +282,7 @@ export function composeFailureDigest(results: TaskPerformanceResult[]): string |
 
 /** 空模型闸的读数：`passed` = 空程序也能通过的题数。 */
 export interface NullModelCheck {
+  /** 实际喂过空程序的题数（select 题从不检查，故不计入）。 */
   total: number
   passed: number
   /** 空程序也通过的题 id —— 它们正是这道闸抓到的「不是模型题」的题。 */
@@ -293,13 +298,17 @@ export interface NullModelCheck {
  */
 export function countEmptySolutionPasses(tasks: PerformanceTask[]): NullModelCheck {
   const failures: string[] = []
+  let examined = 0
   for (const task of tasks) {
     // 选择题不在此闸：空文本解析不出 label，永远不可能「空解通过」；
     // 混进来只会让一个对空解也通过的隐藏套件被误记成空模型缺口。
     if (task.kind === 'select') continue
+    examined += 1
     if (judgeGeneratedCode(task.testCode, '').passed) failures.push(task.id)
   }
-  return { total: tasks.length, passed: failures.length, failures }
+  // 分母只数真正跑过的题：把未检查的 select 题算进去，会让 `X/N` 里的 N
+  // 指向一个不存在的检查，读数看似完整实则虚高。
+  return { total: examined, passed: failures.length, failures }
 }
 
 /** 按 skill 名取任务集再跑空模型闸；未绑定任何任务的 skill → total 0（空转，不是通过）。 */

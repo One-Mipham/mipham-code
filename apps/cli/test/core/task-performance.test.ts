@@ -529,6 +529,13 @@ describe('runNullModelCheck', () => {
     const result = runNullModelCheck('no-such-skill')
     expect(result).toEqual({ total: 0, passed: 0, failures: [] })
   })
+
+  it('select 题从不被检查，也不算分母（X/N 里的 N 是实际喂了空解的题数）', () => {
+    const tasks = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding')
+    const selected = tasks.filter((t) => t.kind === 'select').length
+    expect(selected).toBeGreaterThan(0) // 电池里确有 select 题，否则本用例不承载结论
+    expect(runNullModelCheck('safe-coding').total).toBe(tasks.length - selected)
+  })
 })
 
 describe('measureSkillDeltaRepeated — 空模型读数', () => {
@@ -550,8 +557,12 @@ describe('measureSkillDeltaRepeated — 空模型读数', () => {
       { k: 1 },
     )
 
+    const safeSelect = loadPerformanceTasks().filter(
+      (t) => t.skill === 'safe-coding' && t.kind === 'select',
+    ).length
     expect(sample).not.toBeNull()
-    expect(sample?.nullModelTotal).toBe(SAFE_COUNT)
+    // 分母 = 实际喂过空程序的题数；select 题从不检查，不算进去。
+    expect(sample?.nullModelTotal).toBe(SAFE_COUNT - safeSelect)
     expect(sample?.nullModelPassed).toBe(0)
   })
 })

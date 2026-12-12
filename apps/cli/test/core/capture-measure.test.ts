@@ -80,7 +80,7 @@ describe('measureSealed', () => {
       k: 1,
     })
     expect(res.off).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(1) // sealed 只有一题 ⇒ 没跑 gate 的 6 题
+    expect(res.off[0]!.total).toBe(1) // sealed 只有一题 ⇒ 没跑 gate 池
     expect(res.capture.tasksTotal).toBe(1)
     expect(res.capture.rate).toBeCloseTo(1, 6)
     expect(res.oraclePassed).toBe(true)

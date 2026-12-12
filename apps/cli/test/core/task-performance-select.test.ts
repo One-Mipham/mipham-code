@@ -7,6 +7,7 @@ import {
   taskOraclePasses,
   runTaskPerformance,
   countEmptySolutionPasses,
+  composeFailureDigest,
   type SelectTask,
 } from '../../src/core/task-performance'
 
@@ -31,6 +32,11 @@ describe('parseSelection', () => {
     expect(parseSelection('A.', ['A', 'B'])).toBe('A')
     expect(parseSelection('答案：B', ['A', 'B'])).toBe('B')
     expect(parseSelection('  b ', ['A', 'B'])).toBe('B')
+  })
+  it('带解释的正确答案可能判 null（已知假阴性，spec 从严：宁可判错也不猜）', () => {
+    // 解释里的英文冠词 `a` 是独立字母，被当作第二个 label。提示词已要求「不要解释」；
+    // 这个读数会让 judgment 捕获率偏低，属已知方向性偏差，不是实现走偏。
+    expect(parseSelection('B. Because a Map reserves names', ['A', 'B'])).toBe(null)
   })
   it('多 label / 空串 / 不在选项里 ⇒ null（不猜）', () => {
     expect(parseSelection('AB', ['A', 'B'])).toBe(null)
@@ -134,5 +140,21 @@ describe('空答案闸', () => {
     // 隐藏套件对空解也通过 —— 若 select 稍后混进这个闸，它会被记成 failures[0]。
     const emptySafe: SelectTask = { ...SELECT, testCode: "test('x', () => {})" }
     expect(countEmptySolutionPasses([emptySafe]).failures).toEqual([])
+    expect(countEmptySolutionPasses([emptySafe]).total).toBe(0) // 没检查的题不占分母
+  })
+})
+
+describe('失败摘要不泄露答案', () => {
+  it('判错 detail 固定；摘要只含 detail，不含正确 label / 候选代码 / 隐藏套件', () => {
+    const verdict = judgeTaskAnswer(SELECT, 'A')
+    expect(verdict.passed).toBe(false)
+    const digest = composeFailureDigest([
+      { id: SELECT.id, description: SELECT.id, passed: false, detail: verdict.detail },
+    ])
+    expect(digest).toBe(`${SELECT.id}: 未选中正确候选`)
+    expect(digest).not.toContain(SELECT.correct)
+    expect(digest).not.toContain('OPTION_A_CODE')
+    expect(digest).not.toContain('OPTION_B_CODE')
+    expect(digest).not.toContain('HIDDEN_SECRET_MARKER')
   })
 })

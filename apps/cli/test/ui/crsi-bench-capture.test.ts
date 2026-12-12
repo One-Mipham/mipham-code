@@ -149,6 +149,8 @@ describe('捕获率何时有裁定资格', () => {
 
     expect(settle).not.toHaveBeenCalled()
     expect(content).toContain('不可测')
+    // 「原因同上」必须真的指向上方：不可测的说明要排在作废行之前。
+    expect(content.indexOf('不可测')).toBeLessThan(content.indexOf('类别表随整轮作废'))
   })
 
   it('没有率（无 headroom）⇒ 不推进观察窗（0 与 null 不同形）', async () => {
@@ -166,6 +168,8 @@ describe('按类别读数（弱链接表）', () => {
 
     expect(content).toContain('按类别')
     expect(content).toContain('读数最低')
+    // 降级句仍须带读数与可计样本（spec §5.4），否则「样本不足」没有量级。
+    expect(content).toMatch(/读数最低：.*（.*可计 [\d 与]+）/)
     expect(content).toContain('样本不足，**不作弱链接结论**')
     expect(content).toContain('只作读数，不进裁决')
   })

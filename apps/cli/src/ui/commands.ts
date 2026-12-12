@@ -2269,6 +2269,10 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     }
 
     const unmeasurable = all.filter((r) => !r.measurable).length
+    // 先说原因：下面的作废行写着「原因同上」，它必须真的在上方（含不可测这一条）。
+    if (unmeasurable > 0) {
+      lines.push('', `⚠️ ${unmeasurable} 次运行不可测（仪器故障或截断）⇒ 本轮不是一次合格重测`)
+    }
 
     // 按类别读数：与整轮同命运 —— 参考解不可信 / 臂映射错 / 有不可测运行 ⇒ 不出表。
     // 表永不进裁决：它只回答「哪一类最低」，不改变 verdict / 闸门 / 试用期。
@@ -2305,8 +2309,16 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
             `不可读：${assessment.unreadable.join('、')}（无 headroom / 无合格样本）—— 不出最低结论`,
           )
         } else {
+          // 降级句也要带读数与可计样本（spec §5.4）：没有量级的「样本不足」读不出远近。
+          const lowestCats = cats.filter((c) => assessment.lowest.includes(c.category))
+          const rate = lowestCats[0]?.capture.rate
+          const rateText =
+            rate === null || rate === undefined ? '' : `${(rate * 100).toFixed(1)}%，`
+          const nText = lowestCats.map((c) => c.capture.tasksUsed).join(' 与 ')
           const tail = assessment.underpowered ? '样本不足，**不作弱链接结论**' : '弱链接（读数）'
-          lines.push(`读数最低：${assessment.lowest.join(' 与 ')} —— ${tail}；只作读数，不进裁决。`)
+          lines.push(
+            `读数最低：${assessment.lowest.join(' 与 ')}（${rateText}可计 ${nText}）—— ${tail}；只作读数，不进裁决。`,
+          )
         }
       }
     }
@@ -2324,9 +2336,6 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       )
     }
 
-    if (unmeasurable > 0) {
-      lines.push('', `⚠️ ${unmeasurable} 次运行不可测（仪器故障或截断）⇒ 本轮不是一次合格重测`)
-    }
     lines.push(
       '',
       tokens === undefined ? 'RSI Tax: 未测（有运行没报 usage）' : `RSI Tax: ${tokens} tokens`,
