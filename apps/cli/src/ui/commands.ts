@@ -5265,6 +5265,66 @@ const skillDoctorCmd: CommandHandler = async (ctx, args) => {
   }
   lines.push('')
 
+  // Content scan — non-built-in skills only. Builtins are reviewed with the
+  // repo, and their own security docs quote dangerous examples on purpose, so
+  // scanning them would report our documentation as a hazard. Report-only:
+  // a finding names a shape, it does not block the skill.
+  const scanned = tiers.filter((tier) => tier.trust !== 'builtin')
+  if (scanned.length > 0) {
+    const { scanSkillText } = await import('../skills/scan')
+    const withFindings = scanned
+      .map((tier) => {
+        const skill = skills.find((s) => s.name === tier.name)
+        const combined = new Map<string, { category: string; line?: number; count: number }>()
+        for (const text of [skill?.description ?? '', skill?.body ?? '']) {
+          for (const finding of scanSkillText(text)) {
+            const previous = combined.get(finding.category)
+            if (previous) {
+              previous.count += finding.count
+              if (previous.line === undefined) previous.line = finding.line
+            } else {
+              combined.set(finding.category, { ...finding })
+            }
+          }
+        }
+        return { name: tier.name, findings: [...combined.values()] }
+      })
+      .filter((entry) => entry.findings.length > 0)
+
+    lines.push(t('commands.skillDoctor.scan_header'))
+    if (withFindings.length === 0) {
+      lines.push(
+        t(
+          scanned.length === 1
+            ? 'commands.skillDoctor.scan_clean_single'
+            : 'commands.skillDoctor.scan_clean',
+          { count: String(scanned.length) },
+        ),
+      )
+    } else {
+      const labels: Record<string, string> = {
+        'dangerous-command': 'scan_cat_dangerous',
+        'credential-access': 'scan_cat_credential',
+        'prompt-injection': 'scan_cat_injection',
+        obfuscation: 'scan_cat_obfuscation',
+      }
+      for (const { name, findings } of withFindings) {
+        const rendered = findings
+          .map((finding) => {
+            const label = t(
+              `commands.skillDoctor.${labels[finding.category] ?? 'scan_cat_dangerous'}`,
+            )
+            const repeats = finding.count > 1 ? ` ×${finding.count}` : ''
+            const where = finding.line === undefined ? '' : ` (line ${finding.line})`
+            return `${label}${repeats}${where}`
+          })
+          .join(', ')
+        lines.push(t('commands.skillDoctor.scan_item', { name, findings: rendered }))
+      }
+    }
+    lines.push('')
+  }
+
   if (unused.length > 0) {
     lines.push(t('commands.skillDoctor.unused_header'))
     for (const r of unused) {

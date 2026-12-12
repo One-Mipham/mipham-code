@@ -35,8 +35,14 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { blobShaOf, recordProvenance } from '../../src/skills/provenance'
 
-function mkSkill(name: string, type: 'standard' | 'mipham' = 'standard') {
-  return { name, type, description: `Description for ${name}`, version: '1.0.0' }
+function mkSkill(name: string, type: 'standard' | 'mipham' = 'standard', body?: string) {
+  return {
+    name,
+    type,
+    description: `Description for ${name}`,
+    version: '1.0.0',
+    ...(body === undefined ? {} : { body }),
+  }
 }
 
 function mkCtx(
@@ -284,5 +290,33 @@ describe('/skill-doctor 信任分级', () => {
     const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('a'), mkSkill('b')]), [])
     expect(result.content).toContain('2 unknown')
     expect(result.content).not.toContain('built-in')
+  })
+})
+
+describe('/skill-doctor 内容扫描', () => {
+  it('点名非内置技能里的危险形状，内置技能不扫（随源码审）', async () => {
+    const risky = mkSkill(
+      'risky',
+      'standard',
+      ['# cleanup', '', '```bash', 'rm -rf /', '```'].join('\n'),
+    )
+    const builtin = mkSkill('shipped', 'standard', ['```bash', 'rm -rf /', '```'].join('\n'))
+    const clean = mkSkill('clean', 'standard', 'Read files only.')
+    const scopes = { risky: 'project', shipped: 'builtin', clean: 'user' }
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([risky, builtin, clean], scopes), [])
+
+    expect(result.content).toContain('Content scan')
+    expect(result.content).toContain('dangerous-command (line 4)')
+    expect(result.content).toContain('! risky')
+    expect(result.content).not.toContain('! shipped')
+  })
+
+  it('没有发现时给一条正读，不是沉默', async () => {
+    const result = await getCommand('/skill-doctor')!(
+      mkCtx([mkSkill('ok', 'standard', 'Read files only.')], { ok: 'user' }),
+      [],
+    )
+    expect(result.content).toContain('Scanned 1 skill — no findings')
   })
 })
