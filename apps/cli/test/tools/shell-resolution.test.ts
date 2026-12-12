@@ -34,7 +34,10 @@ describe('resolveShellCommand — Windows', () => {
     if (!result.ok) return
     expect(result.shell.file).toBe('pwsh')
     expect(result.shell.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command'])
-    expect(result.shell.args.at(-1)).toBe('Get-ChildItem')
+    // Windows 控制台的默认代码页（CJK 主机常见 936/932/949）会把原生命令的输出
+    // 按非 UTF-8 解码，而 Bash 按 UTF-8 读管道 ⇒ 乱码。先设解码再跑命令（345-051）。
+    expect(result.shell.args.at(-1)).toContain('[Console]::OutputEncoding = [Text.Encoding]::UTF8')
+    expect(result.shell.args.at(-1)).toContain('Get-ChildItem')
   })
 
   it('没有 pwsh 时用 Windows PowerShell', () => {
@@ -45,7 +48,15 @@ describe('resolveShellCommand — Windows', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.shell.file).toBe('powershell')
-    expect(result.shell.args.at(-1)).toBe('Get-ChildItem')
+    expect(result.shell.args.at(-1)).toContain('Get-ChildItem')
+    expect(result.shell.args.at(-1)).toContain('[Console]::OutputEncoding')
+  })
+
+  it('cmd 不加 PowerShell 的 UTF-8 前缀（它不是 PowerShell）', () => {
+    const result = resolveShellCommand('dir', { platform: 'win32', executable: only('cmd') })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.shell.args.at(-1)).toBe('dir')
   })
 
   it('两者都没有时退回 cmd', () => {

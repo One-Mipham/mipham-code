@@ -28,9 +28,9 @@ prompt-exclude-header: true
 > **仓库**: One-Mipham/mipham-code
 > **公司**: One Mipham Corporation | 品牌: MiphamAI
 > **产品**: 多模型开源智能编程终端
-> **版本**: 2.95.23
-> **最后更新**: 2026-12-12 — **0.85.72 发布：harness 自进化六项（2.95.23）** —— 技能信任分级（scope + provenance，分级只说明字节从哪来、不拦截加载）、技能内容扫描（复用 Bash 硬底线 + 凭据路径 / 散文注入 / 混淆；shell 围栏按语言判定、不回显命中文本）、按名技能隔离（`.quarantine.json` 0600、立即卸载、单一加载口跳过、同名影子不能绕过）；按模型档位（`tier` 声明式 + `harness.profiles` 覆盖，small = compact 提示 + 8 个核心工具，工具面每请求解析）、11 个低频内置工具延迟到 `ToolSearch` 命中后加载（空查询只列清单）、子代理按自己解析出的模型取 profile（定义里 `tools:` 显式点名优先）；不可信输出边界 + 连续第三次相同调用提示 + `/audit export` 的 changes/instructions 回执；Bash 硬底线加固 + `pnpm harness-audit`。套件 **6,514**（6,509 passed + 5 skipped / 504 文件），0 失败；命令 151。**发布读数（2026-12-12）**：主干 CI `48964735411` **10/10**（head `5deba6bf`）→ GPG tag **`v0.85.72`** → `5deba6bf`（tag 对象 `eae0cd85`、GitHub `verified: true`）→ release `48965041171` **9/9**（6 资产、非 draft、`published_at 10:51:33Z`：DMG 2,269,186 B / JetBrains zip 1,648,632 B / 四平台二进制）；npm `+ @miphamai/cli@0.85.72` @ `10:49:53Z`、`latest` = 0.85.72、`time` = `10:54:02.441Z`（≈4 分 9 秒传播）、244 → **245** 版、unpacked 6,246,237 B、fileCount 416、shasum `12455f59…`；`.vsix` **102,802 B** / sha256 `2337d3a8…` / **10** 文件 / 包内 `0.85.72`（**已上架 Marketplace**：`11:09:22.747Z` `validated`，`versions[]` 123 → **124 条**、`versions[0].version` = 0.85.72）；两站已部署（用户授权）：`websites` `fb20987`（两站 package-info 0.85.72 / 6514）、国内 `deploy-cn.sh` `Commit: fb20987`、网站 HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_oqQ1xUtTWzcsG5Cs5xrCtpZPUTrm` READY、HTTP 200；复核两站各 **3×0.85.72 / 0×0.85.71、2×6514 / 0×6372**（94,750 / 87,887 B）。
-> **前一条（2.95.22）**: 2026-12-12 — **0.85.71 发布：CRSI 逐题回归 / 退休报表 / 批准方向性闸与入库豁免（2.95.22）** —— 任务表现新增 `brokenTasks` + 区间支持 `brokenSeparated`（只记录不改 verdict，SIM 与 `/crsi stats` 渲染）；`/crsi stats` 新增「退休候选（只列不删）」：教训按档位来历与逐条 `problemKey` 精确匹配的合并证据列出，文件级决定与块级 handoff 分三层报，受管理规则带有效性读数，lesson 级不可测与「未测量 ≠ 无用」逐字写明；`/crsi modify --approve` 除 `regressed` 外，区间支持的弄坏题数**严格多于**修好题数也拒（相等放行、计数缺席不拦），计数存 `pending-verdict.json`，新修改入口作废旧测量；收件箱门槛 2 次对逐字声明 `critical` 豁免（不用归一化值——它对缺席 fail-open），`--include-single` 当场以门槛 1 重算。套件 6,326 → **6,372**（6,367 passed + 5 skipped / 489 文件），0 失败；命令 151。**发布读数（2026-12-12）**：主干 CI `48949165559` **10/10**（head `ce8f9da2`）→ GPG tag **`v0.85.71`** → `ce8f9da2`（tag 对象 `4f9f797f`、GitHub `verified: true`）→ release `48949475939` **9/9**（6 资产、非 draft、`published_at 07:59:55Z`：DMG 2,268,255 B / JetBrains zip 1,648,632 B / 四平台二进制）；JetBrains `BUILD SUCCESSFUL` `07:59:12.4640438Z`、发布 `07:59:30.2986417Z`；npm `latest` = 0.85.71、`time` = `08:02:50.210Z`、243 → **244** 版、unpacked 6,194,958 B、fileCount 409、shasum `13fca111…`；`.vsix` **101,993 B** / sha256 `59e7a260…` / **10** 文件 / 包内 `0.85.71`（**已上架 Marketplace**：用户上传，`08:07:02.523Z` `validated`，`versions[]` 122 → **123 条**、`versions[0].version` = 0.85.71；上传时刻未捕获 ⇒ 不记校验窗口）。两站已部署（用户授权）：`websites` `a47833a`（两站 package-info 0.85.71 / 6372）、国内 `deploy-cn.sh` `Commit: a47833a`、网站 HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_F6Njck3uo7BdCaXa3N8E8d2Sqgj3` READY、HTTP 200；复核两站各 **3×0.85.71 / 0×0.85.70、2×6372 / 0×6326**（94,750 / 87,887 B）。
+> **版本**: 2.95.24
+> **最后更新**: 2026-12-12 — **8 项健壮性修复（2.95.24）** —— ① Grep 传 `--crlf`（CRLF 文件的行尾锚点不再漏命中）；② MCP stdio 单请求超时改量**清醒时间**（笔记本休眠不再误杀在途调用）；③ 插件校验把 `bin/` 从 warning 降为 **note**（`--strict` 不再因它失败）；④ `cp` 的源只算 **read**、只有目的地进 write；⑤ Linux 沙箱解析**绝对路径**的 `bwrap`（系统目录优先，关掉 PATH 劫持面）；⑥ 摘要撞输出上限时**续写一次**并拼接，仍截断则明说「不是完整记录」；⑦ `SessionStart` 钩子跑完后**重走指令链**并重建提示（钩子新建的 `CLAUDE.md` 本次会话即可见）；⑧ Windows PowerShell 先设 UTF-8 解码（CJK 输出不再乱码）。8 条负控均改源见红、`cp` 还原后 sha256 逐字相符。套件 6,514 → **6,524**（6,519 passed + 5 skipped / 505 文件），0 失败；命令 151。
+> **前一条（2.95.23）**: 2026-12-12 — **0.85.72 发布：harness 自进化六项（2.95.23）** —— 技能信任分级（scope + provenance，分级只说明字节从哪来、不拦截加载）、技能内容扫描（复用 Bash 硬底线 + 凭据路径 / 散文注入 / 混淆；shell 围栏按语言判定、不回显命中文本）、按名技能隔离（`.quarantine.json` 0600、立即卸载、单一加载口跳过、同名影子不能绕过）；按模型档位（`tier` 声明式 + `harness.profiles` 覆盖，small = compact 提示 + 8 个核心工具，工具面每请求解析）、11 个低频内置工具延迟到 `ToolSearch` 命中后加载（空查询只列清单）、子代理按自己解析出的模型取 profile（定义里 `tools:` 显式点名优先）；不可信输出边界 + 连续第三次相同调用提示 + `/audit export` 的 changes/instructions 回执；Bash 硬底线加固 + `pnpm harness-audit`。套件 **6,514**（6,509 passed + 5 skipped / 504 文件），0 失败；命令 151。**发布读数（2026-12-12）**：主干 CI `48964735411` **10/10**（head `5deba6bf`）→ GPG tag **`v0.85.72`** → `5deba6bf`（tag 对象 `eae0cd85`、GitHub `verified: true`）→ release `48965041171` **9/9**（6 资产、非 draft、`published_at 10:51:33Z`：DMG 2,269,186 B / JetBrains zip 1,648,632 B / 四平台二进制）；npm `+ @miphamai/cli@0.85.72` @ `10:49:53Z`、`latest` = 0.85.72、`time` = `10:54:02.441Z`（≈4 分 9 秒传播）、244 → **245** 版、unpacked 6,246,237 B、fileCount 416、shasum `12455f59…`；`.vsix` **102,802 B** / sha256 `2337d3a8…` / **10** 文件 / 包内 `0.85.72`（**已上架 Marketplace**：`11:09:22.747Z` `validated`，`versions[]` 123 → **124 条**、`versions[0].version` = 0.85.72）；两站已部署（用户授权）：`websites` `fb20987`（两站 package-info 0.85.72 / 6514）、国内 `deploy-cn.sh` `Commit: fb20987`、网站 HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_oqQ1xUtTWzcsG5Cs5xrCtpZPUTrm` READY、HTTP 200；复核两站各 **3×0.85.72 / 0×0.85.71、2×6514 / 0×6372**（94,750 / 87,887 B）。
 
 > **维护人**: One Mipham Corporation 技术委员会
 
@@ -74,7 +74,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **退休候选报表** `/crsi stats` — `core/crsi-retirement.ts`：只读、只列、不删。教训按「档位来历 + 逐条合并证据」列出（lesson 级不可测：lessons 不是 skill，块级证据只有 handoff），受管理规则按有效性读数列出；「未测量 ≠ 无用」逐字写明，删除仍由人决定
 
 CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover]|prose-clear|lessons|eval|bench [--capture|--sealed --skill <name>]|handoff [--skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-测试：6,514 测试（6,509 passed + 5 skipped，504 文件）
+测试：6,524 测试（6,519 passed + 5 skipped，505 文件）
 
 ---
 
@@ -112,7 +112,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 504 个测试文件，6514 个测试
+│   │   ├── test/               # 505 个测试文件，6524 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -138,7 +138,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6514 个测试）
+pnpm test         # vitest run（6524 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；12 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -347,14 +347,14 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 152     | 2528     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 45      | 824      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 152     | 2533     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 45      | 826      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 364      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 64      | 703      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 20      | 187      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
-| security        | 16      | 148      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
+| security        | 16      | 149      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 238      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
-| mcp             | 17      | 237      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
+| mcp             | 17      | 238      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | lsp             | 4       | 21       | protocol / config / client / auto（`Diagnostics` 工具 + 写后自动注入）                                                                                                                                                               |
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
@@ -368,9 +368,9 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | e2e             | 1       | 8        | full-pipeline                                                                                                                                                                                                                        |
 | integration     | 3       | 18       | 跨仓接线：VS Code 扩展的遥测开关 + 编辑器上下文（选区/诊断 → `.mipham/editor-context/` → 单行预填，不自动回车）                                                                                                                      |
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
-| integrity       | 25      | 174      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
+| integrity       | 26      | 175      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **504** | **6514** | 0 失败（6,509 passed + 5 skipped，504 文件）                                                                                                                                                                                         |
+| **合计**        | **505** | **6524** | 0 失败（6,519 passed + 5 skipped，505 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

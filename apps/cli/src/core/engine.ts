@@ -874,9 +874,16 @@ export class QueryEngine {
       // Build a minimal system prompt for summarization
       const summaryPrompt = `You are a conversation summarizer. Create a concise summary (1-3 paragraphs) of this conversation excerpt. Focus on: key topics discussed, decisions made, code changes mentioned, and open questions. Heading: ${heading}`
 
-      // Collect full summary text from streaming response
-      const requestSummary = async (prompt: string): Promise<string> => {
+      // Collect full summary text from streaming response. `truncated` is
+      // carried out with the text: the providers already set it when the model
+      // hits its output ceiling (anthropic.ts / openai-compat.ts), and a
+      // summary that stopped mid-sentence must not be re-injected as complete.
+      const streamSummary = async (
+        prompt: string,
+        messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+      ): Promise<{ text: string; truncated: boolean }> => {
         let out = ''
+        let truncated = false
         for await (const chunk of this.llmChat({
           model: this.registry.getActiveModel(),
           // The instruction goes in `systemPrompt`, **not** as a `system` message
@@ -887,7 +894,7 @@ export class QueryEngine {
           // else — the summarizer's instruction was missing for anthropic users
           // while it worked here. `systemPrompt` is the one spelling both read.
           systemPrompt: prompt,
-          messages: [{ role: 'user', content: text }],
+          messages,
           maxTokens: 2000,
           // An interrupt has to reach *this* call too. Summarising a long
           // conversation is a full model round trip; without the signal, Ctrl+C
@@ -898,15 +905,39 @@ export class QueryEngine {
           if (chunk.type === 'text' && chunk.content) {
             out += chunk.content
           }
-          if (chunk.type === 'stop') break
+          if (chunk.type === 'stop') {
+            truncated = chunk.truncated === true
+            break
+          }
           if (chunk.type === 'error') break
         }
-        return out
+        return { text: out, truncated }
       }
 
+      const requestSummary = (prompt: string) =>
+        streamSummary(prompt, [{ role: 'user', content: text }])
+
+      // Ask for the rest rather than let a cut-off summary stand as the whole
+      // record. One continuation only: a model still at the ceiling after that
+      // gets an explicit marker, so the summary never silently claims
+      // completeness (CC 2.1.346-008).
+      const continueSummary = (previous: string) =>
+        streamSummary(summaryPrompt, [
+          { role: 'user', content: text },
+          { role: 'assistant', content: previous },
+          {
+            role: 'user',
+            content:
+              'Continue the summary from exactly where it stopped. Do not repeat what you already wrote.',
+          },
+        ])
+
       let summary = ''
+      let summaryTruncated = false
       try {
-        summary = await requestSummary(summaryPrompt)
+        const first = await requestSummary(summaryPrompt)
+        summary = first.text
+        summaryTruncated = first.truncated
       } catch {
         // A round trip that failed outright is not retried into: the same
         // provider will fail the same way. Falls through to the placeholder.
@@ -918,12 +949,28 @@ export class QueryEngine {
       // 因为同一个提示重发一遍只会得到同一个空回复。
       if (!summary.trim() && !signal?.aborted) {
         try {
-          summary = await requestSummary(
+          const second = await requestSummary(
             `${summaryPrompt}\n\nReturn only the summary text itself — no tool calls, no preamble.`,
           )
+          summary = second.text
+          summaryTruncated = second.truncated
         } catch {
           // Still nothing usable: the placeholder below is honest about it.
         }
+      }
+
+      if (summaryTruncated && summary.trim() && !signal?.aborted) {
+        try {
+          const next = await continueSummary(summary)
+          if (next.text.trim()) summary = `${summary.trimEnd()}\n${next.text.trimStart()}`
+          summaryTruncated = next.truncated
+        } catch {
+          // Keep truncated=true: the marker below still says this is not the
+          // whole record.
+        }
+      }
+      if (summaryTruncated && summary.trim()) {
+        summary += '\n…[summary ended at the model output limit]'
       }
 
       // Surrogate-safe: this string lands in the JSONL transcript, where a lone

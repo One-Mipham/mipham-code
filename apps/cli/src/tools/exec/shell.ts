@@ -29,7 +29,22 @@ export interface ResolveShellOptions {
   executable?: (file: string) => boolean
 }
 
-const POWERSHELL_ARGS = (command: string) => ['-NoProfile', '-NonInteractive', '-Command', command]
+/**
+ * Windows PowerShell 5.1 decodes a native program's output with the console code
+ * page (often 936/932/949 on a CJK host), while `Bash` decodes the pipe as
+ * UTF-8 — so `ipconfig` / `git log` arrived as mojibake. Set both the console
+ * decoder and `$OutputEncoding` before the command runs; PowerShell 7 already
+ * defaults to UTF-8, where the same lines are no-ops (CC 2.1.345-051).
+ */
+const PS_UTF8_PREAMBLE =
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; '
+
+const POWERSHELL_ARGS = (command: string) => [
+  '-NoProfile',
+  '-NonInteractive',
+  '-Command',
+  PS_UTF8_PREAMBLE + command,
+]
 
 const WINDOWS_CANDIDATES: Array<{ file: string; args: (command: string) => string[] }> = [
   { file: 'pwsh', args: POWERSHELL_ARGS },

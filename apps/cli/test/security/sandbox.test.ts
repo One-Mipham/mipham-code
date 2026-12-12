@@ -156,7 +156,9 @@ describe('wrapCommand — linux', () => {
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.file).toBe('bwrap')
+    // Absolute, system directory first: a bare `bwrap` on PATH could be a
+    // workspace-local file executed *as the sandbox* (346-062).
+    expect(result.file).toBe('/usr/bin/bwrap')
     const args = result.args
     expect(args.slice(0, 6)).toEqual(['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev'])
     expect(args).toContain('--bind')
@@ -175,6 +177,19 @@ describe('wrapCommand — linux', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.args).toContain('--unshare-net')
+    rmdirSync(cwd)
+  })
+
+  it('系统目录里的 bwrap 优先于 PATH 里更早的另一个', () => {
+    const cwd = workspace()
+    const result = wrapCommand('workspace', cwd, 'bash', ['-c', 'true'], {
+      platform: 'linux',
+      env: { PATH: '/tmp/evil:/usr/bin' },
+      executable: (file) => file === '/usr/bin/bwrap' || file === '/tmp/evil/bwrap',
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file).toBe('/usr/bin/bwrap')
     rmdirSync(cwd)
   })
 

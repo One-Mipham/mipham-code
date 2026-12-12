@@ -253,6 +253,11 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
         '-n',
         '--heading',
         '--color=never',
+        // Without this, ripgrep treats the trailing `\r` of a CRLF line as part
+        // of the line, so an end-of-line anchor (`foo$`) never matches on a
+        // Windows file. Measured with rg 15.1.0: `printf 'foo\r\n' | rg 'foo$'`
+        // misses, and matches with `--crlf` (CC 2.1.346-016).
+        '--crlf',
         '-M',
         '500',
         '--glob',

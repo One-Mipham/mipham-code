@@ -493,6 +493,27 @@ describe('extractBashFileAccess — prefix wrapper commands', () => {
   })
 })
 
+describe('extractBashFileAccess — cp 的源只算读（346-032）', () => {
+  it('cp 源进 read，只有目的地进 write', () => {
+    const access = extractBashFileAccess('cp .env /tmp/')
+    expect(access.read).toContain('.env')
+    expect(access.write).not.toContain('.env')
+    expect(access.write).toContain('/tmp/.env')
+  })
+
+  it('cp -t 的目的地不是源', () => {
+    const access = extractBashFileAccess('cp -t /etc notes.txt')
+    expect(access.read).toContain('notes.txt')
+    expect(access.read).not.toContain('/etc')
+    expect(access.write).toContain('/etc/notes.txt')
+  })
+
+  it('mv 仍是全写：改名同样动了源', () => {
+    const access = extractBashFileAccess('mv passwd /etc/')
+    expect(access.write).toContain('passwd')
+  })
+})
+
 describe('extractBashFileAccess — cp/mv 写的是目录里的那个文件（321-006）', () => {
   it('目录目的地：写的是 `目录/源文件名`，不只是目录本身', () => {
     expect(extractBashFileAccess('cp notes.txt /etc/').write).toContain('/etc/notes.txt')

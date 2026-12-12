@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -105,6 +105,32 @@ describe('StdioTransport', () => {
       const started = Date.now()
       await expect(transport.sendRequest('tools/call', {})).rejects.toThrow(/request timeout/)
       expect(Date.now() - started).toBeLessThan(1000)
+    })
+
+    it('request timeout counts awake time: a sleep does not kill the call (345-013)', async () => {
+      transport = new StdioTransport(200)
+      await transport.start('sleep', ['30'])
+
+      // Wall clock moves (setTimeout fires), performance.now does not — exactly
+      // what the host does across a suspend. The request must survive that.
+      let awake = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => awake)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const promise = transport.sendRequest('never/responds')
+        const settled = vi.fn()
+        void promise.then(settled, settled)
+
+        await vi.advanceTimersByTimeAsync(200)
+        expect(settled, '合盖期间到点不算超时').not.toHaveBeenCalled()
+
+        awake = 200
+        await vi.advanceTimersByTimeAsync(200)
+        await expect(promise).rejects.toThrow(/request timeout/)
+      } finally {
+        vi.restoreAllMocks()
+        vi.useRealTimers()
+      }
     })
 
     it('aborts a hung request when the caller signal fires', async () => {

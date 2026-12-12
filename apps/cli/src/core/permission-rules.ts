@@ -1077,7 +1077,11 @@ function scanReaderWriterCommands(
           if (inPlace) write.push(p)
         }
       } else if (WRITER_COMMANDS.has(base)) {
+        // Positionals are tracked apart from option values: `cp` only *reads*
+        // its source files, so a `Write(...)`/`Edit(...)` ask rule over the
+        // source directory must not fire on a pure read (CC 2.1.346-032).
         const paths: string[] = []
+        const positionals: string[] = []
         for (const arg of args) {
           if (arg.startsWith('-')) {
             const eq = arg.indexOf('=')
@@ -1087,25 +1091,50 @@ function scanReaderWriterCommands(
             paths.push(resolve(raw))
             continue
           }
-          paths.push(resolve(stripQuotes(arg)))
+          const p = resolve(stripQuotes(arg))
+          paths.push(p)
+          positionals.push(p)
         }
-        write.push(...paths)
         // `cp x /etc/` writes `/etc/x`, not `/etc/` — recording only the
         // directory let a `Write(/etc/*)` deny rule (and the protected-file
         // prompt) miss the file that was actually created. The destination is
         // the `-t` option value when given, otherwise the last positional path
         // (321-006).
-        if (base === 'cp' || base === 'mv') {
-          const tIdx = args.findIndex((a) => a === '-t' || a === '--target-directory')
-          const tRaw = tIdx !== -1 ? stripQuotes(args[tIdx + 1] ?? '') : ''
-          const dest =
-            tIdx !== -1 ? (tRaw === '' ? undefined : resolve(tRaw)) : paths[paths.length - 1]
-          if (dest && isDirectoryTarget(dest)) {
-            for (const src of paths) {
-              if (src === dest) continue
-              const name = src.replace(/\/+$/, '').split('/').pop()
-              if (name && name !== '.' && name !== '..') write.push(join(dest, name))
-            }
+        const tIdx = args.findIndex((a) => a === '-t' || a === '--target-directory')
+        const tRaw = tIdx !== -1 ? stripQuotes(args[tIdx + 1] ?? '') : ''
+        const tPath = tIdx !== -1 && tRaw !== '' ? resolve(tRaw) : undefined
+        // The `-t` value is a positional token too; drop that one occurrence so
+        // it cannot be mistaken for a source.
+        if (tPath !== undefined) {
+          const at = positionals.indexOf(tPath)
+          if (at !== -1) positionals.splice(at, 1)
+        }
+        const dest =
+          tPath ??
+          (base === 'cp' || base === 'mv' ? positionals[positionals.length - 1] : undefined)
+        // `cp` reads its sources and writes only the destination. `mv` also
+        // mutates the source (the rename removes it), so it stays all-write.
+        // With `-t`, every positional is a source; otherwise the last one is
+        // the destination and needs at least one source before it.
+        const cpSourcesOnly =
+          base === 'cp' && (tPath !== undefined ? positionals.length >= 1 : positionals.length >= 2)
+        const sources = cpSourcesOnly
+          ? tPath !== undefined
+            ? positionals
+            : positionals.slice(0, -1)
+          : []
+        if (cpSourcesOnly) {
+          read.push(...sources)
+          if (dest) write.push(dest)
+        } else {
+          write.push(...paths)
+        }
+        if ((base === 'cp' || base === 'mv') && dest && isDirectoryTarget(dest)) {
+          const srcList = cpSourcesOnly ? sources : paths
+          for (const src of srcList) {
+            if (src === dest) continue
+            const name = src.replace(/\/+$/, '').split('/').pop()
+            if (name && name !== '.' && name !== '..') write.push(join(dest, name))
           }
         }
       }

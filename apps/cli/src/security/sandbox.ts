@@ -85,6 +85,27 @@ function executableExists(file: string, opts: SandboxWrapOptions): boolean {
 }
 
 /**
+ * Absolute path for a Linux sandbox binary, system directories first.
+ *
+ * Spawning bare `bwrap` resolved through `PATH`, so a workspace-local (or
+ * otherwise early) `bwrap` could be executed *as the sandbox* — the wrapper is
+ * trusted code, and a hijacked one confines nothing (CC 2.1.346-062). macOS
+ * already pins `/usr/bin/sandbox-exec`; this is the Linux half.
+ */
+const SYSTEM_BIN_DIRS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin']
+
+function resolveSystemExecutable(name: string, opts: SandboxWrapOptions): string | undefined {
+  const candidates: string[] = SYSTEM_BIN_DIRS.map((dir) => join(dir, name))
+  const path = (opts.env ?? process.env).PATH ?? ''
+  for (const dir of path.split(delimiter)) {
+    if (dir === '') continue
+    const candidate = join(dir, name)
+    if (!candidates.includes(candidate)) candidates.push(candidate)
+  }
+  return candidates.find((candidate) => executableExists(candidate, opts))
+}
+
+/**
  * Writable roots: workspace + temp dirs, each in both its literal and
  * canonical spelling (`/tmp` is a symlink to `/private/tmp` on macOS; the
  * sandbox matches resolved paths, so one spelling alone leaves a hole).
@@ -160,12 +181,14 @@ function wrapLinux(
   args: string[],
   opts: SandboxWrapOptions,
 ): SandboxCommand {
-  if (!executableExists('bwrap', opts)) {
+  const bwrap = resolveSystemExecutable('bwrap', opts)
+  if (!bwrap) {
     return {
       ok: false,
       error:
-        `Sandbox mode "${mode}" is unavailable: bwrap (bubblewrap) not found on PATH. ` +
-        'Install bubblewrap, or set MIPHAM_SANDBOX=off (or --sandbox off) to run unsandboxed.',
+        `Sandbox mode "${mode}" is unavailable: bwrap (bubblewrap) not found in system ` +
+        'directories or on PATH. Install bubblewrap, or set MIPHAM_SANDBOX=off ' +
+        '(or --sandbox off) to run unsandboxed.',
     }
   }
 
@@ -176,5 +199,5 @@ function wrapLinux(
   if (mode === 'strict') bwrapArgs.push('--unshare-net')
   bwrapArgs.push('--chdir', cwd, '--', file, ...args)
 
-  return { ok: true, file: 'bwrap', args: bwrapArgs }
+  return { ok: true, file: bwrap, args: bwrapArgs }
 }

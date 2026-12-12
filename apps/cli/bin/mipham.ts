@@ -225,6 +225,7 @@ async function runPluginCLI(): Promise<boolean> {
       if (validation.manifestPath) console.log(`Manifest: ${validation.manifestPath}`)
       for (const error of validation.errors) console.log(`  ✗ ${error}`)
       for (const warning of validation.warnings) console.log(`  ! ${warning}`)
+      for (const note of validation.notes ?? []) console.log(`  · ${note}`)
 
       if (!validation.valid) {
         console.log('\nPlugin is not valid.')

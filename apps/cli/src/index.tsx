@@ -1159,6 +1159,12 @@ export async function runApp(options: RunOptions): Promise<void> {
       // No live stream exists yet at startup, so a user-facing `systemMessage`
       // goes to stderr — the same channel the hook's other startup warnings use.
       if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
+      // A `SessionStart` hook may just have created or edited CLAUDE.md /
+      // AGENTS.md (a common onboarding pattern). The chain was read before the
+      // hooks ran, so re-walk it once and rebuild the prompt; otherwise the file
+      // the hook wrote is invisible for the whole session (CC 2.1.345-024).
+      instructions.loadAll(process.cwd())
+      context.refreshSystemPrompt()
     })
     .catch(() => {
       // Hook failures never block session startup

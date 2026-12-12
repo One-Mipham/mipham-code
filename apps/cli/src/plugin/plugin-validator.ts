@@ -27,6 +27,15 @@ export interface PluginValidation {
    * one that worked.
    */
   warnings: string[]
+  /**
+   * Observations that are not findings and never fail `--strict`.
+   *
+   * `warnings` means "a declaration we would drop"; a note means "here is
+   * something true about this plugin" — a `bin/` folder, say, that this loader
+   * does not run but that is not a defect in the manifest either. Keeping the
+   * two apart is what makes `--strict` usable (CC 2.1.346-060).
+   */
+  notes?: string[]
   manifest?: PluginManifest
   format: PluginFormat
   /** Resolved manifest path (empty when no manifest found). */
@@ -254,14 +263,16 @@ export function validatePlugin(dir: string): PluginValidation {
 
     // A plugin's `bin/` folder is a declaration this loader never honours: no
     // code path executes plugin binaries, and claude.ai refuses such a plugin
-    // outright. Say so at validate time rather than let the operator discover it
-    // when the command they expected simply does not exist.
+    // outright. Say so at validate time — as a note, because it is a true
+    // observation about the plugin, not a defect in what the manifest declares,
+    // and `--strict` must not fail on it (CC 2.1.346-060).
+    const notes: string[] = []
     const binDir = join(dir, 'bin')
     if (existsSync(binDir)) {
       try {
         const bins = readdirSync(binDir).filter((entry) => !entry.startsWith('.'))
         if (bins.length > 0) {
-          warnings.push(
+          notes.push(
             `bin/ contains ${bins.length} file(s) — this loader never runs plugin binaries, ` +
               `and claude.ai refuses a plugin with a bin/ folder`,
           )
@@ -275,6 +286,7 @@ export function validatePlugin(dir: string): PluginValidation {
       valid: errors.length === 0,
       errors,
       warnings,
+      notes,
       manifest,
       format: resolved.format,
       manifestPath: resolved.path,
@@ -285,6 +297,7 @@ export function validatePlugin(dir: string): PluginValidation {
       valid: false,
       errors: [`Failed to read ${label}: ${String(err)}`],
       warnings: [],
+      notes: [],
       format: resolved.format,
       manifestPath: resolved.path,
     }

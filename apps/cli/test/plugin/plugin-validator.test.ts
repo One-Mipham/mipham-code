@@ -134,22 +134,27 @@ describe('validatePlugin — declarations the loader would drop', () => {
     expect(validatePlugin(dir).warnings).toEqual([])
   })
 
-  it('warns about a non-empty bin/ folder, which this loader never runs (336-009)', () => {
+  it('notes a non-empty bin/ folder, which this loader never runs (336-009 / 346-060)', () => {
     const dir = makePlugin((d) => {
       mkdirSync(join(d, 'bin'), { recursive: true })
       writeFileSync(join(d, 'bin', 'helper'), '#!/bin/sh\n', 'utf-8')
     })
     const result = validatePlugin(dir)
-    expect(result.warnings.join('\n')).toContain('bin/')
+    // A note, not a warning: `--strict` must not fail on a file this loader
+    // simply does not run, or the flag becomes unusable on real plugins.
+    expect(result.notes?.join('\n')).toContain('bin/')
+    expect(result.warnings.join('\n')).not.toContain('bin/')
     expect(result.valid).toBe(true)
+    expect(pluginValidationExitCode(result, true)).toBe(0)
   })
 
-  it('does not warn about an empty bin/ folder or dotfiles in it', () => {
+  it('does not note an empty bin/ folder or dotfiles in it', () => {
     const dir = makePlugin((d) => {
       mkdirSync(join(d, 'bin'), { recursive: true })
       writeFileSync(join(d, 'bin', '.gitkeep'), '', 'utf-8')
     })
     expect(validatePlugin(dir).warnings).toEqual([])
+    expect(validatePlugin(dir).notes).toEqual([])
   })
 
   it('reports a mcp-servers/ file that could not be parsed', () => {

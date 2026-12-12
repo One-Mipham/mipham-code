@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { createAwakeTimer } from '../providers/fetch-utils'
 import type { JsonRpcRequest, JsonRpcResponse, JsonRpcNotification } from './types'
 
 export type NotificationHandler = (notification: JsonRpcNotification) => void
@@ -243,7 +244,8 @@ export class StdioTransport implements Transport {
     {
       resolve: (v: unknown) => void
       reject: (e: Error) => void
-      timer: ReturnType<typeof setTimeout>
+      /** Cancels the awake-time budget below (not a bare `setTimeout`). */
+      cancel: () => void
     }
   >()
   private notificationHandlers: NotificationHandler[] = []
@@ -291,7 +293,7 @@ export class StdioTransport implements Transport {
             if (responseId !== null && ('result' in msg || 'error' in msg)) {
               const entry = this.pending.get(responseId)
               if (entry) {
-                clearTimeout(entry.timer)
+                entry.cancel()
                 this.pending.delete(responseId)
                 const response = msg as JsonRpcResponse
                 if (response.error) {
@@ -318,7 +320,7 @@ export class StdioTransport implements Transport {
         this.closed = true
         // Reject any remaining pending requests
         for (const [, entry] of this.pending) {
-          clearTimeout(entry.timer)
+          entry.cancel()
           entry.reject(new Error('Transport closed'))
         }
         this.pending.clear()
@@ -359,17 +361,21 @@ export class StdioTransport implements Transport {
         const entry = this.pending.get(id)
         if (!entry) return
         this.pending.delete(id)
-        clearTimeout(entry.timer)
+        entry.cancel()
         reject(new DOMException('Aborted', 'AbortError'))
       }
       signal?.addEventListener('abort', onAbort, { once: true })
       const cleanup = (): void => signal?.removeEventListener('abort', onAbort)
 
-      const timer = setTimeout(() => {
+      // Awake time, not wall time: a laptop that closes its lid mid-call used
+      // to wake to every pending request being killed at once, though the
+      // connection had sat idle for zero real seconds (CC 2.1.345-013). The
+      // same primitive already guards the connect handshake (`client.ts`).
+      const cancel = createAwakeTimer(this.requestTimeoutMs, () => {
         this.pending.delete(id)
         cleanup()
         reject(requestTimeoutError(method, this.requestTimeoutMs))
-      }, this.requestTimeoutMs)
+      })
 
       this.pending.set(id, {
         resolve: (v) => {
@@ -380,7 +386,7 @@ export class StdioTransport implements Transport {
           cleanup()
           reject(e)
         },
-        timer,
+        cancel,
       })
 
       // Write to stdin
@@ -424,7 +430,7 @@ export class StdioTransport implements Transport {
 
     // Reject all pending requests
     for (const [, entry] of this.pending) {
-      clearTimeout(entry.timer)
+      entry.cancel()
       entry.reject(new Error('Transport closed'))
     }
     this.pending.clear()

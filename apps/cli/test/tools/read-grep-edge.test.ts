@@ -71,6 +71,39 @@ describe('Grep — include 归一化', () => {
     expect(splitGlobList('./src/**/*.ts')).toEqual(['src/**/*.ts'])
   })
 
+  it('CRLF 文件的行尾锚点：rg 必须带 --crlf（346-016）', async () => {
+    // 不带 `--crlf` 时 `\r` 是行内容的一部分，`foo$` 在 Windows 换行的文件里
+    // 永不命中（rg 15.1.0 实测）。判据是**发出去的参数**，因为宿主上不一定装了 rg。
+    const seen: string[][] = []
+    vi.spyOn(Bun, 'spawn').mockImplementation(((cmd: string[]) => {
+      seen.push(cmd)
+      return {
+        stdout: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.close()
+          },
+        }),
+        stderr: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.close()
+          },
+        }),
+        exited: Promise.resolve(1),
+        exitCode: 1,
+        kill: vi.fn(),
+      }
+    }) as never)
+
+    try {
+      const result = await createGrepTool().execute({ pattern: 'foo$' }, ctx())
+      expect(result.success).toBe(true)
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('--crlf')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
   it('rg 缺失时 find 回退也遵守 include', async () => {
     // The fallback used to drop `include` entirely, so `include: "*.ts"`
     // returned matches from every file. The find invocation stays broad; the

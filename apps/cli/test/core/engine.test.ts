@@ -1382,6 +1382,60 @@ describe('QueryEngine', () => {
         'Prior conversation context omitted.',
       )
     })
+
+    it('摘要撞到输出上限 ⇒ 续写一次并拼接，不把半截当完整（346-008）', async () => {
+      const seen: ChatRequest[] = []
+      const context = mockContext()
+      const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+      engine.setLlm({
+        chat: async function* (req) {
+          seen.push(req)
+          if (seen.length === 1) {
+            yield { type: 'text', content: 'FIRST-HALF ' }
+            yield { type: 'stop', truncated: true }
+            return
+          }
+          yield { type: 'text', content: 'SECOND-HALF' }
+          yield { type: 'stop' }
+        },
+      })
+      engine.setupContextSummarizer()
+
+      for (let i = 0; i < 31; i++) {
+        context.addMessage({ role: i % 2 === 0 ? 'user' : 'assistant', content: `msg${i}` })
+      }
+      await context.compact('test')
+
+      expect(seen).toHaveLength(2)
+      // The continuation carries the cut-off text as an assistant turn, so the
+      // model writes the rest rather than starting over.
+      expect(seen[1]!.messages.some((m) => m.role === 'assistant')).toBe(true)
+      const summary = JSON.stringify(context.getMessages()[0]!.content)
+      expect(summary).toContain('FIRST-HALF')
+      expect(summary).toContain('SECOND-HALF')
+      expect(summary).not.toContain('summary ended at the model output limit')
+    })
+
+    it('续写仍撞上限 ⇒ 摘要里明说它不是完整记录（346-008）', async () => {
+      const context = mockContext()
+      const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+      engine.setLlm({
+        chat: async function* () {
+          yield { type: 'text', content: 'CUT ' }
+          yield { type: 'stop', truncated: true }
+        },
+      })
+      engine.setupContextSummarizer()
+
+      for (let i = 0; i < 31; i++) {
+        context.addMessage({ role: i % 2 === 0 ? 'user' : 'assistant', content: `msg${i}` })
+      }
+      await context.compact('test')
+
+      expect(JSON.stringify(context.getMessages()[0]!.content)).toContain(
+        'summary ended at the model output limit',
+      )
+    })
   })
 
   describe('process — ctx.llm provider-swap (llm-replay)', () => {
