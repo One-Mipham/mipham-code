@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest'
+import type { Llm } from '../../src/providers/llm'
 import {
   parseSelection,
   renderTaskPrompt,
   judgeTaskAnswer,
   taskOraclePasses,
+  runTaskPerformance,
+  countEmptySolutionPasses,
   type SelectTask,
 } from '../../src/core/task-performance'
 
@@ -87,5 +90,49 @@ describe('taskOraclePasses', () => {
   it('correct 指向不合格候选 ⇒ false（守卫能咬人）', () => {
     const bad: SelectTask = { ...SELECT, correct: 'B' } // B 的 code 不是可运行测试解
     expect(taskOraclePasses(bad)).toBe(false)
+  })
+})
+
+function answering(text: string, opts: { usage?: boolean; truncated?: boolean } = {}): Llm {
+  return {
+    async *chat() {
+      if (opts.usage !== false) yield { type: 'usage', inputTokens: 5, outputTokens: 1 }
+      yield { type: 'text', content: text }
+      yield { type: 'stop', ...(opts.truncated ? { truncated: true } : {}) }
+    },
+  } as Llm
+}
+
+describe('runTaskPerformance: select', () => {
+  it('选对 ⇒ 100；选错 ⇒ 0 且 detail 不透明', async () => {
+    const ok = await runTaskPerformance(answering('B'), { tasks: [SELECT] })
+    expect(ok.score).toBe(100)
+    const bad = await runTaskPerformance(answering('A'), { tasks: [SELECT] })
+    expect(bad.score).toBe(0)
+    expect(bad.results[0]!.detail).toBe('未选中正确候选')
+  })
+  it('空输出但有 usage ⇒ 判错，不是仪器故障', async () => {
+    const r = await runTaskPerformance(answering(''), { tasks: [SELECT] })
+    expect(r.results[0]!.uncertain).toBeUndefined()
+    expect(r.results[0]!.detail).toBe('未选中正确候选')
+  })
+  it('空输出且无 usage ⇒ uncertain，不计分', async () => {
+    const r = await runTaskPerformance(answering('', { usage: false }), { tasks: [SELECT] })
+    expect(r.results[0]!.uncertain).toBe(true)
+    expect(r.measurable).toBe(false)
+  })
+  it('截断 ⇒ truncated，不计分', async () => {
+    const r = await runTaskPerformance(answering('B', { truncated: true }), { tasks: [SELECT] })
+    expect(r.results[0]!.truncated).toBe(true)
+    expect(r.score).toBe(100)
+    expect(r.measurable).toBe(false)
+  })
+})
+
+describe('空答案闸', () => {
+  it('select 不进 countEmptySolutionPasses（空套件也过也仍不算空模型缺口）', () => {
+    // 隐藏套件对空解也通过 —— 若 select 稍后混进这个闸，它会被记成 failures[0]。
+    const emptySafe: SelectTask = { ...SELECT, testCode: "test('x', () => {})" }
+    expect(countEmptySolutionPasses([emptySafe]).failures).toEqual([])
   })
 })

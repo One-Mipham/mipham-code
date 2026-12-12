@@ -294,6 +294,9 @@ export interface NullModelCheck {
 export function countEmptySolutionPasses(tasks: PerformanceTask[]): NullModelCheck {
   const failures: string[] = []
   for (const task of tasks) {
+    // 选择题不在此闸：空文本解析不出 label，永远不可能「空解通过」；
+    // 混进来只会让一个对空解也通过的隐藏套件被误记成空模型缺口。
+    if (task.kind === 'select') continue
     if (judgeGeneratedCode(task.testCode, '').passed) failures.push(task.id)
   }
   return { total: tasks.length, passed: failures.length, failures }
@@ -406,7 +409,7 @@ export async function runTaskPerformance(
   for (const task of tasks) {
     const { code, truncated, tokens, usageReported } = await collectGeneratedCode(
       llm,
-      task.prompt,
+      renderTaskPrompt(task),
       systemPrompt,
     )
     tokensUsed += tokens
@@ -418,13 +421,17 @@ export async function runTaskPerformance(
         id: task.id,
         description: task.prompt,
         passed: false,
-        detail: usageReported ? 'LLM 未生成代码' : '未测得结果：无文本且无 usage（仪器/上游故障）',
+        detail: usageReported
+          ? task.kind === 'select'
+            ? '未选中正确候选'
+            : 'LLM 未生成代码'
+          : '未测得结果：无文本且无 usage（仪器/上游故障）',
         ...(truncated ? { truncated: true } : {}),
         ...(usageReported ? {} : { uncertain: true }),
       })
       continue
     }
-    const verdict = judgeGeneratedCode(task.testCode, code, opts)
+    const verdict = judgeTaskAnswer(task, code, opts)
     results.push({
       id: task.id,
       description: task.prompt,
