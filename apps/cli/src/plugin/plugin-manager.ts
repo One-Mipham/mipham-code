@@ -1,5 +1,6 @@
 import {
   mkdirSync,
+  mkdtempSync,
   existsSync,
   writeFileSync,
   readFileSync,
@@ -8,8 +9,9 @@ import {
   renameSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { validatePlugin } from './plugin-validator'
+import { reviewPlugin, type PluginCapabilities, type PluginReview } from './plugin-review'
 import { atomicWriteFileSync } from '../shared/atomic-write'
 import { miphamHome } from '../core/paths.ts'
 
@@ -45,6 +47,33 @@ export interface InstalledPlugin {
   path: string
   enabled: boolean
   installedAt: string
+  /** Where the plugin came from (a path, or `npm:<package>`). */
+  source?: string
+  /** License as reviewed at install time. */
+  license?: string
+  /** SHA-256 over the plugin files that the loader reads. */
+  digest?: string
+  /** Capabilities recorded on the review card at install time. */
+  capabilities?: PluginCapabilities
+}
+
+export interface InstallOptions {
+  /**
+   * The digest the operator approved on the review card.
+   *
+   * When supplied, the files are re-hashed and must match exactly — the point
+   * of the card is that "reviewed" and "installed" are the same bytes. Absent,
+   * `install` keeps its one-step behaviour for programmatic callers; the
+   * `/install-plugin` command always supplies it.
+   */
+  expectedDigest?: string
+}
+
+function digestMismatch(actual: string, expected: string): string {
+  return (
+    `Plugin contents changed since review (reviewed sha256:${expected}, now sha256:${actual}); ` +
+    'review the plugin again before installing'
+  )
 }
 
 export class PluginManager {
@@ -75,17 +104,26 @@ export class PluginManager {
     return this.loadWarning
   }
 
-  install(sourcePath: string): { success: boolean; message: string } {
-    const validation = validatePlugin(sourcePath)
-    if (!validation.valid || !validation.manifest) {
-      return { success: false, message: validation.errors.join('; ') }
+  /** Read-only: describe what installing this directory would mean. */
+  review(sourcePath: string): PluginReview {
+    return reviewPlugin(sourcePath, sourcePath)
+  }
+
+  install(sourcePath: string, opts: InstallOptions = {}): { success: boolean; message: string } {
+    const review = this.review(sourcePath)
+    const manifest = review.manifest
+    if (review.errors.length > 0 || !manifest) {
+      return { success: false, message: review.errors.join('; ') }
+    }
+    if (opts.expectedDigest && opts.expectedDigest !== review.digest) {
+      return { success: false, message: digestMismatch(review.digest, opts.expectedDigest) }
     }
 
-    const destDir = join(this.pluginDir, validation.manifest.name)
+    const destDir = join(this.pluginDir, manifest.name)
     if (existsSync(destDir)) {
       return {
         success: false,
-        message: `Plugin "${validation.manifest.name}" is already installed`,
+        message: `Plugin "${manifest.name}" is already installed`,
       }
     }
 
@@ -102,23 +140,27 @@ export class PluginManager {
       return { success: false, message: `Failed to copy plugin: ${detail}` }
     }
 
-    const similarWarning = this.findSimilarWarning(validation.manifest.name)
+    const similarWarning = this.findSimilarWarning(manifest.name)
     this.plugins.push({
-      name: validation.manifest.name,
-      version: validation.manifest.version || '0.0.0',
+      name: manifest.name,
+      version: manifest.version || '0.0.0',
       path: destDir,
       enabled: true,
       installedAt: new Date().toISOString(),
+      source: sourcePath,
+      license: review.license,
+      digest: review.digest,
+      capabilities: review.capabilities,
     })
 
     this.saveState()
     return {
       success: true,
       message:
-        `Plugin "${validation.manifest.name}" v${validation.manifest.version} installed` +
+        `Plugin "${manifest.name}" v${manifest.version} installed` +
         `\n${PLUGIN_TRUST_NOTE}` +
         (similarWarning ? `\n⚠ ${similarWarning}` : '') +
-        warningsBlock(validation.warnings),
+        warningsBlock(review.warnings),
     }
   }
 
@@ -132,7 +174,10 @@ export class PluginManager {
    * Install a plugin from npm (e.g. `npm install <package>` into the plugins dir).
    * The npm package must export a valid plugin manifest at its root.
    */
-  installFromNpm(packageName: string): { success: boolean; message: string } {
+  installFromNpm(
+    packageName: string,
+    opts: InstallOptions = {},
+  ): { success: boolean; message: string } {
     if (!this.isValidPackageName(packageName)) {
       return { success: false, message: `Invalid package name: "${packageName}"` }
     }
@@ -151,71 +196,22 @@ export class PluginManager {
     }
 
     try {
-      // Install the npm package into the plugins directory
-      mkdirSync(stagingDir, { recursive: true })
-
-      // Create a minimal package.json so npm install works in a subdirectory
-      writeFileSync(
-        join(stagingDir, 'package.json'),
-        JSON.stringify({ private: true }, null, 2),
-        'utf-8',
-      )
-
-      // `--ignore-scripts`: without it, installing a plugin runs that package's
-      // preinstall/install/postinstall hooks as the current user — arbitrary
-      // code execution from any npm package, reachable via `/install-plugin`.
-      // A plugin only needs to *be* files on disk; it never needs a build step
-      // of its own to be loaded from here. `spawnSync` (argv array, no
-      // shell) keeps the command line independent of packageName, so package
-      // name validation is not the only thing standing between us and a shell.
-      //
-      // `--registry`: name validation constrains the *top-level* name only —
-      // every transitive dependency is resolved by npm from whatever registry
-      // the user's config/env points at, so a hijacked `npm_config_registry` (or
-      // an `.npmrc` in scope) gets to serve code that lands on this machine.
-      // Pinning to an explicit HTTPS registry takes the environment out of the
-      // resolver. The value is the npm default already declared in this repo's
-      // registry chain (`src/shared/update.ts`), not a new literal. The flag is
-      // honoured over npm config because command-line flags outrank it.
-      // `spawnSync`, not `execFileSync`: the latter returns stdout only, so
-      // whatever npm wrote to stderr on a *successful* install (deprecation
-      // notices, funding warnings — the messages that explain what the user got)
-      // was discarded. Non-zero exit keeps the old failure shape: the stderr is
-      // the error message.
-      const npm = spawnSync(
-        'npm',
-        [
-          'install',
-          packageName,
-          '--prefix',
-          stagingDir,
-          '--no-save',
-          '--ignore-scripts',
-          '--registry',
-          'https://registry.npmjs.org',
-        ],
-        {
-          encoding: 'utf-8',
-          stdio: 'pipe',
-          timeout: 60_000,
-        },
-      )
-      if (npm.error) throw npm.error
-      if (npm.status !== 0) {
-        const detail = (npm.stderr || npm.stdout || '').trim()
-        throw new Error(detail || `npm exited with status ${npm.status}`)
-      }
-      const npmNote = (npm.stderr || '').trim()
+      const { pkgDir, npmNote } = this.fetchNpmPackage(packageName, stagingDir)
 
       // npm installs the package into <stagingDir>/node_modules/<packageName>/ —
-      // validate there, then flatten it to the plugin dir root so its layout
-      // matches `install(sourcePath)`.
-      const pkgDir = join(stagingDir, 'node_modules', packageName)
-      const validation = validatePlugin(pkgDir)
-      if (!validation.valid) {
+      // review there, then flatten it to the plugin dir root so its layout
+      // matches `install(sourcePath)`. The digest is computed over the package's
+      // own files (node_modules excluded), which is exactly what survives the
+      // flattening below.
+      const review = reviewPlugin(pkgDir, `npm:${packageName}`)
+      if (review.errors.length > 0) {
         // Clean up on invalid plugin
         rmSync(stagingDir, { recursive: true, force: true })
-        return { success: false, message: validation.errors.join('; ') }
+        return { success: false, message: review.errors.join('; ') }
+      }
+      if (opts.expectedDigest && opts.expectedDigest !== review.digest) {
+        rmSync(stagingDir, { recursive: true, force: true })
+        return { success: false, message: digestMismatch(review.digest, opts.expectedDigest) }
       }
 
       this.copyDir(pkgDir, stagingDir)
@@ -223,7 +219,7 @@ export class PluginManager {
 
       // Use the manifest `name` for the final directory + record + message so
       // they all agree (npm package name is only the staging key).
-      const manifestName = validation.manifest?.name || stagingName
+      const manifestName = review.manifest?.name || stagingName
       let destDir = stagingDir
       if (manifestName !== stagingName) {
         destDir = join(this.pluginDir, manifestName)
@@ -236,10 +232,14 @@ export class PluginManager {
 
       this.plugins.push({
         name: manifestName,
-        version: validation.manifest?.version || '0.0.0',
+        version: review.manifest?.version || '0.0.0',
         path: destDir,
         enabled: true,
         installedAt: new Date().toISOString(),
+        source: `npm:${packageName}`,
+        license: review.license,
+        digest: review.digest,
+        capabilities: review.capabilities,
       })
 
       this.saveState()
@@ -251,7 +251,7 @@ export class PluginManager {
           `\n${PLUGIN_TRUST_NOTE}` +
           (npmNote ? `\n${npmNote}` : '') +
           (similarWarning ? `\n⚠ ${similarWarning}` : '') +
-          warningsBlock(validation.warnings),
+          warningsBlock(review.warnings),
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -262,6 +262,98 @@ export class PluginManager {
         /* ok */
       }
       return { success: false, message: `npm install failed: ${msg}` }
+    }
+  }
+
+  /**
+   * Download an npm package into a temporary directory and describe it — the
+   * first phase of the npm review. Nothing is registered and the temporary
+   * directory is removed; re-running with the returned digest downloads the
+   * package again and refuses to finalise if the bytes differ.
+   */
+  reviewFromNpm(
+    packageName: string,
+  ): { success: true; review: PluginReview } | { success: false; message: string } {
+    if (!this.isValidPackageName(packageName)) {
+      return { success: false, message: `Invalid package name: "${packageName}"` }
+    }
+    const tempDir = mkdtempSync(join(tmpdir(), 'mipham-plugin-review-'))
+    try {
+      const { pkgDir } = this.fetchNpmPackage(packageName, tempDir)
+      return { success: true, review: reviewPlugin(pkgDir, `npm:${packageName}`) }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { success: false, message: `npm install failed: ${msg}` }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * Fetch a package into `stagingDir` and return its unpacked directory.
+   *
+   * `--ignore-scripts`: without it, installing a plugin runs that package's
+   * preinstall/install/postinstall hooks as the current user — arbitrary
+   * code execution from any npm package, reachable via `/install-plugin`.
+   * A plugin only needs to *be* files on disk; it never needs a build step
+   * of its own to be loaded from here. `spawnSync` (argv array, no
+   * shell) keeps the command line independent of packageName, so package
+   * name validation is not the only thing standing between us and a shell.
+   *
+   * `--registry`: name validation constrains the *top-level* name only —
+   * every transitive dependency is resolved by npm from whatever registry
+   * the user's config/env points at, so a hijacked `npm_config_registry` (or
+   * an `.npmrc` in scope) gets to serve code that lands on this machine.
+   * Pinning to an explicit HTTPS registry takes the environment out of the
+   * resolver. The value is the npm default already declared in this repo's
+   * registry chain (`src/shared/update.ts`), not a new literal. The flag is
+   * honoured over npm config because command-line flags outrank it.
+   * `spawnSync`, not `execFileSync`: the latter returns stdout only, so
+   * whatever npm wrote to stderr on a *successful* install (deprecation
+   * notices, funding warnings — the messages that explain what the user got)
+   * was discarded. Non-zero exit keeps the old failure shape: the stderr is
+   * the error message.
+   */
+  private fetchNpmPackage(
+    packageName: string,
+    stagingDir: string,
+  ): { pkgDir: string; npmNote: string } {
+    // Install the npm package into the staging directory
+    mkdirSync(stagingDir, { recursive: true })
+
+    // Create a minimal package.json so npm install works in a subdirectory.
+    // Removed once npm is done: it is scaffolding, not part of the plugin, and
+    // leaving it would make the installed tree differ from the reviewed digest.
+    const scaffoldPath = join(stagingDir, 'package.json')
+    writeFileSync(scaffoldPath, JSON.stringify({ private: true }, null, 2), 'utf-8')
+
+    const npm = spawnSync(
+      'npm',
+      [
+        'install',
+        packageName,
+        '--prefix',
+        stagingDir,
+        '--no-save',
+        '--ignore-scripts',
+        '--registry',
+        'https://registry.npmjs.org',
+      ],
+      {
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        timeout: 60_000,
+      },
+    )
+    if (npm.error) throw npm.error
+    if (npm.status !== 0) {
+      const detail = (npm.stderr || npm.stdout || '').trim()
+      throw new Error(detail || `npm exited with status ${npm.status}`)
+    }
+    rmSync(scaffoldPath, { force: true })
+    return {
+      pkgDir: join(stagingDir, 'node_modules', packageName),
+      npmNote: (npm.stderr || '').trim(),
     }
   }
 

@@ -12,6 +12,7 @@ import { internalGitEnv } from '../shared/git-env'
 import { truncateSkillDescription, type SkillsLoader } from '../skills/loader'
 import { loadSkillUsage } from '../skills/usage'
 import type { PluginManager } from '../plugin/plugin-manager'
+import { renderReviewCard } from '../plugin/plugin-review'
 import type { Message, PermissionMode } from '../shared/types.js'
 import type { CopyPickerItem } from './copy-picker'
 import type { InstallState, UpdateStatus } from '../shared/update'
@@ -4311,11 +4312,19 @@ const browsePluginsCmd: CommandHandler = async (ctx) => {
 }
 
 const installPluginCmd: CommandHandler = async (ctx, args) => {
-  const target = args[0]
-  if (!target) {
+  const approveIndex = args.indexOf('--approve')
+  const approved = approveIndex >= 0 ? args[approveIndex + 1] : undefined
+  const positional =
+    approveIndex >= 0 ? args.filter((_, i) => i !== approveIndex && i !== approveIndex + 1) : args
+  const target = positional[0]
+
+  if (!target || (approveIndex >= 0 && !approved)) {
     return {
       content: [
-        'Usage: /install-plugin <npm-package> or /install-plugin <local-path>',
+        'Usage: /install-plugin <npm-package|local-path> [--approve <sha256>]',
+        '',
+        'The first run shows a review card and installs nothing. Pass the digest it',
+        'prints to install exactly the files you reviewed.',
         '',
         'Examples:',
         '  /install-plugin @roomi-fields/notebooklm-mcp',
@@ -4334,16 +4343,24 @@ const installPluginCmd: CommandHandler = async (ctx, args) => {
 
   // Determine if it's a local path or npm package
   const isLocalPath = target.startsWith('./') || target.startsWith('/') || target.startsWith('~/')
+  const expectedDigest = approved?.replace(/^sha256:/, '')
 
   let result: { success: boolean; message: string }
 
   if (isLocalPath) {
     const { resolve } = await import('node:path')
     const resolved = resolve(target.replace(/^~/, homedir()))
-    result = manager.install(resolved)
+    if (!expectedDigest) {
+      return { content: renderReviewCard(manager.review(resolved)) }
+    }
+    result = manager.install(resolved, { expectedDigest })
   } else {
-    // Treat as npm package name
-    result = manager.installFromNpm(target)
+    if (!expectedDigest) {
+      const reviewed = manager.reviewFromNpm(target)
+      if (!reviewed.success) return { content: `❌ ${reviewed.message}` }
+      return { content: renderReviewCard(reviewed.review) }
+    }
+    result = manager.installFromNpm(target, { expectedDigest })
   }
 
   return {

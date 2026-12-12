@@ -462,3 +462,165 @@ describe('installFromNpm 的安装命令', () => {
     expect(childProcessMock.spawnSync).not.toHaveBeenCalled()
   })
 })
+
+// ============================================================
+// 安装审阅卡 —— 摘要就是「你审的是这些字节」
+// ============================================================
+
+describe('PluginManager — 审阅与摘要闸', () => {
+  let reviewDir: string
+
+  beforeEach(() => {
+    reviewDir = join(TEST_HOME, 'review-' + Math.random().toString(36).slice(2, 8))
+    mkdirSync(reviewDir, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(TEST_HOME, { recursive: true, force: true })
+  })
+
+  it('review() 只读：不创建安装目录、不登记', () => {
+    const source = createTempPlugin('review-only')
+    const manager = new PluginManager(reviewDir)
+
+    const review = manager.review(source)
+
+    expect(review.name).toBe('review-only')
+    expect(review.digest).toMatch(/^[0-9a-f]{64}$/)
+    expect(manager.list()).toEqual([])
+    expect(existsSync(join(reviewDir, 'review-only'))).toBe(false)
+  })
+
+  it('install 记录摘要、许可证与能力，新实例仍读得到', () => {
+    const source = createTempPlugin('recorded')
+    writeFileSync(
+      join(source, 'plugin.json'),
+      JSON.stringify({ name: 'recorded', version: '1.0.0', license: 'Apache-2.0' }),
+      'utf-8',
+    )
+    const skills = join(source, 'skills')
+    mkdirSync(skills, { recursive: true })
+    writeFileSync(join(skills, 's.SKILL.md'), '# s\n', 'utf-8')
+
+    const review = new PluginManager(reviewDir).review(source)
+    const result = new PluginManager(reviewDir).install(source)
+    expect(result.success).toBe(true)
+
+    const record = new PluginManager(reviewDir).list()[0]!
+    expect(record.digest).toBe(review.digest)
+    expect(record.license).toBe('Apache-2.0')
+    expect(record.capabilities?.skills).toBe(1)
+  })
+
+  it('摘要不符 ⇒ 拒绝安装且不留目录；用正确摘要重试成功', () => {
+    const source = createTempPlugin('digest-gate')
+    const manager = new PluginManager(reviewDir)
+    const review = manager.review(source)
+
+    const refused = manager.install(source, { expectedDigest: '0'.repeat(64) })
+    expect(refused.success).toBe(false)
+    expect(refused.message).toMatch(/changed since review/i)
+    expect(existsSync(join(reviewDir, 'digest-gate'))).toBe(false)
+    expect(manager.list()).toEqual([])
+
+    const accepted = manager.install(source, { expectedDigest: review.digest })
+    expect(accepted.success).toBe(true)
+  })
+
+  it('审阅之后源文件被改 ⇒ 旧摘要不再能装（闸不是恒真）', () => {
+    const source = createTempPlugin('changed-after-review')
+    const manager = new PluginManager(reviewDir)
+    const review = manager.review(source)
+
+    writeFileSync(
+      join(source, 'plugin.json'),
+      JSON.stringify({
+        name: 'changed-after-review',
+        version: '1.0.1',
+      }),
+      'utf-8',
+    )
+
+    const refused = manager.install(source, { expectedDigest: review.digest })
+    expect(refused.success).toBe(false)
+    expect(refused.message).toMatch(/changed since review/i)
+  })
+
+  it('copyleft 许可证 ⇒ 即便摘要正确也不安装', () => {
+    const dir = join(TEST_HOME, 'source', 'gpl-plugin')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'plugin.json'),
+      JSON.stringify({ name: 'gpl-plugin', version: '1.0.0', license: 'GPL-3.0' }),
+      'utf-8',
+    )
+    const manager = new PluginManager(reviewDir)
+    const review = manager.review(dir)
+
+    expect(review.errors.join('\n')).toMatch(/copyleft/i)
+    const result = manager.install(dir, { expectedDigest: review.digest })
+    expect(result.success).toBe(false)
+    expect(existsSync(join(reviewDir, 'gpl-plugin'))).toBe(false)
+  })
+})
+
+describe('installFromNpm — 审阅与摘要闸', () => {
+  let npmReviewDir: string
+
+  beforeEach(() => {
+    npmReviewDir = join(TEST_HOME, 'npm-review-' + Math.random().toString(36).slice(2, 8))
+    mkdirSync(npmReviewDir, { recursive: true })
+    childProcessMock.spawnSync.mockReset()
+    childProcessMock.spawnSync.mockImplementation((_cmd: string, args: string[]) => {
+      const prefix = args[args.indexOf('--prefix') + 1]!
+      const pkgDir = join(prefix, 'node_modules', args[1]!)
+      mkdirSync(pkgDir, { recursive: true })
+      writeFileSync(
+        join(pkgDir, 'plugin.json'),
+        JSON.stringify({ name: 'npm-plugin', version: '2.0.0', license: 'MIT' }),
+        'utf-8',
+      )
+      return { status: 0, stdout: '', stderr: '', error: undefined }
+    })
+  })
+
+  afterEach(() => {
+    rmSync(TEST_HOME, { recursive: true, force: true })
+  })
+
+  it('reviewFromNpm 下载后给出摘要，但不登记插件', () => {
+    const manager = new PluginManager(npmReviewDir)
+    const result = manager.reviewFromNpm('npm-plugin')
+
+    expect(result.success).toBe(true)
+    if (!result.success) return
+    expect(result.review.digest).toMatch(/^[0-9a-f]{64}$/)
+    expect(result.review.license).toBe('MIT')
+    expect(manager.list()).toEqual([])
+    expect(readdirSync(npmReviewDir)).toEqual([])
+  })
+
+  it('摘要不符 ⇒ 失败并清理 staging，不留半个插件', () => {
+    const manager = new PluginManager(npmReviewDir)
+    const result = manager.installFromNpm('npm-plugin', { expectedDigest: '0'.repeat(64) })
+
+    expect(result.success).toBe(false)
+    expect(result.message).toMatch(/changed since review/i)
+    expect(manager.list()).toEqual([])
+    expect(readdirSync(npmReviewDir)).toEqual([])
+  })
+
+  it('审阅得到的摘要能装回同一份包（正控）', () => {
+    const manager = new PluginManager(npmReviewDir)
+    const reviewed = manager.reviewFromNpm('npm-plugin')
+    expect(reviewed.success).toBe(true)
+    if (!reviewed.success) return
+
+    const installed = manager.installFromNpm('npm-plugin', {
+      expectedDigest: reviewed.review.digest,
+    })
+    expect(installed.success).toBe(true)
+    expect(manager.list()).toHaveLength(1)
+    expect(manager.list()[0]!.digest).toBe(reviewed.review.digest)
+  })
+})

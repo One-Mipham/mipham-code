@@ -128,11 +128,20 @@ async function runPluginCLI(): Promise<boolean> {
 
   program
     .command('install <path>')
-    .description('Install a plugin from a directory path')
-    .action(async (sourcePath: string) => {
+    .description('Review a plugin; install it with --approve <digest>')
+    .option('--approve <digest>', 'install exactly the files with this reviewed digest')
+    .action(async (sourcePath: string, opts: { approve?: string }) => {
       const { PluginManager } = await import('../src/plugin/plugin-manager')
+      const { renderReviewCard } = await import('../src/plugin/plugin-review')
       const manager = new PluginManager()
-      const result = manager.install(sourcePath)
+      if (!opts.approve) {
+        const review = manager.review(sourcePath)
+        console.log(renderReviewCard(review))
+        process.exit(review.errors.length > 0 ? 1 : 0)
+      }
+      const result = manager.install(sourcePath, {
+        expectedDigest: opts.approve.replace(/^sha256:/, ''),
+      })
       console.log(result.message)
       process.exit(result.success ? 0 : 1)
     })
