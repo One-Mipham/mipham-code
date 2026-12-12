@@ -52,6 +52,7 @@ import { setSandboxMode } from './security/sandbox'
 import { PermissionSystem } from './core/permission'
 import { LlmPermissionClassifier } from './core/permission-classifier'
 import { SkillsLoader } from './skills/loader'
+import { resolveHarnessProfile } from './core/harness-profile'
 import { quarantinedNames } from './skills/quarantine'
 import { PluginManager } from './plugin/plugin-manager'
 import { loadPlugins } from './plugin/plugin-loader'
@@ -575,6 +576,17 @@ export async function runApp(options: RunOptions): Promise<void> {
   const defaultModel = options.model || config.defaultModel
   const registry = bootstrapProviders(config.providers, defaultProvider, defaultModel)
 
+  // Per-model harness profile: the tool surface is resolved on every request
+  // (a `/model` switch must take effect next turn), and the prompt density is
+  // read whenever the prompt is built or rebuilt.
+  const harnessProfile = () => {
+    const modelId = registry.getActiveModel()
+    return resolveHarnessProfile(
+      registry.findModel(modelId)?.tier,
+      config.harness?.profiles?.[modelId],
+    )
+  }
+
   // Session spending cap. The flag wins over the user-level setting; a cap that
   // cannot be priced fails closed at request time (see `core/budget.ts`). The
   // registry is the gate because every model call — main loop, sub-agents,
@@ -753,7 +765,7 @@ export async function runApp(options: RunOptions): Promise<void> {
     context.setSystemPrompt(base + extra)
     context.setSystemPromptRebuilder(() => {
       instructions.refresh()
-      return instructions.buildSystemPrompt() + extra
+      return instructions.buildSystemPrompt(harnessProfile().prompt) + extra
     })
   }
 
@@ -791,12 +803,12 @@ export async function runApp(options: RunOptions): Promise<void> {
         }
       }
       context.restoreLog(log)
-      applySystemPrompt(instructions.buildSystemPrompt(), '')
+      applySystemPrompt(instructions.buildSystemPrompt(harnessProfile().prompt), '')
     }
   }
 
   if (context.getMessageCount() === 0) {
-    const basePrompt = instructions.buildSystemPrompt()
+    const basePrompt = instructions.buildSystemPrompt(harnessProfile().prompt)
     const memoryReminder = loadSessionMemories(basePrompt)
     const skillsReminder = skillsLoader.buildSystemReminder(5000, config.skills?.reminder ?? 'full')
 
@@ -939,6 +951,8 @@ export async function runApp(options: RunOptions): Promise<void> {
   // Create query engine
   const ruleEngine = new ExperienceRuleEngine()
   const engine = new QueryEngine(registry, context, tools, permission, ruleEngine, options.maxTurns)
+
+  engine.setHarnessProfileSource(harnessProfile)
 
   // `/autocompact` persists a user override; apply it before the first turn.
   const savedAutocompact = Number.parseFloat(getPreference('autocompactThreshold', ''))

@@ -66,6 +66,7 @@ import { MetaRuleEngine } from './meta-rule-engine.js'
 import { DreamEngine } from './dream-engine.js'
 import { ConstitutionLoader } from './constitution-loader.js'
 import { SelfCritique } from './self-critique.js'
+import type { HarnessProfile } from './harness-profile'
 import {
   INITIAL_STUCK_STATE,
   nextStuckState,
@@ -549,6 +550,7 @@ export class QueryEngine {
   private reviewTurnGeneration = 0
   /** Review gate: config + runner. Absent means the gate is off. */
   private reviewGate?: ReviewGateConfig
+  private harnessProfileSource?: () => HarnessProfile
   private stuckState: StuckState = INITIAL_STUCK_STATE
   /** Review gate: reviews spent this turn. */
   private reviewRounds = 0
@@ -2298,14 +2300,22 @@ export class QueryEngine {
     // the model sees a tool it can call, calls it, and the gate refuses — every
     // time. Input-scoped rules (`Bash(rm:*)`) are NOT filtered here; they deny
     // some invocations, and the tool itself is still usable.
-    return Array.from(this.tools.values())
-      .filter((t) => !this.permission.isToolNameDenied(t.name))
-      .map((t) => ({
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
-        input_schema: t.parameters, // Anthropic-style naming
-      }))
+    const allowed = this.harnessProfileSource?.().tools ?? null
+    const allowedSet = allowed === null ? null : new Set(allowed)
+    return (
+      Array.from(this.tools.values())
+        .filter((t) => !this.permission.isToolNameDenied(t.name))
+        // A narrowed surface hides tools, it does not unregister them: a tool
+        // call already in flight still executes, and the Model switch back
+        // re-advertises the full set on the next request.
+        .filter((t) => allowedSet === null || allowedSet.has(t.name))
+        .map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+          input_schema: t.parameters, // Anthropic-style naming
+        }))
+    )
   }
 
   getContext(): ContextManager {
@@ -2314,6 +2324,16 @@ export class QueryEngine {
 
   getRegistry(): ProviderRegistry {
     return this.registry
+  }
+
+  /**
+   * Where the per-model tool surface comes from. Resolved on every request (not
+   * once at construction) because the active model can change mid-session — the
+   * registry's `/model` switch must take effect on the next turn, not at the
+   * next restart. `null`/absent means "advertise every tool".
+   */
+  setHarnessProfileSource(source: () => HarnessProfile): void {
+    this.harnessProfileSource = source
   }
 
   /** 当前注入的 LLM 缝（未接线时 undefined，消费方回退 registry）。 */
@@ -3087,6 +3107,9 @@ export class QueryEngine {
    */
   switchProvider(providerId: string, modelId?: string): string | undefined {
     this.registry.switchProvider(providerId, modelId)
+    // The prompt's density follows the active model. A no-op when no rebuilder
+    // is registered (tests, embedded use) — those keep the prompt they built.
+    this.context.refreshSystemPrompt()
     // Update context manager's max tokens to match the new model's context window
     if (!modelId) return undefined
     const model = this.registry.findModel(modelId)

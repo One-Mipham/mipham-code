@@ -98,8 +98,12 @@ describe('状态与执行同源（P3 / P5）', () => {
     // 形状）；往窄切是自纠正的，所以旧形状只在一半方向上咬人、更难被发现。
     expect(INDEX).not.toMatch(/buildSystemPrompt\(permission\.getMode\(\)\)/)
     expect(INDEX).not.toMatch(/buildSystemPrompt\(\s*['"`]/)
-    expect(INDEX, '两处组装点都必须是不带参数的 buildSystemPrompt()').toMatch(
-      /buildSystemPrompt\(\)/,
+    // The one argument the assemblers may pass is the prompt density. It is
+    // derived from the active model's harness profile, never from the
+    // permission mode — either would be "baked in", and the mode one silently
+    // diverges from the gate on a mid-session switch.
+    expect(INDEX, '两处组装点都必须带同一个密度参数（不得烘入模式）').toMatch(
+      /buildSystemPrompt\(harnessProfile\(\)\.prompt\)/,
     )
   })
 

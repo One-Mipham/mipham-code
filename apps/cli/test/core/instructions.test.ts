@@ -40,6 +40,16 @@ describe('parseFrontmatter', () => {
 })
 
 describe('InstructionsLoader.buildSystemPrompt', () => {
+  it('compact density drops the long process checklist but keeps safety rules', () => {
+    const full = new InstructionsLoader().buildSystemPrompt()
+    const compact = new InstructionsLoader().buildSystemPrompt('compact')
+    expect(full).toContain('Critical Thinking Self-Check')
+    expect(compact).not.toContain('Critical Thinking Self-Check')
+    expect(compact).toContain('Untrusted Tool Output')
+    expect(compact).toContain('Untrusted-Content Rule')
+    expect(compact).toContain('Commit Attribution')
+  })
+
   it('injects the commit-attribution instruction (AI 署名披露)', () => {
     const prompt = new InstructionsLoader().buildSystemPrompt()
     expect(prompt).toContain('Commit Attribution')

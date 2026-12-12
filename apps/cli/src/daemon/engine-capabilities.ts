@@ -28,6 +28,7 @@
 import type { QueryEngine } from '../core/engine'
 import type { ProviderRegistry } from '../providers/registry'
 import { SkillsLoader } from '../skills/loader'
+import { resolveHarnessProfile } from '../core/harness-profile'
 import { quarantinedNames } from '../skills/quarantine'
 import { RulesLoader } from '../core/rules-loader'
 import { HookEngine } from '../core/hooks'
@@ -60,6 +61,8 @@ export interface DaemonEngineCapabilities {
   skillsPaths?: string[]
   /** `config.skills.reminder`。省略即 `full`，与 CLI 侧的默认同。 */
   skillsReminder?: 'full' | 'compact' | 'off'
+  /** `config.harness.profiles` —— 按模型 id 的提示/工具面覆盖。 */
+  harnessProfiles?: Record<string, { prompt?: 'full' | 'compact'; tools?: string[] }>
 }
 
 /**
@@ -221,6 +224,17 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   const skills = skillsFor(opts.cwd, opts.skillsPaths)
   engine.setSkills(skills)
 
+  // 按模型的提示/工具面：工具面每次请求解析（会话中途 `/model` 下一次就生效），
+  // 提示密度在构建与重建时读取。与 CLI 同一个 resolver。
+  const harnessProfile = () => {
+    const modelId = opts.registry.getActiveModel()
+    return resolveHarnessProfile(
+      opts.registry.findModel(modelId)?.tier,
+      opts.harnessProfiles?.[modelId],
+    )
+  }
+  engine.setHarnessProfileSource(harnessProfile)
+
   // **每会话新建、不记忆化**：`setRulesLoader` 会顺手 `loader.load()`
   // （`engine.ts:352-355`），而 `load()` 是同步、幂等、先清空再读几个小文件
   // （`rules-loader.ts:42-61`）。共享一只的话，一个长命 daemon 会永远看不见会话
@@ -251,7 +265,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
     instructions.buildPermissionBlock(engine.getPermission().getMode()),
   )
 
-  const basePrompt = instructions.buildSystemPrompt()
+  const basePrompt = instructions.buildSystemPrompt(harnessProfile().prompt)
   const extras = [
     skills.buildSystemReminder(5000, opts.skillsReminder ?? 'full'),
     // 预算显式给 5000：`getMemoryManager()` 是进程级单例，跟着某个会话的窗口走会让
@@ -270,7 +284,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // 原样保留 —— 那是建会话时拼进来的会话级上下文，再生成一遍等于把它们重复塞进每个请求。
   context.setSystemPromptRebuilder(() => {
     instructions.refresh()
-    return withExtras(instructions.buildSystemPrompt())
+    return withExtras(instructions.buildSystemPrompt(harnessProfile().prompt))
   })
 
   // 语义等价于不接（`llmChat` 本就是 `this.llm ?? this.registry`），接上是为了让

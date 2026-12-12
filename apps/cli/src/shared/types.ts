@@ -4,6 +4,13 @@
 // ── Provider Types ──
 export type ProtocolType = 'openai-compatible' | 'anthropic' | 'custom'
 
+/**
+ * Declared capability class for a model. Only `small` changes harness defaults
+ * (compact prompt + core tool set); `frontier`/`standard` keep the full surface.
+ * Declared by whoever writes the provider config — never guessed from the id.
+ */
+export type ModelTier = 'frontier' | 'standard' | 'small'
+
 export interface ModelInfo {
   id: string
   name: string
@@ -12,6 +19,14 @@ export interface ModelInfo {
   maxOutput: number
   vision: boolean
   status: 'active' | 'upcoming' | 'deprecated'
+  /** Optional capability class; absent means `standard` (no behavior change). */
+  tier?: ModelTier
+}
+
+/** Per-model harness override, keyed by model id in `MiphamConfig.harness.profiles`. */
+export interface HarnessProfileOverride {
+  prompt?: 'full' | 'compact'
+  tools?: string[]
 }
 
 export interface ProviderConfig {
@@ -292,6 +307,14 @@ export interface MiphamConfig {
   }
   /** Phase 9 feature flags. All default to true. */
   features?: Partial<FeatureFlags>
+  /**
+   * Per-model harness profile overrides, keyed by model id. `small`-tier models
+   * default to a compact prompt and a core tool set; these fields override the
+   * defaults field by field.
+   */
+  harness?: {
+    profiles?: Record<string, HarnessProfileOverride>
+  }
   /** Phase 10 CRSI feature flags. All default to true. */
   crsi?: Partial<CrsiConfig>
   /** Ghost-text 自动补全（输入续写）。默认 enabled: true、debounceMs: 400。 */
