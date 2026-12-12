@@ -72,6 +72,7 @@ describe('手工 modify 的开窗仪器', () => {
         skillName: 'safe-coding',
         model: 'model-x',
         batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+        judge: expect.stringMatching(/^judge\/\d+$/),
       }),
     )
   })

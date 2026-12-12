@@ -28,7 +28,7 @@ vi.mock('../../src/core/capture-measure', () => ({
   measureSealed: (...a: unknown[]) => measureSealedOnly(...a),
 }))
 
-import { loadPerformanceTasks } from '../../src/core/task-performance'
+import { JUDGE_VERSION, loadPerformanceTasks } from '../../src/core/task-performance'
 
 const { getCommand } = (await import('../../src/ui/commands')) as unknown as {
   getCommand: (
@@ -106,7 +106,10 @@ describe('捕获率何时有裁定资格', () => {
     expect(settle).toHaveBeenCalledWith(
       'safe-coding',
       50,
-      expect.objectContaining({ batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/) }),
+      expect.objectContaining({
+        batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+        judge: JUDGE_VERSION,
+      }),
     )
   })
 

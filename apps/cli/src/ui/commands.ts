@@ -99,6 +99,7 @@ import {
   stripCodeFences,
   loadPerformanceTasks,
   performanceBatteryDigest,
+  JUDGE_VERSION,
   resolveSkillName,
 } from '../core/task-performance'
 import { measureCapture, measureSealed } from '../core/capture-measure'
@@ -1550,6 +1551,7 @@ async function measureModification(
         // 仪器钉住：观察窗只比较「同一模型 + 同一套题」的前后读数。
         ...(model ? { model } : {}),
         batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
       })
       const report = buildImprovementReport(sample, [params.filePath], undefined, {
         // 手工路径没有失败信号，问题键就取「这次想修什么」的规范化描述：
@@ -2459,6 +2461,7 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
         // 仪器钉住：与合并时不同的模型 / 电池 ⇒ 窗口作废，不出 verdict。
         ...(model ? { model } : {}),
         batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
       })
       if (rec) {
         lines.push(
