@@ -118,6 +118,27 @@ describe('pendingLessonsMarkdown —— 派生视图（单次观测不渲染）'
     expect(md).toContain('## search: twice')
   })
 
+  it('声明 critical 的单次观测豁免门槛；档位缺席不豁免', () => {
+    // 档位缺席在 normalizeLessonSeverity 里 fail-open 落 critical —— 豁免只能认**逐字声明**，
+    // 否则「没人写过档位」会被读成「有人判过它紧急」，门槛对绝大多数信号失效。
+    const declared: CrsiSignal = {
+      category: 'timeout',
+      title: 'declared',
+      severity: 'critical',
+      suggestion: 's',
+      evidence: [],
+    }
+    const defaulted: CrsiSignal = {
+      category: 'timeout',
+      title: 'defaulted',
+      suggestion: 's',
+      evidence: [],
+    }
+    const md = pendingLessonsMarkdown([declared, defaulted], '', '2026-11-26T00:00:00.000Z')
+    expect(md).toContain('## timeout: declared')
+    expect(md).not.toContain('## timeout: defaulted')
+  })
+
   it('显式 minOccurrences: 1 可让单次观测通过（人工/测试路径）', () => {
     const md = pendingLessonsMarkdown(
       [signal('timeout', 'single')],
@@ -279,6 +300,30 @@ describe('readySignals / belowThresholdSignals —— 入库门槛的纯函数',
   it('belowThresholdSignals 排除已并入 lessons 的标题', () => {
     const all = [signal('timeout', 'one'), signal('search', 'two')]
     expect(belowThresholdSignals(all, '## timeout: one\n')).toEqual([all[1]])
+  })
+
+  it('声明 critical 的单次观测即为 ready，且不算 belowThreshold', () => {
+    const declared: CrsiSignal = {
+      category: 'timeout',
+      title: 'crit',
+      severity: 'critical',
+      suggestion: '',
+      evidence: [],
+    }
+    const defaulted: CrsiSignal = {
+      category: 'timeout',
+      title: 'default',
+      suggestion: '',
+      evidence: [],
+    }
+    const warning: CrsiSignal = signal('search', 'warn', 'warning')
+
+    expect(readySignals([declared]).map((s) => s.title)).toEqual(['crit'])
+    expect(readySignals([defaulted, warning])).toEqual([])
+    expect(belowThresholdSignals([declared, defaulted, warning], '').map((s) => s.title)).toEqual([
+      'default',
+      'warn',
+    ])
   })
 })
 

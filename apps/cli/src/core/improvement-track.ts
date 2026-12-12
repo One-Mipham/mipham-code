@@ -1087,29 +1087,96 @@ export function pendingVerdictPath(): string {
   return miphamHome('crsi', 'pending-verdict.json')
 }
 
-export function setPendingVerdict(v: ImprovementVerdict | null): void {
+/**
+ * 待批准测量的读数。`verdict` 是均值判据，两侧计数是**逐题**方向性读数。
+ *
+ * 计数缺席（而不是 0）= 该样本没有逐题证据（旧记录 / 未测到 taskEvidence）。
+ * 「未测量」不能被读成「零题弄坏」—— 那会把一条没有证据的合并说成安全。
+ */
+export interface PendingMeasurement {
+  verdict: ImprovementVerdict
+  /** Wilson 区间不重叠、支持「真的修好了」的题数。 */
+  fixedSeparated?: number
+  /** Wilson 区间不重叠、支持「真的弄坏了」的题数。 */
+  brokenSeparated?: number
+}
+
+export interface PendingMeasurementCounts {
+  fixedSeparated?: number
+  brokenSeparated?: number
+}
+
+export function setPendingVerdict(
+  v: ImprovementVerdict | null,
+  counts?: PendingMeasurementCounts,
+): void {
   const file = pendingVerdictPath()
   if (v === null) {
     rmSync(file, { force: true }) // 原子清除（unlink 原子）
     return
   }
   mkdirSync(miphamHome('crsi'), { recursive: true })
-  atomicWriteFileSync(file, JSON.stringify({ verdict: v, timestamp: new Date().toISOString() }))
+  atomicWriteFileSync(
+    file,
+    JSON.stringify({
+      verdict: v,
+      ...(counts?.fixedSeparated !== undefined && { fixedSeparated: counts.fixedSeparated }),
+      ...(counts?.brokenSeparated !== undefined && { brokenSeparated: counts.brokenSeparated }),
+      timestamp: new Date().toISOString(),
+    }),
+  )
 }
 
-export function getPendingVerdict(): ImprovementVerdict | null {
+/** 读整份 manifest；损坏 / 缺 verdict → null（与 verdict 读侧同一 fail-open）。 */
+export function getPendingMeasurement(): PendingMeasurement | null {
   const file = pendingVerdictPath()
   if (!existsSync(file)) return null
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as { verdict: ImprovementVerdict }
-    return parsed.verdict
+    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as Partial<PendingMeasurement>
+    if (
+      parsed.verdict !== 'improved' &&
+      parsed.verdict !== 'regressed' &&
+      parsed.verdict !== 'inconclusive'
+    ) {
+      return null
+    }
+    return {
+      verdict: parsed.verdict,
+      ...(typeof parsed.fixedSeparated === 'number'
+        ? { fixedSeparated: parsed.fixedSeparated }
+        : {}),
+      ...(typeof parsed.brokenSeparated === 'number'
+        ? { brokenSeparated: parsed.brokenSeparated }
+        : {}),
+    }
   } catch {
     return null // manifest 损坏 → 视为无 pending（与旧 `?? 'inconclusive'` 的 fail-open 一致）
   }
 }
 
-export function shouldBlockApproval(v: ImprovementVerdict): boolean {
-  return v === 'regressed'
+export function getPendingVerdict(): ImprovementVerdict | null {
+  return getPendingMeasurement()?.verdict ?? null
+}
+
+/**
+ * 拒绝固化的理由；`null` = 放行。
+ *
+ * 两道判据：① `regressed`（均值倒退）；② **方向性闸** —— 区间支持的弄坏题数
+ * **严格多于**修好题数。只接均值会放过「修好 1 道难题、弄坏 3 道易题但均值仍为正」
+ * 的合并：均值被少数大题拉高，逐题证据却说这次净伤害。相等（净零）不拦。
+ */
+export function approvalBlockReason(m: ImprovementVerdict | PendingMeasurement): string | null {
+  const verdict = typeof m === 'string' ? m : m.verdict
+  if (verdict === 'regressed') return '任务表现倒退（verdict: regressed）'
+  if (typeof m === 'string') return null
+  const fixed = m.fixedSeparated ?? 0
+  const broken = m.brokenSeparated ?? 0
+  if (broken > fixed) return `区间支持的弄坏 ${broken} 题 > 修好 ${fixed} 题`
+  return null
+}
+
+export function shouldBlockApproval(m: ImprovementVerdict | PendingMeasurement): boolean {
+  return approvalBlockReason(m) !== null
 }
 
 // ── 决定台账（人类批准/拒绝 + 闸门拒绝） ──

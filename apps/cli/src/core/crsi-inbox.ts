@@ -40,6 +40,8 @@ export const MAX_PENDING_LESSONS = 10
  * 与规则路径的 `CRSI_RULE_THRESHOLD = 2` 同口径 —— 一次失败可能是噪声（工具抽风、
  * 评测抖动），两次才值得改动常驻上下文。只影响**自动产出**；单次观测仍留在收件箱，
  * 下次复现即达门槛（不是永久退休）。
+ *
+ * 例外：**逐字声明** `severity: 'critical'` 的信号不等复现（见 {@link isDeclaredCritical}）。
  */
 export const MIN_SIGNAL_OCCURRENCES = 2
 
@@ -48,12 +50,31 @@ export function signalOccurrences(signal: CrsiSignal): number {
   return signal.occurrences ?? 1
 }
 
+/**
+ * 是否**逐字声明**为 critical。
+ *
+ * 刻意不用 `normalizeLessonSeverity`：它把「没写档位」fail-open 落 `critical`
+ * （那是常驻档的安全默认），于是「有人判过它紧急」与「压根没人写过」在归一化读数上
+ * 同形。拿它做豁免 = 豁免绝大多数信号，门槛等于不存在。豁免只认逐字声明。
+ */
+export function isDeclaredCritical(signal: CrsiSignal): boolean {
+  return signal.severity === 'critical'
+}
+
+/** 入库门判断：复现达到门槛，或严重度被逐字声明为 critical。 */
+export function meetsSignalThreshold(
+  signal: CrsiSignal,
+  minOccurrences = MIN_SIGNAL_OCCURRENCES,
+): boolean {
+  return signalOccurrences(signal) >= minOccurrences || isDeclaredCritical(signal)
+}
+
 /** 达到入库门槛的信号。 */
 export function readySignals(
   signals: CrsiSignal[],
   minOccurrences = MIN_SIGNAL_OCCURRENCES,
 ): CrsiSignal[] {
-  return signals.filter((s) => signalOccurrences(s) >= minOccurrences)
+  return signals.filter((s) => meetsSignalThreshold(s, minOccurrences))
 }
 
 /**
@@ -66,7 +87,7 @@ export function belowThresholdSignals(
   minOccurrences = MIN_SIGNAL_OCCURRENCES,
 ): CrsiSignal[] {
   return signals.filter(
-    (s) => signalOccurrences(s) < minOccurrences && !mergedLessons.includes(lessonHeading(s)),
+    (s) => !meetsSignalThreshold(s, minOccurrences) && !mergedLessons.includes(lessonHeading(s)),
   )
 }
 
@@ -181,7 +202,7 @@ export function pendingLessonsMarkdown(
   const seen = new Set<string>()
   const blocks: string[] = []
   for (const signal of signals) {
-    if (signalOccurrences(signal) < minOccurrences) continue
+    if (!meetsSignalThreshold(signal, minOccurrences)) continue
     const heading = lessonHeading(signal)
     if (mergedLessons.includes(heading) || seen.has(heading)) continue
     seen.add(heading)

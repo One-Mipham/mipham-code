@@ -32,6 +32,7 @@ import {
   readImprovements,
   setPendingVerdict,
   getPendingVerdict,
+  getPendingMeasurement,
   shouldBlockApproval,
   formatCompositionLine,
   formatCompositionHint,
@@ -282,6 +283,64 @@ describe('pending 闸', () => {
     expect(shouldBlockApproval('regressed')).toBe(true)
     expect(shouldBlockApproval('improved')).toBe(false)
     expect(shouldBlockApproval('inconclusive')).toBe(false)
+  })
+
+  it('set 带区间支持计数 → getPendingMeasurement 原样读回', () => {
+    setPendingVerdict('improved', { fixedSeparated: 3, brokenSeparated: 1 })
+    expect(getPendingMeasurement()).toEqual({
+      verdict: 'improved',
+      fixedSeparated: 3,
+      brokenSeparated: 1,
+    })
+    // 旧读侧不破：getPendingVerdict 仍只回 verdict。
+    expect(getPendingVerdict()).toBe('improved')
+  })
+
+  it('方向性闸：弄坏的题多于修好的题即拦，即使 verdict 不是 regressed', () => {
+    expect(
+      shouldBlockApproval({ verdict: 'improved', fixedSeparated: 1, brokenSeparated: 2 }),
+    ).toBe(true)
+    expect(
+      shouldBlockApproval({ verdict: 'inconclusive', fixedSeparated: 0, brokenSeparated: 1 }),
+    ).toBe(true)
+  })
+
+  it('方向性闸不拦「修好 ≥ 弄坏」—— 相等是净零，不是倒退', () => {
+    expect(
+      shouldBlockApproval({ verdict: 'improved', fixedSeparated: 2, brokenSeparated: 2 }),
+    ).toBe(false)
+    expect(
+      shouldBlockApproval({ verdict: 'inconclusive', fixedSeparated: 3, brokenSeparated: 1 }),
+    ).toBe(false)
+  })
+
+  it('没有逐题读数（计数键缺席）不拦 —— 未测量 ≠ 零', () => {
+    expect(shouldBlockApproval({ verdict: 'improved' })).toBe(false)
+    expect(shouldBlockApproval({ verdict: 'improved', brokenSeparated: 0 })).toBe(false)
+  })
+
+  it('regressed 仍拦，计数再好看也不改变这条', () => {
+    expect(
+      shouldBlockApproval({ verdict: 'regressed', fixedSeparated: 9, brokenSeparated: 0 }),
+    ).toBe(true)
+  })
+
+  it('旧 manifest（无计数键）读回时计数缺席，不伪造 0', () => {
+    const dir = join(homedir(), '.mipham', 'crsi')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'pending-verdict.json'),
+      JSON.stringify({ verdict: 'improved' }),
+      'utf-8',
+    )
+    expect(getPendingMeasurement()).toEqual({ verdict: 'improved' })
+  })
+
+  it('manifest 坏内容 → getPendingMeasurement 返回 null 不抛', () => {
+    const dir = join(homedir(), '.mipham', 'crsi')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'pending-verdict.json'), '{broken', 'utf-8')
+    expect(getPendingMeasurement()).toBeNull()
   })
 })
 

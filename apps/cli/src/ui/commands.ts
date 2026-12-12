@@ -72,6 +72,7 @@ import {
   readySignals,
   splitLessonBlocks,
   pendingToInsights,
+  pendingLessonsMarkdown,
 } from '../core/crsi-inbox'
 import {
   appendHandoffRecord,
@@ -125,8 +126,8 @@ import {
   improvementRate,
   predictionHitRate,
   setPendingVerdict,
-  getPendingVerdict,
-  shouldBlockApproval,
+  getPendingMeasurement,
+  approvalBlockReason,
   formatCompositionLine,
   formatCompositionHint,
   readDecisions,
@@ -1538,6 +1539,24 @@ function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefine
 }
 
 /**
+ * 逐题区间读数 → pending manifest 的计数。
+ * 缺席必须保持缺席（不是 0）：方向性闸读到 0 会把它当成「测过了、零题弄坏」。
+ */
+function pendingCounts(report: { fixedSeparated?: string[]; brokenSeparated?: string[] }): {
+  fixedSeparated?: number
+  brokenSeparated?: number
+} {
+  return {
+    ...(report.fixedSeparated !== undefined
+      ? { fixedSeparated: report.fixedSeparated.length }
+      : {}),
+    ...(report.brokenSeparated !== undefined
+      ? { brokenSeparated: report.brokenSeparated.length }
+      : {}),
+  }
+}
+
+/**
  * 单提案与整合提案共用的「过闸后测量」段。
  *
  * 抽出来**只**为了不复制这段（它与闸本身无关）：手工路径与 ELITE 整合路径
@@ -1596,7 +1615,7 @@ async function measureModification(
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
-      setPendingVerdict(report.verdict)
+      setPendingVerdict(report.verdict, pendingCounts(report))
       appendImprovement(record)
       // 测到了 ⇒ 决定挂到这条记录上（覆盖上面那条提议级 id）。
       setPendingDecisionTarget({
@@ -1621,6 +1640,8 @@ async function measureModification(
       const taxLine = formatRsiTaxLine(report)
       const compositionLine = formatCompositionLine(report)
       const compositionHint = formatCompositionHint(report)
+      // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
+      const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       improvementLine =
         `\n📊 改进判定: ${label} (delta ${sign}${report.deltaMean.toFixed(1)}, 噪声 ${report.noise.toFixed(1)}, 阈值 ${report.minEffect.toFixed(1)})` +
         `\n   改进率: ${rate.improved}/${rate.total} (${(rate.rate * 100).toFixed(0)}%, Wilson 95% [${(rate.lo * 100).toFixed(0)}%, ${(rate.hi * 100).toFixed(0)}%])` +
@@ -1629,7 +1650,7 @@ async function measureModification(
         (nullLine ? `\n${nullLine}` : '') +
         (compositionLine ? `\n${compositionLine}` : '') +
         (compositionHint ? `\n${compositionHint}` : '') +
-        (report.verdict === 'regressed' ? '\n   ⚠️ 任务表现倒退：--approve 将被拒绝。' : '')
+        (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
     // 测量失败（LLM 不可用等）不阻断 modify 流程——改进信号是可选的。
@@ -1640,8 +1661,9 @@ async function measureModification(
 
 const crsiModifyCmd: CommandHandler = async (ctx, args) => {
   if (args[0] === '--approve') {
-    if (shouldBlockApproval(getPendingVerdict() ?? 'inconclusive')) {
-      return { content: '❌ 任务表现倒退，禁止固化。请 /crsi modify --reject 丢弃，或改进后再试。' }
+    const reason = approvalBlockReason(getPendingMeasurement() ?? 'inconclusive')
+    if (reason) {
+      return { content: `❌ ${reason}，禁止固化。请 /crsi modify --reject 丢弃，或改进后再试。` }
     }
     const r = approvePending()
     setPendingVerdict(null)
@@ -1861,21 +1883,36 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // 启动时 `refreshPendingLessons` 已把收件箱里尚未并入的信号渲染成 pending 文件
   // （不需要人在场）。这里只负责把它送进沙箱 gate 与人类审阅 —— 合并仍要批准。
   if (args[0] === '--pending') {
-    const pendingContent = readPendingLessons()
-    if (!pendingContent.trim()) {
-      return {
-        content:
-          '没有待并入的教训 —— 收件箱为空、它们都已并入 crsi-lessons.md，' +
-          '或只有单次观测未达门槛（同一信号再次出现后才会提议）。',
-      }
-    }
-
+    const includeSingle = args.includes('--include-single')
     const { existsSync, readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     // `root` 来自 `git rev-parse`；那条命令在测试里被 mock、也可能在非 git 目录失败。
     // 读侧允许从 cwd 向上找 —— 而提案里的 `filePath` 仍是仓库根相对路径。
     const fromRoot = join(root, LESSONS_FILE)
     const lessonsPath = existsSync(fromRoot) ? fromRoot : findLessonsFile(process.cwd())
+
+    // 默认读启动时渲染好的派生文件；`--include-single` 是**显式逃生口**：当场从收件箱
+    // 以门槛 1 重算 —— 否则旗标只作用于「启动时的渲染」，对已存在的 pending 文件毫无影响。
+    let pendingContent = readPendingLessons()
+    if (includeSingle) {
+      if (!lessonsPath) {
+        return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
+      }
+      pendingContent = pendingLessonsMarkdown(
+        readSignals(),
+        readFileSync(lessonsPath, 'utf-8'),
+        new Date().toISOString(),
+        { minOccurrences: 1 },
+      )
+    }
+    if (!pendingContent.trim()) {
+      return {
+        content: includeSingle
+          ? '收件箱里没有可并入的教训（含单次观测）。'
+          : '没有待并入的教训 —— 收件箱为空、它们都已并入 crsi-lessons.md，' +
+            '或只有单次观测未达门槛（同一信号再次出现后才会提议；确有紧急信号可用 --include-single 显式并入）。',
+      }
+    }
     if (!lessonsPath) {
       return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
     }
@@ -2041,7 +2078,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
-        setPendingVerdict(report.verdict)
+        setPendingVerdict(report.verdict, pendingCounts(report))
         appendImprovement(record)
         setPendingDecisionTarget({
           id: record.id,
@@ -8675,7 +8712,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi inventory': 'Live capability self-report — CRSI/SIS/constitution state',
   '/crsi modify': 'Run a code self-modification through the sandbox (worktree → tests → approve)',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 / --rule 受管理规则 / --prose 改 skill 散文），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval': 'Run the ground-truth CRSI eval harness and record the score',
   '/crsi bench':

@@ -17,6 +17,7 @@ import { CrsiSandbox, validateBlastRadius, validateMergeConvergence } from './cr
 import {
   appendDecision,
   normalizeProblemKey,
+  setPendingVerdict,
   type CrsiDecision,
   type CrsiProposalOrigin,
 } from './improvement-track'
@@ -168,6 +169,9 @@ export async function runCrsiModification(
 ): Promise<CrsiModificationResult> {
   // 新改动开始 ⇒ 上一条 pending 的决定目标已失效；本路径若被闸门拒绝会另记 gate 决定。
   pendingDecisionTarget = null
+  // 上一轮的测量读数同样失效：pending-verdict.json 是磁盘状态，进程退出后仍在，
+  // 而 pendingSandbox（内存单例）已不在 ⇒ 不清就会拿旧测量判新候选。
+  setPendingVerdict(null)
   const origin = opts?.origin
   // 完整覆盖闸：自修改必须声明 blastRadius，否则 fail-closed（在 worktree 之前，零副作用）。
   const blastRadiusError = validateBlastRadius(proposal)

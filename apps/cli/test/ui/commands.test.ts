@@ -6,7 +6,15 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -1546,6 +1554,7 @@ const h = vi.hoisted(() => ({
   measure: vi.fn(),
   appendImprovement: vi.fn(),
   setPendingVerdict: vi.fn(),
+  getPendingMeasurement: vi.fn(),
   readImprovements: vi.fn((): unknown[] => []),
   readDecisions: vi.fn((): unknown[] => []),
   appendProseProposal: vi.fn(),
@@ -1597,6 +1606,7 @@ vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/improvement-track')>()),
   appendImprovement: h.appendImprovement,
   setPendingVerdict: h.setPendingVerdict,
+  getPendingMeasurement: h.getPendingMeasurement,
   readImprovements: h.readImprovements,
   readDecisions: h.readDecisions,
 }))
@@ -1667,6 +1677,7 @@ beforeEach(() => {
   h.appendProseProposal.mockReturnValue(undefined)
   h.appendImprovement.mockReturnValue(undefined)
   h.setPendingVerdict.mockReturnValue(undefined)
+  h.getPendingMeasurement.mockReturnValue(null)
 })
 
 describe('/crsi propose --prose 把 ε 送进判定侧', () => {
@@ -3218,7 +3229,134 @@ describe('/crsi propose --pending', () => {
     h.runCrsiModification.mockClear()
     const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending'])
     expect(result.content).toContain('没有待并入的教训')
+    expect(result.content).toContain('--include-single')
     expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+})
+
+describe('/crsi propose --pending --include-single（单次信号逃生口）', () => {
+  /** 用给定信号整体替换真实收件箱；返回还原函数（测试后恢复用户原文件）。 */
+  async function seedInbox(signals: unknown[]): Promise<() => void> {
+    const { signalInboxPath } = await import('../../src/core/crsi-inbox')
+    const path = signalInboxPath()
+    const backup = existsSync(path) ? readFileSync(path, 'utf-8') : null
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, signals.map((s) => JSON.stringify(s)).join('\n') + '\n')
+    return () => {
+      if (backup === null) rmSync(path, { force: true })
+      else writeFileSync(path, backup)
+    }
+  }
+
+  it('显式加 --include-single 时，未达门槛的单次信号也送进闸门', async () => {
+    const tag = `single${Date.now().toString(36)}`
+    const cleanup = await seedInbox([
+      {
+        category: 'timeout',
+        title: tag,
+        severity: 'warning',
+        suggestion: '加 timeout',
+        evidence: [],
+        occurrences: 1,
+      },
+    ])
+    try {
+      h.runCrsiModification.mockClear()
+      const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending', '--include-single'])
+      expect(result.content).toContain('✅ 已把 1 条收件箱教训送进沙箱')
+      const proposal = h.runCrsiModification.mock.calls[0]![0] as { newContent: string }
+      expect(proposal.newContent).toContain(`## timeout: ${tag}`)
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('不加旗标时同一条单次信号仍不渲染（门槛未失效）', async () => {
+    const tag = `single${Date.now().toString(36)}`
+    const cleanupInbox = await seedInbox([
+      {
+        category: 'timeout',
+        title: tag,
+        severity: 'warning',
+        suggestion: '加 timeout',
+        evidence: [],
+        occurrences: 1,
+      },
+    ])
+    const { pendingLessonsPath } = await import('../../src/core/crsi-inbox')
+    const pendingPath = pendingLessonsPath()
+    const backup = existsSync(pendingPath) ? readFileSync(pendingPath, 'utf-8') : null
+    mkdirSync(dirname(pendingPath), { recursive: true })
+    writeFileSync(pendingPath, '')
+    try {
+      h.runCrsiModification.mockClear()
+      const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending'])
+      expect(result.content).toContain('没有待并入的教训')
+      expect(h.runCrsiModification).not.toHaveBeenCalled()
+    } finally {
+      if (backup === null) rmSync(pendingPath, { force: true })
+      else writeFileSync(pendingPath, backup)
+      cleanupInbox()
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi modify --approve —— broken > fixed 方向性闸
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi modify --approve 的方向性闸', () => {
+  it('区间支持的弄坏多于修好时拒绝固化（即使 verdict=improved）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'improved',
+      fixedSeparated: 1,
+      brokenSeparated: 2,
+    })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('禁止固化')
+    expect(result.content).toContain('弄坏 2')
+    expect(result.content).toContain('修好 1')
+  })
+
+  it('修好 ≥ 弄坏时放行到 approvePending（净零不是倒退）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'improved',
+      fixedSeparated: 2,
+      brokenSeparated: 1,
+    })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('禁止固化')
+    // 没有待批准沙箱 ⇒ approvePending 的真实回执：证明真的走到了它，而不是被另一次早退挡下。
+    expect(result.content).toContain('没有待批准的修改')
+  })
+
+  it('旧 manifest（无计数键）不拦', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('禁止固化')
+  })
+})
+
+// 测量结果必须把区间支持计数交给 pending 闸（只写 verdict 会让方向性闸永远看不到数）。
+describe('测量结果把 broken/fixed 区间支持计数交给 pending 闸', () => {
+  it('prose 路径：setPendingVerdict 带两侧计数', async () => {
+    h.measure.mockResolvedValueOnce({
+      skillName: 'research',
+      baselineScores: [50, 50, 50],
+      postScores: [57, 57, 57],
+      fixedTasks: ['fix-1'],
+      brokenTasks: ['break-1', 'break-2'],
+      taskEvidence: [
+        { id: 'fix-1', basePass: 0, baseSeen: 5, postPass: 5, postSeen: 5 },
+        { id: 'break-1', basePass: 5, baseSeen: 5, postPass: 0, postSeen: 5 },
+        { id: 'break-2', basePass: 5, baseSeen: 5, postPass: 0, postSeen: 5 },
+      ],
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(h.setPendingVerdict).toHaveBeenCalledWith('inconclusive', {
+      fixedSeparated: 1,
+      brokenSeparated: 2,
+    })
   })
 })
 

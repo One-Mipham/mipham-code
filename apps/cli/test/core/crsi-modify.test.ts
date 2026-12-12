@@ -12,7 +12,11 @@ import {
   hasPending,
   setPendingDecisionTarget,
 } from '../../src/core/crsi-modify'
-import { readDecisions } from '../../src/core/improvement-track'
+import {
+  getPendingVerdict,
+  readDecisions,
+  setPendingVerdict,
+} from '../../src/core/improvement-track'
 import type { CrsiProposal } from '../../src/core/crsi-modify'
 import { appendEvalScore, runEval } from '../../src/core/eval-harness'
 
@@ -64,6 +68,7 @@ beforeEach(() => {
   // 清空 rewards 日志，避免跨运行残留的旧分数（如 gap 表上线前的 100）触发假退化。
   rmSync(join(homedir(), '.mipham', 'crsi', 'eval-scores.jsonl'), { force: true })
   rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
+  setPendingVerdict(null)
 })
 
 afterEach(() => {
@@ -72,6 +77,24 @@ afterEach(() => {
 })
 
 describe('runCrsiModification', () => {
+  it('新一次修改作废旧测量 —— 进程退出后残留的 pending-verdict 不得判新候选', async () => {
+    // 真实场景：上一进程测量完、未批准就退出；pendingSandbox 是内存单例（新进程为 null），
+    // 但 pending-verdict.json 还在磁盘上。若不清，新候选会被旧测量（含方向性计数）判掉。
+    setPendingVerdict('improved', { fixedSeparated: 1, brokenSeparated: 5 })
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      {
+        description: 'blocked',
+        filePath: 'apps/cli/test/foo.test.ts',
+        newContent: '{}',
+        blastRadius: ['apps/cli/test/foo.test.ts'],
+      },
+      sandbox,
+    )
+    expect(result.phase).toBe('failed')
+    expect(getPendingVerdict()).toBeNull()
+  })
+
   it('rejects protected paths without running tests', async () => {
     const sandbox = new CrsiSandbox(sandboxRepo)
     const result = await runCrsiModification(
