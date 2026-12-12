@@ -3,6 +3,18 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.73 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.73
+- Fixed: Grep passes `--crlf`, so end-of-line anchors match files with Windows line endings.
+- Fixed: MCP stdio request timeouts count awake time; a suspended laptop no longer kills an in-flight call.
+- Fixed: `mipham plugin validate` reports a `bin/` folder as a note, so `--strict` no longer fails on it.
+- Fixed: `cp` sources count as reads; only the destination is a write target.
+- Fixed: the Linux sandbox runs an absolute `bwrap`, preferring system directories over PATH.
+- Fixed: a summary cut at the model output limit is continued once, or marked as incomplete.
+- Fixed: instruction files created by a `SessionStart` hook are read in the same session.
+- Fixed: PowerShell sets UTF-8 console/output encoding before running a command.
+
 ## 0.85.72 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.72
