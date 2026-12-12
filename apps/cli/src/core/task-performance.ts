@@ -90,6 +90,20 @@ export interface JudgeResult {
 
 const DEFAULT_TIMEOUT_MS = 5000
 
+/**
+ * 判题语义版本 —— 试用期的第三根仪器轴（与 model / batteryDigest 并列）。
+ *
+ * 判据只有一条：**同一份模型输出是否 pass**。任何改变它的改动都必须 bump：
+ *   - 判题命令与参数、超时（`judgeGeneratedCode`）
+ *   - 通过判据与 `parseSelection` 语义
+ *   - `stripCodeFences` 的提取行为（同一输出可能抽出不同代码）
+ *   - `runTaskPerformance` 的计分构成（`truncated` / `uncertain` 如何排除、`measurable`）
+ *
+ * **不**包括题集内容 —— 那由 `performanceBatteryDigest()` 覆盖。
+ * 手工契约，不做自动检测：二进制内读自身源码不可靠，一个会骗人的哈希比一句清单更坏。
+ */
+export const JUDGE_VERSION = 'judge/1' as const
+
 /** 把生成代码 + 冻结测试写入临时目录，子进程跑 `bun test`，exit 0 即 pass。 */
 export function judgeGeneratedCode(
   testCode: string,

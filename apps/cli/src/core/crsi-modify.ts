@@ -88,6 +88,8 @@ export interface PendingProbation {
   model?: string
   /** 合并时任务电池摘要；缺席语义同 `model`。 */
   batteryDigest?: string
+  /** 合并时的判题器语义版本；缺席语义同 `model`。 */
+  judge?: string
 }
 
 let pendingProbation: PendingProbation | null = null

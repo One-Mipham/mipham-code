@@ -22,11 +22,22 @@ export const PROBATION_WINDOW = 3
 export interface ProbationInstrument {
   model?: string
   batteryDigest?: string
+  /** 判题器语义版本（`task-performance.ts` 的 `JUDGE_VERSION`）。 */
+  judge?: string
 }
 
-/** 观察窗内仪器变了：窗口作废，不出一致性裁定。三种事实各占一形。 */
+/** 仪器轴，用于组合失效原因。 */
+export type ProbationAxis = 'model' | 'battery' | 'judge'
+
+/** 观察窗内仪器变了：窗口作废，不出一致性裁定。轴的每种组合各占一形。 */
 export type ProbationInvalidation =
-  'model-changed' | 'battery-changed' | 'model-and-battery-changed'
+  | 'model-changed'
+  | 'battery-changed'
+  | 'judge-changed'
+  | 'model-and-battery-changed'
+  | 'model-and-judge-changed'
+  | 'battery-and-judge-changed'
+  | 'model-and-battery-and-judge-changed'
 
 export interface ProbationRecord {
   id: string
@@ -43,6 +54,8 @@ export interface ProbationRecord {
   model?: string
   /** 合并时任务电池的内容摘要。缺席语义同 `model`。 */
   batteryDigest?: string
+  /** 合并时的判题器语义版本（`JUDGE_VERSION`）。缺席语义同 `model`。 */
+  judge?: string
   /** 窗口未满时**缺席**（与 `inconclusive` 不同形）。 */
   verdict?: ImprovementVerdict
   /**
@@ -139,29 +152,63 @@ export function recordNoInstrument(rec: { filePath: string; commitHash: string }
  * 只比**两边都已知**的轴：旧记录缺 `model` 时那条轴不可比，不许当成不同
  * （与 improvement-track 的 SIM 模型轴同一条尺子）。
  */
+const AXIS_ORDER: ProbationAxis[] = ['model', 'battery', 'judge']
+const AXIS_FIELD = { model: 'model', battery: 'batteryDigest', judge: 'judge' } as const
+
 function instrumentMismatch(
   rec: ProbationRecord,
   now: ProbationInstrument | undefined,
 ): ProbationInvalidation | undefined {
-  const modelChanged =
-    rec.model !== undefined && now?.model !== undefined && rec.model !== now.model
-  const batteryChanged =
-    rec.batteryDigest !== undefined &&
-    now?.batteryDigest !== undefined &&
-    rec.batteryDigest !== now.batteryDigest
-  if (modelChanged && batteryChanged) return 'model-and-battery-changed'
-  if (modelChanged) return 'model-changed'
-  if (batteryChanged) return 'battery-changed'
-  return undefined
+  if (!now) return undefined
+  const changed: ProbationAxis[] = []
+  for (const axis of AXIS_ORDER) {
+    const field = AXIS_FIELD[axis]
+    const before = rec[field]
+    const after = now[field]
+    if (before !== undefined && after !== undefined && before !== after) changed.push(axis)
+  }
+  return invalidationFromAxes(changed)
+}
+
+/** 有序轴组合 → 字面量（无类型断言；7 种组合显式列出）。 */
+function invalidationFromAxes(axes: ProbationAxis[]): ProbationInvalidation | undefined {
+  const key = axes.join('+')
+  switch (key) {
+    case '':
+      return undefined
+    case 'model':
+      return 'model-changed'
+    case 'battery':
+      return 'battery-changed'
+    case 'judge':
+      return 'judge-changed'
+    case 'model+battery':
+      return 'model-and-battery-changed'
+    case 'model+judge':
+      return 'model-and-judge-changed'
+    case 'battery+judge':
+      return 'battery-and-judge-changed'
+    case 'model+battery+judge':
+      return 'model-and-battery-and-judge-changed'
+    default:
+      // Axes 只可能按 AXIS_ORDER 生成，到这里说明调用点坏了。
+      throw new Error(`unexpected instrument axes: ${key}`)
+  }
+}
+
+const INVALIDATION_LABELS: Record<ProbationInvalidation, string> = {
+  'model-changed': '模型变了',
+  'battery-changed': '任务电池变了',
+  'judge-changed': '判题器变了',
+  'model-and-battery-changed': '模型与任务电池都变了',
+  'model-and-judge-changed': '模型与判题器都变了',
+  'battery-and-judge-changed': '任务电池与判题器都变了',
+  'model-and-battery-and-judge-changed': '模型、任务电池与判题器都变了',
 }
 
 /** 作废原因的人话（stats 与 bench 行共用，避免两处各写一份映射）。 */
 export function invalidationLabel(inv: ProbationInvalidation): string {
-  return inv === 'model-changed'
-    ? '模型变了'
-    : inv === 'battery-changed'
-      ? '任务电池变了'
-      : '模型与任务电池都变了'
+  return INVALIDATION_LABELS[inv]
 }
 
 /**

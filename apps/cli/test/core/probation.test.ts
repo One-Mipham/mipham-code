@@ -176,3 +176,118 @@ describe('仪器钉住（模型 / 任务电池）', () => {
     expect(lines).not.toContain('git revert')
   })
 })
+
+describe('仪器钉住（判题器身份轴）', () => {
+  const INSTRUMENT = { model: 'model-a', batteryDigest: 'battery-1', judge: 'judge/1' }
+
+  const openPinned = (extra: Partial<typeof INSTRUMENT> = {}) =>
+    openProbation({
+      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      skillName: 'safe-coding',
+      commitHash: 'deadbeef',
+      baselineScores: [100, 100],
+      poolSize: 4,
+      ...INSTRUMENT,
+      ...extra,
+    })
+
+  it('观察窗内判题器变了 ⇒ 窗口作废，不出 verdict', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, { ...INSTRUMENT, judge: 'judge/2' })
+    expect('verdict' in rec!).toBe(false)
+    expect(rec!.invalidated).toBe('judge-changed')
+  })
+
+  it('模型与判题器同时变 ⇒ 组合字面量', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, {
+      ...INSTRUMENT,
+      model: 'model-b',
+      judge: 'judge/2',
+    })
+    expect(rec!.invalidated).toBe('model-and-judge-changed')
+  })
+
+  it('电池与判题器同时变 ⇒ 组合字面量', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, {
+      ...INSTRUMENT,
+      batteryDigest: 'battery-2',
+      judge: 'judge/2',
+    })
+    expect(rec!.invalidated).toBe('battery-and-judge-changed')
+  })
+
+  it('三者同时变 ⇒ 三因字面量', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, {
+      model: 'model-b',
+      batteryDigest: 'battery-2',
+      judge: 'judge/2',
+    })
+    expect(rec!.invalidated).toBe('model-and-battery-and-judge-changed')
+  })
+
+  it('旧记录没有 judge ⇒ 该轴不比，照常结算', () => {
+    openProbation({
+      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      skillName: 'safe-coding',
+      commitHash: 'deadbeef',
+      baselineScores: [100, 100],
+      poolSize: 4,
+      model: 'model-a',
+      batteryDigest: 'battery-1',
+    })
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    const rec = settleProbation('safe-coding', 100, INSTRUMENT)
+    expect(rec!.verdict).toBe('inconclusive')
+    expect('invalidated' in rec!).toBe(false)
+  })
+
+  it('stats 的作废原因说得出「判题器」', () => {
+    openPinned()
+    settleProbation('safe-coding', 50, { ...INSTRUMENT, judge: 'judge/2' })
+    const lines = formatProbationLines().join('\n')
+    expect(lines).toContain('判题器变了')
+  })
+
+  it('台账能读回全部 7 种作废值', async () => {
+    const { writeFileSync, mkdirSync } = await import('node:fs')
+    const { probationPath } = await import('../../src/core/probation')
+    const values = [
+      'model-changed',
+      'battery-changed',
+      'judge-changed',
+      'model-and-battery-changed',
+      'model-and-judge-changed',
+      'battery-and-judge-changed',
+      'model-and-battery-and-judge-changed',
+    ]
+    mkdirSync(join(homedir(), '.mipham', 'crsi'), { recursive: true })
+    writeFileSync(
+      probationPath(),
+      values
+        .map((invalidated, i) =>
+          JSON.stringify({
+            id: `r${i}`,
+            filePath: 'a.ts',
+            skillName: 's',
+            commitHash: 'x',
+            baselineScores: [],
+            checks: [50],
+            poolSize: 4,
+            invalidated,
+            timestamp: '2026-12-12T00:00:00.000Z',
+          }),
+        )
+        .join('\n') + '\n',
+    )
+    expect(readProbations().map((r) => r.invalidated)).toEqual(values)
+  })
+
+  it('JUDGE_VERSION 形状固定', async () => {
+    const { JUDGE_VERSION } = await import('../../src/core/task-performance')
+    expect(JUDGE_VERSION).toMatch(/^judge\/\d+$/)
+  })
+})
