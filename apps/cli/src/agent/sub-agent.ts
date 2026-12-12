@@ -19,6 +19,7 @@ import { recordToolCall } from '../telemetry/index'
 import type { ExperienceRuleEngine } from '../core/rule-engine.js'
 import { runPreToolGate } from '../core/tool-gate'
 import { writtenPathsFor } from '../core/write-paths'
+import { findUnresolvedReplay, isReplaySafeTool } from '../core/tool-policy'
 import { commandFor } from '../core/command-taps'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from '../core/inference-hook'
 import type { SubAgentServices } from './services'
@@ -79,6 +80,9 @@ function frameScriptPrompt(prompt: string): string {
     prompt
   )
 }
+
+/** Fallback intent ids when a provider omits the tool_use id. */
+let subAgentIntentSeq = 0
 
 /**
  * Sub-agent engine — creates an isolated conversation context and processes
@@ -864,8 +868,60 @@ export class SubAgent {
           // Allowed — the streak is broken (mirrors the engine's reset).
           gate.resetBlockCounter()
 
+          // Unknown-effect contract, same rule as `Engine.executeTool`: a
+          // non-idempotent call gets an intent on disk before it runs. This
+          // loop bypasses the engine, so without it a crash leaves no record
+          // that the tool may have taken effect — and the next identical
+          // replay would run unprompted. A sub-agent cannot ask a human, so an
+          // unresolved identical call is refused (fail-closed); the human can
+          // still reconcile it from the main session's approval prompt.
+          const replayLog = this.services?.sessionLog
+          let replayId: string | undefined
+          if (replayLog && !isReplaySafeTool(tu.name)) {
+            const prior = findUnresolvedReplay(replayLog.events(), tu.name, effectiveInput)
+            if (prior) {
+              const limitExceeded = gate.incrementBlockCounter()
+              currentMessages.push({
+                role: 'user' as const,
+                content:
+                  `Tool "${tu.name}" cannot run automatically: an identical call in this ` +
+                  `session has an unknown outcome (unresolved intent ${prior}). Check the ` +
+                  `actual state, then have a human confirm the replay in the main session ` +
+                  `before issuing it again.` +
+                  (limitExceeded
+                    ? '\n(Consecutive block limit reached. This route stays closed for the rest of this run — try a different approach instead of retrying this call.)'
+                    : ''),
+              })
+              continue
+            }
+            replayId = `sub:${tu.id || `${Date.now()}-${++subAgentIntentSeq}`}`
+            replayLog.append({
+              type: 'tool/intent',
+              at: Date.now(),
+              id: replayId,
+              name: tu.name,
+              input: effectiveInput,
+            })
+          }
+
           try {
             const result = await tool.execute(effectiveInput, toolContext)
+
+            // Settlement for the non-projected path: there is no tool/result
+            // event here (the tool_use pair belongs to the sub-agent's own
+            // conversation), so `tool/outcome` is what stops the intent from
+            // looking unresolved forever. An explicitly unknown outcome stays
+            // unresolved on purpose — the effect may have happened.
+            if (replayLog && replayId) {
+              replayLog.append({
+                type: 'tool/outcome',
+                at: Date.now(),
+                id: replayId,
+                name: tu.name,
+                success: result.success,
+                ...(result.outcome === 'unknown' ? { outcome: 'unknown' as const } : {}),
+              })
+            }
 
             // Second write path for the review gate: this loop bypasses
             // `Engine.executeTool`, so the engine's own tracker never sees it.
@@ -956,6 +1012,17 @@ export class SubAgent {
               ],
             })
           } catch (err) {
+            // A thrown tool is a definitive failure for the effect question
+            // (same precedent as `Engine.executeTool`), so the intent settles.
+            if (replayLog && replayId) {
+              replayLog.append({
+                type: 'tool/outcome',
+                at: Date.now(),
+                id: replayId,
+                name: tu.name,
+                success: false,
+              })
+            }
             // The applied SIS fix was followed by a thrown error — score it. The
             // flag keeps a later hook throw from failing a fix that worked.
             if (sisFixSignature && !sisOutcomeRecorded) {

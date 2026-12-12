@@ -48,6 +48,22 @@ export type SessionEvent =
   | { type: 'tool/intent'; at: number; id: string; name: string; input: Record<string, unknown> }
   /** 人工核对后同意重放一条「结果未知」的调用；此后同一 intent 不再拦。 */
   | { type: 'tool/reconcile'; at: number; id: string }
+  /**
+   * 由**非投影路径**（子代理、workflow）执行的工具结算。
+   *
+   * 那些调用没有 `tool/call` / `tool/result` —— 它们的 tool_use 属于子代理
+   * 自己的对话，不该出现在主会话的投影里。但「效果有没有发生」必须能结算，
+   * 否则子代理留下的 intent 会让同一调用在主循环里永远被判为未结算。
+   * `outcome: 'unknown'` 与 ToolResult 同义：仍算未结算。
+   */
+  | {
+      type: 'tool/outcome'
+      at: number
+      id: string
+      name: string
+      success: boolean
+      outcome?: 'unknown'
+    }
   | { type: 'assistant/chunk'; at: number; chunk: string }
   | { type: 'tool/result'; at: number; id: string; result: ToolResult }
   | { type: 'context/inject'; at: number; source: string; text: string }
@@ -276,6 +292,7 @@ export function closeInterruptedToolCalls(log: SessionLog): number {
 
   for (const e of events) {
     if (e.type === 'tool/result') answered.add(e.id)
+    else if (e.type === 'tool/outcome' && e.outcome !== 'unknown') answered.add(e.id)
     else if (e.type === 'tool/call') calls.add(e.id)
     else if (e.type === 'tool/reconcile') reconciled.add(e.id)
     else if (e.type === 'user/message' && Array.isArray(e.message.content)) {
@@ -577,6 +594,10 @@ export function isValidEvent(e: unknown): e is SessionEvent {
       )
     case 'tool/reconcile':
       return typeof ev.id === 'string'
+    case 'tool/outcome':
+      return (
+        typeof ev.id === 'string' && typeof ev.name === 'string' && typeof ev.success === 'boolean'
+      )
     case 'context/inject':
       return typeof ev.text === 'string'
     case 'compaction/summary':

@@ -3136,6 +3136,9 @@ export class QueryEngine {
       // Same resolver as the engine's own surface, parameterized by the model
       // the child resolved — a small child must not inherit the parent's set.
       harnessProfileFor: (modelId: string) => this.harnessProfileFor(modelId),
+      // Direct `tool.execute` paths (sub-agents, workflows) record their
+      // intents/outcomes here — the same log the main loop reads.
+      sessionLog: this.context.getLog(),
     }
   }
 

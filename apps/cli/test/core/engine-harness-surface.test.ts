@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { ContextManager } from '../../src/core/context'
+import { SessionLog } from '../../src/core/session-log'
 import { QueryEngine } from '../../src/core/engine'
 import { ProviderRegistry } from '../../src/providers/registry'
 import type { StreamChunk, ToolDefinition } from '../../src/shared/index.ts'
@@ -89,6 +90,13 @@ describe('engine prompt density follows the active model', () => {
     expect(engine.getSubAgentServices().harnessProfileFor?.('child-model').tools).toEqual([
       'child-model',
     ])
+  })
+
+  it('hands the sub-agent the session log (direct tool.execute paths record intents there)', () => {
+    const engine = buildEngine([], [])
+    const log = new SessionLog('engine-subagent-services-' + Date.now())
+    engine.getContext().setLog(log)
+    expect(engine.getSubAgentServices().sessionLog).toBe(log)
   })
 
   it('without a source, the profile falls back to the model tier (standard = all tools)', () => {

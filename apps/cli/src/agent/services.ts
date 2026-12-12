@@ -1,6 +1,7 @@
 import type { InferenceHookConfig } from '../shared/index.ts'
 import type { ToolGateDeps } from '../core/tool-gate'
 import type { HarnessProfile } from '../core/harness-profile'
+import type { SessionLog } from '../core/session-log'
 
 /**
  * Services the engine hands to every sub-agent it can reach.
@@ -25,4 +26,15 @@ export interface SubAgentServices {
    * to the model's declared `tier`.
    */
   harnessProfileFor?: (modelId: string) => HarnessProfile
+  /**
+   * The parent session's log.
+   *
+   * Sub-agents and workflows call `tool.execute` directly, outside
+   * `Engine.executeTool`. Without the log they can neither record an intent
+   * before a non-idempotent call nor settle it afterwards — so a crash leaves
+   * no trace that the tool may have taken effect, and the next identical
+   * replay would run unprompted. Absent (hand-built runtimes) keeps the old
+   * behaviour: no logging, no guard.
+   */
+  sessionLog?: SessionLog
 }

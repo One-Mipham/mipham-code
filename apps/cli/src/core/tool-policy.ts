@@ -58,6 +58,9 @@ export function findUnresolvedReplay(
       if (e.result?.outcome !== 'unknown') settled.add(e.id)
     } else if (e.type === 'tool/reconcile') {
       reconciled.add(e.id)
+    } else if (e.type === 'tool/outcome') {
+      // 子代理/workflow 的结算：不在投影里，但同样是「这条调用有结果了」。
+      if (e.outcome !== 'unknown') settled.add(e.id)
     } else if (e.type === 'user/message' && Array.isArray(e.message.content)) {
       // 多块消息里的 tool_result 不拆事件，但它同样是「这条调用有结果了」。
       for (const b of e.message.content) {

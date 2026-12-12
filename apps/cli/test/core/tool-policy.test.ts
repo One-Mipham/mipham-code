@@ -90,6 +90,33 @@ describe('findUnresolvedReplay', () => {
     expect(findUnresolvedReplay(events, 'Write', { command: 'rm build' })).toBeUndefined()
   })
 
+  it('a definitive tool/outcome settles a call executed outside the main loop', () => {
+    // Sub-agents and workflows run tools directly; they are not projected into
+    // the transcript, so their settlement cannot be a `tool/result` event.
+    const events = [
+      START,
+      intent('call_1', 'Bash', { command: 'rm build' }),
+      { type: 'tool/outcome', at: 2, id: 'call_1', name: 'Bash', success: true } as SessionEvent,
+    ]
+    expect(findUnresolvedReplay(events, 'Bash', { command: 'rm build' })).toBeUndefined()
+  })
+
+  it('an unknown tool/outcome stays unresolved (crash semantics preserved)', () => {
+    const events = [
+      START,
+      intent('call_1', 'Bash', { command: 'rm build' }),
+      {
+        type: 'tool/outcome',
+        at: 2,
+        id: 'call_1',
+        name: 'Bash',
+        success: false,
+        outcome: 'unknown',
+      } as SessionEvent,
+    ]
+    expect(findUnresolvedReplay(events, 'Bash', { command: 'rm build' })).toBe('call_1')
+  })
+
   it('reports the most recent unresolved replay', () => {
     const events = [
       START,

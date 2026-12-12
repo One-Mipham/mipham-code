@@ -236,6 +236,31 @@ describe('a crash between intent and result', () => {
     expect(closeInterruptedToolCalls(log)).toBe(0)
   })
 
+  it('treats a definitive tool/outcome from a sub-agent as settled', () => {
+    const log = new SessionLog('subagent-outcome-' + Date.now())
+    log.append({ type: 'tool/intent', at: 1, id: 'sub:1', name: 'Bash', input: { command: 'x' } })
+    log.append({ type: 'tool/outcome', at: 2, id: 'sub:1', name: 'Bash', success: true })
+    expect(closeInterruptedToolCalls(log)).toBe(0)
+  })
+
+  it('still closes an intent whose tool/outcome is unknown', () => {
+    const log = new SessionLog('subagent-unknown-' + Date.now())
+    log.append({ type: 'tool/intent', at: 1, id: 'sub:2', name: 'Bash', input: { command: 'x' } })
+    log.append({
+      type: 'tool/outcome',
+      at: 2,
+      id: 'sub:2',
+      name: 'Bash',
+      success: false,
+      outcome: 'unknown',
+    })
+    expect(closeInterruptedToolCalls(log)).toBe(1)
+    const result = log.events().find((e) => e.type === 'tool/result')
+    expect(result && result.type === 'tool/result' ? result.result.outcome : undefined).toBe(
+      'unknown',
+    )
+  })
+
   it('does nothing to an intent that already has a definitive result', () => {
     const log = logWith(INTENT, {
       type: 'tool/result',

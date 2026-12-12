@@ -285,6 +285,17 @@ export function summarizeAudit(input: {
       case 'tool/call':
         bumpCall(event.name, event.id)
         break
+      case 'tool/outcome': {
+        // Direct `tool.execute` paths (sub-agents, workflows) settle here. It
+        // is still an executed call: count it, and count the failure shape the
+        // same way the main loop's tool/result is counted.
+        bumpCall(event.name, event.id)
+        if (!event.success) {
+          if (event.outcome === 'unknown') unknownOutcome++
+          else bumpFailure(event.id)
+        }
+        break
+      }
       case 'tool/result': {
         if (event.result.success === false) {
           // Synthesized on resume for calls in flight at death — not a failure.

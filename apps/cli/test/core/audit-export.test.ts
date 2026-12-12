@@ -111,6 +111,49 @@ describe('summarizeAudit — 工具统计', () => {
     ])
   })
 
+  it('子代理直调路径的 tool/outcome 也计为调用，未知结果单列', () => {
+    const direct: SessionEvent[] = [
+      {
+        type: 'session/start',
+        at: T0,
+        sessionId: 'sess-1',
+        provider: 'test',
+        model: 'model',
+        permissionMode: 'acceptEdits',
+      },
+      { type: 'tool/intent', at: T0 + 5, id: 'sub:1', name: 'Bash', input: {} },
+      { type: 'tool/outcome', at: T0 + 10, id: 'sub:1', name: 'Bash', success: true },
+      { type: 'tool/intent', at: T0 + 15, id: 'sub:2', name: 'Edit', input: {} },
+      { type: 'tool/outcome', at: T0 + 20, id: 'sub:2', name: 'Edit', success: false },
+      { type: 'tool/intent', at: T0 + 25, id: 'sub:3', name: 'Write', input: {} },
+      {
+        type: 'tool/outcome',
+        at: T0 + 30,
+        id: 'sub:3',
+        name: 'Write',
+        success: false,
+        outcome: 'unknown',
+      },
+    ]
+
+    const report = summarizeAudit({
+      events: direct,
+      rulings: [],
+      usage: usage(),
+      cost: { kind: 'no-price' },
+      meta: meta(),
+    })
+
+    expect(report.tools.calls).toBe(3)
+    expect(report.tools.failures).toBe(1)
+    expect(report.tools.unknownOutcome).toBe(1)
+    expect(report.tools.byName).toEqual([
+      { name: 'Bash', calls: 1, failures: 0 },
+      { name: 'Edit', calls: 1, failures: 1 },
+      { name: 'Write', calls: 1, failures: 0 },
+    ])
+  })
+
   it('起止时间取首个/末个有效时间戳', () => {
     const report = summarizeAudit({
       events,
