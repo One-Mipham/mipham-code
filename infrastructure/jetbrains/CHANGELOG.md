@@ -4,6 +4,23 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.70 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.70
+- Added: proposal provenance — every CRSI decision/improvement record carries an
+  `origin` (lessons / rule / prose / crossover / pending / manual / integrate);
+  `/crsi stats` shows a by-origin table that keeps human rulings and gate
+  rejections as separate judges, dedupes retries by id, prints `—` for a zero
+  denominator, downgrades columns at `n < 5`, and never feeds the verdict.
+- Added: a proposal content gate as the third pre-worktree gate in
+  `runCrsiModification`: dangerous invisible characters, credential shapes,
+  verbatim judge-private leaks (40-char windows unique to one task and absent
+  from every public surface), and prompt injection (lessons strictly; skill
+  bodies mask fenced/inline code first). Refuses instead of sanitizing and never
+  echoes the matched text; rejections are recorded with origin.
+- Added: `JUDGE_VERSION` as the third probation instrument axis; a window is
+  voided when any known axis changes, with the reason naming the axis combination.
+
 ## 0.85.69 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.69

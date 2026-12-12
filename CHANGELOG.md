@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.70] — 2026-12-12
+
+### Added
+
+- **提案来源台账（origin）** —— `decisions.jsonl` / `improvements.jsonl` 的每条记录带
+  `origin`（`lessons` / `rule` / `prose` / `crossover` / `pending` / `manual` / `integrate`），
+  七条提案路径全部接线。`/crsi stats` 新增「按来源（产出者）」表：人类裁定与闸门拒绝是
+  两个裁决者、分母各自公开；同一 id 重试去重取最新；0 分母印 `—`（null ≠ 0）；
+  批准率/改进率两列各自在 `n < 5` 时降级为「样本不足」；AI 产出聚合行不含 human 直写的
+  manual/integrate。表只读，永不进裁决。
+- **提案内容闸** —— `core/crsi-screener.ts` 成为 `runCrsiModification` 的第三道
+  pre-worktree 闸（blast radius → 收敛 → 内容）：危险不可见字符、凭据形状、判题私有内容
+  逐字泄漏、提示注入四类确定性检查。拒绝而非清洗；错误串只报类别与计数，绝不回显匹配
+  文本；拒绝决定带 origin 入台账。判题私有内容的匹配单位是「只属于同一道题、且不出现
+  在任何公开面（prompt / visibleTestCode / options）的 40 字符窗口」；提示注入只作用于
+  lessons 与 skill 正文，skill 正文在整份文件上遮蔽围栏块/行内代码后再差分。
+- **判题器身份轴** —— `JUDGE_VERSION` 成为试用期的第三根仪器轴（与 model / 任务电池摘要
+  并列）；观察窗内任一已知轴变化即作废，原因按 3 轴的 7 种组合分别说明。
+
+### Fixed
+
+- **判题私有语料的公开面减除** —— 此前 generate 题的题面与自己的参考解共享签名会被
+  误判为「隐藏测试泄漏」；现在公开面的全部窗口先从私有集中减去，再做唯一性过滤。
+- 内容闸的围栏状态、CRLF 归一化、损坏台账的作废标签回显三处边界。
+
 ## [0.85.69] — 2026-12-12
 
 ### Added
