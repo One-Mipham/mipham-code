@@ -8,9 +8,9 @@
 
 import type { Llm } from '../providers/llm'
 import {
-  judgeGeneratedCode,
   loadPerformanceTasks,
   runTaskPerformance,
+  taskOraclePasses,
   type PerformanceTask,
   type TaskPerformanceReport,
 } from './task-performance'
@@ -101,10 +101,8 @@ export async function measureCapture(
   }))
   const control = computeCapture({ off: offArm, on: offArm, total: gateTasks.length })
 
-  const oraclePassed = gateTasks.every((t) => judgeGeneratedCode(t.testCode, t.oracleCode).passed)
-  const sealedOraclePassed = sealedTasks.every(
-    (t) => judgeGeneratedCode(t.testCode, t.oracleCode).passed,
-  )
+  const oraclePassed = gateTasks.every(taskOraclePasses)
+  const sealedOraclePassed = sealedTasks.every(taskOraclePasses)
 
   return {
     off: gate.off,
@@ -137,6 +135,6 @@ export async function measureSealed(
   const k = opts.k ?? 1
   const tasks = loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === opts.skillName)
   const arms = await runArms(llm, tasks, opts.skillText, k, opts.timeoutMs)
-  const oraclePassed = tasks.every((t) => judgeGeneratedCode(t.testCode, t.oracleCode).passed)
+  const oraclePassed = tasks.every(taskOraclePasses)
   return { off: arms.off, on: arms.on, capture: arms.capture, oraclePassed }
 }

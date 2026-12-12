@@ -24,12 +24,26 @@ describe('任务电池完整性', () => {
     expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 7, tdd: 5 })
   })
 
-  it('每题都带 oracleCode，且参考解能过自己的冻结测试', () => {
+  it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
     for (const t of tasks) {
-      expect(typeof t.oracleCode, t.id).toBe('string')
-      expect(t.oracleCode.length, t.id).toBeGreaterThan(0)
-      const verdict = judgeGeneratedCode(t.testCode, t.oracleCode)
-      expect(verdict.passed, `${t.id}: ${verdict.detail ?? ''}`).toBe(true)
+      if (t.kind === 'select') {
+        const labels = t.options.map((o) => o.label)
+        expect(new Set(labels).size, t.id).toBe(labels.length)
+        expect(labels, t.id).toContain(t.correct)
+        for (const o of t.options) {
+          const visible = judgeGeneratedCode(t.visibleTestCode, o.code)
+          expect(visible.passed, `${t.id}/${o.label} visible: ${visible.detail ?? ''}`).toBe(true)
+        }
+        const passing = t.options
+          .filter((o) => judgeGeneratedCode(t.testCode, o.code).passed)
+          .map((o) => o.label)
+        expect(passing, t.id).toEqual([t.correct])
+      } else {
+        expect(typeof t.oracleCode, t.id).toBe('string')
+        expect(t.oracleCode.length, t.id).toBeGreaterThan(0)
+        const verdict = judgeGeneratedCode(t.testCode, t.oracleCode)
+        expect(verdict.passed, `${t.id}: ${verdict.detail ?? ''}`).toBe(true)
+      }
     }
   })
 })

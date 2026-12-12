@@ -1,16 +1,21 @@
 import { describe, it, expect } from 'vitest'
 import type { Llm } from '../../src/providers/llm'
-import { loadPerformanceTasks } from '../../src/core/task-performance'
+import { loadPerformanceTasks, renderTaskPrompt } from '../../src/core/task-performance'
 import { measureCapture, measureSealed } from '../../src/core/capture-measure'
+
+/** 按渲染后的提示词找题并给出正确作答（select 交 label，generate 交参考解）。 */
+function oracleForPrompt(prompt: string): string {
+  const task = loadPerformanceTasks({ pool: 'all' }).find((t) => renderTaskPrompt(t) === prompt)
+  if (!task) return ''
+  return task.kind === 'select' ? task.correct : task.oracleCode
+}
 
 /** 没有 systemPrompt（off 臂）就交垃圾；有（on 臂）就交该题参考解。 */
 const armSplitLlm: Llm = {
   chat: async function* (req) {
     const prompt = String(req.messages[0]?.content ?? '')
     if (req.systemPrompt) {
-      const oracle =
-        loadPerformanceTasks({ pool: 'all' }).find((t) => t.prompt === prompt)?.oracleCode ?? ''
-      yield { type: 'text', content: oracle }
+      yield { type: 'text', content: oracleForPrompt(prompt) }
     } else {
       yield { type: 'text', content: 'export const nothing = 1' }
     }

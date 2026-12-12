@@ -13,13 +13,25 @@ import {
   classifyTaskResult,
   composeFailureComposition,
   composeFailureDigest,
+  renderTaskPrompt,
 } from '../../src/core/task-performance'
-import type { TaskPerformanceResult } from '../../src/core/task-performance'
+import type { PerformanceTask, TaskPerformanceResult } from '../../src/core/task-performance'
+
+/** 按真正发给模型的提示词找题（select 会渲染可见测试与候选）。 */
+function findTaskByPrompt(prompt: string): PerformanceTask | undefined {
+  return loadPerformanceTasks().find((t) => renderTaskPrompt(t) === prompt)
+}
+
+/** 该题的正确作答：generate 是参考解，select 是正确 label。 */
+function oracleAnswer(task: PerformanceTask | undefined): string {
+  if (!task) return ''
+  return task.kind === 'select' ? task.correct : task.oracleCode
+}
 
 /** 按请求里的 prompt 返回该题的手写参考解 —— 让「答对全部题」与电池大小解耦。 */
 function oracleForRequest(req: ChatRequest): string {
   const prompt = String(req.messages[0]?.content ?? '')
-  return loadPerformanceTasks().find((t) => t.prompt === prompt)?.oracleCode ?? ''
+  return oracleAnswer(findTaskByPrompt(prompt))
 }
 
 const SAFE_COUNT = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding').length
@@ -31,7 +43,9 @@ describe('loadPerformanceTasks', () => {
     expect(tasks.length).toBeGreaterThanOrEqual(1)
     for (const t of tasks) {
       expect(typeof t.id).toBe('string')
-      expect(t.category === 'test-driven' || t.category === 'bug-fix').toBe(true)
+      expect(
+        t.category === 'test-driven' || t.category === 'bug-fix' || t.category === 'judgment',
+      ).toBe(true)
       expect(typeof t.prompt).toBe('string')
       expect(typeof t.testCode).toBe('string')
     }
@@ -565,11 +579,11 @@ describe('measureSkillDeltaRepeated — 逐题修复集', () => {
     return {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
-        const task = loadPerformanceTasks().find((t) => t.prompt === prompt)!
+        const task = findTaskByPrompt(prompt)!
         const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
         const solved = system.includes('POST') ? solvedPost : solvedBase
         yield { type: 'usage', inputTokens: 10, outputTokens: 5 }
-        yield { type: 'text', content: solved(task.id) ? (task.oracleCode ?? '') : '' }
+        yield { type: 'text', content: solved(task.id) ? oracleAnswer(task) : '' }
       },
     }
   }
@@ -630,7 +644,7 @@ describe('measureSkillDeltaRepeated — 逐题修复集', () => {
     const llm: Llm = {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
-        const task = loadPerformanceTasks().find((t) => t.prompt === prompt)!
+        const task = findTaskByPrompt(prompt)!
         const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
         if (!system.includes('POST') && task.id === unmeasuredInBase) {
           // 零文本 + 零 usage ⇒ uncertain（仪器故障），不是答错
@@ -638,7 +652,7 @@ describe('measureSkillDeltaRepeated — 逐题修复集', () => {
           return
         }
         yield { type: 'usage', inputTokens: 10, outputTokens: 5 }
-        yield { type: 'text', content: task.oracleCode ?? '' }
+        yield { type: 'text', content: oracleAnswer(task) }
       },
     }
     const s = await measureSkillDeltaRepeated(llm, {
@@ -660,11 +674,11 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
     const llm: Llm = {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
-        const task = loadPerformanceTasks().find((t) => t.prompt === prompt)!
+        const task = findTaskByPrompt(prompt)!
         const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
         const pass = task.id === solved || system.includes('POST')
         yield { type: 'usage', inputTokens: 1, outputTokens: 1 }
-        yield { type: 'text', content: pass ? (task.oracleCode ?? '') : '' }
+        yield { type: 'text', content: pass ? oracleAnswer(task) : '' }
       },
     }
     // 显式 k=3：本条测的是**计数语义**，与默认采样次数解耦（默认另有专条）。
@@ -692,7 +706,7 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
     const llm: Llm = {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
-        const task = loadPerformanceTasks().find((t) => t.prompt === prompt)!
+        const task = findTaskByPrompt(prompt)!
         const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
         calls++
         if (!system.includes('POST') && task.id === flaky && calls <= 1) {
@@ -700,7 +714,7 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
           return
         }
         yield { type: 'usage', inputTokens: 1, outputTokens: 1 }
-        yield { type: 'text', content: task.oracleCode ?? '' }
+        yield { type: 'text', content: oracleAnswer(task) }
       },
     }
     const s = await measureSkillDeltaRepeated(
@@ -725,9 +739,9 @@ describe('measureSkillDeltaRepeated — 默认采样次数', () => {
     const llm: Llm = {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
-        const task = loadPerformanceTasks().find((t) => t.prompt === prompt)!
+        const task = findTaskByPrompt(prompt)!
         yield { type: 'usage', inputTokens: 1, outputTokens: 1 }
-        yield { type: 'text', content: task.oracleCode ?? '' }
+        yield { type: 'text', content: oracleAnswer(task) }
       },
     }
     const s = await measureSkillDeltaRepeated(llm, {

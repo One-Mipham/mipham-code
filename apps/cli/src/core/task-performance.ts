@@ -9,7 +9,7 @@ import tasksFile from './task-performance-tasks.json' with { type: 'json' }
 import type { Llm } from '../providers/llm'
 import { parseFrontmatter } from '../skills/loader'
 
-export type PerformanceTaskCategory = 'test-driven' | 'bug-fix'
+export type PerformanceTaskCategory = 'test-driven' | 'bug-fix' | 'judgment'
 
 /**
  * 任务分池。`gate` = 参与候选选择与改进判定；`sealed` = **只在读数值时出现**，
@@ -17,9 +17,13 @@ export type PerformanceTaskCategory = 'test-driven' | 'bug-fix'
  */
 export type TaskPool = 'gate' | 'sealed'
 
-export interface PerformanceTask {
+/** 执行形态：`generate` 交代码，`select` 交字母。缺省即 `generate`。 */
+export type TaskKind = 'generate' | 'select'
+
+export interface GenerateTask {
+  kind?: 'generate'
   id: string
-  category: PerformanceTaskCategory
+  category: 'test-driven' | 'bug-fix'
   prompt: string
   testCode: string
   skill?: string // 绑定被测 skill 的名字（= skill frontmatter name）
@@ -34,6 +38,29 @@ export interface PerformanceTask {
   /** 分池，缺省 `'gate'`。 */
   split?: TaskPool
 }
+
+/**
+ * 选择题：候选修复都能过 `visibleTestCode`，但**恰好一个**能过隐藏的 `testCode`。
+ * 真值由冻结测试机械给出，判定只看字母，不需要 LLM 裁判。
+ */
+export interface SelectTask {
+  kind: 'select'
+  id: string
+  category: 'judgment'
+  /** 题面（不渲染测试与候选；渲染由 renderTaskPrompt 统一做）。 */
+  prompt: string
+  /** 给模型看的复现测试：**所有**候选都必须能过它。 */
+  visibleTestCode: string
+  /** 隐藏套件：**恰好一个**候选能过。永不进提示词。 */
+  testCode: string
+  options: Array<{ label: string; code: string }>
+  /** 过隐藏套件的那个 label —— 真值。 */
+  correct: string
+  skill?: string
+  split?: TaskPool
+}
+
+export type PerformanceTask = GenerateTask | SelectTask
 
 /**
  * 取任务集。**缺省 `'gate'`** —— 所有选择/改进路径因此天然看不到 sealed，
@@ -87,6 +114,49 @@ export function judgeGeneratedCode(
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/** 把题目渲染成真正发给模型的提示词。select 的隐藏套件**永不**渲染。 */
+export function renderTaskPrompt(task: PerformanceTask): string {
+  if (task.kind !== 'select') return task.prompt
+  const options = task.options.map((o) => `${o.label}:\n${o.code}`).join('\n\n')
+  const labels = task.options.map((o) => o.label).join(' 或 ')
+  return `${task.prompt}\n\n复现测试（所有候选都能通过）：\n\`\`\`ts\n${task.visibleTestCode}\n\`\`\`\n\n候选修复：\n${options}\n\n只输出正确候选的字母（${labels}），不要解释。`
+}
+
+/**
+ * 从自由文本里取选择：**恰好一个**独立出现的 label 才算数。
+ * 容忍 `A.` / `答案：B` / 大小写；`AB`、`A or B`、空串、选项外的字母一律 `null`（不猜）。
+ */
+export function parseSelection(text: string, labels: string[]): string | null {
+  const allowed = new Set(labels.map((l) => l.toUpperCase()))
+  const found = new Set<string>()
+  for (const m of text.toUpperCase().matchAll(/(?<![A-Z0-9])([A-Z])(?![A-Z0-9])/g)) {
+    if (allowed.has(m[1]!)) found.add(m[1]!)
+  }
+  return found.size === 1 ? [...found][0]! : null
+}
+
+/** 按 kind 判定一次作答。select 判错时 detail 固定且不携带任何 label。 */
+export function judgeTaskAnswer(
+  task: PerformanceTask,
+  text: string,
+  opts?: { timeoutMs?: number },
+): JudgeResult {
+  if (task.kind !== 'select') return judgeGeneratedCode(task.testCode, text, opts)
+  return parseSelection(
+    text,
+    task.options.map((o) => o.label),
+  ) === task.correct
+    ? { passed: true }
+    : { passed: false, detail: '未选中正确候选' }
+}
+
+/** 上界臂：参考解 / 正确候选能否通过本题的冻结测试。 */
+export function taskOraclePasses(task: PerformanceTask): boolean {
+  if (task.kind !== 'select') return judgeGeneratedCode(task.testCode, task.oracleCode).passed
+  const option = task.options.find((o) => o.label === task.correct)
+  return option ? judgeGeneratedCode(task.testCode, option.code).passed : false
 }
 
 export interface TaskPerformanceResult {
