@@ -126,6 +126,8 @@ import {
   formatCompositionLine,
   formatCompositionHint,
   readDecisions,
+  summarizeByOrigin,
+  rateWithCI,
   type CrsiProposalOrigin,
 } from '../core/improvement-track'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
@@ -1304,6 +1306,79 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       `命中率: ${pred.hits}/${pred.total} (${(pred.rate * 100).toFixed(0)}%, ` +
         `Wilson 95% [${(pred.lo * 100).toFixed(0)}%, ${(pred.hi * 100).toFixed(0)}%])`,
     )
+  }
+
+  // ── 按来源（产出者）：只读读数，永不进裁决 ──
+  // 批准率只含人类裁定（闸门拒绝单列）；分母为 0 印 `—`（null ≠ 0）；n<5 按列各自降级。
+  const rollup = summarizeByOrigin(readDecisions(), records)
+  lines.push('', '### 按来源（产出者）')
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`
+  const fmtRate = (
+    r: { rate: number | null; lo: number | null; hi: number | null },
+    hits: number,
+    total: number,
+  ) => (r.rate === null ? '—' : `${hits}/${total} = ${pct(r.rate)} [${pct(r.lo!)}, ${pct(r.hi!)}]`)
+  const rows = rollup.origins.filter(
+    (o) => o.human.total > 0 || o.gateRejected > 0 || o.measured.total > 0,
+  )
+  if (rows.length > 0) {
+    lines.push('| 来源 | 人类裁定 | 批准率 | 闸门拒绝 | 测量 | 改进率 |')
+    lines.push('| --- | --- | --- | --- | --- | --- |')
+    for (const o of rows) {
+      const approval = fmtRate(
+        rateWithCI(o.human.approved, o.human.total),
+        o.human.approved,
+        o.human.total,
+      )
+      const gateDenom = o.human.total + o.gateRejected
+      const gate =
+        gateDenom === 0
+          ? '—'
+          : `${o.gateRejected}/${gateDenom} = ${pct(o.gateRejected / gateDenom)}`
+      const improved = fmtRate(
+        rateWithCI(o.measured.improved, o.measured.total),
+        o.measured.improved,
+        o.measured.total,
+      )
+      lines.push(
+        `| ${o.origin} | ${o.human.total} | ${approval} | ${gate} | ${o.measured.total} | ${improved} |`,
+      )
+    }
+    // AI 产出总览（human 直写的 manual/integrate 不入）
+    const ai = rows.filter((o) => o.origin !== 'manual' && o.origin !== 'integrate')
+    if (ai.length > 0) {
+      const appr = ai.reduce(
+        (a, o) => ({ hits: a.hits + o.human.approved, total: a.total + o.human.total }),
+        { hits: 0, total: 0 },
+      )
+      const meas = ai.reduce(
+        (a, o) => ({ hits: a.hits + o.measured.improved, total: a.total + o.measured.total }),
+        { hits: 0, total: 0 },
+      )
+      lines.push(
+        `AI 产出（lessons/rule/prose/crossover/pending）：批准 ${fmtRate(rateWithCI(appr.hits, appr.total), appr.hits, appr.total)} · 改进 ${fmtRate(rateWithCI(meas.hits, meas.total), meas.hits, meas.total)}`,
+      )
+    }
+  }
+  lines.push(
+    `无来源记录：决定 ${rollup.missing.decisions} 条、测量 ${rollup.missing.records} 条（旧记录，不冒充任一类）`,
+  )
+  // n<5 按列各自判：「批准率看 human.total、改进率看 measured.total」——两个 n 不同总体。
+  const lowApproval = rows.filter((o) => o.human.total > 0 && o.human.total < 5)
+  const lowMeasured = rows.filter((o) => o.measured.total > 0 && o.measured.total < 5)
+  if (lowApproval.length > 0 || lowMeasured.length > 0) {
+    const parts: string[] = []
+    if (lowApproval.length > 0) {
+      parts.push(
+        `批准率列（${lowApproval.map((o) => `${o.origin} n=${o.human.total}`).join('、')}）`,
+      )
+    }
+    if (lowMeasured.length > 0) {
+      parts.push(
+        `改进率列（${lowMeasured.map((o) => `${o.origin} n=${o.measured.total}`).join('、')}）`,
+      )
+    }
+    lines.push(`样本不足，不比较来源：${parts.join(' · ')}`)
   }
 
   // ── SIM：按问题分组（只读视图；分组不是过滤器，无键的旧记录仍在总台账里） ──

@@ -1547,6 +1547,7 @@ const h = vi.hoisted(() => ({
   appendImprovement: vi.fn(),
   setPendingVerdict: vi.fn(),
   readImprovements: vi.fn((): unknown[] => []),
+  readDecisions: vi.fn((): unknown[] => []),
   appendProseProposal: vi.fn(),
   runCrsiModification: vi.fn(),
   produceProseProposal: vi.fn(),
@@ -1593,6 +1594,7 @@ vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   appendImprovement: h.appendImprovement,
   setPendingVerdict: h.setPendingVerdict,
   readImprovements: h.readImprovements,
+  readDecisions: h.readDecisions,
 }))
 
 const PROSE_FILE = 'apps/cli/skills/research/SKILL.md'
@@ -3225,5 +3227,109 @@ describe('提案路径的来源（origin）', () => {
     expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
       expect.objectContaining({ origin: 'manual' }),
     )
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 按来源（origin）读数段
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * 纪律（设计 §7）：分母为 0 印 `—` 不印 0%；n<5 按列各自判；无来源单列覆盖数。
+ * 判据取真身 `summarizeByOrigin` / `rateWithCI`（刻意不 mock），只 mock 两份台账读取。
+ */
+const mkDecision = (over: Record<string, unknown>) => ({
+  id: 'd',
+  source: 'human',
+  decision: 'approved',
+  timestamp: '2026-12-12T00:00:00.000Z',
+  ...over,
+})
+const mkMeasured = (over: Record<string, unknown>) => ({
+  id: 'm',
+  timestamp: '2026-12-12T00:00:00.000Z',
+  skillName: 'research',
+  changeSet: [],
+  causal: true,
+  baselineScores: [],
+  postScores: [],
+  deltaMean: 0,
+  noise: 0,
+  minEffect: 0,
+  verdict: 'inconclusive',
+  ...over,
+})
+
+describe('/crsi stats 的按来源段', () => {
+  beforeEach(() => {
+    h.readImprovements.mockReturnValue([])
+    h.readDecisions.mockReturnValue([])
+  })
+
+  it('出表：prose 批准 2/3、闸门 1、改进 1/2；无测量的来源改进率印 —', async () => {
+    h.readDecisions.mockReturnValue([
+      mkDecision({ id: 'p1', origin: 'prose', outcome: 'merged' }),
+      mkDecision({ id: 'p2', origin: 'prose', outcome: 'merged' }),
+      mkDecision({ id: 'p3', origin: 'prose', decision: 'rejected' }),
+      mkDecision({ id: 'pg', origin: 'prose', source: 'gate', decision: 'rejected' }),
+      mkDecision({ id: 'l1', origin: 'lessons', outcome: 'merged' }),
+    ])
+    h.readImprovements.mockReturnValue([
+      mkMeasured({ id: 'm1', origin: 'prose', verdict: 'improved' }),
+      mkMeasured({ id: 'm2', origin: 'prose', verdict: 'regressed' }),
+    ])
+
+    const content = await runCrsiStats()
+    expect(content).toContain('### 按来源（产出者）')
+    expect(content).toMatch(/\| prose \| 3 \| 2\/3 = 66\.7%/)
+    expect(content).toMatch(/\| prose \|.*\| 1\/2 = 50\.0%/)
+    // lessons 没有测量记录 ⇒ 改进率单元格是 —（不印 0.0%）。
+    expect(content).toMatch(/\| lessons \| 1 \| [^|]+ \| [^|]+ \| 0 \| — \|/)
+  })
+
+  it('某来源人类裁定为 0 而只有测量 ⇒ 批准率与闸门拒绝都印 —', async () => {
+    h.readImprovements.mockReturnValue([
+      mkMeasured({ id: 'm1', origin: 'rule', verdict: 'improved' }),
+      mkMeasured({ id: 'm2', origin: 'rule', verdict: 'inconclusive' }),
+    ])
+    const content = await runCrsiStats()
+    // 空分母必须是 — 而不是 0/0 = 0.0%（全局 not.toContain 会误伤别段合法的零读数）。
+    expect(content).toMatch(/\| rule \| 0 \| — \| — \| 2 \| 1\/2 = 50\.0%/)
+    expect(content).not.toContain('0/0 =')
+  })
+
+  it('n<5 按列各自判：两侧都不足时两列都点名', async () => {
+    h.readDecisions.mockReturnValue([
+      mkDecision({ id: 'p1', origin: 'prose' }),
+      mkDecision({ id: 'p2', origin: 'prose' }),
+      mkDecision({ id: 'l1', origin: 'lessons' }),
+    ])
+    h.readImprovements.mockReturnValue([
+      mkMeasured({ id: 'm1', origin: 'prose', verdict: 'improved' }),
+    ])
+    const content = await runCrsiStats()
+    expect(content).toContain('样本不足，不比较来源')
+    expect(content).toContain('批准率列')
+    expect(content).toContain('改进率列')
+  })
+
+  it('批准率样本够而改进率不够 ⇒ 只点名改进率列', async () => {
+    h.readDecisions.mockReturnValue(
+      Array.from({ length: 6 }, (_, i) => mkDecision({ id: `p${i}`, origin: 'prose' })),
+    )
+    h.readImprovements.mockReturnValue([
+      mkMeasured({ id: 'm1', origin: 'prose', verdict: 'improved' }),
+    ])
+    const content = await runCrsiStats()
+    expect(content).toContain('改进率列')
+    expect(content).not.toContain('批准率列')
+  })
+
+  it('无来源的旧记录只出现在覆盖行', async () => {
+    h.readDecisions.mockReturnValue([mkDecision({ id: 'old' })])
+    h.readImprovements.mockReturnValue([mkMeasured({ id: 'oldm' })])
+    const content = await runCrsiStats()
+    expect(content).toContain('无来源记录：决定 1 条、测量 1 条')
+    expect(content).not.toMatch(/\| (lessons|rule|prose|crossover|pending|manual|integrate) \|/)
   })
 })
