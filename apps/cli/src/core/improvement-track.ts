@@ -7,6 +7,13 @@ import { miphamHome } from './paths.ts'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
 
+/**
+ * 提案的产出者。回答「谁产出了这份提案」，与 `CrsiDecision.source`（谁做了裁定）是两根轴。
+ * `manual` / `integrate` 是**人类直写**，不是 AI 产出。
+ */
+export type CrsiProposalOrigin =
+  'lessons' | 'rule' | 'prose' | 'crossover' | 'pending' | 'manual' | 'integrate'
+
 export const MIN_EFFECT_FLOOR = 20
 export const NOISE_K = 2
 export const FALSE_POSITIVE_BASELINE = 0.05
@@ -53,6 +60,11 @@ export interface ImprovementReport {
    * 只记录、不进任何判定 —— 与 RSI Tax / 耗时维同一条纪律。
    */
   model?: string
+  /**
+   * 提案产出者（见 `CrsiProposalOrigin`）。缺席 = 旧记录或该调用点未标（不是「无来源类别」）。
+   * 只记录、不进任何判定。
+   */
+  origin?: CrsiProposalOrigin
   /**
    * P4：提议者**事前**预测会被修好的题 id。缺席 = 未预测；空数组 = 预测「一题都不会修好」。
    */
@@ -112,6 +124,8 @@ export interface CrsiDecision {
   problemKey?: string
   filePath?: string
   description?: string
+  /** 提案产出者（与 `source` 的判定者轴正交）；缺席 = 旧记录。 */
+  origin?: CrsiProposalOrigin
   timestamp: string
 }
 
@@ -778,6 +792,101 @@ export function improvementRate(records: ImprovementRecord[]): {
   const improved = records.filter((r) => r.verdict === 'improved').length
   const { lo, hi } = wilsonInterval(improved, total)
   return { total, improved, rate: total === 0 ? 0 : improved / total, lo, hi }
+}
+
+/**
+ * 率 + Wilson 区间。分母为 0 ⇒ 三项皆 `null`（**不印 0%**：null ≠ 0）。
+ * 与 `improvementRate` 的 `total === 0 → 0` 刻意不同 —— 后者是既有 CLI 展示契约，
+ * 调用方若需要 null 语义就走这里。
+ */
+export function rateWithCI(
+  hits: number,
+  total: number,
+): { rate: number | null; lo: number | null; hi: number | null } {
+  if (total === 0) return { rate: null, lo: null, hi: null }
+  const { lo, hi } = wilsonInterval(hits, total)
+  return { rate: hits / total, lo, hi }
+}
+
+export interface OriginSummary {
+  origin: CrsiProposalOrigin
+  human: { approved: number; rejected: number; total: number }
+  /** 确定性闸门的拒绝数；**不进** `human` 的分母（两个裁决者）。 */
+  gateRejected: number
+  measured: { total: number; improved: number }
+}
+
+/** 同一 id 后写覆盖先写（与 `latestDecision` 同一读侧语义）。 */
+function dedupeLatestById<T extends { id: string }>(rows: T[]): T[] {
+  const byId = new Map<string, T>()
+  for (const row of rows) byId.set(row.id, row)
+  return [...byId.values()]
+}
+
+const ORIGIN_ORDER: CrsiProposalOrigin[] = [
+  'lessons',
+  'rule',
+  'prose',
+  'crossover',
+  'pending',
+  'manual',
+  'integrate',
+]
+
+/**
+ * 按来源汇总决定/测量台账。纯函数：只回答计数，不判优。
+ *
+ * 计数单位 = **尝试**：同 id 多行取最新一条（重试的 `gate:`/`proposal:` 不重复计数）；
+ * 实测重跑生成新 uuid ⇒ 各算一次尝试。`missing` 是去重后仍无 `origin` 的旧记录数。
+ */
+export function summarizeByOrigin(
+  decisions: CrsiDecision[],
+  records: ImprovementRecord[],
+): { origins: OriginSummary[]; missing: { decisions: number; records: number } } {
+  const rows = dedupeLatestById(decisions)
+  const recs = dedupeLatestById(records)
+  const bucket = new Map<CrsiProposalOrigin, OriginSummary>()
+  const get = (origin: CrsiProposalOrigin): OriginSummary => {
+    let b = bucket.get(origin)
+    if (!b) {
+      b = {
+        origin,
+        human: { approved: 0, rejected: 0, total: 0 },
+        gateRejected: 0,
+        measured: { total: 0, improved: 0 },
+      }
+      bucket.set(origin, b)
+    }
+    return b
+  }
+  let missingDecisions = 0
+  for (const d of rows) {
+    if (!d.origin) {
+      missingDecisions += 1
+      continue
+    }
+    const b = get(d.origin)
+    if (d.source === 'gate') {
+      if (d.decision === 'rejected') b.gateRejected += 1
+      continue
+    }
+    b.human.total += 1
+    // 批准是人的事实；outcome 是另一条事实（merge-failed 仍算批准）。
+    if (d.decision === 'approved') b.human.approved += 1
+    else b.human.rejected += 1
+  }
+  let missingRecords = 0
+  for (const r of recs) {
+    if (!r.origin) {
+      missingRecords += 1
+      continue
+    }
+    const b = get(r.origin)
+    b.measured.total += 1
+    if (r.verdict === 'improved') b.measured.improved += 1
+  }
+  const origins = ORIGIN_ORDER.filter((o) => bucket.has(o)).map((o) => bucket.get(o)!)
+  return { origins, missing: { decisions: missingDecisions, records: missingRecords } }
 }
 
 /** 循环有效性：改进率 Wilson 95% CI 下界 > 假阳性基线（默认 5%）。 */
