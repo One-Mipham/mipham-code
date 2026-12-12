@@ -6,6 +6,7 @@ import type { Skills } from './seam'
 import { sanitizeSkillDescription, sanitizeSkillBody, checkSkillShadow } from './sanitizer.js'
 import { BUNDLED_SKILLS, type BundledSkill } from './bundled-skills'
 import { miphamHome } from '../core/paths.ts'
+import type { SkillScope } from './trust'
 
 interface FrontmatterResult {
   data: Record<string, unknown>
@@ -90,20 +91,22 @@ export class SkillsLoader implements Skills {
   private skills = new Map<string, SkillDefinition>()
   /** File each loaded skill came from — so a name collision can name both sides. */
   private sources = new Map<string, string>()
-  /** Paths this loader has scanned, with the type they were loaded as — what `reload()` re-reads. */
-  private scannedDirs = new Map<string, 'standard' | 'mipham'>()
+  /** Which scope each skill was loaded under — what the trust tiers report. */
+  private scopes = new Map<string, SkillScope>()
+  /** Paths this loader has scanned, with the type/scope they were loaded as — what `reload()` re-reads. */
+  private scannedDirs = new Map<string, { type: 'standard' | 'mipham'; scope: SkillScope }>()
 
   loadBuiltin(basePath: string): void {
     // Load standard skills (*.SKILL.md)
     const standardDir = join(basePath, 'skills', 'standard')
     if (existsSync(standardDir)) {
-      this.loadDirectory(standardDir, 'standard')
+      this.loadDirectory(standardDir, 'standard', 'builtin')
     }
 
     // Load mipham skills (*.mipham-skill.md)
     const miphamDir = join(basePath, 'skills', 'mipham')
     if (existsSync(miphamDir)) {
-      this.loadDirectory(miphamDir, 'mipham')
+      this.loadDirectory(miphamDir, 'mipham', 'builtin')
     }
   }
 
@@ -129,19 +132,19 @@ export class SkillsLoader implements Skills {
   /** Load skills from an in-memory snapshot (the compiled-binary fallback). */
   loadEmbedded(entries: ReadonlyArray<BundledSkill>): void {
     for (const { type, raw } of entries) {
-      this.tryLoadRaw(raw, type, `embedded:${type}`)
+      this.tryLoadRaw(raw, type, `embedded:${type}`, 'builtin')
     }
   }
 
-  loadExternal(paths: string[]): void {
+  loadExternal(paths: string[], scope: SkillScope = 'external'): void {
     for (const p of paths) {
       if (existsSync(p)) {
         const stat = statSync(p)
         if (stat.isDirectory()) {
-          this.loadDirectory(p, 'standard')
+          this.loadDirectory(p, 'standard', scope)
         } else if (stat.isFile()) {
-          this.tryLoad(p, 'standard')
-          this.scannedDirs.set(p, 'standard')
+          this.tryLoad(p, 'standard', scope)
+          this.scannedDirs.set(p, { type: 'standard', scope })
         }
       }
     }
@@ -158,13 +161,13 @@ export class SkillsLoader implements Skills {
    * happy path unchanged.
    */
   reload(): number {
-    for (const [p, type] of this.scannedDirs) {
+    for (const [p, meta] of this.scannedDirs) {
       try {
         if (!existsSync(p)) continue
         if (statSync(p).isDirectory()) {
-          this.loadDirectory(p, type)
+          this.loadDirectory(p, meta.type, meta.scope)
         } else {
-          this.tryLoad(p, type)
+          this.tryLoad(p, meta.type, meta.scope)
         }
       } catch {
         // A path that became unreadable is not a reload failure for the rest.
@@ -175,11 +178,21 @@ export class SkillsLoader implements Skills {
 
   /** Load a single skill file by path (used by Claude plugins: `skills/<name>/SKILL.md`). */
   loadSkillFile(path: string, type: 'standard' | 'mipham' = 'standard'): void {
-    this.tryLoad(path, type)
+    this.tryLoad(path, type, 'external')
   }
 
   get(name: string): SkillDefinition | undefined {
     return this.skills.get(name)
+  }
+
+  /** Scope a skill was loaded under (`undefined` for a name this loader never loaded). */
+  scopeOf(name: string): SkillScope | undefined {
+    return this.scopes.get(name)
+  }
+
+  /** File (or `embedded:<type>`) a skill was loaded from. */
+  sourceOf(name: string): string | undefined {
+    return this.sources.get(name)
   }
 
   list(): SkillDefinition[] {
@@ -207,8 +220,8 @@ export class SkillsLoader implements Skills {
     return this.listByType(type).map((s) => s.name)
   }
 
-  private loadDirectory(dir: string, type: 'standard' | 'mipham'): void {
-    this.scannedDirs.set(dir, type)
+  private loadDirectory(dir: string, type: 'standard' | 'mipham', scope: SkillScope): void {
+    this.scannedDirs.set(dir, { type, scope })
     try {
       // Two skill folders with the same declared name resolve last-one-wins.
       // Directory order is filesystem-dependent, so which one wins changed from
@@ -220,7 +233,7 @@ export class SkillsLoader implements Skills {
         const isSkillFile = entry.endsWith('.SKILL.md') || entry.endsWith('.mipham-skill.md')
 
         if (isSkillFile) {
-          this.tryLoad(fullPath, type)
+          this.tryLoad(fullPath, type, scope)
         }
       }
     } catch {
@@ -228,16 +241,21 @@ export class SkillsLoader implements Skills {
     }
   }
 
-  private tryLoad(path: string, type: 'standard' | 'mipham'): void {
+  private tryLoad(path: string, type: 'standard' | 'mipham', scope: SkillScope): void {
     try {
       const raw = readFileSync(path, 'utf-8')
-      this.tryLoadRaw(raw, type, path)
+      this.tryLoadRaw(raw, type, path, scope)
     } catch {
       // skip unparseable
     }
   }
 
-  private tryLoadRaw(raw: string, type: 'standard' | 'mipham', sourceName: string): void {
+  private tryLoadRaw(
+    raw: string,
+    type: 'standard' | 'mipham',
+    sourceName: string,
+    scope: SkillScope,
+  ): void {
     try {
       const { data, content } = parseFrontmatter(raw)
 
@@ -351,6 +369,7 @@ export class SkillsLoader implements Skills {
       }
       this.skills.set(skill.name, skill)
       this.sources.set(skill.name, sourceName)
+      this.scopes.set(skill.name, scope)
     } catch (err) {
       // Never drop a skill silently: to the user a skill that vanished and a
       // skill that was never installed look identical, and the frontmatter is
@@ -404,7 +423,7 @@ export class SkillsLoader implements Skills {
   /** Load skills from ~/.mipham/skills/ (user home directory). */
   loadUserSkills(): void {
     const userSkillsPath = miphamHome('skills')
-    this.loadExternal([userSkillsPath])
+    this.loadExternal([userSkillsPath], 'user')
   }
 
   /**
@@ -425,11 +444,11 @@ export class SkillsLoader implements Skills {
   loadProjectSkills(basePath: string = process.cwd()): void {
     const projectDir = join(basePath, '.mipham', 'skills')
     if (!existsSync(projectDir)) return
-    this.loadDirectory(projectDir, 'standard')
+    this.loadDirectory(projectDir, 'standard', 'project')
     try {
       for (const entry of readdirSync(projectDir, { withFileTypes: true })) {
         if (entry.isDirectory() && !entry.isSymbolicLink()) {
-          this.loadDirectory(join(projectDir, entry.name), 'standard')
+          this.loadDirectory(join(projectDir, entry.name), 'standard', 'project')
         }
       }
     } catch {

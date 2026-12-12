@@ -5222,6 +5222,47 @@ const skillDoctorCmd: CommandHandler = async (ctx, args) => {
       unusedTokens: String(unusedTokens),
     }),
   )
+
+  // Where the loaded skills came from. Report-only: a tier names provenance,
+  // it does not block anything — the loader already accepted the file.
+  const { loadProvenance } = await import('../skills/provenance')
+  const { classifySkillTrust } = await import('../skills/trust')
+  const provenance = loadProvenance()
+  // The loader records the scope at load time; the doctor's minimal contexts
+  // (and older loaders) may not expose it — then the tier is honestly unknown.
+  const loaderWithScope = loader as unknown as {
+    scopeOf?: (name: string) => Parameters<typeof classifySkillTrust>[0]
+  }
+  const tiers = skills.map((s) => ({
+    name: s.name,
+    trust: classifySkillTrust(
+      loaderWithScope.scopeOf?.call(loader, s.name),
+      provenance.file.skills[s.name],
+    ),
+  }))
+  const countOf = (tier: string): number => tiers.filter((x) => x.trust === tier).length
+  const parts: string[] = []
+  for (const tier of ['builtin', 'project', 'marketplace', 'url', 'local', 'external', 'unknown']) {
+    const count = countOf(tier)
+    if (count > 0) {
+      parts.push(t(`commands.skillDoctor.trust_tier_${tier}`, { count: String(count) }))
+    }
+  }
+  if (parts.length > 0) {
+    lines.push(`${t('commands.skillDoctor.trust_header')} ${parts.join(' · ')}`)
+    for (const item of tiers.filter((x) => x.trust !== 'builtin')) {
+      const source = provenance.file.skills[item.name]?.source
+      // `url` is the one tier whose id is not the human label.
+      const label = item.trust === 'url' ? t('commands.skillDoctor.trust_label_url') : item.trust
+      lines.push(
+        t('commands.skillDoctor.trust_item', {
+          name: item.name,
+          trust: label,
+          source: source ? ` (${source})` : '',
+        }),
+      )
+    }
+  }
   lines.push('')
 
   if (unused.length > 0) {

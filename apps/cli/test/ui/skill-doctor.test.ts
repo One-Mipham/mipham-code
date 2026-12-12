@@ -39,8 +39,23 @@ function mkSkill(name: string, type: 'standard' | 'mipham' = 'standard') {
   return { name, type, description: `Description for ${name}`, version: '1.0.0' }
 }
 
-function mkCtx(skills: ReturnType<typeof mkSkill>[]) {
-  return { skillsLoader: { list: () => skills }, version: '0.0.0' } as never
+function mkCtx(
+  skills: ReturnType<typeof mkSkill>[],
+  scopes?: Record<string, string>,
+  sources?: Record<string, string>,
+) {
+  return {
+    skillsLoader: {
+      list: () => skills,
+      ...(scopes
+        ? {
+            scopeOf: (name: string) => scopes[name],
+            sourceOf: (name: string) => sources?.[name],
+          }
+        : {}),
+    },
+    version: '0.0.0',
+  } as never
 }
 
 describe('/skill-doctor', () => {
@@ -207,5 +222,67 @@ describe('/skill-doctor --check-upstream', () => {
     const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('alpha')]), [])
     expect(fetchMock).not.toHaveBeenCalled()
     expect(result.content).not.toContain('Upstream check')
+  })
+})
+
+describe('/skill-doctor 信任分级', () => {
+  const SKILLS = join(homedir(), '.mipham', 'skills')
+
+  const setup = (): void => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(SKILLS, { recursive: true })
+  }
+
+  it('按来源分级，逐条点名非内置技能（内置只计数）', async () => {
+    setup()
+    const alpha = '---\nname: alpha\n---\n'
+    writeFileSync(join(SKILLS, 'alpha.SKILL.md'), alpha)
+    recordProvenance('alpha', {
+      source: 'owner/repo',
+      path: 'skills/alpha/SKILL.md',
+      blobSha: blobShaOf(alpha),
+      installedAt: 't',
+    })
+    const beta = '---\nname: beta\n---\n'
+    writeFileSync(join(SKILLS, 'beta.SKILL.md'), beta)
+    recordProvenance('beta', {
+      source: 'https://example.com/b.SKILL.md',
+      blobSha: blobShaOf(beta),
+      installedAt: 't',
+    })
+
+    const skills = [mkSkill('alpha'), mkSkill('beta'), mkSkill('gamma'), mkSkill('delta')]
+    const scopes = { alpha: 'user', beta: 'user', gamma: 'project', delta: 'builtin' }
+    const result = await getCommand('/skill-doctor')!(
+      mkCtx(skills, scopes, { gamma: '/repo/.mipham/skills/gamma.SKILL.md' }),
+      [],
+    )
+
+    expect(result.content).toContain('Trust:')
+    expect(result.content).toContain('1 built-in')
+    expect(result.content).toContain('1 project')
+    expect(result.content).toContain('1 marketplace')
+    expect(result.content).toContain('1 URL-installed')
+    expect(result.content).toContain('• alpha — marketplace (owner/repo)')
+    expect(result.content).toContain('• beta — URL-installed (https://example.com/b.SKILL.md)')
+    expect(result.content).toContain('• gamma — project')
+    // Built-in skills are counted, not listed (the trust rows use "• <name> — ").
+    expect(result.content).not.toContain('• delta — ')
+  })
+
+  it('用户目录里没有安装记录的文件标为 local，不冒充 marketplace', async () => {
+    setup()
+    const result = await getCommand('/skill-doctor')!(
+      mkCtx([mkSkill('mine')], { mine: 'user' }),
+      [],
+    )
+    expect(result.content).toContain('1 local')
+    expect(result.content).toContain('• mine — local')
+  })
+
+  it('没有作用域信息时记为 unknown —— 不猜成内置', async () => {
+    const result = await getCommand('/skill-doctor')!(mkCtx([mkSkill('a'), mkSkill('b')]), [])
+    expect(result.content).toContain('2 unknown')
+    expect(result.content).not.toContain('built-in')
   })
 })
