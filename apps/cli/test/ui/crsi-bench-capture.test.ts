@@ -16,7 +16,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const settle = vi.fn()
 vi.mock('../../src/core/probation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/probation')>()),
-  settleProbation: (skill: string, score: number) => settle(skill, score),
+  settleProbation: (skill: string, score: number, instrument?: unknown) =>
+    settle(skill, score, instrument),
   formatProbationLines: () => [],
 }))
 
@@ -95,7 +96,25 @@ describe('捕获率何时有裁定资格', () => {
     expect(content).toContain('sealed')
     expect(content).toContain('25.0%')
     expect(settle).toHaveBeenCalledTimes(1)
-    expect(settle).toHaveBeenCalledWith('safe-coding', 50)
+    expect(settle).toHaveBeenCalledWith(
+      'safe-coding',
+      50,
+      expect.objectContaining({ batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/) }),
+    )
+  })
+
+  it('观察窗被仪器变更作废 ⇒ 明说作废原因，而不是「观察中」', async () => {
+    measure.mockResolvedValue(measurement())
+    settle.mockReturnValue({
+      skillName: 'safe-coding',
+      checks: [50],
+      invalidated: 'model-changed',
+    })
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
+    expect(content).toContain('作废')
+    expect(content).toContain('模型')
+    expect(content).not.toContain('观察中')
   })
 
   it('参考解没过 ⇒ 整轮作废，**不**推进观察窗', async () => {

@@ -41,6 +41,7 @@ import {
 import {
   settleProbation,
   formatProbationLines,
+  invalidationLabel,
   PROBATION_WINDOW,
   readProbations,
 } from '../core/probation'
@@ -97,6 +98,7 @@ import {
   measureSkillDeltaRepeated,
   stripCodeFences,
   loadPerformanceTasks,
+  performanceBatteryDigest,
   resolveSkillName,
 } from '../core/task-performance'
 import { measureCapture, measureSealed } from '../core/capture-measure'
@@ -1458,18 +1460,23 @@ async function measureModification(
     if (sample) {
       // 试用期基线 = 合并后的那一臂（postScores）。窗口问的是「合并后会不会回落」，
       // 不是「这次改动涨了多少」。没有测量就不开窗（不让旧基线挂到新合并上）。
+      const model = measurementModel(ctx)
       setPendingProbation({
         filePath: params.filePath,
         skillName: sample.skillName,
         baselineScores: sample.postScores,
         poolSize: loadPerformanceTasks().filter((t) => t.skill === sample.skillName).length,
+        // 仪器钉住：观察窗只比较「同一模型 + 同一套题」的前后读数。
+        ...(model ? { model } : {}),
+        batteryDigest: performanceBatteryDigest(),
       })
       const report = buildImprovementReport(sample, [params.filePath], undefined, {
         // 手工路径没有失败信号，问题键就取「这次想修什么」的规范化描述：
         // 同一句话被反复修时，它们才聚得起来。
         problemKey: normalizeProblemKey(params.description),
         rationale: params.description,
-        model: measurementModel(ctx),
+        // 与试用期记录同一读数：一次测量只认一个模型 id。
+        model,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -2288,13 +2295,20 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     const canSettle =
       k >= 3 && m.oraclePassed && !controlBroken && unmeasurable === 0 && c.rate !== null
     if (canSettle) {
-      const rec = settleProbation(skill.name, average(m.on))
+      const model = measurementModel(ctx)
+      const rec = settleProbation(skill.name, average(m.on), {
+        // 仪器钉住：与合并时不同的模型 / 电池 ⇒ 窗口作废，不出 verdict。
+        ...(model ? { model } : {}),
+        batteryDigest: performanceBatteryDigest(),
+      })
       if (rec) {
         lines.push(
           '',
-          rec.verdict
-            ? `试用期: ${rec.checks.length}/${PROBATION_WINDOW} → ${rec.verdict}`
-            : `试用期: ${rec.checks.length}/${PROBATION_WINDOW} —— 观察中`,
+          rec.invalidated
+            ? `试用期: 仪器变更（${invalidationLabel(rec.invalidated)}），观察窗作废（${rec.checks.length}/${PROBATION_WINDOW}）`
+            : rec.verdict
+              ? `试用期: ${rec.checks.length}/${PROBATION_WINDOW} → ${rec.verdict}`
+              : `试用期: ${rec.checks.length}/${PROBATION_WINDOW} —— 观察中`,
         )
       }
     } else if (k >= 3) {

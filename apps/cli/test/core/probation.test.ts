@@ -97,3 +97,82 @@ describe('没有随机信号的合并', () => {
     expect(readProbations()[0]!.checks).toEqual([])
   })
 })
+
+describe('仪器钉住（模型 / 任务电池）', () => {
+  const INSTRUMENT = { model: 'model-a', batteryDigest: 'battery-1' }
+
+  const openPinned = (extra: Partial<typeof INSTRUMENT> = {}) =>
+    openProbation({
+      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      skillName: 'safe-coding',
+      commitHash: 'deadbeef',
+      baselineScores: [100, 100],
+      poolSize: 4,
+      ...INSTRUMENT,
+      ...extra,
+    })
+
+  it('合并时把模型与电池摘要写进台账', () => {
+    openPinned()
+    const [rec] = readProbations()
+    expect(rec!.model).toBe('model-a')
+    expect(rec!.batteryDigest).toBe('battery-1')
+  })
+
+  it('同仪器三次重测 ⇒ 照常出 verdict', () => {
+    openPinned()
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    const rec = settleProbation('safe-coding', 100, INSTRUMENT)
+    expect(rec!.verdict).toBe('inconclusive')
+    expect('invalidated' in rec!).toBe(false)
+  })
+
+  it('观察窗内模型变了 ⇒ 窗口作废，不出 verdict', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, { model: 'model-b', batteryDigest: 'battery-1' })
+    expect('verdict' in rec!).toBe(false)
+    expect(rec!.invalidated).toBe('model-changed')
+  })
+
+  it('观察窗内任务电池变了 ⇒ 窗口作废，不出 verdict', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, { model: 'model-a', batteryDigest: 'battery-2' })
+    expect('verdict' in rec!).toBe(false)
+    expect(rec!.invalidated).toBe('battery-changed')
+  })
+
+  it('模型与电池同时变 ⇒ 一个明确的双因作废', () => {
+    openPinned()
+    const rec = settleProbation('safe-coding', 50, { model: 'model-b', batteryDigest: 'battery-2' })
+    expect('verdict' in rec!).toBe(false)
+    expect(rec!.invalidated).toBe('model-and-battery-changed')
+  })
+
+  it('旧记录没有模型/电池摘要 ⇒ 未知轴不当成不同，照常结算', () => {
+    open()
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    settleProbation('safe-coding', 100, INSTRUMENT)
+    const rec = settleProbation('safe-coding', 100, INSTRUMENT)
+    expect(rec!.verdict).toBe('inconclusive')
+    expect('invalidated' in rec!).toBe(false)
+  })
+
+  it('作废的窗口不再接续读数', () => {
+    openPinned()
+    settleProbation('safe-coding', 50, { model: 'model-b', batteryDigest: 'battery-1' })
+    expect(
+      settleProbation('safe-coding', 50, { model: 'model-b', batteryDigest: 'battery-1' }),
+    ).toBe(null)
+    expect(readProbations()[0]!.checks).toHaveLength(1)
+  })
+
+  it('stats 明说作废原因，且不打印 revert 建议', () => {
+    openPinned()
+    settleProbation('safe-coding', 50, { model: 'model-b', batteryDigest: 'battery-1' })
+    const lines = formatProbationLines().join('\n')
+    expect(lines).toContain('作废')
+    expect(lines).toContain('模型')
+    expect(lines).not.toContain('git revert')
+  })
+})

@@ -78,6 +78,10 @@ export interface PendingProbation {
   skillName: string
   baselineScores: number[]
   poolSize: number
+  /** 合并时实测用的模型；缺席 = 无法确定（观察窗不比较这条轴）。 */
+  model?: string
+  /** 合并时任务电池摘要；缺席语义同 `model`。 */
+  batteryDigest?: string
 }
 
 let pendingProbation: PendingProbation | null = null

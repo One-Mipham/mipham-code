@@ -18,6 +18,16 @@ import { classifyDelta, computeMinEffect, type ImprovementVerdict } from './impr
 /** 观察窗长度：同一 skill、同一 gate 池、k≥3 的重测次数。 */
 export const PROBATION_WINDOW = 3
 
+/** 一次测量的仪器身份。**只比两边都已知的轴** —— 缺一侧 = 不可比，不当成不同。 */
+export interface ProbationInstrument {
+  model?: string
+  batteryDigest?: string
+}
+
+/** 观察窗内仪器变了：窗口作废，不出一致性裁定。三种事实各占一形。 */
+export type ProbationInvalidation =
+  'model-changed' | 'battery-changed' | 'model-and-battery-changed'
+
 export interface ProbationRecord {
   id: string
   filePath: string
@@ -29,8 +39,17 @@ export interface ProbationRecord {
   checks: number[]
   /** 组内 gate 题数 —— 地板 = 两题步长 = `2 × (100 / poolSize)`。 */
   poolSize: number
+  /** 合并时实测用的模型。缺席 = 无法确定（旧记录 / 挂载了不暴露模型的 llm）⇒ 不比。 */
+  model?: string
+  /** 合并时任务电池的内容摘要。缺席语义同 `model`。 */
+  batteryDigest?: string
   /** 窗口未满时**缺席**（与 `inconclusive` 不同形）。 */
   verdict?: ImprovementVerdict
+  /**
+   * 观察窗内仪器变了 ⇒ 窗口作废，**不出** `improved`/`regressed`。
+   * 与 `verdict: 'inconclusive'` 不同形：「没测出效果」≠「前后不是同一台仪器」。
+   */
+  invalidated?: ProbationInvalidation
   /**
    * 这次合并没有任何随机仪器可用（例如改了 `core/*.ts`）。
    * 登记它是为了**说出来** —— 静默跳过会让「没有仪器」和「没有合并」同形。
@@ -84,7 +103,7 @@ export function probationMinEffect(baseline: number[], checks: number[], poolSiz
 }
 
 export function openProbation(
-  rec: Omit<ProbationRecord, 'id' | 'checks' | 'verdict' | 'timestamp'>,
+  rec: Omit<ProbationRecord, 'id' | 'checks' | 'verdict' | 'invalidated' | 'timestamp'>,
 ): void {
   const records = readProbations()
   records.push({
@@ -117,15 +136,54 @@ export function recordNoInstrument(rec: { filePath: string; commitHash: string }
 }
 
 /**
+ * 只比**两边都已知**的轴：旧记录缺 `model` 时那条轴不可比，不许当成不同
+ * （与 improvement-track 的 SIM 模型轴同一条尺子）。
+ */
+function instrumentMismatch(
+  rec: ProbationRecord,
+  now: ProbationInstrument | undefined,
+): ProbationInvalidation | undefined {
+  const modelChanged =
+    rec.model !== undefined && now?.model !== undefined && rec.model !== now.model
+  const batteryChanged =
+    rec.batteryDigest !== undefined &&
+    now?.batteryDigest !== undefined &&
+    rec.batteryDigest !== now.batteryDigest
+  if (modelChanged && batteryChanged) return 'model-and-battery-changed'
+  if (modelChanged) return 'model-changed'
+  if (batteryChanged) return 'battery-changed'
+  return undefined
+}
+
+/** 作废原因的人话（stats 与 bench 行共用，避免两处各写一份映射）。 */
+export function invalidationLabel(inv: ProbationInvalidation): string {
+  return inv === 'model-changed'
+    ? '模型变了'
+    : inv === 'battery-changed'
+      ? '任务电池变了'
+      : '模型与任务电池都变了'
+}
+
+/**
  * 给最近一条未结的该 skill 记录追加一次读数。窗口满 N 次时写 verdict。
+ * 若这次读数的仪器与合并时不同 ⇒ 窗口立即作废、不出 verdict（不是等满窗口才判）。
  * 没有未结窗口 ⇒ `null`（不是抛错：调用方可能对任何 bench 结果都调一次）。
  */
-export function settleProbation(skillName: string, score: number): ProbationRecord | null {
+export function settleProbation(
+  skillName: string,
+  score: number,
+  instrument?: ProbationInstrument,
+): ProbationRecord | null {
   const records = readProbations()
   let idx = -1
   for (let i = records.length - 1; i >= 0; i--) {
     const r = records[i]!
-    if (!r.noInstrument && r.skillName === skillName && r.verdict === undefined) {
+    if (
+      !r.noInstrument &&
+      r.skillName === skillName &&
+      r.verdict === undefined &&
+      r.invalidated === undefined
+    ) {
       idx = i
       break
     }
@@ -134,8 +192,14 @@ export function settleProbation(skillName: string, score: number): ProbationReco
 
   const rec = records[idx]!
   const checks = [...rec.checks, score]
-  const updated: ProbationRecord = { ...rec, checks }
-  if (checks.length >= PROBATION_WINDOW) {
+  const invalidated = instrumentMismatch(rec, instrument)
+  const updated: ProbationRecord = {
+    ...rec,
+    checks,
+    ...(invalidated ? { invalidated } : {}),
+  }
+  // 仪器变了 ⇒ 窗口作废（这次读数保留为作废依据，不再等满窗口、不出 verdict）。
+  if (!invalidated && checks.length >= PROBATION_WINDOW) {
     const minEffect = probationMinEffect(rec.baselineScores, checks, rec.poolSize)
     updated.verdict = classifyDelta(mean(checks) - mean(rec.baselineScores), minEffect)
   }
@@ -152,6 +216,12 @@ export function formatProbationLines(): string[] {
   for (const r of records) {
     if (r.noInstrument) {
       lines.push(`- ${r.filePath}: no stochastic instrument for this merge`)
+      continue
+    }
+    if (r.invalidated) {
+      lines.push(
+        `- ${r.skillName}: 仪器变更（${invalidationLabel(r.invalidated)}），观察窗作废（已收 ${r.checks.length} 次，不出裁定）`,
+      )
       continue
     }
     const base = mean(r.baselineScores).toFixed(1)

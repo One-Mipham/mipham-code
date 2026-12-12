@@ -1,6 +1,7 @@
 // apps/cli/src/core/task-performance.ts
 // CRSI 任务表现评估器：LLM 生成代码 + 冻结测试判定，输出随改动变化的分数。
 import { execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,6 +44,16 @@ export function loadPerformanceTasks(opts?: { pool?: TaskPool | 'all' }): Perfor
   const pool = opts?.pool ?? 'gate'
   if (pool === 'all') return all
   return all.filter((t) => (t.split ?? 'gate') === pool)
+}
+
+/**
+ * 任务电池的内容摘要。试用期用它回答「前后测的是不是同一套题」——
+ * 任何题面 / 冻结测试 / 参考解 / 池归属 / skill 绑定的变化都会改变它。
+ *
+ * 摘要取自**打包进二进制的 JSON**（不是磁盘文件）：测的与记的必须是同一份。
+ */
+export function performanceBatteryDigest(): string {
+  return createHash('sha256').update(JSON.stringify(tasksFile)).digest('hex').slice(0, 16)
 }
 
 export interface JudgeResult {
