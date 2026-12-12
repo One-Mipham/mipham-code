@@ -1,3 +1,5 @@
+import type { PerformanceTaskCategory } from './task-performance'
+
 /**
  * 捕获率：`(on − off) / (100 − off)` —— 自动改进捕获了「满分上界」的百分之几。
  *
@@ -145,5 +147,83 @@ export function computeCapture(
     noHeadroom,
     dropped,
     ci,
+  }
+}
+
+/** 一次采样的最小形状（与 `perTaskValue` 的入参一致）。 */
+export interface TaskResultLike {
+  id: string
+  passed: boolean
+  truncated?: boolean
+  uncertain?: boolean
+}
+
+export interface CategoryCapture {
+  category: PerformanceTaskCategory
+  tasksTotal: number
+  capture: CaptureResult
+  offMean: number | null
+  onMean: number | null
+}
+
+export interface WeakLinkAssessment {
+  lowest: PerformanceTaskCategory[]
+  underpowered: boolean
+  unreadable: PerformanceTaskCategory[]
+}
+
+function meanOrNull(values: number[]): number | null {
+  return values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length
+}
+
+/**
+ * 按 category 分组复用同一个捕获率公式。`n` 取**可计配对**
+ * （`capture.tasksUsed`），no-headroom / 配对剔除的题不冒充样本。
+ */
+export function computeCaptureByCategory(
+  tasks: Array<{ id: string; category: PerformanceTaskCategory }>,
+  offResults: TaskResultLike[],
+  onResults: TaskResultLike[],
+  k: number,
+): CategoryCapture[] {
+  const offById = perTaskValue(offResults, k)
+  const onById = perTaskValue(onResults, k)
+  const groups = new Map<
+    PerformanceTaskCategory,
+    Array<{ id: string; category: PerformanceTaskCategory }>
+  >()
+  for (const task of tasks) {
+    const group = groups.get(task.category) ?? []
+    group.push(task)
+    groups.set(task.category, group)
+  }
+  return [...groups.keys()].sort().map((category) => {
+    const group = groups.get(category)!
+    const off = group.map((t) => ({ taskId: t.id, value: offById.get(t.id) ?? null }))
+    const on = group.map((t) => ({ taskId: t.id, value: onById.get(t.id) ?? null }))
+    return {
+      category,
+      tasksTotal: group.length,
+      capture: computeCapture({ off, on, total: group.length }),
+      offMean: meanOrNull(off.flatMap((v) => (v.value === null ? [] : [v.value]))),
+      onMean: meanOrNull(on.flatMap((v) => (v.value === null ? [] : [v.value]))),
+    }
+  })
+}
+
+/**
+ * 弱链接读数：只要任一类**无率**，就不出最低结论。`underpowered` 的判据是
+ * 任一类可计配对 < 5 —— 表仍可显示「读数最低」，但不得称之为弱链接结论。
+ */
+export function assessCategoryCapture(cats: CategoryCapture[]): WeakLinkAssessment {
+  if (cats.length === 0) return { lowest: [], underpowered: false, unreadable: [] }
+  const unreadable = cats.filter((c) => c.capture.rate === null).map((c) => c.category)
+  const underpowered = cats.some((c) => c.capture.tasksUsed < 5)
+  if (unreadable.length > 0) return { lowest: [], underpowered, unreadable }
+  const min = Math.min(...cats.map((c) => c.capture.rate as number))
+  return {
+    lowest: cats.filter((c) => c.capture.rate === min).map((c) => c.category),
+    underpowered,
+    unreadable: [],
   }
 }
