@@ -208,7 +208,8 @@ const INVALIDATION_LABELS: Record<ProbationInvalidation, string> = {
 
 /** 作废原因的人话（stats 与 bench 行共用，避免两处各写一份映射）。 */
 export function invalidationLabel(inv: ProbationInvalidation): string {
-  return INVALIDATION_LABELS[inv]
+  // 台账可能被手改坏：未知值原样回显，不打印 undefined。
+  return INVALIDATION_LABELS[inv] ?? inv
 }
 
 /**

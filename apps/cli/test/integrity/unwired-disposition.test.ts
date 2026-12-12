@@ -98,7 +98,7 @@ const KEPT_UNWIRED_METHODS: Array<{ file: string; symbol: string; why: string }>
     why: '生产的 bash 危险命令防线是 `core/crsi-managed-rules.ts` 的 managed 规则（`MANAGED_DANGEROUS_RE`，8 条行为缺口，eval 冻结判定）+ permission 层。本方法的 4 条正则与之不一致且更窄（`;\\s*(rm|cat|sh|bash)` 会拦掉 `ls; cat file` 这类正常链式命令）⇒ 接上等于双门不同判据。',
   },
   // 同一类形状的第二组：**事件声明了、被注册了、被 `/hooks` 列出来了，但没有派发点**。
-  // 上面三条的成因是「有更强的替代防线」，这两条的成因是「emit 端还没写」——
+  // 上面两条的成因是「有更强的替代防线」，这两条的成因是「emit 端还没写」——
   // 后果比缺一个方法更坏一格：用户在 settings.json 里写的 hook 会被正常列出并计入
   // `/hooks` 的计数（`commands.ts:4067`/`:4090` 遍历的是配置文件本身、没有事件白名单），
   // 读起来是「已安装」，实际一次都不会跑。登记不接线是本轮的裁定（见 ROADMAP D18）。

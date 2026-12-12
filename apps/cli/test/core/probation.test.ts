@@ -291,3 +291,10 @@ describe('仪器钉住（判题器身份轴）', () => {
     expect(JUDGE_VERSION).toMatch(/^judge\/\d+$/)
   })
 })
+
+describe('台账损坏的降级', () => {
+  it('未知的 invalidated 值原样回显，不打印 undefined', async () => {
+    const { invalidationLabel } = await import('../../src/core/probation')
+    expect(invalidationLabel('mystery-changed' as never)).toBe('mystery-changed')
+  })
+})

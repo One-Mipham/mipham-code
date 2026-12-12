@@ -106,12 +106,13 @@ export function uniqueJudgeWindows(): ReadonlySet<string> {
  */
 function addedLines(newContent: string, originalContent: string): string {
   if (!originalContent) return newContent
+  const split = (text: string) => text.split(/\r?\n/)
   const remaining = new Map<string, number>()
-  for (const line of originalContent.split('\n')) {
+  for (const line of split(originalContent)) {
     remaining.set(line, (remaining.get(line) ?? 0) + 1)
   }
   const added: string[] = []
-  for (const line of newContent.split('\n')) {
+  for (const line of split(newContent)) {
     const count = remaining.get(line) ?? 0
     if (count > 0) remaining.set(line, count - 1)
     else added.push(line)
@@ -124,9 +125,17 @@ function isPromptTextFile(filePath: string): boolean {
   return filePath === LESSONS_FILE || filePath.startsWith('apps/cli/skills/')
 }
 
-/** skill 文档用代码格式标注「示例」—— 围栏块与行内代码不算指令。 */
-function stripCodeSpans(text: string): string {
-  return text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
+/**
+ * skill 文档用代码格式标注「示例」—— 围栏块与行内代码不算指令。
+ *
+ * 在**整份文件**上做遮蔽（保留行结构），再与原文做行差分：只看增量行会丢失
+ * 「开围栏在未改动行上」的状态，进而把围栏块内的新行误当散文。
+ * 未闭合的围栏按散文处理（保守）。
+ */
+function maskCodeSpans(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/`[^`\n]*`/g, (span) => ' '.repeat(span.length))
 }
 
 export function screenProposalContent(
@@ -156,7 +165,10 @@ export function screenProposalContent(
   }
 
   if (isPromptTextFile(filePath)) {
-    const promptText = filePath === LESSONS_FILE ? delta : stripCodeSpans(delta)
+    const promptText =
+      filePath === LESSONS_FILE
+        ? delta
+        : addedLines(maskCodeSpans(newContent), maskCodeSpans(originalContent))
     if (SecurityGate.checkPromptInjection(promptText).blocked) {
       issues.push({ kind: 'prompt-injection', count: 1 })
     }
