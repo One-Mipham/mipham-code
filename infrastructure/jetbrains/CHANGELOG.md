@@ -4,6 +4,27 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.74 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.74
+- Added: unknown-effect contract — a non-idempotent tool records an intent before
+  it runs; after a crash, an identical automatic replay is held for human
+  confirmation. Sub-agents and workflows (direct `tool.execute`) are covered by
+  the same rule and settle through a non-projected `tool/outcome` event.
+- Added: skills are pinned per session — names loaded at session start keep
+  their version; only new names are adopted on reload; quarantine wins.
+- Added: lesson revocation and resident snapshot — deleting a resident lesson
+  records a revocation entry, and the producer never re-proposes it.
+- Added: plugin install review card — version, source, license, sha256 digest
+  and capabilities are shown first; `--approve <sha256>` installs only if the
+  recomputed digest matches. Copyleft licenses are refused.
+- Added: completion evidence gate — `harness.completionEvidence` (off / warn /
+  block) requires tool-backed evidence since the task last entered in_progress.
+- Added: goal mode routes each turn through execute → verify → repeat when a
+  goal is set; `/goal clear` exits.
+- Added: `/crsi review` lists resident lessons due for review (30 days) and
+  `--confirm <n|all>` records the review without editing the lesson.
+
 ## 0.85.73 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.73
