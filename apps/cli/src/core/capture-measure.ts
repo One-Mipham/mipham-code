@@ -17,6 +17,8 @@ import {
 import { computeCapture, perTaskValue, type CaptureResult } from './capture-rate'
 
 export interface CaptureMeasurement {
+  /** 本轮 gate 池的题目 —— 分类表据此分组，调用方不再重复推导过滤条件。 */
+  tasks: PerformanceTask[]
   /** k 次 off 运行（不注入）。 */
   off: TaskPerformanceReport[]
   /** k 次 on 运行（注入 skillText）。 */
@@ -105,6 +107,7 @@ export async function measureCapture(
   const sealedOraclePassed = sealedTasks.every(taskOraclePasses)
 
   return {
+    tasks: gateTasks,
     off: gate.off,
     on: gate.on,
     capture: gate.capture,

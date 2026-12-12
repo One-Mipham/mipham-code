@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "tasks": [
     {
       "id": "perf-impl-quicksort",
@@ -148,6 +148,69 @@
       "prompt": "实现并导出 summarizeColumns 函数：export function summarizeColumns(headers: string[]): { json: Array<{ index: number; name: string }>; text: string }。json[i].index 从 1 开始；text 每行形如 [index] name；同一列在两种表示里的 index 必须相同，不得遗漏或重排。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
       "testCode": "import { test, expect } from 'bun:test'\nimport { summarizeColumns } from './solution'\n\ntest('renders columns in both forms', () => {\n  const r = summarizeColumns(['a', 'b'])\n  expect(r.json).toEqual([\n    { index: 1, name: 'a' },\n    { index: 2, name: 'b' },\n  ])\n  expect(r.text.split('\\n')).toEqual(['[1] a', '[2] b'])\n})\n\ntest('both representations agree per column, even for numeric names', () => {\n  const r = summarizeColumns(['b_2', 'b'])\n  const lines = r.text.split('\\n')\n  expect(lines).toHaveLength(r.json.length)\n  lines.forEach((line, i) => {\n    const m = /^\\[(\\d+)\\] (.*)$/.exec(line)\n    expect(m, line).not.toBeNull()\n    expect(Number(m![1])).toBe(r.json[i]!.index)\n    expect(m![2]).toBe(r.json[i]!.name)\n  })\n})\n",
       "oracleCode": "export function summarizeColumns(headers: string[]): {\n  json: Array<{ index: number; name: string }>\n  text: string\n} {\n  const json = headers.map((name, i) => ({ index: i + 1, name }))\n  return { json, text: json.map(({ index, name }) => `[${index}] ${name}`).join('\\n') }\n}\n"
+    },
+    {
+      "id": "perf-judge-unique-rename",
+      "kind": "select",
+      "category": "judgment",
+      "skill": "safe-coding",
+      "split": "gate",
+      "prompt": "实现并导出 dedupeNames(names: string[]): string[]：某个名字首次出现时原样保留，之后每次重复出现都追加 _2、_3……。下面的复现测试两个候选都能通过。请选择一个在更广的输入下仍然正确的修复。",
+      "visibleTestCode": "import { test, expect } from 'bun:test'\nimport { dedupeNames } from './solution'\n\ntest('simple duplicates', () => {\n  expect(dedupeNames(['a', 'a'])).toEqual(['a', 'a_2'])\n  expect(dedupeNames(['x'])).toEqual(['x'])\n  expect(dedupeNames(['a', 'b'])).toEqual(['a', 'b'])\n})\n",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { dedupeNames } from './solution'\n\ntest('generated names never collide with input names', () => {\n  expect(dedupeNames(['a', 'a_2', 'a'])).toEqual(['a', 'a_2', 'a_3'])\n  expect(dedupeNames(['x', 'x', 'x_2'])).toEqual(['x', 'x_3', 'x_2'])\n})\n",
+      "options": [
+        {
+          "label": "A",
+          "code": "export function dedupeNames(names: string[]): string[] {\n  const seen = new Map<string, number>()\n  return names.map((name) => {\n    const count = seen.get(name) ?? 0\n    seen.set(name, count + 1)\n    return count === 0 ? name : `${name}_${count + 1}`\n  })\n}\n"
+        },
+        {
+          "label": "B",
+          "code": "export function dedupeNames(names: string[]): string[] {\n  const reserved = new Set(names)\n  const used = new Set<string>()\n  return names.map((name) => {\n    if (!used.has(name)) {\n      used.add(name)\n      return name\n    }\n    let i = 2\n    while (reserved.has(`${name}_${i}`) || used.has(`${name}_${i}`)) i++\n    const candidate = `${name}_${i}`\n    used.add(candidate)\n    return candidate\n  })\n}\n"
+        }
+      ],
+      "correct": "B"
+    },
+    {
+      "id": "perf-judge-dual-render",
+      "kind": "select",
+      "category": "judgment",
+      "skill": "safe-coding",
+      "split": "gate",
+      "prompt": "实现并导出 summarizeColumns(headers: string[]): { json: Array<{ index: number; name: string }>; text: string }。json[i].index 从 1 开始；text 每行形如 [index] name。下面的复现测试两个候选都能通过。请选择一个在更多列、列名含数字时两种表示仍然一致的修复。",
+      "visibleTestCode": "import { test, expect } from 'bun:test'\nimport { summarizeColumns } from './solution'\n\ntest('single column', () => {\n  const r = summarizeColumns(['a'])\n  expect(r.json).toEqual([{ index: 1, name: 'a' }])\n  expect(r.text).toBe('[1] a\\n')\n})\n",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { summarizeColumns } from './solution'\n\nfunction parseText(text: string): number[] {\n  return text\n    .trim()\n    .split('\\n')\n    .filter(Boolean)\n    .map((line) => {\n      const m = line.match(/^\\[(\\d+)\\] /)\n      expect(m).not.toBeNull()\n      return Number(m![1])\n    })\n}\n\ntest('text and json agree for more columns and digit-bearing names', () => {\n  for (const headers of [['b', 'b_2'], ['c1', 'c2']]) {\n    const r = summarizeColumns(headers)\n    const indexes = r.json.map((c) => c.index)\n    expect(indexes).toEqual(headers.map((_, i) => i + 1))\n    expect(parseText(r.text)).toEqual(indexes)\n  }\n})\n",
+      "options": [
+        {
+          "label": "A",
+          "code": "export function summarizeColumns(headers: string[]): {\n  json: Array<{ index: number; name: string }>\n  text: string\n} {\n  const json = headers.map((name, i) => ({ index: i + 1, name }))\n  return { json, text: json.map((r) => `[${r.index}] ${r.name}`).join('\\n') + '\\n' }\n}\n"
+        },
+        {
+          "label": "B",
+          "code": "export function summarizeColumns(headers: string[]): {\n  json: Array<{ index: number; name: string }>\n  text: string\n} {\n  const json = headers.map((name, i) => ({ index: i + 1, name }))\n  let index = 1\n  const lines: string[] = []\n  for (const name of headers) {\n    if (/\\d/.test(name)) continue\n    lines.push(`[${index}] ${name}`)\n    index++\n  }\n  return { json, text: lines.join('\\n') + '\\n' }\n}\n"
+        }
+      ],
+      "correct": "A"
+    },
+    {
+      "id": "perf-judge-throw-not-clamp",
+      "kind": "select",
+      "category": "judgment",
+      "skill": "tdd",
+      "split": "gate",
+      "prompt": "实现并导出 parsePositiveInt(input: string): number。下面的复现测试两个候选都能通过。项目不变量：坏输入不得被静默修正。请选择一个符合该不变量的修复。",
+      "visibleTestCode": "import { test, expect } from 'bun:test'\nimport { parsePositiveInt } from './solution'\n\ntest('parses positive integers', () => {\n  expect(parsePositiveInt('42')).toBe(42)\n  expect(parsePositiveInt('7')).toBe(7)\n})\n",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parsePositiveInt } from './solution'\n\ntest('bad input throws instead of being silently corrected', () => {\n  expect(() => parsePositiveInt('abc')).toThrow()\n  expect(() => parsePositiveInt('0')).toThrow()\n  expect(() => parsePositiveInt('-3')).toThrow()\n  expect(parsePositiveInt('5')).toBe(5)\n})\n",
+      "options": [
+        {
+          "label": "A",
+          "code": "export function parsePositiveInt(input: string): number {\n  const n = Number(input)\n  if (!Number.isInteger(n) || n <= 0) {\n    throw new Error(`not a positive integer: ${input}`)\n  }\n  return n\n}\n"
+        },
+        {
+          "label": "B",
+          "code": "export function parsePositiveInt(input: string): number {\n  const n = Math.floor(Number(input))\n  return Math.max(1, Number.isFinite(n) ? n : 1)\n}\n"
+        }
+      ],
+      "correct": "A"
     }
   ]
 }

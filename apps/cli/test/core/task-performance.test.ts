@@ -193,7 +193,10 @@ describe('runTaskPerformance skill 过滤与注入', () => {
       skill: { name: 'safe-coding', text: '校验输入' },
     })
     expect(report.total).toBe(SAFE_COUNT)
-    expect(report.results.every((r) => r.id.startsWith('perf-safe-'))).toBe(true)
+    const expectedIds = loadPerformanceTasks()
+      .filter((t) => t.skill === 'safe-coding')
+      .map((t) => t.id)
+    expect(report.results.map((r) => r.id)).toEqual(expectedIds)
   })
 
   it('有 skill 时把 skill 正文作为 systemPrompt 注入', async () => {

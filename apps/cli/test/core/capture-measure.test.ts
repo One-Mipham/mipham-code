@@ -31,11 +31,14 @@ describe('measureCapture', () => {
     })
     expect(res.off).toHaveLength(1)
     expect(res.on).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(6) // safe-coding 的 gate 题，不含 sealed
-    expect(res.on[0]!.total).toBe(6)
+    const safeGate = loadPerformanceTasks({ pool: 'gate' }).filter(
+      (t) => t.skill === 'safe-coding',
+    ).length
+    expect(res.off[0]!.total).toBe(safeGate) // safe-coding 的 gate 题，不含 sealed
+    expect(res.on[0]!.total).toBe(safeGate)
     expect(res.oraclePassed).toBe(true)
-    expect(res.capture.tasksTotal).toBe(6)
-    expect(res.capture.tasksUsed).toBe(6)
+    expect(res.capture.tasksTotal).toBe(safeGate)
+    expect(res.capture.tasksUsed).toBe(safeGate)
   })
 
   it('off 全错 / on 全对 ⇒ 捕获率 = 1（吃满上界）', async () => {

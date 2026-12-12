@@ -10,18 +10,18 @@ import { loadPerformanceTasks, judgeGeneratedCode } from '../../src/core/task-pe
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 17 题，id 唯一', () => {
-    expect(tasks).toHaveLength(17)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(17)
+  it('共 20 题，id 唯一', () => {
+    expect(tasks).toHaveLength(20)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(20)
   })
 
-  it('每组题数（untagged 5 / safe-coding 7 / tdd 5）', () => {
+  it('每组题数（untagged 5 / safe-coding 9 / tdd 6）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 7, tdd: 5 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 9, tdd: 6 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -46,6 +46,14 @@ describe('任务电池完整性', () => {
       }
     }
   })
+
+  it('select 的正确 label 至少覆盖 A 与 B 各一次', () => {
+    const labels = new Set(
+      tasks.filter((t) => t.kind === 'select').map((t) => (t.kind === 'select' ? t.correct : '')),
+    )
+    expect(labels.has('A')).toBe(true)
+    expect(labels.has('B')).toBe(true)
+  })
 })
 
 describe('sealed 池与选择路径隔离', () => {
@@ -63,11 +71,11 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 6 gate + 1 sealed，其余 4 + 1）', () => {
+  it('分组池形（safe-coding 8 gate + 1 sealed，其余 4/5 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
-      ['safe-coding', 6],
-      ['tdd', 4],
+      ['safe-coding', 8],
+      ['tdd', 5],
     ]
     for (const [group, gateCount] of gateCounts) {
       const gate = loadPerformanceTasks().filter((t) => t.skill === group)
