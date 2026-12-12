@@ -1363,6 +1363,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push(
     `无来源记录：决定 ${rollup.missing.decisions} 条、测量 ${rollup.missing.records} 条（旧记录，不冒充任一类）`,
   )
+  lines.push(
+    '分母 = 有裁定记录的提案；在途、或被 prefilter／量具挡下而不留记录的提案不在内。闸门拒绝与人类裁定是两个裁决者；gate:/proposal: 两个 id 命名空间，即使内容相同也各算一次裁定。',
+  )
   // n<5 按列各自判：「批准率看 human.total、改进率看 measured.total」——两个 n 不同总体。
   const lowApproval = rows.filter((o) => o.human.total > 0 && o.human.total < 5)
   const lowMeasured = rows.filter((o) => o.measured.total > 0 && o.measured.total < 5)
@@ -1678,13 +1681,17 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       return { content: `⚠️ 没有可整合的改动。\n${summary}` }
     }
 
-    const result = await runCrsiModification({
-      description,
-      filePath,
-      newContent: integration.content,
-      originalContent,
-      blastRadius: [filePath],
-    })
+    const result = await runCrsiModification(
+      {
+        description,
+        filePath,
+        originalContent,
+        newContent: integration.content,
+        blastRadius: [filePath],
+      },
+      undefined,
+      { origin: 'integrate' },
+    )
     if (!result.applied || result.phase === 'failed') {
       return {
         content: `❌ 整合未通过（phase: ${result.phase}）。\n${result.error ?? ''}`,

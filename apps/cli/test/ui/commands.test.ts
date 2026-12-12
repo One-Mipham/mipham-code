@@ -2120,6 +2120,10 @@ describe('/crsi modify --integrate（ELITE 多提案整合）', () => {
     expect(call.newContent).toBe('A\nb\nc\nd\n')
     expect(content).toContain('🧩 整合：兼容 2')
     expect(content).toContain('DIFF')
+    // 闸门拒绝也走同一调用：整合路径的 run 必须带 origin，否则拒绝记录落进「无来源」。
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'integrate',
+    })
   })
 
   it('冲突且未加 --drop-conflicts ⇒ 拒绝，沙箱一次都不跑', async () => {
@@ -3281,6 +3285,9 @@ describe('/crsi stats 的按来源段', () => {
 
     const content = await runCrsiStats()
     expect(content).toContain('### 按来源（产出者）')
+    // spec §七/§九：分母边界与裁决者分属必须段内明写。
+    expect(content).toContain('分母 = 有裁定记录的提案')
+    expect(content).toContain('两个裁决者')
     expect(content).toMatch(/\| prose \| 3 \| 2\/3 = 66\.7%/)
     expect(content).toMatch(/\| prose \|.*\| 1\/2 = 50\.0%/)
     // lessons 没有测量记录 ⇒ 改进率单元格是 —（不印 0.0%）。
