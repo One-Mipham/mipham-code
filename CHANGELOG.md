@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.72] — 2026-12-12
+
+### Added
+
+- **技能信任分级** —— `/skill-doctor` 为每个技能报告加载作用域与安装来源（builtin / project /
+  marketplace / url / local / external）；市场安装按登记区分「摘要已记录」与「作者已认证」——
+  分级只说明字节从哪来，不拦截加载。
+- **技能内容扫描** —— `/skill-doctor` 扫描非内置技能：危险命令（复用 Bash 硬底线的判定）、
+  凭据路径、散文里的提示注入、混淆（长 base64 / `powershell -enc`）；只报告，不回显命中文本，
+  shell 围栏按语言判定（YAML 示例不再被当成命令）。
+- **技能隔离** —— `/skill-doctor --quarantine <name>` 把技能名记入
+  `~/.mipham/skills/.quarantine.json`（0600 原子写）并立即卸载，`--unquarantine` 解除；
+  按**名字**登记，同名影子文件无法绕过；损坏的登记由 doctor 点名而不是静默消失。
+- **按模型档位的提示与工具面** —— 模型可声明 `tier`（frontier / standard / small），或用
+  `config.harness.profiles` 逐字段覆盖；未声明 = 不改变任何行为。`small` 默认精简提示
+  （去掉 Critical Thinking 清单——行为脚手架，安全段与指令文件保留）+ 8 个核心工具。
+  工具面**每次请求**解析，切换 `/model` 下一轮即生效；子代理按自己解析出的模型取同一
+  profile，agent 定义里 `tools:` 显式点名的工具不受收窄与延迟影响。
+- **内置工具延迟加载** —— 11 个低频工具（定时调度、worktree、Workflow、Artifact、
+  ComputerUse、SendMessage、ListAgents）默认只列名字，由 `ToolSearch` 命中后加载，下一轮
+  起可调用；空查询只列清单、不加载。隐藏只影响广告，执行与权限不变，加载状态按会话。
+- **不可信输出边界** —— WebFetch / WebSearch / MCP 结果以 `<untrusted_content source="…">`
+  包裹，并对负载内的边界标记去毒化（抓来的页面无法自己闭合边界）；系统提示说明边界是
+  建议性的，权限与 OS 沙箱仍是执行层。
+- **卡循环提示** —— 连续第三次相同工具调用（同工具、同参数）在结果里追加一条提示；
+  轮询工具（BashOutput / ListAgents）豁免，每用户轮次重置。
+- **审计变更回执** —— `/audit export` 新增 `changes`（写文件、回退、压缩；回退与压缩分开
+  计数）与 `instructions`（按来源的注入摘要与现变体数，不复制正文）。
+
+### Changed
+
+- **Bash 硬底线加固** —— 解析包装命令词（sudo / env / nohup / xargs 等，含带参数的选项）、
+  按 basename 匹配绝对路径、`dd` 只拦原始设备 `if=`/`of=`、补上 `crontab -r`、设备擦除
+  工具、管道到非 sh shell 与 `env -S`；50 对正/负用例保证日常命令照常放行。
+- **`pnpm harness-audit`** —— 扫描 MIPHAM.md、CLAUDE.md 与 28 个技能定义里的「努力型」
+  措辞（effort boosters / 验证仪式 / 推理脚手架 / 强制委派 / 固定阶段），只报告；
+  代码围栏跳过且不移位行号，支持 `--json`。
+
 ## [0.85.71] — 2026-12-12
 
 ### Added

@@ -4,6 +4,40 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.72 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.72
+- Added: skill trust tiers in `/skill-doctor` — each skill reports its load scope
+  and install provenance (builtin / project / marketplace / url / local /
+  external); a marketplace tier means digest-recorded, not author-authenticated,
+  and the report never blocks loading.
+- Added: content scan for non-builtin skills — dangerous commands (reusing the
+  Bash hardline policy), credential paths, prompt injection in prose, and
+  obfuscation; report-only, never echoes matched text, and judges fenced
+  commands by language.
+- Added: `/skill-doctor --quarantine <name>` records the name in
+  `~/.mipham/skills/.quarantine.json` (0600, atomic) and unloads the skill
+  immediately; `--unquarantine` releases it. Keyed by name, so a shadow file in
+  another scanned directory cannot defeat a held name.
+- Added: per-model harness profiles — `tier` (frontier / standard / small) or
+  `config.harness.profiles` overrides; undeclared means no change. `small` gets
+  a compact prompt plus eight core tools; the tool surface resolves per request,
+  and a sub-agent uses the profile of the model it actually runs on.
+- Added: eleven niche built-ins are deferred until `ToolSearch` loads them
+  (scheduling, worktrees, Workflow, Artifact, ComputerUse, SendMessage,
+  ListAgents); names stay in the system prompt. Hiding affects the
+  advertisement only.
+- Added: WebFetch / WebSearch / MCP results are wrapped in
+  `<untrusted_content source="…">` with boundary markers defanged; the third
+  identical consecutive tool call appends a stuck-loop hint.
+- Added: `/audit export` carries `changes` (writes, rewinds, compactions) and
+  `instructions` (injection digests by source, text never copied).
+- Changed: the Bash hardline floor resolves wrapper command words, matches
+  absolute paths by basename, narrows `dd` to raw devices, and closes
+  `crontab -r`, device erasure, pipe-to-non-sh and `env -S`.
+- Changed: `pnpm harness-audit` scans MIPHAM.md, CLAUDE.md and the 28 skill
+  definitions for effort boosters and rigid rituals; report-only.
+
 ## 0.85.71 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.71
