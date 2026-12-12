@@ -93,6 +93,9 @@ export class SkillsLoader implements Skills {
   private sources = new Map<string, string>()
   /** Which scope each skill was loaded under — what the trust tiers report. */
   private scopes = new Map<string, SkillScope>()
+  /** Names held out of the catalog; every load path funnels through `tryLoadRaw`. */
+  private quarantined: ReadonlySet<string> = new Set()
+  private warnedQuarantined = new Set<string>()
   /** Paths this loader has scanned, with the type/scope they were loaded as — what `reload()` re-reads. */
   private scannedDirs = new Map<string, { type: 'standard' | 'mipham'; scope: SkillScope }>()
 
@@ -193,6 +196,23 @@ export class SkillsLoader implements Skills {
   /** File (or `embedded:<type>`) a skill was loaded from. */
   sourceOf(name: string): string | undefined {
     return this.sources.get(name)
+  }
+
+  /**
+   * Hold (or release) names. Replaces the whole set: already-loaded skills
+   * with a held name are dropped immediately, and future scans skip them. The
+   * set comes from `~/.mipham/skills/.quarantine.json` — this class does not
+   * read that file itself, so tests and the daemon can hand it their own.
+   */
+  setQuarantined(names: ReadonlySet<string>): number {
+    this.quarantined = new Set(names)
+    let removed = 0
+    for (const name of names) {
+      if (this.skills.delete(name)) removed++
+      this.sources.delete(name)
+      this.scopes.delete(name)
+    }
+    return removed
   }
 
   list(): SkillDefinition[] {
@@ -310,6 +330,17 @@ export class SkillsLoader implements Skills {
           )
           return
         }
+      }
+
+      // ── Quarantine: held names never enter the catalog ──
+      if (this.quarantined.has(skillName)) {
+        if (!this.warnedQuarantined.has(skillName)) {
+          this.warnedQuarantined.add(skillName)
+          process.stderr.write(
+            `⚠️  Skill "${skillName}" is quarantined — skipped. Release it with /skill-doctor --unquarantine ${skillName}.\n`,
+          )
+        }
+        return
       }
 
       // ── Safety: check for command/MCP shadowing ──

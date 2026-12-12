@@ -28,6 +28,7 @@
 import type { QueryEngine } from '../core/engine'
 import type { ProviderRegistry } from '../providers/registry'
 import { SkillsLoader } from '../skills/loader'
+import { quarantinedNames } from '../skills/quarantine'
 import { RulesLoader } from '../core/rules-loader'
 import { HookEngine } from '../core/hooks'
 import { registerBuiltinHooks } from '../core/merge-gate'
@@ -124,6 +125,8 @@ function skillsFor(cwd: string, paths?: string[]): SkillsLoader {
   const cached = skillsCache.get(cwd)
   if (cached) return cached
   const loader = new SkillsLoader()
+  // 隔离是用户的显式决定，对所有作用域生效（含内置）；与 CLI 入口同一份登记。
+  loader.setQuarantined(quarantinedNames())
   // 内置 skill 从包内解析（`import.meta.dirname`），与 cwd 无关；用户 skill 在
   // `~/.mipham/skills`。三者里只有外部路径随 cwd 变。
   loader.loadBuiltinFromPackage()

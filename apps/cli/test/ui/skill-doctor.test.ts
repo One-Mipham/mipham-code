@@ -34,6 +34,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { blobShaOf, recordProvenance } from '../../src/skills/provenance'
+import { quarantineSkill, quarantinedNames } from '../../src/skills/quarantine'
 
 function mkSkill(name: string, type: 'standard' | 'mipham' = 'standard', body?: string) {
   return {
@@ -318,5 +319,52 @@ describe('/skill-doctor 内容扫描', () => {
       [],
     )
     expect(result.content).toContain('Scanned 1 skill — no findings')
+  })
+})
+
+describe('/skill-doctor 隔离', () => {
+  const SKILLS = join(homedir(), '.mipham', 'skills')
+
+  const setup = (): void => {
+    rmSync(homedir(), { recursive: true, force: true })
+    mkdirSync(SKILLS, { recursive: true })
+  }
+
+  it('列出隔离中的技能（含原因），即使加载列表里已经没有它', async () => {
+    setup()
+    quarantineSkill('risky', { reason: 'scan finding' })
+
+    const result = await getCommand('/skill-doctor')!(mkCtx([]), [])
+
+    expect(result.content).toContain('Quarantined')
+    expect(result.content).toContain('risky')
+    expect(result.content).toContain('scan finding')
+  })
+
+  it('--quarantine <name> 写入登记并当场交给 loader 卸载', async () => {
+    setup()
+    const setQuarantined = vi.fn()
+    const ctx = { skillsLoader: { list: () => [], setQuarantined }, version: '0.0.0' }
+
+    const result = await getCommand('/skill-doctor')!(ctx as never, ['--quarantine', 'risky'])
+
+    expect([...quarantinedNames()]).toEqual(['risky'])
+    expect(setQuarantined).toHaveBeenCalledTimes(1)
+    expect((setQuarantined.mock.calls[0]![0] as Set<string>).has('risky')).toBe(true)
+    expect(result.content).toContain('Quarantined risky')
+  })
+
+  it('--unquarantine <name> 解除登记并让 loader 重新计算集合', async () => {
+    setup()
+    quarantineSkill('risky', { reason: 'scan finding' })
+    const setQuarantined = vi.fn()
+    const ctx = { skillsLoader: { list: () => [], setQuarantined }, version: '0.0.0' }
+
+    const result = await getCommand('/skill-doctor')!(ctx as never, ['--unquarantine', 'risky'])
+
+    expect([...quarantinedNames()]).toEqual([])
+    expect(setQuarantined).toHaveBeenCalledTimes(1)
+    expect((setQuarantined.mock.calls[0]![0] as Set<string>).size).toBe(0)
+    expect(result.content).toContain('Released risky')
   })
 })

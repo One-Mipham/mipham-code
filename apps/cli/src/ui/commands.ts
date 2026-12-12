@@ -4006,13 +4006,17 @@ const usageCmd: CommandHandler = (ctx) => {
   }
 }
 
-const reloadSkillsCmd: CommandHandler = (ctx) => {
+const reloadSkillsCmd: CommandHandler = async (ctx) => {
   const t = resolveT(ctx)
   if (!ctx.skillsLoader) {
     return { content: t('commands.reload_skills.unavailable') }
   }
   try {
     const config = ctx.config
+    // Re-read the registry: a quarantine set in another session (or by hand)
+    // must apply here too.
+    const { loadQuarantine } = await import('../skills/quarantine')
+    ctx.skillsLoader.setQuarantined(new Set(Object.keys(loadQuarantine().file.skills)))
     ctx.skillsLoader.loadBuiltin(process.cwd())
     // The project scope is not covered by `loadBuiltin` (that reads
     // `<cwd>/skills/{standard,mipham}` — the repo's own dev layout).
@@ -5187,6 +5191,49 @@ const skillDoctorCmd: CommandHandler = async (ctx, args) => {
     return { content: lines.join('\n') }
   }
 
+  // Quarantine is a human decision: the doctor is where a scan finding becomes
+  // one. The registry is read fresh each time so a second session sees it.
+  const { loadQuarantine, quarantineSkill, unquarantineSkill } =
+    await import('../skills/quarantine')
+  const applyQuarantine = (): void => {
+    const target = loader as { setQuarantined?: (names: ReadonlySet<string>) => number }
+    target.setQuarantined?.(new Set(Object.keys(loadQuarantine().file.skills)))
+  }
+  const flagValue = (flag: string): string | undefined => {
+    const index = args.indexOf(flag)
+    if (index < 0) return undefined
+    const value = args[index + 1]
+    return value === undefined || value.startsWith('--') ? '' : value
+  }
+  const toQuarantine = flagValue('--quarantine')
+  if (toQuarantine !== undefined) {
+    if (!toQuarantine) {
+      return { content: t('commands.skillDoctor.quarantine_usage') }
+    }
+    const held = quarantineSkill(toQuarantine, { reason: 'quarantined from /skill-doctor' })
+    if (!held.ok) {
+      return {
+        content: t('commands.skillDoctor.quarantine_error', { error: held.error ?? '' }),
+      }
+    }
+    applyQuarantine()
+    return { content: t('commands.skillDoctor.quarantine_added', { name: toQuarantine }) }
+  }
+  const toRelease = flagValue('--unquarantine')
+  if (toRelease !== undefined) {
+    if (!toRelease) {
+      return { content: t('commands.skillDoctor.quarantine_usage') }
+    }
+    const released = unquarantineSkill(toRelease)
+    if (!released.ok) {
+      return {
+        content: t('commands.skillDoctor.quarantine_error', { error: released.error ?? '' }),
+      }
+    }
+    applyQuarantine()
+    return { content: t('commands.skillDoctor.quarantine_removed', { name: toRelease }) }
+  }
+
   const skills = loader.list()
   const usage = loadSkillUsage()
 
@@ -5323,6 +5370,24 @@ const skillDoctorCmd: CommandHandler = async (ctx, args) => {
       }
     }
     lines.push('')
+  }
+
+  const quarantine = loadQuarantine()
+  if (quarantine.error !== undefined) {
+    lines.push('', t('commands.skillDoctor.quarantine_error', { error: quarantine.error }))
+  }
+  const held = Object.entries(quarantine.file.skills)
+  if (held.length > 0) {
+    lines.push('', t('commands.skillDoctor.quarantine_header'))
+    for (const [name, entry] of held) {
+      lines.push(
+        t('commands.skillDoctor.quarantine_item', {
+          name,
+          at: entry.at,
+          reason: entry.reason ? ` (${entry.reason})` : '',
+        }),
+      )
+    }
   }
 
   if (unused.length > 0) {
@@ -8759,7 +8824,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/export': 'Export conversation to file',
   '/doctor': 'System diagnostics',
   '/skill-doctor':
-    'Show unused skills and their context cost; --check-upstream compares installs with GitHub',
+    'Show unused skills and their context cost; --check-upstream compares installs with GitHub; --quarantine/--unquarantine <name> holds a skill out of the catalog',
   '/fix': 'Deterministic self-repair: doctor/config/cache',
   '/dream': 'Background memory consolidation',
   '/constitution': 'View or reload constitutional principles',

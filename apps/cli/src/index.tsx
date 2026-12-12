@@ -52,6 +52,7 @@ import { setSandboxMode } from './security/sandbox'
 import { PermissionSystem } from './core/permission'
 import { LlmPermissionClassifier } from './core/permission-classifier'
 import { SkillsLoader } from './skills/loader'
+import { quarantinedNames } from './skills/quarantine'
 import { PluginManager } from './plugin/plugin-manager'
 import { loadPlugins } from './plugin/plugin-loader'
 import { createToolRegistry } from './tools'
@@ -643,6 +644,9 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Load skills
   const skillsLoader = new SkillsLoader()
+  // Quarantine applies to every scope, builtins included — it is an explicit
+  // user decision, not a scan verdict.
+  skillsLoader.setQuarantined(quarantinedNames())
   skillsLoader.loadBuiltinFromPackage()
   if (!safeMode) {
     skillsLoader.loadUserSkills()
