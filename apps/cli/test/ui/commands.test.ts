@@ -1226,6 +1226,32 @@ describe('/goal', () => {
     expect(result.content).toContain('✓ Goal set')
     expect(result.content).toContain('Fix all TypeScript errors')
   })
+
+  it('/goal clear 清除目标（设了目标后每一轮都会走目标循环，必须有出口）', () => {
+    const ctx = mkCtx() as unknown as {
+      engine: { setGoal: ReturnType<typeof vi.fn> }
+      setGoal: ReturnType<typeof vi.fn>
+    }
+
+    const result = getCommand('/goal')!(ctx as never, ['clear'])
+
+    expect(result.content).toMatch(/cleared/i)
+    expect(ctx.engine.setGoal).toHaveBeenCalledWith('')
+    expect(ctx.setGoal).toHaveBeenCalledWith('')
+  })
+
+  it('状态提示指向 /goal clear，而不是「不带参数可清除」', () => {
+    const ctx = mkCtx() as unknown as {
+      engine: { getGoalState: () => unknown }
+    }
+    ctx.engine.getGoalState = () => ({
+      goal: 'ship it',
+      decompose: false,
+      subtasks: [],
+    })
+    const result = getCommand('/goal')!(ctx as never, [])
+    expect(result.content).toContain('/goal clear')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

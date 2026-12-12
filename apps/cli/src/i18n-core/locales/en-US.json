@@ -78,7 +78,7 @@
     },
     "goal": {
       "set": "✓ Goal set: \"{goal}\"",
-      "usage": "Usage: /goal <statement> [options]\n\nSet a session-level completion condition with optional verification.\n\nOptions:\n  --decompose              Auto-decompose goal into subtasks\n  --verify-script <path>   Run a shell script to check completion\n  --verify-skill <name>    Use a skill for verification\n\nExamples:\n  /goal Fix all TS errors and make tests pass --decompose\n  /goal Complete the build --verify-script ./check-build.sh\n  /goal Security audit passes --verify-skill security-review",
+      "usage": "Usage: /goal <statement> [options]\n\nSet a session-level completion condition with optional verification.\n\nOptions:\n  --decompose              Auto-decompose goal into subtasks\n  --verify-script <path>   Run a shell script to check completion\n  --verify-skill <name>    Use a skill for verification\n  /goal clear              Stop goal mode\n\nExamples:\n  /goal Fix all TS errors and make tests pass --decompose\n  /goal Complete the build --verify-script ./check-build.sh\n  /goal Security audit passes --verify-skill security-review",
       "empty_set": "Goal text is required. Use /goal without arguments to see usage.",
       "decompose_enabled": "📋 Decomposition: enabled — AI will break goal into subtasks",
       "status_title": "── Goal Status ──",
@@ -86,8 +86,9 @@
       "status_verify_script": "📜 Verification: {script}",
       "status_verify_skill": "🛠  Verification skill: {skill}",
       "status_decompose": "📋 Decompose: enabled ({count} subtasks)",
-      "status_clear_hint": "Type /goal without arguments to clear.",
-      "status_hint": "Use /status to view progress. Type /goal without arguments to clear."
+      "status_clear_hint": "Type /goal clear to stop goal mode.",
+      "status_hint": "Use /status to view progress. Type /goal clear to stop goal mode.",
+      "cleared": "✓ Goal cleared — turns run single-pass again."
     },
     "rename": {
       "usage": "Usage: /rename <session-name>\nExample: /rename Bug Fix Session",

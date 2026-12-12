@@ -4,6 +4,7 @@ import TextInput from 'ink-text-input'
 import { ErrorBoundary } from './error-boundary'
 import { useCtrlCConfirm } from './ctrl-c-confirm'
 import { formatThinking } from './thinking'
+import { startTurn } from './goal-turn'
 import type { QueryEngine } from '../core/engine'
 import type { RemoteEngine } from '../daemon/remote-engine'
 import type { MiphamConfig } from '../shared/index.ts'
@@ -767,7 +768,7 @@ export function App({
       let turnBubble: ChatMessage | null = null
 
       try {
-        for await (const chunk of engine.process(input, ctrl.signal)) {
+        for await (const chunk of startTurn(engine, input, ctrl.signal)) {
           if (chunk.restart) {
             // A retried turn: the engine drops what the failed attempt
             // accumulated, and the screen has to drop its bubble too — otherwise

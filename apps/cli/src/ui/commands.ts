@@ -3838,6 +3838,15 @@ const goalCmd: CommandHandler = (ctx, args) => {
   const t = resolveT(ctx)
   const input = args.join(' ')
 
+  // ── Clear ──
+  // Goal mode takes over every subsequent turn, so there has to be a way out
+  // that does not depend on the model judging the goal achieved.
+  if (input.trim() === 'clear') {
+    ctx.engine.setGoal('')
+    ctx.setGoal('')
+    return { content: t('commands.goal.cleared') }
+  }
+
   // ── Show goal status ──
   if (!input.trim()) {
     const state = ctx.engine.getGoalState?.() || { goal: undefined, decompose: false, subtasks: [] }
