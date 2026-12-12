@@ -3104,6 +3104,49 @@ describe('/crsi stats 的逐题修复段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 逐题回归（区间支持度，只记录不拦合并）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的逐题回归段', () => {
+  const rec = (brokenTasks?: string[], brokenSeparated?: string[]): unknown => ({
+    id: `r-${Math.random()}`,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    skillName: 's',
+    changeSet: [],
+    causal: true,
+    baselineScores: [],
+    postScores: [],
+    deltaMean: 30,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(brokenTasks !== undefined ? { brokenTasks } : {}),
+    ...(brokenSeparated !== undefined ? { brokenSeparated } : {}),
+  })
+
+  it('全都没有逐题计数 ⇒ 明说「缺席不是零回归」', async () => {
+    h.readImprovements.mockReturnValue([rec(), rec()])
+    const content = await runCrsiStats()
+    expect(content).toContain('### 逐题回归（区间支持度')
+    expect(content).toContain('暂无逐题回归读数（2 条记录都没有逐题计数')
+    expect(content).toContain('缺席不是「零回归」')
+  })
+
+  it('三个桶分开报：弄坏/分离题次、可判区间条数、旧记录条数', async () => {
+    h.readImprovements.mockReturnValue([
+      rec(['a', 'b'], ['a']),
+      rec(['c'], []),
+      rec(['d'], undefined), // 有回归集、无区间
+      rec(), // 旧样本
+    ])
+    const content = await runCrsiStats()
+    expect(content).toContain('弄坏 4 题次 · 其中区间分离 1 题次')
+    expect(content).toContain('区间可判: 2/3 条有逐题计数（1 条只有回归集）')
+    expect(content).toContain('另有 1 条旧记录没有逐题计数')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi propose --pending —— 启动时自动产出的收件箱教训必须真的进闸门
 // ═══════════════════════════════════════════════════════════════
 

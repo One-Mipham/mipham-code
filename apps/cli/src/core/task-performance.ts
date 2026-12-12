@@ -638,6 +638,13 @@ export interface SkillDeltaSample {
    * k 次采样下这是方向性信号，不是统计结论。空数组 = 测得、一题都没修好（不是缺席）。
    */
   fixedTasks?: string[]
+  /**
+   * P1 逐题回归集：基线**测到过且至少过一次**、改动后**测到过且全败**的题 id。
+   * 与 `fixedTasks` 完全镜像；**只记录、不进判定**（broken 不拦合并）。
+   * 「测到过」排除 `truncated` / `uncertain` 的采样 —— 改动后没量到的题不算「弄坏」。
+   * 空数组 = 测得、一题都没弄坏（不是缺席）。
+   */
+  brokenTasks?: string[]
   /** 两臂失败构成（题次，跨 k 累加）；同生同灭。缺席 = 旧样本。 */
   baselineComposition?: FailureComposition
   postComposition?: FailureComposition
@@ -716,6 +723,10 @@ export async function measureSkillDeltaRepeated(
   const fixedTasks = [...perTask.entries()]
     .filter(([, s]) => s.baseSeen > 0 && s.postSeen > 0 && s.basePass === 0 && s.postPass > 0)
     .map(([id]) => id)
+  // P1：与 fixedTasks 完全镜像 —— 原本过、改动后全败。只记录、不进判定。
+  const brokenTasks = [...perTask.entries()]
+    .filter(([, s]) => s.baseSeen > 0 && s.postSeen > 0 && s.basePass > 0 && s.postPass === 0)
+    .map(([id]) => id)
   const taskEvidence: TaskEvidence[] = [...perTask.entries()].map(([id, s]) => ({
     id,
     basePass: s.basePass,
@@ -742,6 +753,7 @@ export async function measureSkillDeltaRepeated(
     nullModelPassed: nullCheck.passed,
     nullModelTotal: nullCheck.total,
     fixedTasks,
+    brokenTasks,
     taskEvidence,
     baselineComposition: composeFailureComposition(baselineResults),
     postComposition: composeFailureComposition(postResults),

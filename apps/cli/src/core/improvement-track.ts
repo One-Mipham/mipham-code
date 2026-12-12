@@ -81,6 +81,17 @@ export interface ImprovementReport {
    */
   fixedSeparated?: string[]
   /**
+   * P1：实测中从「基线测到过且至少过一次」变「改动后测到过且全败」的题 id。
+   * 与 `fixedTasks` 完全镜像；**只记录、不进判定**（broken 不拦合并）。
+   * 缺席 = 旧样本没有逐题读数；空数组 = 测得、一题都没弄坏。
+   */
+  brokenTasks?: string[]
+  /**
+   * P1+：`brokenTasks` 中两臂 Wilson 95% 区间**不相交**的题（base.lo > post.hi）。
+   * 与 `fixedSeparated` 对称；k 小时通常为空。缺席 = 没有逐题计数。
+   */
+  brokenSeparated?: string[]
+  /**
    * P4：预测了却没修好的题（= `predictedFixes` − `fixedTasks`）。
    * **两者缺一即缺席** —— 没有预测就没有「漏判」，只有实测也不构成漏判。
    */
@@ -249,6 +260,19 @@ export function buildImprovementReport(
             const base = wilsonInterval(e.basePass, e.baseSeen)
             const post = wilsonInterval(e.postPass, e.postSeen)
             return post.lo > base.hi
+          }),
+        }
+      : {}),
+    // P1：和 fixed 同一套区间语义，方向相反 —— 原本过、现在全败。
+    ...(sample.brokenTasks !== undefined ? { brokenTasks: sample.brokenTasks } : {}),
+    ...(sample.brokenTasks !== undefined && sample.taskEvidence !== undefined
+      ? {
+          brokenSeparated: sample.brokenTasks.filter((id) => {
+            const e = sample.taskEvidence!.find((x) => x.id === id)
+            if (!e) return false
+            const base = wilsonInterval(e.basePass, e.baseSeen)
+            const post = wilsonInterval(e.postPass, e.postSeen)
+            return base.lo > post.hi
           }),
         }
       : {}),
@@ -438,6 +462,11 @@ function formatAttempt(r: ImprovementRecord, setting?: SimSetting): string {
     const sep = r.fixedSeparated ? `（区间分离 ${r.fixedSeparated.length} 题）` : ''
     parts.push(`修好 ${r.fixedTasks.length} 题${sep}`)
   }
+  // P1：原本过、改动后全败的题。缺席（旧记录）整节不打；空数组是「测得、零回归」。
+  if (r.brokenTasks !== undefined) {
+    const sep = r.brokenSeparated ? `（区间分离 ${r.brokenSeparated.length} 题）` : ''
+    parts.push(`弄坏 ${r.brokenTasks.length} 题${sep}`)
+  }
   // 被降权的尝试**自报原因**：静默重排会让读者以为历史次序就是时间次序。
   const tier = simTier(r, setting)
   if (tier.diff.length > 0) parts.push(`⚠️ 异设置：${tier.diff.join('+')}`)
@@ -567,6 +596,7 @@ function renderSimBlockWith(
         r.attemptDiff !== undefined ||
         r.baselineFailureDigest !== undefined ||
         r.postFailureDigest !== undefined ||
+        r.brokenTasks !== undefined ||
         decisionById.has(r.id),
     )
     const ranked = priorityOrder(g.records, setting)
@@ -729,6 +759,47 @@ export function fixedSummary(records: ImprovementRecord[]): FixedSummary {
     }
     out.recordsWithInterval++
     out.separated += r.fixedSeparated.length
+  }
+  return out
+}
+
+/**
+ * `/crsi stats` 的逐题回归汇总。与 {@link fixedSummary} 同构、刻意分开：
+ * 两个读数各自独立（修好多少 ≠ 弄坏多少），合成一个净数会把「5 修 5 坏」读成 0。
+ *
+ * `broken` / `separated` 同样是**题次**，不是去重题数。
+ */
+export interface BrokenSummary {
+  recordsWithBroken: number
+  broken: number
+  recordsWithInterval: number
+  separated: number
+  noInterval: number
+  noBroken: number
+}
+
+export function brokenSummary(records: ImprovementRecord[]): BrokenSummary {
+  const out: BrokenSummary = {
+    recordsWithBroken: 0,
+    broken: 0,
+    recordsWithInterval: 0,
+    separated: 0,
+    noInterval: 0,
+    noBroken: 0,
+  }
+  for (const r of records) {
+    if (r.brokenTasks === undefined) {
+      out.noBroken++
+      continue
+    }
+    out.recordsWithBroken++
+    out.broken += r.brokenTasks.length
+    if (r.brokenSeparated === undefined) {
+      out.noInterval++
+      continue
+    }
+    out.recordsWithInterval++
+    out.separated += r.brokenSeparated.length
   }
   return out
 }

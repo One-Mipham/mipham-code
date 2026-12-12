@@ -113,6 +113,7 @@ import {
   normalizeProblemKey,
   groupImprovementsByProblem,
   fixedSummary,
+  brokenSummary,
   renderSimBlock,
   renderProblemHistory,
   SIM_MAX_ATTEMPTS,
@@ -1414,6 +1415,23 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
         (fx.noInterval > 0 ? `（${fx.noInterval} 条只有修复集）` : ''),
     )
     if (fx.noFixed > 0) lines.push(`另有 ${fx.noFixed} 条旧记录没有逐题计数（缺席 ≠ 零修复）`)
+  }
+
+  // ── 逐题回归（区间支持度）：只记录、不进任何判定（broken 不拦合并） ──
+  const bx = brokenSummary(records)
+  lines.push('')
+  lines.push('### 逐题回归（区间支持度，只记录不拦合并）')
+  if (bx.recordsWithBroken === 0) {
+    lines.push(`暂无逐题回归读数（${bx.noBroken} 条记录都没有逐题计数 —— 缺席不是「零回归」）。`)
+  } else {
+    lines.push(
+      `弄坏 ${bx.broken} 题次 · 其中区间分离 ${bx.separated} 题次（两臂 Wilson 95% 区间不相交才算）`,
+    )
+    lines.push(
+      `区间可判: ${bx.recordsWithInterval}/${bx.recordsWithBroken} 条有逐题计数` +
+        (bx.noInterval > 0 ? `（${bx.noInterval} 条只有回归集）` : ''),
+    )
+    if (bx.noBroken > 0) lines.push(`另有 ${bx.noBroken} 条旧记录没有逐题计数（缺席 ≠ 零回归）`)
   }
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──

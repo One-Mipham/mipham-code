@@ -21,6 +21,7 @@ import {
   renderSimBlock,
   renderProblemHistory,
   fixedSummary,
+  brokenSummary,
   measurementTaxSummary,
   wilsonInterval,
   improvementRate,
@@ -1166,6 +1167,151 @@ describe('fixedSummary —— /crsi stats 的逐题修复汇总', () => {
       separated: 0,
       noInterval: 0,
       noFixed: 0,
+    })
+  })
+})
+
+describe('P1 逐题回归：brokenTasks / brokenSeparated（只记录、不进判定）', () => {
+  const ev = (
+    id: string,
+    basePass: number,
+    baseSeen: number,
+    postPass: number,
+    postSeen: number,
+  ) => ({ id, basePass, baseSeen, postPass, postSeen })
+
+  it('brokenTasks 原样进记录；与 fixedTasks 各自独立', () => {
+    const r = buildImprovementReport(
+      {
+        skillName: 's',
+        baselineScores: [100],
+        postScores: [0],
+        fixedTasks: [],
+        brokenTasks: ['perf-a'],
+      },
+      ['f.md'],
+    )
+    expect(r.brokenTasks).toEqual(['perf-a'])
+    expect(r.fixedTasks).toEqual([])
+    expect(r.verdict).toBe('regressed') // 只记录不拦：verdict 仍是原来的确定性算术
+  })
+
+  it('brokenTasks 缺席 ⇒ 键不存在（旧样本不是「零回归」）', () => {
+    const r = buildImprovementReport({ skillName: 's', baselineScores: [0], postScores: [100] }, [
+      'f.md',
+    ])
+    expect('brokenTasks' in r).toBe(false)
+    expect('brokenSeparated' in r).toBe(false)
+  })
+
+  it('k=3 全翻转（3/3 → 0/3）不算区间分离；k=8 才算', () => {
+    const s3 = buildImprovementReport(
+      {
+        skillName: 's',
+        baselineScores: [100],
+        postScores: [0],
+        brokenTasks: ['perf-a'],
+        taskEvidence: [ev('perf-a', 3, 3, 0, 3)],
+      },
+      ['f.md'],
+    )
+    expect(s3.brokenSeparated).toEqual([])
+    const s8 = buildImprovementReport(
+      {
+        skillName: 's',
+        baselineScores: [100],
+        postScores: [0],
+        brokenTasks: ['perf-a'],
+        taskEvidence: [ev('perf-a', 8, 8, 0, 8)],
+      },
+      ['f.md'],
+    )
+    expect(s8.brokenSeparated).toEqual(['perf-a'])
+  })
+
+  it('没有逐题计数 ⇒ brokenSeparated 缺席（算不出区间 ≠ 零题分离）', () => {
+    const r = buildImprovementReport(
+      { skillName: 's', baselineScores: [100], postScores: [0], brokenTasks: ['perf-a'] },
+      ['f.md'],
+    )
+    expect('brokenSeparated' in r).toBe(false)
+  })
+
+  it('渲染：弄坏几题 + 区间分离数；旧记录不出现「弄坏」', () => {
+    const base = {
+      id: 'r-1',
+      timestamp: '2026-12-12T00:00:00Z',
+      skillName: 's',
+      changeSet: ['f.md'],
+      causal: true,
+      baselineScores: [100],
+      postScores: [0],
+      deltaMean: -100,
+      noise: 0,
+      minEffect: 20,
+      verdict: 'regressed' as const,
+      problemKey: 'k',
+    }
+    const withBroken: ImprovementRecord = {
+      ...base,
+      brokenTasks: ['perf-a', 'perf-b'],
+      brokenSeparated: ['perf-a'],
+    }
+    const line = renderProblemHistory([withBroken], 'k').split('\n')[1]!
+    expect(line).toContain('弄坏 2 题（区间分离 1 题）')
+
+    const old: ImprovementRecord = { ...base, fixedTasks: [] }
+    const oldLine = renderProblemHistory([old], 'k').split('\n')[1]!
+    expect(oldLine).not.toContain('弄坏')
+  })
+})
+
+describe('brokenSummary —— /crsi stats 的逐题回归汇总', () => {
+  const rec = (
+    id: string,
+    brokenTasks: string[] | undefined,
+    brokenSeparated: string[] | undefined,
+  ): ImprovementRecord => ({
+    id,
+    timestamp: '2026-11-20T00:00:00Z',
+    skillName: 's',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(brokenTasks !== undefined ? { brokenTasks } : {}),
+    ...(brokenSeparated !== undefined ? { brokenSeparated } : {}),
+  })
+
+  it('三个桶各自计数：有区间 / 有回归集无区间 / 连回归集都没有', () => {
+    const s = brokenSummary([
+      rec('a', ['x', 'y'], ['x']),
+      rec('b', ['z'], []),
+      rec('c', ['w'], undefined),
+      rec('d', undefined, undefined),
+    ])
+    expect(s).toEqual({
+      recordsWithBroken: 3,
+      broken: 4,
+      recordsWithInterval: 2,
+      separated: 1,
+      noInterval: 1,
+      noBroken: 1,
+    })
+  })
+
+  it('空台账 ⇒ 全零（不是 null、不是 NaN）', () => {
+    expect(brokenSummary([])).toEqual({
+      recordsWithBroken: 0,
+      broken: 0,
+      recordsWithInterval: 0,
+      separated: 0,
+      noInterval: 0,
+      noBroken: 0,
     })
   })
 })

@@ -678,6 +678,86 @@ describe('measureSkillDeltaRepeated — 逐题修复集', () => {
   })
 })
 
+describe('measureSkillDeltaRepeated — 逐题回归集', () => {
+  const body = (text: string) => `---\nname: safe-coding\ndescription: x\n---\n${text}`
+  const safeTasks = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding')
+
+  function partialLlm(
+    solvedBase: (id: string) => boolean,
+    solvedPost: (id: string) => boolean,
+  ): Llm {
+    return {
+      chat: async function* (req) {
+        const prompt = String(req.messages[0]?.content ?? '')
+        const task = findTaskByPrompt(prompt)!
+        const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
+        const solved = system.includes('POST') ? solvedPost : solvedBase
+        yield { type: 'usage', inputTokens: 10, outputTokens: 5 }
+        yield { type: 'text', content: solved(task.id) ? oracleAnswer(task) : '' }
+      },
+    }
+  }
+
+  it('基线过、改动后全败 ⇒ 进入 brokenTasks；同时修好的题只进 fixedTasks', async () => {
+    const broken = safeTasks[0]!.id
+    const fixed = safeTasks[1]!.id
+    const s = await measureSkillDeltaRepeated(
+      partialLlm(
+        (id) => id === broken,
+        (id) => id === fixed,
+      ),
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: body('BASE'),
+        newContent: body('POST'),
+      },
+      { k: 1 },
+    )
+    expect(s!.brokenTasks).toEqual([broken])
+    expect(s!.fixedTasks).toEqual([fixed])
+  })
+
+  it('基线本来就不过的题不算「弄坏」（它没通过过）', async () => {
+    const s = await measureSkillDeltaRepeated(
+      partialLlm(
+        () => false,
+        () => false,
+      ),
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: body('BASE'),
+        newContent: body('POST'),
+      },
+      { k: 1 },
+    )
+    expect(s!.brokenTasks).toEqual([])
+  })
+
+  it('改动后那一轮没测到的题不算「弄坏」（没量过 ≠ 坏了）', async () => {
+    const unmeasuredInPost = safeTasks[0]!.id
+    const llm: Llm = {
+      chat: async function* (req) {
+        const prompt = String(req.messages[0]?.content ?? '')
+        const task = findTaskByPrompt(prompt)!
+        const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
+        if (system.includes('POST') && task.id === unmeasuredInPost) {
+          // 零文本 + 零 usage ⇒ uncertain（仪器故障），不是答错
+          yield { type: 'text', content: '' }
+          return
+        }
+        yield { type: 'usage', inputTokens: 10, outputTokens: 5 }
+        yield { type: 'text', content: oracleAnswer(task) }
+      },
+    }
+    const s = await measureSkillDeltaRepeated(llm, {
+      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      originalContent: body('BASE'),
+      newContent: body('POST'),
+    })
+    expect(s!.brokenTasks).toEqual([])
+  })
+})
+
 describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () => {
   const body = (text: string) => `---\nname: safe-coding\ndescription: x\n---\n${text}`
   const safeTasks = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding')
