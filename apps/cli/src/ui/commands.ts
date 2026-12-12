@@ -82,6 +82,7 @@ import {
   resolveHandoffTarget,
   runHandoff,
 } from '../core/crsi-handoff'
+import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { prefilterProposal } from '../core/proposal-guard'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
 import {
@@ -1457,6 +1458,18 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 试用期：未结窗口也打出来（「开了没读数」与「从未开窗」不同形） ──
   lines.push(...formatProbationLines())
+
+  // ── 退休候选（只列不删）：教训 + 受管理规则 ──
+  // 台账数字在这里读，报表保持纯函数（与 `/crsi inventory` 同一纪律）。
+  const retirement = readRetirementEvidence()
+  const retirementRules = effs.map((r) => ({
+    ruleId: r.ruleId,
+    appliedCount: r.appliedCount,
+    successAfterCount: r.successAfterCount,
+    status: r.status,
+    lastEvaluatedAt: r.lastEvaluatedAt,
+  }))
+  lines.push('', buildRetirementReport({ ...retirement, rules: retirementRules }))
 
   return { content: lines.join('\n') }
 }

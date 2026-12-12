@@ -10,6 +10,7 @@
     "src/core/crsi-inbox.ts",
     "src/core/crsi-managed-rules.ts",
     "src/core/crsi-modify.ts",
+    "src/core/crsi-retirement.ts",
     "src/core/crsi-sandbox.ts",
     "src/core/crsi-producer.ts",
     "src/core/crsi-screener.ts",

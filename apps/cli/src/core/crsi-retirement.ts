@@ -1,0 +1,187 @@
+/**
+ * CRSI 退休候选报表 —— 只读、只列、不删。
+ *
+ * 依据：RRSI 的 pruner（2609.24972）在删除「太小/太贵/不再有用」的改动前先看一个
+ * 窗口内的证据；ACE（2510.04618）提醒别把细节压没。这里的工程化选择是**不**做自动
+ * 退休判定 —— 只把「有哪些教训、档位是谁定的、合并证据在哪、规则的有效性读数」摆出来，
+ * 让人用同一份读数做决定。
+ *
+ * 粒度边界（必须写明，否则读者会把块级读数当逐条读数）：
+ *   - `crsi-lessons.md` 不是 skill ⇒ `measureSkillDeltaRepeated` 返回 null ⇒
+ *     **lesson 级没有 ImprovementRecord**。本报表因此不编造逐条 verdict。
+ *   - 块级证据只有 handoff（整块 lessons 的配对读数），它不指向单条教训。
+ *   - 逐条证据只有**合并决定**（`decisions.jsonl` 的 `problemKey` 精确匹配）。
+ *
+ * 「未测量 ≠ 无用」：没有证据只说明没测过；删除仍需人的判断。
+ */
+import { LESSONS_FILE, extractCrsiLessonSummaries, type CrsiLessonSummary } from './crsi-producer'
+import { normalizeProblemKey, readDecisions, type CrsiDecision } from './improvement-track'
+import { MANAGED_RULES } from './crsi-managed-rules'
+import { findLessonsFile } from './crsi-inbox'
+import { readHandoffs } from './crsi-handoff'
+import { readRegularFileSync } from '../shared/regular-file'
+
+/** 块级 handoff 的最小读数 —— 只取报表要印的三格。 */
+export interface RetirementHandoff {
+  timestamp: string
+  skillName: string
+  verdict: string
+}
+
+/** 受管理规则的有效性读数（与 `RuleEffectiveness` 的同名子集）。 */
+export interface RetirementRule {
+  ruleId: string
+  appliedCount: number
+  successAfterCount: number
+  status: 'active' | 'degrading' | 'disabled'
+  lastEvaluatedAt: string
+}
+
+export interface RetirementEvidence {
+  lessons: string
+  decisions: CrsiDecision[]
+  handoffs: RetirementHandoff[]
+}
+
+export interface RetirementReportInput extends RetirementEvidence {
+  rules: RetirementRule[]
+}
+
+/**
+ * 读三份来源：lessons 文件（从 `root` 向上找）、decisions、handoffs。
+ *
+ * 两个台账读取器可注入 —— 测试不必写真实 `~/.mipham/crsi/` 台账。
+ * 找不到 lessons 文件时返回空串（报表会说「没有可列候选」），不抛。
+ */
+export function readRetirementEvidence(
+  root = process.cwd(),
+  deps: {
+    readDecisions?: () => CrsiDecision[]
+    readHandoffs?: () => RetirementHandoff[]
+  } = {},
+): RetirementEvidence {
+  const lessonsPath = findLessonsFile(root)
+  const lessons = lessonsPath ? (readRegularFileSync(lessonsPath) ?? '') : ''
+  const readDec = deps.readDecisions ?? readDecisions
+  const readHand =
+    deps.readHandoffs ??
+    (() =>
+      readHandoffs().map((h) => ({
+        timestamp: h.timestamp,
+        skillName: h.skillName,
+        verdict: h.aggregate.verdict,
+      })))
+  return { lessons, decisions: readDec(), handoffs: readHand() }
+}
+
+/**
+ * 由教训标题反推 `/crsi propose` 的 lessons 路径 `problemKey`。
+ *
+ * 生产者写的是 `## <category>: <title>`（heading），提案描述是
+ * `CRSI lesson: <category> — <title>`，`measureModification` 再对它做
+ * `normalizeProblemKey`。三处必须同一口径，否则报表会把一条明明有批准记录的
+ * 教训读成「无证据」。
+ */
+function lessonProblemKey(title: string): string | null {
+  const sep = title.indexOf(': ')
+  if (sep <= 0) return null
+  return normalizeProblemKey(`CRSI lesson: ${title.slice(0, sep)} — ${title.slice(sep + 2)}`)
+}
+
+function latestByTimestamp<T extends { timestamp: string }>(items: T[]): T | undefined {
+  return items.reduce<T | undefined>(
+    (best, item) => (!best || item.timestamp > best.timestamp ? item : best),
+    undefined,
+  )
+}
+
+/** 默认落档、常驻的排前面：成本最高且没人判过档的最该先看。 */
+function sortedLessons(summaries: CrsiLessonSummary[]): CrsiLessonSummary[] {
+  const rank = (s: CrsiLessonSummary): number =>
+    (s.severitySource === 'defaulted' ? 0 : 2) + (s.severity === 'critical' ? 0 : 1)
+  return [...summaries].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
+}
+
+function formatLesson(summary: CrsiLessonSummary, decisions: CrsiDecision[]): string {
+  const key = lessonProblemKey(summary.title)
+  const matched = key ? latestByTimestamp(decisions.filter((d) => d.problemKey === key)) : undefined
+  const source = summary.severitySource === 'defaulted' ? '默认落档' : '显式判定'
+  const evidence = matched
+    ? `${matched.decision} @ ${matched.timestamp.slice(0, 10)}` +
+      (matched.source === 'gate' ? '（闸门）' : '')
+    : '无逐条合并证据（可能经 inbox 批次或手工并入）'
+  return `- ${summary.title} — ${summary.severity}（${source}）· 合并证据: ${evidence}`
+}
+
+function formatRule(ruleId: string, eff?: RetirementRule): string {
+  if (!eff) return `- ${ruleId} — 无有效性记录（未触发过 ≠ 无用）`
+  const rate =
+    eff.appliedCount > 0 ? `${Math.round((eff.successAfterCount / eff.appliedCount) * 100)}%` : '—'
+  const statusNote = eff.status !== 'active' ? '（状态非 active）' : ''
+  return (
+    `- ${ruleId} — 应用 ${eff.appliedCount} 次 · 成功 ${eff.successAfterCount} 次（${rate}）` +
+    ` · 状态 ${eff.status} · 最近评估 ${eff.lastEvaluatedAt || '未评估'}${statusNote}`
+  )
+}
+
+/**
+ * 渲染「退休候选」段。纯函数：所有数据由调用方传入，不读盘、不下退休判定。
+ *
+ * 输出刻意分成三层，因为它们的粒度不同：
+ *   1. 块级（handoff）—— 整块 lessons 的一个读数，不指向单条；
+ *   2. 文件级（最近 lessons 决定）—— 证明合并发生过，但可能是一批；
+ *   3. 逐条（problemKey 精确匹配）—— 唯一指向单条教训的证据。
+ * 把三层压成一行会让「块级 not-better」被误读成「某条教训无效」。
+ */
+export function buildRetirementReport(input: RetirementReportInput): string {
+  const summaries = extractCrsiLessonSummaries(input.lessons)
+  const lessonDecisions = input.decisions.filter((d) => d.filePath === LESSONS_FILE)
+  const fileDecision = latestByTimestamp(lessonDecisions)
+  const handoff = latestByTimestamp(input.handoffs)
+
+  const lines: string[] = ['### 退休候选（只列不删）', '']
+  lines.push('只列候选，不删除；「未测量」≠「无用」—— 它只说明 lesson 级没有实测记录。')
+  lines.push(
+    'lesson 级不可测：`crsi-lessons.md` 不是 skill，测量路径返回 null；块级证据只有 handoff。',
+  )
+
+  if (summaries.length > 0) {
+    lines.push('')
+    lines.push(
+      handoff
+        ? `块级 handoff: ${handoff.verdict} @ ${handoff.timestamp.slice(0, 10)}` +
+            `（skill ${handoff.skillName}；整块读数，不指向单条教训）`
+        : '块级 handoff: 无记录（整块效果未测过 —— 不等于无效果）',
+    )
+    lines.push(
+      fileDecision
+        ? `最近 lessons 文件决定: ${fileDecision.decision} @ ${fileDecision.timestamp.slice(0, 10)}` +
+            `（${fileDecision.description ?? '无描述'}）`
+        : '最近 lessons 文件决定: 无记录（可能从未经闸门合并）',
+    )
+    lines.push('')
+    for (const summary of sortedLessons(summaries)) {
+      lines.push(formatLesson(summary, input.decisions))
+    }
+  } else {
+    lines.push('')
+    lines.push('没有可列候选：教训文件为空或未找到。')
+  }
+
+  lines.push('')
+  lines.push('受管理规则（只列不删）：')
+  if (MANAGED_RULES.length === 0) {
+    lines.push('- 无受管理规则')
+  } else {
+    for (const rule of MANAGED_RULES) {
+      lines.push(
+        formatRule(
+          rule.id,
+          input.rules.find((r) => r.ruleId === rule.id),
+        ),
+      )
+    }
+  }
+
+  return lines.join('\n')
+}

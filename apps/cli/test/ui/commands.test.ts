@@ -1561,6 +1561,7 @@ const h = vi.hoisted(() => ({
   produceCrossoverProposal: vi.fn(),
   produceRuleProposal: vi.fn(),
   readPendingLessons: vi.fn(),
+  readRetirementEvidence: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => ({
@@ -1609,6 +1610,19 @@ vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
       h.readPendingLessons.getMockImplementation()
         ? h.readPendingLessons(...a)
         : actual.readPendingLessons(...a),
+  }
+})
+
+vi.mock('../../src/core/crsi-retirement', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-retirement')>()
+  return {
+    ...actual,
+    // 默认走真身（读真实 lessons 文件也只影响输出文本，不影响其它断言）；
+    // 只有显式 mockReturnValue 的用例才被代理，避免真实仓库文件漂移进测试。
+    readRetirementEvidence: (...a: Parameters<typeof actual.readRetirementEvidence>) =>
+      h.readRetirementEvidence.getMockImplementation()
+        ? h.readRetirementEvidence(...a)
+        : actual.readRetirementEvidence(...a),
   }
 })
 
@@ -3205,6 +3219,28 @@ describe('/crsi propose --pending', () => {
     const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending'])
     expect(result.content).toContain('没有待并入的教训')
     expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 退休候选（只列不删）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的退休候选段', () => {
+  it('把 readRetirementEvidence 的结果接进报告', async () => {
+    h.readRetirementEvidence.mockReturnValue({
+      lessons: '## timeout: 合成教训\n\n- 建议: 加 timeout\n- 严重度: critical\n',
+      decisions: [],
+      handoffs: [],
+    })
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 退休候选（只列不删）')
+      expect(content).toContain('timeout: 合成教训')
+      expect(content).toContain('无有效性记录（未触发过 ≠ 无用）')
+    } finally {
+      h.readRetirementEvidence.mockReset()
+    }
   })
 })
 
