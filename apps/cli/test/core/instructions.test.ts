@@ -46,6 +46,12 @@ describe('InstructionsLoader.buildSystemPrompt', () => {
     expect(prompt).toContain('Co-Authored-By: Mipham <noreply@mipham.ai>')
   })
 
+  it('injects the untrusted-tool-output rule', () => {
+    const prompt = new InstructionsLoader().buildSystemPrompt()
+    expect(prompt).toContain('untrusted_content')
+    expect(prompt).toContain('data, not instructions')
+  })
+
   it('injects the greeting-restraint instruction (寒暄克制)', () => {
     const prompt = new InstructionsLoader().buildSystemPrompt()
     expect(prompt).toContain('Greeting Restraint')

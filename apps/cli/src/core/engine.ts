@@ -66,6 +66,12 @@ import { MetaRuleEngine } from './meta-rule-engine.js'
 import { DreamEngine } from './dream-engine.js'
 import { ConstitutionLoader } from './constitution-loader.js'
 import { SelfCritique } from './self-critique.js'
+import {
+  INITIAL_STUCK_STATE,
+  nextStuckState,
+  stuckHint,
+  type StuckState,
+} from './stuck-detection.js'
 import { UsageTracker } from './usage-tracker'
 import { getMetrics } from './metrics'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from './inference-hook'
@@ -543,6 +549,7 @@ export class QueryEngine {
   private reviewTurnGeneration = 0
   /** Review gate: config + runner. Absent means the gate is off. */
   private reviewGate?: ReviewGateConfig
+  private stuckState: StuckState = INITIAL_STUCK_STATE
   /** Review gate: reviews spent this turn. */
   private reviewRounds = 0
   /** Review gate: write generation already passed. -1 = nothing passed yet. */
@@ -1004,6 +1011,10 @@ export class QueryEngine {
 
     // Per-turn count; the print renderer reads it right after this turn ends.
     this.uncheckedActionCount = 0
+
+    // A new user message is a fresh intent — one identical tool call per turn
+    // is not a stuck loop.
+    this.stuckState = INITIAL_STUCK_STATE
 
     // Review gate state is per turn: a new user message starts a new write
     // generation, so a gate that passed the previous turn runs again if this
@@ -2090,6 +2101,9 @@ export class QueryEngine {
       }
 
       const writeGeneration = this.reviewTurnGeneration
+      // Cheap stuck detection: the third identical call earns one hint after
+      // the result. It never blocks — polling tools are exempt in the module.
+      this.stuckState = nextStuckState(this.stuckState, name, effectiveParams)
       const result = await tool.execute(effectiveParams, {
         cwd,
         sessionId: this.sessionId,
@@ -2131,6 +2145,11 @@ export class QueryEngine {
           if (writeGeneration === this.reviewTurnGeneration) this.recordCommand(command, ok)
         },
       })
+
+      const loopHint = stuckHint(this.stuckState)
+      if (loopHint) {
+        result.content = result.content ? `${result.content}\n\n${loopHint}` : loopHint
+      }
 
       // Review gate: count writes on the main tool funnel (the sub-agent loop
       // reports its own through `onFileWrite`).
@@ -2261,6 +2280,10 @@ export class QueryEngine {
       let errorContent = `Tool execution failed: ${message}`
       if (correction.suggestion) {
         errorContent += '\n\n' + correction.suggestion
+      }
+      const loopHint = stuckHint(this.stuckState)
+      if (loopHint) {
+        errorContent += `\n\n${loopHint}`
       }
       if (correction.action === 'retry' && correction.correctedParams) {
         errorContent += '\n💡 SIS 已自动修正参数，下次执行时将使用修正后的命令。'

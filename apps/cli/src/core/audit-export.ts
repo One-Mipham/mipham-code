@@ -16,6 +16,7 @@
  * stored on disk.
  */
 
+import { createHash } from 'node:crypto'
 import { interruptedCallNotice, type SessionEvent } from './session-log'
 import type { ClassifierRulingRecord } from './permission-audit'
 import type { CostResult } from '../providers/pricing'
@@ -64,6 +65,22 @@ export interface AuditReport {
     note: string
     rulings: ClassifierRulingRecord[]
   }
+  /**
+   * The session's change receipt: what it mutated, and which of those mutations
+   * it can undo. `rewinds` restores conversation state; `compactions` rewrites
+   * it and is **not** a rollback — the two are counted apart for that reason.
+   */
+  changes: {
+    fileWrites: number
+    rewinds: number
+    compactions: number
+  }
+  /**
+   * Context injected into the model, by source (`rules`, `lsp-diagnostics`,
+   * `agent:*`, …). The text itself is never copied — only a digest, so a reader
+   * can tell whether the same rules stayed in force or changed mid-session.
+   */
+  instructions: AuditInstructionSummary[]
   /** `null` = this source never measured usage — not the same as measured zero. */
   usage: UsageSummary | null
   cost: AuditCost
@@ -92,6 +109,15 @@ export function rulingsInWindow(
     const at = Date.parse(r.at)
     return Number.isFinite(at) && at >= fromMs && at <= toMs
   })
+}
+
+export interface AuditInstructionSummary {
+  source: string
+  injections: number
+  /** sha256 (first 16 hex) of the most recent injected text. */
+  digest: string
+  /** Distinct digests seen for this source; `> 1` means the text changed mid-session. */
+  variants: number
 }
 
 export interface FoldedUsage {
@@ -167,6 +193,11 @@ export function foldUsageSnapshots(events: SessionEvent[]): FoldedUsage | null {
 
 const UNNAMED = '(unnamed tool)'
 const UNMATCHED = '(unmatched tool)'
+const WRITE_TOOLS = new Set(['Write', 'Edit'])
+
+function digestText(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16)
+}
 
 export function summarizeAudit(input: {
   events: SessionEvent[]
@@ -188,6 +219,10 @@ export function summarizeAudit(input: {
   let unknownOutcome = 0
   let userMessages = 0
   let assistantMessages = 0
+  let fileWrites = 0
+  let rewinds = 0
+  let compactions = 0
+  const injections = new Map<string, { injections: number; digests: Set<string>; last: string }>()
   let firstAt: number | null = null
   let lastAt: number | null = null
   let permissionMode: string | null = null
@@ -203,6 +238,7 @@ export function summarizeAudit(input: {
   const bumpCall = (name: unknown, id: unknown) => {
     const safeName = typeof name === 'string' && name.length > 0 ? name : UNNAMED
     calls++
+    if (WRITE_TOOLS.has(safeName)) fileWrites++
     bucket(safeName).calls++
     if (typeof id === 'string' && id.length > 0) idToName.set(id, safeName)
   }
@@ -257,6 +293,26 @@ export function summarizeAudit(input: {
         }
         break
       }
+      case 'rewind':
+        rewinds++
+        break
+      case 'compaction/summary':
+      case 'compaction/rewrite':
+        compactions++
+        break
+      case 'context/inject': {
+        const text = typeof event.text === 'string' ? event.text : ''
+        const digest = digestText(text)
+        const entry = injections.get(event.source)
+        if (entry) {
+          entry.injections++
+          entry.digests.add(digest)
+          entry.last = digest
+        } else {
+          injections.set(event.source, { injections: 1, digests: new Set([digest]), last: digest })
+        }
+        break
+      }
       default:
         break
     }
@@ -277,6 +333,15 @@ export function summarizeAudit(input: {
     },
     messages: { user: userMessages, assistant: assistantMessages },
     tools: { calls, failures, unknownOutcome, byName: sorted },
+    changes: { fileWrites, rewinds, compactions },
+    instructions: [...injections.entries()]
+      .map(([source, entry]) => ({
+        source,
+        injections: entry.injections,
+        digest: entry.last,
+        variants: entry.digests.size,
+      }))
+      .sort((a, b) => b.injections - a.injections || a.source.localeCompare(b.source)),
     permission: {
       ledger: '~/.mipham/permission-audit.jsonl',
       note: PERMISSION_LEDGER_NOTE,
@@ -289,6 +354,10 @@ export function summarizeAudit(input: {
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = { USD: '$', CNY: '¥' }
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
 
 function formatCost(cost: AuditCost): string {
   switch (cost.kind) {
@@ -316,6 +385,10 @@ export function formatAuditSummary(report: AuditReport, path: string): string {
     `Session: ${report.session.name ? `${report.session.name} ` : ''}(${report.session.id}) · ${report.session.provider}/${report.session.model}${report.session.permissionMode ? ` · mode ${report.session.permissionMode}` : ''}`,
     `Events: ${report.session.events} · messages ${report.messages.user} user / ${report.messages.assistant} assistant`,
     `Tools: ${report.tools.calls} calls · ${report.tools.failures} failures${report.tools.unknownOutcome > 0 ? ` · ${report.tools.unknownOutcome} outcome unknown` : ''}`,
+    `Changes: ${plural(report.changes.fileWrites, 'file write')} · ${plural(report.changes.rewinds, 'rewind')} · ${plural(report.changes.compactions, 'compaction')}`,
+    ...(report.instructions.length > 0
+      ? [`Context: ${report.instructions.map((i) => `${i.source} ×${i.injections}`).join(', ')}`]
+      : []),
     `Permission: ${allowed} allowed · ${denied} denied (${report.permission.note})`,
     report.usage === null
       ? 'Usage: not measured — the source carries no usage snapshots (they are written when each turn finishes, errors and interrupts included)'

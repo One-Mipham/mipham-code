@@ -156,6 +156,8 @@ describe('WebFetch tool execution', () => {
     expect(result.content).toContain('World')
     // HTML tags should be converted to markdown (h1 → # heading)
     expect(result.content).not.toContain('<h1>')
+    expect(result.content.startsWith('<untrusted_content source="web-fetch">')).toBe(true)
+    expect(result.content.endsWith('</untrusted_content>')).toBe(true)
   })
 
   it('sends User-Agent header', async () => {
@@ -505,6 +507,35 @@ describe('WebSearch tool execution', () => {
   it('passes query correctly to response', async () => {
     const result = await webSearchTool.execute({ query: 'TypeScript decorators' }, ctx)
     expect(result.content).toContain('TypeScript decorators')
+  })
+
+  it('wraps result blocks in the untrusted-content boundary', async () => {
+    const prevKey = process.env.BRAVE_API_KEY
+    process.env.BRAVE_API_KEY = 'test-key'
+    const realFetch = globalThis.fetch
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Map(),
+      json: () =>
+        Promise.resolve({
+          web: {
+            results: [{ title: 'Result', url: 'https://result.example.com', description: 'Body' }],
+          },
+        }),
+    }) as unknown as typeof fetch
+    try {
+      const result = await webSearchTool.execute({ query: 'wrapped' }, ctx)
+      expect(result.success).toBe(true)
+      expect(result.content).toContain('<untrusted_content source="web-search">')
+      expect(result.content).toContain('https://result.example.com')
+      expect(result.content.endsWith('</untrusted_content>')).toBe(true)
+    } finally {
+      globalThis.fetch = realFetch
+      if (prevKey === undefined) delete process.env.BRAVE_API_KEY
+      else process.env.BRAVE_API_KEY = prevKey
+    }
   })
 
   it('times out a response body that stalls after the headers arrive', async () => {

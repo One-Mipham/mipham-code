@@ -411,3 +411,82 @@ describe('summarizeAudit — 会话费用帽状态', () => {
     expect(formatAuditSummary(report, '/tmp/x.json')).not.toContain('Cost cap')
   })
 })
+
+describe('summarizeAudit — 变更回执（这次会话改了什么、什么能撤回）', () => {
+  const base = {
+    rulings: [],
+    usage: usage(),
+    cost: { kind: 'no-price' as const },
+    meta: meta(),
+  }
+
+  it('写类工具调用两种事件形状都数；读类不算', () => {
+    const events: SessionEvent[] = [
+      { type: 'tool/call', at: T0, id: 'w1', name: 'Write', input: { file_path: '/repo/a' } },
+      {
+        type: 'assistant/message',
+        at: T0 + 1,
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'e1', name: 'Edit', input: {} },
+            { type: 'tool_use', id: 'r1', name: 'Read', input: {} },
+            { type: 'tool_use', id: 'b1', name: 'Bash', input: {} },
+          ],
+        },
+      },
+    ]
+    const report = summarizeAudit({ ...base, events })
+    expect(report.changes.fileWrites).toBe(2)
+  })
+
+  it('回退与压缩分开计数：回退能还原，压缩不能', () => {
+    const events: SessionEvent[] = [
+      { type: 'rewind', at: T0, messages: [] },
+      { type: 'compaction/summary', at: T0 + 1, summary: 's', replacedCount: 1 },
+      { type: 'compaction/rewrite', at: T0 + 2, messages: [] },
+    ]
+    const report = summarizeAudit({ ...base, events })
+    expect(report.changes.rewinds).toBe(1)
+    expect(report.changes.compactions).toBe(2)
+  })
+
+  it('注入的上下文按来源计数，文本只留摘要，不留正文', () => {
+    const events: SessionEvent[] = [
+      { type: 'context/inject', at: T0, source: 'rules', text: 'rule set A' },
+      { type: 'context/inject', at: T0 + 1, source: 'rules', text: 'rule set A' },
+      { type: 'context/inject', at: T0 + 2, source: 'lsp-diagnostics', text: 'diag' },
+    ]
+    const report = summarizeAudit({ ...base, events })
+    const rules = report.instructions.find((i) => i.source === 'rules')
+    expect(rules).toMatchObject({ injections: 2, variants: 1 })
+    expect(report.instructions.map((i) => i.source)).toEqual(['rules', 'lsp-diagnostics'])
+    expect(JSON.stringify(report)).not.toContain('rule set A')
+  })
+
+  it('同一来源的文本中途换了，variants 说出这一点（摘要随之更新）', () => {
+    const events: SessionEvent[] = [
+      { type: 'context/inject', at: T0, source: 'rules', text: 'A' },
+      { type: 'context/inject', at: T0 + 1, source: 'rules', text: 'B' },
+    ]
+    const report = summarizeAudit({ ...base, events })
+    const rules = report.instructions[0]!
+    expect(rules.variants).toBe(2)
+    expect(rules.digest).toHaveLength(16)
+  })
+
+  it('人读摘要带出回执与注入行；没有注入就不印空行', () => {
+    const withInject: SessionEvent[] = [
+      { type: 'tool/call', at: T0, id: 'w1', name: 'Write', input: {} },
+      { type: 'rewind', at: T0 + 1, messages: [] },
+      { type: 'context/inject', at: T0 + 2, source: 'rules', text: 'A' },
+    ]
+    const report = summarizeAudit({ ...base, events: withInject })
+    const text = formatAuditSummary(report, '/tmp/x.json')
+    expect(text).toContain('Changes: 1 file write · 1 rewind')
+    expect(text).toContain('Context: rules ×1')
+
+    const empty = summarizeAudit({ ...base, events: [] })
+    expect(formatAuditSummary(empty, '/tmp/x.json')).not.toContain('Context:')
+  })
+})

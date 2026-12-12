@@ -1,5 +1,6 @@
 import type { ToolDefinition } from '../../shared/index.ts'
 import { McpClient } from '../../mcp/client'
+import { wrapUntrustedContent } from '../../security/untrusted'
 
 export const mcpTool: ToolDefinition = {
   name: 'MCP',
@@ -66,10 +67,12 @@ export const mcpTool: ToolDefinition = {
       })
       .join('\n')
 
+    const payload = text || '(empty result)'
+    const wrapped = wrapUntrustedContent(`mcp:${server}`, payload)
     return {
       success: !result.isError,
-      content: text || '(empty result)',
-      error: result.isError ? text : undefined,
+      content: wrapped,
+      error: result.isError ? wrapped : undefined,
     }
   },
 }

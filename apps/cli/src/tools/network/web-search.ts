@@ -1,4 +1,5 @@
 import type { ToolDefinition } from '../../shared/index.ts'
+import { wrapUntrustedContent } from '../../security/untrusted'
 
 /**
  * Brave Search API integration.
@@ -188,7 +189,7 @@ export const webSearchTool: ToolDefinition = {
           `── Web Search: "${query}" ──`,
           `${filtered.length} result(s)`,
           '',
-          formatted,
+          wrapUntrustedContent('web-search', formatted),
           '',
           rawResults.length > filtered.length
             ? `(${rawResults.length - filtered.length} result(s) filtered by domain rules)`

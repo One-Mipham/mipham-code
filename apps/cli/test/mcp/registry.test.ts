@@ -345,6 +345,8 @@ describe('mcp/registry', () => {
       const result = await echoTool.execute({ message: 'hello' }, {} as any)
       expect(result.success).toBe(true)
       expect(result.content).toContain('Echo: hello')
+      expect(result.content).toContain('<untrusted_content source="mcp:test-srv">')
+      expect(result.content.endsWith('</untrusted_content>')).toBe(true)
     })
 
     it('waits out a server that is still handshaking instead of failing the call', async () => {
@@ -611,7 +613,8 @@ describe('MCP structuredContent', () => {
       registerMcpServerTools('struct-srv2', toolsMap)
       const tool = toolsMap.get('mcp__struct-srv2__echo')!
       const result = await tool.execute({ message: 'x' }, {} as any)
-      expect(result.content).toBe('(empty result)')
+      expect(result.content).toContain('(empty result)')
+      expect(result.content).toContain('<untrusted_content source="mcp:struct-srv2">')
     } finally {
       spy.mockRestore()
     }

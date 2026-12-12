@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '../../shared/index.ts'
 import { PACKAGE_VERSION } from '../../shared/package-info'
 import { validateUrl } from '../../security/url'
+import { wrapUntrustedContent } from '../../security/untrusted'
 
 // ── In-memory cache (15-min TTL per URL) ──
 
@@ -379,7 +380,10 @@ export const webFetchTool: ToolDefinition = {
     if (cached) {
       return {
         success: true,
-        content: withOffsetNotice(cached.content, offset, prompt, url, cached.complete),
+        content: wrapUntrustedContent(
+          'web-fetch',
+          withOffsetNotice(cached.content, offset, prompt, url, cached.complete),
+        ),
         metadata: { cached: true, url, offset },
       }
     }
@@ -482,11 +486,12 @@ export const webFetchTool: ToolDefinition = {
       setCache(url, content.slice(0, MAX_RETURN_CHARS), complete)
 
       const rendered = withOffsetNotice(content, offset, prompt, url, complete)
+      const body = raw.truncated
+        ? `${rendered}\n\n... (truncated: response body exceeded ${MAX_BODY_BYTES / (1024 * 1024)} MB and was not read further)`
+        : rendered
       return {
         success: true,
-        content: raw.truncated
-          ? `${rendered}\n\n... (truncated: response body exceeded ${MAX_BODY_BYTES / (1024 * 1024)} MB and was not read further)`
-          : rendered,
+        content: wrapUntrustedContent('web-fetch', body),
         metadata: {
           url,
           offset,

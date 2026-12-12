@@ -10,6 +10,7 @@ import type { ToolDefinition as McpToolDefinition, ToolCallResult } from './type
 import type { ToolDefinition, ToolResult, ToolContext } from '../shared/types'
 import { McpClient } from './client'
 import { capMcpText } from './instructions'
+import { wrapUntrustedContent } from '../security/untrusted'
 import { createT } from '../i18n-core/t'
 import enUS from '../i18n-core/locales/en-US.json'
 import zhCN from '../i18n-core/locales/zh-CN.json'
@@ -238,10 +239,12 @@ export function convertMcpTool(serverName: string, mcpTool: McpToolDefinition): 
           ? JSON.stringify(result.structuredContent, null, 2)
           : ''
 
+      const payload = text || structured || '(empty result)'
+      const wrapped = wrapUntrustedContent(`mcp:${serverName}`, payload)
       return {
         success: !result.isError,
-        content: text || structured || '(empty result)',
-        error: result.isError ? text || structured : undefined,
+        content: wrapped,
+        error: result.isError ? wrapped : undefined,
       }
     },
   }
