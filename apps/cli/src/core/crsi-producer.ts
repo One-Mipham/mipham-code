@@ -47,6 +47,12 @@ export interface CrsiSignal {
    * working/invocation/checker 待 ②③ 落地后由对应信号源产出。
    */
   component?: MemoryComponent
+  /**
+   * 同一 `category|title` 被观察到的次数（跨 persist 调用累计）。
+   * 缺席 = 旧记录（按 1 计）；`crsi-inbox.appendSignals` 是唯一写者。
+   * 入库门槛读它：单次观测只留在收件箱，达到门槛才渲染成 pending 教训。
+   */
+  occurrences?: number
 }
 
 const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 }

@@ -12,12 +12,28 @@ import {
   pendingToInsights,
   insightsToSignals,
   splitLessonBlocks,
+  readySignals,
+  belowThresholdSignals,
+  signalOccurrences,
+  MIN_SIGNAL_OCCURRENCES,
   MAX_PENDING_LESSONS,
 } from '../../src/core/crsi-inbox'
 import type { CrsiSignal } from '../../src/core/crsi-producer'
 
-function signal(category: string, title: string, severity = 'warning'): CrsiSignal {
-  return { category, title, severity, suggestion: `fix ${title}`, evidence: [`evidence: ${title}`] }
+function signal(
+  category: string,
+  title: string,
+  severity = 'warning',
+  occurrences?: number,
+): CrsiSignal {
+  return {
+    category,
+    title,
+    severity,
+    suggestion: `fix ${title}`,
+    evidence: [`evidence: ${title}`],
+    ...(occurrences !== undefined ? { occurrences } : {}),
+  }
 }
 
 let dir: string
@@ -28,13 +44,39 @@ beforeEach(() => {
 const inbox = () => join(dir, 'signal-inbox.jsonl')
 const pending = () => join(dir, 'pending-lessons.md')
 
-describe('appendSignals —— 自动采集且幂等', () => {
+describe('appendSignals —— 自动采集、幂等且计数', () => {
   it('按 category|title 去重，返回本次新增条数', () => {
     expect(appendSignals([signal('timeout', 'A'), signal('tool-params', 'B')], inbox())).toBe(2)
 
     // 同一信号再来一次不重复；新信号照收。
     expect(appendSignals([signal('timeout', 'A'), signal('search', 'C')], inbox())).toBe(1)
     expect(readSignals(inbox()).map((s) => s.title)).toEqual(['A', 'B', 'C'])
+  })
+
+  it('重复信号原地递增 occurrences，不新增行（返回 0 个新键）', () => {
+    expect(appendSignals([signal('timeout', 'A')], inbox())).toBe(1)
+    expect(appendSignals([signal('timeout', 'A')], inbox())).toBe(0)
+    expect(appendSignals([signal('timeout', 'A')], inbox())).toBe(0)
+
+    const signals = readSignals(inbox())
+    expect(signals).toHaveLength(1)
+    expect(signalOccurrences(signals[0]!)).toBe(3)
+    expect(readFileSync(inbox(), 'utf-8').trim().split('\n')).toHaveLength(1)
+  })
+
+  it('旧记录没有 occurrences ⇒ 按 1 计（不是 0）', () => {
+    writeFileSync(
+      inbox(),
+      JSON.stringify({
+        category: 'timeout',
+        title: 'old',
+        severity: 'warning',
+        suggestion: 's',
+        evidence: [],
+      }) + '\n',
+      { mode: 0o600 },
+    )
+    expect(signalOccurrences(readSignals(inbox())[0]!)).toBe(1)
   })
 
   it('文件权限 0600 —— 信号里带工具错误原文', () => {
@@ -53,10 +95,10 @@ describe('appendSignals —— 自动采集且幂等', () => {
   })
 })
 
-describe('pendingLessonsMarkdown —— 派生视图', () => {
+describe('pendingLessonsMarkdown —— 派生视图（单次观测不渲染）', () => {
   it('已并入 lessons 的教训不再出现，其余按入箱顺序渲染', () => {
     const md = pendingLessonsMarkdown(
-      [signal('timeout', 'A'), signal('search', 'B')],
+      [signal('timeout', 'A', 'warning', 2), signal('search', 'B', 'warning', 2)],
       '## timeout: A\n\n- 建议: 已并入\n',
       '2026-11-26T00:00:00.000Z',
     )
@@ -66,9 +108,31 @@ describe('pendingLessonsMarkdown —— 派生视图', () => {
     expect(md).toContain('CRSI inbox (auto-collected)')
   })
 
+  it('单次观测不渲染；达到门槛才渲染', () => {
+    const md = pendingLessonsMarkdown(
+      [signal('timeout', 'single'), signal('search', 'twice', 'warning', 2)],
+      '',
+      '2026-11-26T00:00:00.000Z',
+    )
+    expect(md).not.toContain('## timeout: single')
+    expect(md).toContain('## search: twice')
+  })
+
+  it('显式 minOccurrences: 1 可让单次观测通过（人工/测试路径）', () => {
+    const md = pendingLessonsMarkdown(
+      [signal('timeout', 'single')],
+      '',
+      '2026-11-26T00:00:00.000Z',
+      {
+        minOccurrences: 1,
+      },
+    )
+    expect(md).toContain('## timeout: single')
+  })
+
   it('同一标题重复出现只渲染一次', () => {
     const md = pendingLessonsMarkdown(
-      [signal('timeout', 'A'), signal('timeout', 'A')],
+      [signal('timeout', 'A', 'warning', 2), signal('timeout', 'A', 'warning', 2)],
       '',
       '2026-11-26T00:00:00.000Z',
     )
@@ -77,7 +141,7 @@ describe('pendingLessonsMarkdown —— 派生视图', () => {
 
   it(`单次最多 ${MAX_PENDING_LESSONS} 条`, () => {
     const many = Array.from({ length: MAX_PENDING_LESSONS + 3 }, (_, i) =>
-      signal('timeout', `T${i}`),
+      signal('timeout', `T${i}`, 'warning', 2),
     )
     const md = pendingLessonsMarkdown(many, '', '2026-11-26T00:00:00.000Z')
     expect(md.match(/^## /gm)).toHaveLength(MAX_PENDING_LESSONS)
@@ -96,9 +160,12 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     return root
   }
 
-  it('把收件箱渲染成 pending 文件；并入后再跑会收缩', () => {
+  it('把达到门槛的收件箱信号渲染成 pending；并入后再跑会收缩', () => {
     const root = makeRepo('# Lessons\n')
-    appendSignals([signal('timeout', 'A'), signal('search', 'B')], inbox())
+    appendSignals([signal('timeout', 'A')], inbox())
+    appendSignals([signal('timeout', 'A')], inbox())
+    appendSignals([signal('search', 'B')], inbox())
+    appendSignals([signal('search', 'B')], inbox())
 
     const first = refreshPendingLessons(root, {
       inboxPath: inbox(),
@@ -106,6 +173,7 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
       timestamp: '2026-11-26T00:00:00.000Z',
     })
     expect(first.total).toBe(2)
+    expect(first.belowThreshold).toBe(0)
     expect(readPendingLessons(pending())).toContain('## timeout: A')
 
     // 人批准合并了 A：下一次启动重新派生，只剩 B。
@@ -121,6 +189,20 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     expect(second.total).toBe(1)
     expect(readPendingLessons(pending())).not.toContain('## timeout: A')
     expect(readPendingLessons(pending())).toContain('## search: B')
+  })
+
+  it('单次观测不进 pending；belowThreshold 计数（不是静默丢弃）', () => {
+    const root = makeRepo('# Lessons\n')
+    appendSignals([signal('timeout', 'A')], inbox())
+
+    const result = refreshPendingLessons(root, {
+      inboxPath: inbox(),
+      pendingPath: pending(),
+      timestamp: '2026-11-26T00:00:00.000Z',
+    })
+    expect(result.total).toBe(0)
+    expect(result.belowThreshold).toBe(1)
+    expect(readPendingLessons(pending())).not.toContain('## timeout: A')
   })
 
   // P2 的安全不变量：自动化的是**产出**，不是**合并**。刷新只读 lessons 文件做去重，
@@ -179,6 +261,24 @@ describe('insightsToSignals / splitLessonBlocks', () => {
     expect(blocks).toHaveLength(2)
     expect(blocks[0]!.trimEnd()).toBe('## a: A\n\n- 建议: x')
     expect(blocks[1]!.trimEnd()).toBe('## b: B\n\n- 建议: y')
+  })
+})
+
+describe('readySignals / belowThresholdSignals —— 入库门槛的纯函数', () => {
+  it('occurrences 缺席按 1 计；默认门槛 2', () => {
+    const all = [
+      signal('timeout', 'one'),
+      signal('search', 'two', 'warning', 2),
+      signal('tool-params', 'three', 'warning', 3),
+    ]
+    expect(MIN_SIGNAL_OCCURRENCES).toBe(2)
+    expect(readySignals(all).map((s) => s.title)).toEqual(['two', 'three'])
+    expect(belowThresholdSignals(all, '').map((s) => s.title)).toEqual(['one'])
+  })
+
+  it('belowThresholdSignals 排除已并入 lessons 的标题', () => {
+    const all = [signal('timeout', 'one'), signal('search', 'two')]
+    expect(belowThresholdSignals(all, '## timeout: one\n')).toEqual([all[1]])
   })
 })
 

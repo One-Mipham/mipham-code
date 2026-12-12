@@ -7,7 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { formatLoopRows } from '../../src/commands/autoloop-journal'
@@ -3205,6 +3205,43 @@ describe('/crsi propose --pending', () => {
     const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending'])
     expect(result.content).toContain('没有待并入的教训')
     expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// P2 单信号门槛：plain propose 只吃达到门槛的收件箱信号
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi propose 的收件箱门槛', () => {
+  const line = (occurrences: number) =>
+    JSON.stringify({
+      category: 'timeout',
+      title: '单次观测夹具',
+      severity: 'warning',
+      suggestion: 's',
+      evidence: ['e'],
+      occurrences,
+    }) + '\n'
+
+  it('occurrences=1 不进 plain propose；=2 才进', async () => {
+    const { signalInboxPath } = await import('../../src/core/crsi-inbox')
+    const path = signalInboxPath()
+    mkdirSync(dirname(path), { recursive: true })
+    try {
+      writeFileSync(path, line(1), { mode: 0o600 })
+      h.produceCrsiProposal.mockClear()
+      await getCommand('/crsi propose')!(mkProseCtx(), [])
+      const once = h.produceCrsiProposal.mock.calls[0]![0] as { description: string }[]
+      expect(once.some((i) => i.description === '单次观测夹具')).toBe(false)
+
+      writeFileSync(path, line(2), { mode: 0o600 })
+      h.produceCrsiProposal.mockClear()
+      await getCommand('/crsi propose')!(mkProseCtx(), [])
+      const twice = h.produceCrsiProposal.mock.calls[0]![0] as { description: string }[]
+      expect(twice.some((i) => i.description === '单次观测夹具')).toBe(true)
+    } finally {
+      rmSync(path, { force: true })
+    }
   })
 })
 

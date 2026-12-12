@@ -69,6 +69,7 @@ import {
   findLessonsFile,
   readPendingLessons,
   readSignals,
+  readySignals,
   splitLessonBlocks,
   pendingToInsights,
 } from '../core/crsi-inbox'
@@ -1819,9 +1820,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
 
   // 本次会话的洞察 + 收件箱里的历史信号：重启后 `accumulatedInsights` 为空，
   // 但收件箱不会 —— 否则「学习」仍然要求失败与 propose 发生在同一个进程里。
+  // P2：收件箱这一路只吃**达到门槛**的信号；单次观测留在收件箱等下次复现。
+  // 本次会话的洞察不走门槛 —— 那是用户显式执行 propose 时手上的现场证据。
   const insights = [
     ...(ctx.engine.getAutoMemory?.()?.accumulatedInsights ?? []),
-    ...pendingToInsights(readSignals()),
+    ...pendingToInsights(readySignals(readSignals())),
   ]
   let metaRules: Parameters<typeof produceCrsiProposal>[1] = []
   try {
@@ -1847,7 +1850,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   if (args[0] === '--pending') {
     const pendingContent = readPendingLessons()
     if (!pendingContent.trim()) {
-      return { content: '没有待并入的教训 —— 收件箱为空，或它们都已并入 crsi-lessons.md。' }
+      return {
+        content:
+          '没有待并入的教训 —— 收件箱为空、它们都已并入 crsi-lessons.md，' +
+          '或只有单次观测未达门槛（同一信号再次出现后才会提议）。',
+      }
     }
 
     const { existsSync, readFileSync } = await import('node:fs')

@@ -7,10 +7,12 @@
  *
  * 本模块把这条链拆成两段：
  *   1. **采集**（`appendSignals`）：每轮 `persist()` 把 autoApplicable 信号同步落盘
- *      到 `~/.mipham/crsi/signal-inbox.jsonl`（0600，按 category|title 幂等去重）。
- *   2. **产出**（`refreshPendingLessons`）：CLI 启动时把收件箱里**尚未并入**的信号
- *      渲染成 `~/.mipham/crsi/pending-lessons.md`。这是一份**派生视图** ——
- *      每次从「收件箱 − 已并入」重算，所以合并后会自动收缩，不需要谁去删。
+ *      到 `~/.mipham/crsi/signal-inbox.jsonl`（0600，按 category|title 幂等去重，
+ *      并累计 `occurrences`）。
+ *   2. **产出**（`refreshPendingLessons`）：CLI 启动时把收件箱里**尚未并入且达到
+ *      入库门槛**的信号渲染成 `~/.mipham/crsi/pending-lessons.md`。单次观测只留在
+ *      收件箱等下一次复现 —— 不是永久丢弃，也不是静默跳过（`belowThreshold` 会报数）。
+ *      这是一份**派生视图** —— 每次从「收件箱 − 已并入」重算，所以合并后会自动收缩。
  *
  * 边界：本模块**只产出候选**，不碰 `crsi-lessons.md` 本体。并入仍走
  * `/crsi propose --pending` → 沙箱 gate → 人类批准/拒绝。自动化的只是「产出」，
@@ -28,10 +30,45 @@ import {
 import type { CrsiInsight } from './auto-memory'
 import { miphamHome } from './paths'
 import { atomicWriteFileSync } from '../shared/atomic-write'
-import { appendRegularFileSync, readRegularFileSync } from '../shared/regular-file'
+import { readRegularFileSync } from '../shared/regular-file'
 
 /** 单次最多渲染多少条 —— 一次启动塞几十条教训等于把教训淹掉。 */
 export const MAX_PENDING_LESSONS = 10
+
+/**
+ * 入库门槛：同一 `category|title` 至少被观察到多少次，才允许自动渲染成 pending 教训。
+ * 与规则路径的 `CRSI_RULE_THRESHOLD = 2` 同口径 —— 一次失败可能是噪声（工具抽风、
+ * 评测抖动），两次才值得改动常驻上下文。只影响**自动产出**；单次观测仍留在收件箱，
+ * 下次复现即达门槛（不是永久退休）。
+ */
+export const MIN_SIGNAL_OCCURRENCES = 2
+
+/** `occurrences` 缺席 = 旧记录，按 1 次计（不是 0，也不是「无限次」）。 */
+export function signalOccurrences(signal: CrsiSignal): number {
+  return signal.occurrences ?? 1
+}
+
+/** 达到入库门槛的信号。 */
+export function readySignals(
+  signals: CrsiSignal[],
+  minOccurrences = MIN_SIGNAL_OCCURRENCES,
+): CrsiSignal[] {
+  return signals.filter((s) => signalOccurrences(s) >= minOccurrences)
+}
+
+/**
+ * 未达门槛、且尚未并入 lessons 的信号。`mergedLessons` 里的标题已被合并过，
+ * 不再算「待复现」—— 否则旧信号会把 belowThreshold 永久撑大。
+ */
+export function belowThresholdSignals(
+  signals: CrsiSignal[],
+  mergedLessons: string,
+  minOccurrences = MIN_SIGNAL_OCCURRENCES,
+): CrsiSignal[] {
+  return signals.filter(
+    (s) => signalOccurrences(s) < minOccurrences && !mergedLessons.includes(lessonHeading(s)),
+  )
+}
 
 export function signalInboxPath(): string {
   return join(miphamHome(), 'crsi', 'signal-inbox.jsonl')
@@ -60,6 +97,13 @@ export function readSignals(path = signalInboxPath()): CrsiSignal[] {
     try {
       const parsed = JSON.parse(trimmed) as Partial<CrsiSignal>
       if (typeof parsed.category !== 'string' || typeof parsed.title !== 'string') continue
+      // 计数只认正整数；坏值按缺席处理（读侧 fail-open 到 1 次，不会把记录读成 2 次）。
+      const occurrences =
+        typeof parsed.occurrences === 'number' &&
+        Number.isFinite(parsed.occurrences) &&
+        parsed.occurrences > 0
+          ? Math.floor(parsed.occurrences)
+          : undefined
       out.push({
         category: parsed.category,
         title: parsed.title,
@@ -69,6 +113,7 @@ export function readSignals(path = signalInboxPath()): CrsiSignal[] {
           ? parsed.evidence.filter((e): e is string => typeof e === 'string')
           : [],
         component: parsed.component,
+        ...(occurrences !== undefined ? { occurrences } : {}),
       })
     } catch {
       // 坏行：跳过
@@ -78,42 +123,65 @@ export function readSignals(path = signalInboxPath()): CrsiSignal[] {
 }
 
 /**
- * 追加信号，按 category|title 去重；返回本次实际新增条数。
+ * 追加信号：按 category|title 去重，重复出现时**原地递增 occurrences**；
+ * 返回本次新增的**键**数（重复信号不算新增）。
  *
- * 去重是**跨调用**的（与文件里已有的比），所以同一失败反复发生不会把收件箱撑爆。
+ * 计数是**跨调用**累计的（与文件里已有的比），所以同一失败反复发生不会把收件箱撑爆；
+ * 去重后的键才是「值得升成教训」的单位。
+ *
+ * 并发边界：写侧是读-改-原子写，两个进程同时命中同一 key 时可能丢一次递增
+ * （计数偏低 ⇒ 只会推迟达标，不会把单次观测提前变成教训）。不追求精确审计计数。
  */
 export function appendSignals(signals: CrsiSignal[], path = signalInboxPath()): number {
   if (signals.length === 0) return 0
 
-  const existing = new Set(readSignals(path).map(signalKey))
-  const fresh: CrsiSignal[] = []
+  const existing = readSignals(path)
+  const indexByKey = new Map(existing.map((signal, index) => [signalKey(signal), index]))
+  let added = 0
+
   for (const signal of signals) {
     const key = signalKey(signal)
-    if (existing.has(key)) continue
-    existing.add(key)
-    fresh.push(signal)
+    const index = indexByKey.get(key)
+    if (index !== undefined) {
+      const prev = existing[index]!
+      existing[index] = { ...prev, occurrences: signalOccurrences(prev) + 1 }
+      continue
+    }
+    indexByKey.set(key, existing.length)
+    // 每次调用 = 观察到一次；传入的 occurrences 不叠加（避免把旧计数再加一遍）。
+    existing.push({ ...signal, occurrences: 1 })
+    added++
   }
-  if (fresh.length === 0) return 0
 
   mkdirSync(dirname(path), { recursive: true })
-  const payload = fresh.map((s) => JSON.stringify(s)).join('\n') + '\n'
-  return appendRegularFileSync(path, payload, { mode: 0o600 }) ? fresh.length : 0
+  const payload = existing.map((s) => JSON.stringify(s)).join('\n') + '\n'
+  try {
+    atomicWriteFileSync(path, payload, { mode: 0o600 })
+    return added
+  } catch {
+    // 与旧的 appendRegularFileSync 失败语义一致：返回 0，不把异常抛给一轮对话。
+    return 0
+  }
 }
 
 /**
  * 把收件箱渲染成教训 markdown（派生视图）。
  *
  * `mergedLessons` 是 `crsi-lessons.md` 的现状：标题已在里面的信号不再出现。
+ * 只有达到 `minOccurrences`（默认 2）的信号才渲染 —— 单次观测留在收件箱等复现。
  * 返回空串表示「没有该产出的东西」—— 不是一段空壳。
  */
 export function pendingLessonsMarkdown(
   signals: CrsiSignal[],
   mergedLessons: string,
   timestamp: string,
+  opts: { minOccurrences?: number } = {},
 ): string {
+  const minOccurrences = opts.minOccurrences ?? MIN_SIGNAL_OCCURRENCES
   const seen = new Set<string>()
   const blocks: string[] = []
   for (const signal of signals) {
+    if (signalOccurrences(signal) < minOccurrences) continue
     const heading = lessonHeading(signal)
     if (mergedLessons.includes(heading) || seen.has(heading)) continue
     seen.add(heading)
@@ -155,6 +223,8 @@ export function findLessonsFile(startDir: string): string | null {
 export interface RefreshResult {
   /** 当前 pending 文件里的教训条数。 */
   total: number
+  /** 未达门槛且尚未并入的收件箱信号数（单次观测，等下次复现）。 */
+  belowThreshold: number
 }
 
 /**
@@ -168,16 +238,20 @@ export function refreshPendingLessons(
   opts: { inboxPath?: string; pendingPath?: string; timestamp?: string } = {},
 ): RefreshResult {
   const lessonsPath = findLessonsFile(startDir)
-  if (!lessonsPath) return { total: 0 }
+  if (!lessonsPath) return { total: 0, belowThreshold: 0 }
 
   const merged = readRegularFileSync(lessonsPath) ?? ''
+  const signals = readSignals(opts.inboxPath)
   const content = pendingLessonsMarkdown(
-    readSignals(opts.inboxPath),
+    signals,
     merged,
     opts.timestamp ?? new Date().toISOString(),
   )
   writePendingLessons(content, opts.pendingPath)
-  return { total: content ? (content.match(/^## /gm)?.length ?? 0) : 0 }
+  return {
+    total: content ? (content.match(/^## /gm)?.length ?? 0) : 0,
+    belowThreshold: belowThresholdSignals(signals, merged).length,
+  }
 }
 
 /**
