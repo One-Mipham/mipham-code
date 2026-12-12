@@ -15,6 +15,7 @@ import type { CheckerDecision } from './post-flight-checker'
 import type { UsageSummary } from './usage-tracker'
 import { appendRegularFileSync, readRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
+import { isReplaySafeTool } from './tool-policy'
 
 export type SessionEvent =
   | {
@@ -38,6 +39,15 @@ export type SessionEvent =
   | { type: 'user/message'; at: number; message: Message }
   | { type: 'assistant/message'; at: number; message: Message }
   | { type: 'tool/call'; at: number; id: string; name: string; input: Record<string, unknown> }
+  /**
+   * 执行**前**落盘的意图。`tool/call` 是执行完之后才写的（引擎先把调用和结果
+   * 凑齐再进上下文），所以进程死在工具中间时盘上什么也没有。这条事件补的正是
+   * 那个空档：有意图、没结果 = 效果未知，恢复时补一条 unknown 结果，并禁止
+   * 非幂等调用自动重放（见 `closeInterruptedToolCalls` / `tool-policy.ts`）。
+   */
+  | { type: 'tool/intent'; at: number; id: string; name: string; input: Record<string, unknown> }
+  /** 人工核对后同意重放一条「结果未知」的调用；此后同一 intent 不再拦。 */
+  | { type: 'tool/reconcile'; at: number; id: string }
   | { type: 'assistant/chunk'; at: number; chunk: string }
   | { type: 'tool/result'; at: number; id: string; result: ToolResult }
   | { type: 'context/inject'; at: number; source: string; text: string }
@@ -201,13 +211,32 @@ function endsWithNewline(path: string): boolean {
   }
 }
 
-/** 补上的那条结果的正文：说明事情本身，并给出下一步，而不是只报一个状态。 */
+/**
+ * 只读调用的收尾：结果没记下来，但重跑一次不会改变世界。
+ * 所以给出「先查证、真没生效再发一次」这条下一步。
+ */
 export function interruptedCallNotice(): string {
   return (
     `This tool call was in flight when the session ended, so its outcome is unknown — ` +
     `the result was never recorded.\n` +
     `Do not assume it succeeded or failed: check the actual state (read the files, ` +
     `re-run the command) and re-issue the call if it did not take effect.`
+  )
+}
+
+/**
+ * 非幂等调用的收尾：**不能**说「再发一次」。
+ *
+ * 这条调用可能已经把文件写了、把命令跑了。再发一次是又一次副作用，不是恢复。
+ * 下一步只能是核对实际状态，然后由人决定要不要重放 —— 运行时那道闸
+ * （`findUnresolvedReplay`）会把自动重放变成一次审批。
+ */
+export function interruptedEffectNotice(): string {
+  return (
+    `This tool call was in progress when the session ended, so its outcome is unknown — ` +
+    `the result was never recorded, and the call may already have taken effect.\n` +
+    `Do not re-run it automatically. First verify the actual state, then ask the user to ` +
+    `confirm before retrying.`
   )
 }
 
@@ -219,25 +248,36 @@ export function interruptedCallNotice(): string {
  * 会整条请求拒收，Anthropic 还要求 `tool_result` 紧跟在那条 `tool_use` 之后。于是
  * 「这次的调用没收尾」在用户那里表现成「恢复之后说的第一句话就报协议错」。
  *
- * 这个形状**是从盘上读来的，不是引擎写出来的**：`engine.ts` 先落调用消息、紧接着
- * 落结果（同一同步块），而这批事件只在退出时整份刷盘 —— 跑到一半被杀根本留不下那条
- * 调用。够得着的是**读侧**：`save()` 逐行追加，`open()` 把读不动的行静默丢掉（半截
- * JSON 过不了 `JSON.parse`），于是写盘写到一半被打断时，末尾那条结果被丢、调用留在
- * 盘上。修在恢复这一步，是因为读侧的入口只有这一个（`ContextManager.restoreLog`）。
+ * 两种未收尾的形状：
+ *
+ * 1. **执行前落了 intent、结果没落盘**（`tool/intent`，运行时主路径）。引擎不先写
+ *    `tool/call`：那条消息要等工具跑完才进上下文（子代理会读父消息，挂着一条没有
+ *    结果的 tool_use 会让它整条请求被拒收）。所以进程死在工具中间时，盘上唯一的痕迹
+ *    就是执行前写下的 intent。
+ * 2. **call 写了、结果只写了一半**（升级前的历史形状）。`save()` 逐行追加，`open()`
+ *    把读不动的行静默丢掉（半截 JSON 过不了 `JSON.parse`），于是末尾那条结果被丢、
+ *    调用留在盘上。
+ *
+ * 两种都修在恢复这一步，因为读侧的入口只有 `ContextManager.restoreLog`。
  *
  * 为什么补成**事件**而不是往投影里塞一条消息：本仓库的不变量是「模型看得见的必须已
  * 记录」（`assertModelVisible`），凭空出现的消息正好违反它；`messageToEvents` /
  * `deriveMessages` 的字节级互逆也不能被动过。补事件两边都成立 —— 模型**看得见那次
- * 调用**（它本来就在历史里），也知道**结果未知**，于是它先去查证，而不是当成没发生过、
- * 也不是猜成功或失败。
+ * 调用**（intent / call 本来就是记录），也知道**结果未知**，于是它先去查证，而不是
+ * 当成没发生过、也不是猜成功或失败。
  *
- * 幂等：已经有结果的 id 不会再补第二条。
+ * 幂等：已经有结果的 id 不会再补第二条；已 reconcile 的 intent 也不再补。
  */
 export function closeInterruptedToolCalls(log: SessionLog): number {
   const events = log.events()
   const answered = new Set<string>()
+  const calls = new Set<string>()
+  const reconciled = new Set<string>()
+
   for (const e of events) {
     if (e.type === 'tool/result') answered.add(e.id)
+    else if (e.type === 'tool/call') calls.add(e.id)
+    else if (e.type === 'tool/reconcile') reconciled.add(e.id)
     else if (e.type === 'user/message' && Array.isArray(e.message.content)) {
       // 结果也可能整条嵌在 user/message 里（多块消息不拆事件），一样算「已回答」。
       for (const b of e.message.content) {
@@ -246,17 +286,41 @@ export function closeInterruptedToolCalls(log: SessionLog): number {
     }
   }
 
-  const pending: string[] = []
+  // 两种未收尾的形状合并成一张表：
+  // - 有 intent、没结果：进程死在执行中间 —— 运行时的主路径；
+  // - 有 call、没结果：结果那一行写了一半被读侧丢掉 —— 升级前的历史形状。
+  // 按**事件顺序**取第一次见到的形状：补出来的结果因此与原来的调用同序，
+  // 不会把先发生的调用排到后发生的后面（tool_result 必须紧跟它的 tool_use）。
+  // 一条 intent 可能已经有一条 call（执行完、结果没落盘），此时只补结果，不重复补调用。
+  const pending: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
+  const seen = new Set<string>()
   for (const e of events) {
-    if (e.type === 'tool/call' && !answered.has(e.id)) pending.push(e.id)
+    if (e.type !== 'tool/intent' && e.type !== 'tool/call') continue
+    if (seen.has(e.id)) continue
+    seen.add(e.id)
+    if (answered.has(e.id) || reconciled.has(e.id)) continue
+    pending.push({ id: e.id, name: e.name, input: e.input })
   }
 
   const at = Date.now()
-  for (const id of pending) {
+  for (const call of pending) {
+    // 调用本身也要在投影里：intent 是执行前的记录，`tool/call` 才是模型看得见的
+    // 「我发过这次调用」。已经有 call 的（结果没落盘）不重复补。
+    if (!calls.has(call.id)) {
+      log.append({ type: 'tool/call', at, id: call.id, name: call.name, input: call.input })
+    }
     // 失败结果在投影里被读成 `error || content`（见 `deriveMessages`），两个字段同写；
     // 这一段与 `deleted-cwd` 那次是同一个教训。
-    const content = interruptedCallNotice()
-    log.append({ type: 'tool/result', at, id, result: { success: false, content, error: content } })
+    // 非幂等调用用另一段文案：这条调用**可能已经生效**，再发一次不是恢复。
+    const content = isReplaySafeTool(call.name)
+      ? interruptedCallNotice()
+      : interruptedEffectNotice()
+    log.append({
+      type: 'tool/result',
+      at,
+      id: call.id,
+      result: { success: false, content, error: content, outcome: 'unknown' },
+    })
   }
   return pending.length
 }
@@ -503,6 +567,15 @@ export function isValidEvent(e: unknown): e is SessionEvent {
       )
     case 'tool/result':
       // 只要求 id：`result`（新格式）与 `content`（旧 JSONL）都可缺省，派生侧已兜底
+      return typeof ev.id === 'string'
+    case 'tool/intent':
+      return (
+        typeof ev.id === 'string' &&
+        typeof ev.name === 'string' &&
+        !!ev.input &&
+        typeof ev.input === 'object'
+      )
+    case 'tool/reconcile':
       return typeof ev.id === 'string'
     case 'context/inject':
       return typeof ev.text === 'string'

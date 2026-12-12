@@ -132,6 +132,17 @@ export interface ToolResult {
    * shape (both are `success: false` + an error string).
    */
   notRun?: boolean
+  /**
+   * The call ran (or may have run) but its effect could not be established —
+   * the process died between the pre-execution intent and the result, or the
+   * tool reported an inconclusive outcome.
+   *
+   * `success` stays `false` and the text still goes in `content`/`error`.
+   * This bit separates "ran and failed" from "we do not know whether it
+   * happened": only the latter blocks an automatic retry of a non-idempotent
+   * call (see `core/tool-policy.ts`).
+   */
+  outcome?: 'unknown'
 }
 
 // ── Task Notification Types ──

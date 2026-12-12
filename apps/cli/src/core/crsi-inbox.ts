@@ -31,6 +31,8 @@ import type { CrsiInsight } from './auto-memory'
 import { miphamHome } from './paths'
 import { atomicWriteFileSync } from '../shared/atomic-write'
 import { readRegularFileSync } from '../shared/regular-file'
+import { revocationKeyForSignal } from './crsi-lesson-key'
+import { loadRevoked, syncRevocations } from './crsi-revocation'
 
 /** 单次最多渲染多少条 —— 一次启动塞几十条教训等于把教训淹掉。 */
 export const MAX_PENDING_LESSONS = 10
@@ -85,9 +87,14 @@ export function belowThresholdSignals(
   signals: CrsiSignal[],
   mergedLessons: string,
   minOccurrences = MIN_SIGNAL_OCCURRENCES,
+  revoked?: ReadonlySet<string>,
 ): CrsiSignal[] {
   return signals.filter(
-    (s) => !meetsSignalThreshold(s, minOccurrences) && !mergedLessons.includes(lessonHeading(s)),
+    (s) =>
+      !meetsSignalThreshold(s, minOccurrences) &&
+      !mergedLessons.includes(lessonHeading(s)) &&
+      // 撤回过的信号不会再「等复现」—— 它已经被人的决定排除了。
+      !revoked?.has(revocationKeyForSignal(s)),
   )
 }
 
@@ -196,13 +203,18 @@ export function pendingLessonsMarkdown(
   signals: CrsiSignal[],
   mergedLessons: string,
   timestamp: string,
-  opts: { minOccurrences?: number } = {},
+  opts: { minOccurrences?: number; revoked?: ReadonlySet<string> } = {},
 ): string {
   const minOccurrences = opts.minOccurrences ?? MIN_SIGNAL_OCCURRENCES
   const seen = new Set<string>()
   const blocks: string[] = []
   for (const signal of signals) {
     if (!meetsSignalThreshold(signal, minOccurrences)) continue
+    // 证据门槛：没有一条可引用的证据，就不是「学到的教训」。待并入路径与
+    // `/crsi propose` 的 producer 路径读的是同一道门槛。
+    if (signal.evidence.every((e) => !e.trim())) continue
+    // 用户撤回过的内容不再自动回来（同内容改标题也不行）。
+    if (opts.revoked?.has(revocationKeyForSignal(signal))) continue
     const heading = lessonHeading(signal)
     if (mergedLessons.includes(heading) || seen.has(heading)) continue
     seen.add(heading)
@@ -256,22 +268,45 @@ export interface RefreshResult {
  */
 export function refreshPendingLessons(
   startDir: string,
-  opts: { inboxPath?: string; pendingPath?: string; timestamp?: string } = {},
+  opts: {
+    inboxPath?: string
+    pendingPath?: string
+    timestamp?: string
+    revokedPath?: string
+    snapshotPath?: string
+  } = {},
 ): RefreshResult {
   const lessonsPath = findLessonsFile(startDir)
   if (!lessonsPath) return { total: 0, belowThreshold: 0 }
 
   const merged = readRegularFileSync(lessonsPath) ?? ''
+
+  // 顺序不能反：先同步「人删掉了什么」，再派生 pending。反过来的话，被删的那条
+  // 会在同一轮里先被渲染出来，下一轮才被过滤 —— 中间那一轮就是「人的决定被覆盖」。
+  let revoked = new Set<string>()
+  try {
+    syncRevocations(merged, {
+      at: opts.timestamp,
+      ledgerPath: opts.revokedPath,
+      snapshotPath: opts.snapshotPath,
+    })
+    revoked = loadRevoked(opts.revokedPath)
+  } catch {
+    // 台账读写失败不阻断启动：本次仍能产出 pending，只是撤回过滤不可用。
+    // 下一次成功的同步会把台账补上，不会丢「删除」这个事实（快照还没被覆盖）。
+  }
+
   const signals = readSignals(opts.inboxPath)
   const content = pendingLessonsMarkdown(
     signals,
     merged,
     opts.timestamp ?? new Date().toISOString(),
+    { revoked },
   )
   writePendingLessons(content, opts.pendingPath)
   return {
     total: content ? (content.match(/^## /gm)?.length ?? 0) : 0,
-    belowThreshold: belowThresholdSignals(signals, merged).length,
+    belowThreshold: belowThresholdSignals(signals, merged, MIN_SIGNAL_OCCURRENCES, revoked).length,
   }
 }
 

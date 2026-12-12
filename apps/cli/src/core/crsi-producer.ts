@@ -17,6 +17,7 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:f
 import { join } from 'node:path'
 import { appendRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
+import { revocationKeyForSignal } from './crsi-lesson-key'
 
 /** 教训文件（相对仓库根）。预建，沙箱只能改已存在文件。 */
 export const LESSONS_FILE = 'apps/cli/crsi-lessons.md'
@@ -549,6 +550,7 @@ export function produceCrsiProposal(
   metaRules: MetaRule[],
   currentLessons: string,
   timestamp: string,
+  revoked?: ReadonlySet<string>,
 ): {
   description: string
   filePath: string
@@ -558,6 +560,13 @@ export function produceCrsiProposal(
 } | null {
   const signal = selectCrsiSignal(insights, metaRules)
   if (!signal) return null
+
+  // 证据门槛：没有一条可引用的证据，就不是「学到的教训」，只是一句格言。
+  // 教训会被注入每一次请求，所以宁可不出，也不出一条无法核对来源的。
+  if (signal.evidence.every((e) => !e.trim())) return null
+
+  // 用户撤回过的内容不再自动加回（同内容改名也不行，键只看标题+建议）。
+  if (revoked?.has(revocationKeyForSignal(signal))) return null
 
   // 幂等：同一信号的教训标题已在文件中，不再重复产出。
   if (currentLessons.includes(`## ${signal.category}: ${signal.title}`)) return null

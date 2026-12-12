@@ -87,6 +87,46 @@ export function invalidSkillNameReason(name: string): string | null {
   return null
 }
 
+/**
+ * The `<system-reminder>` catalog, rendered from a list rather than from the
+ * loader's own map.
+ *
+ * Extracted for the session pin (`skills/pinned.ts`): a pinned view must render
+ * the catalog it is actually serving, not the live loader's newer one. Two
+ * copies of this formatter would drift, and the visible catalog is exactly where
+ * such a drift changes what the model thinks it can call.
+ */
+export function buildSkillsReminder(
+  skills: readonly SkillDefinition[],
+  maxTokens: number = 5000,
+  mode: 'full' | 'compact' | 'off' = 'full',
+): string {
+  if (mode === 'off') return ''
+
+  const selected = skills.filter((s) => !s.disableModelInvocation)
+  if (selected.length === 0) return ''
+
+  const lines: string[] = [
+    '<system-reminder>',
+    'The following skills are available. Invoke via the Skill tool when relevant:',
+  ]
+
+  let tokenBudget = 0
+  for (const skill of selected) {
+    const safeDesc = sanitizeSkillDescription(skill.description, skill.type)
+    const desc = mode === 'compact' ? truncateSkillDescription(safeDesc) : safeDesc
+    const entry = `- ${skill.name}: ${desc}`
+    const entryTokens = Math.ceil(entry.length / 4) + 1 // rough estimate
+    if (tokenBudget + entryTokens > maxTokens) break
+
+    lines.push(entry)
+    tokenBudget += entryTokens
+  }
+
+  lines.push('</system-reminder>')
+  return lines.join('\n')
+}
+
 export class SkillsLoader implements Skills {
   private skills = new Map<string, SkillDefinition>()
   /** File each loaded skill came from — so a name collision can name both sides. */
@@ -424,31 +464,12 @@ export class SkillsLoader implements Skills {
    * - `off`: no reminder at all
    */
   buildSystemReminder(maxTokens: number = 5000, mode: 'full' | 'compact' | 'off' = 'full'): string {
-    if (mode === 'off') return ''
+    return buildSkillsReminder(this.list(), maxTokens, mode)
+  }
 
-    const selected = this.list().filter((s) => !s.disableModelInvocation)
-
-    if (selected.length === 0) return ''
-
-    const lines: string[] = [
-      '<system-reminder>',
-      'The following skills are available. Invoke via the Skill tool when relevant:',
-    ]
-
-    let tokenBudget = 0
-    for (const skill of selected) {
-      const safeDesc = sanitizeSkillDescription(skill.description, skill.type)
-      const desc = mode === 'compact' ? truncateSkillDescription(safeDesc) : safeDesc
-      const entry = `- ${skill.name}: ${desc}`
-      const entryTokens = Math.ceil(entry.length / 4) + 1 // rough estimate
-      if (tokenBudget + entryTokens > maxTokens) break
-
-      lines.push(entry)
-      tokenBudget += entryTokens
-    }
-
-    lines.push('</system-reminder>')
-    return lines.join('\n')
+  /** Whether a name is currently held out of the catalog (quarantine). */
+  isQuarantined(name: string): boolean {
+    return this.quarantined.has(name)
   }
 
   /** Load skills from ~/.mipham/skills/ (user home directory). */

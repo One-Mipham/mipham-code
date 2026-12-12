@@ -14,6 +14,12 @@ export interface Skills {
    * deliberate full reload). A provider with no on-disk sources simply omits it.
    */
   reload?(): number
+  /**
+   * Whether a name is held out of the catalog. Optional: only loaders with a
+   * quarantine registry answer it. A session pin still honours it — a skill
+   * quarantined *after* the session started must not keep running from the pin.
+   */
+  isQuarantined?(name: string): boolean
 }
 
 /** 缝键：ctx.skills。 */

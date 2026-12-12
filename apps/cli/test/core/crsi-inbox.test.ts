@@ -19,6 +19,8 @@ import {
   MAX_PENDING_LESSONS,
 } from '../../src/core/crsi-inbox'
 import type { CrsiSignal } from '../../src/core/crsi-producer'
+import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
+import { loadRevoked } from '../../src/core/crsi-revocation'
 
 function signal(
   category: string,
@@ -126,13 +128,13 @@ describe('pendingLessonsMarkdown —— 派生视图（单次观测不渲染）'
       title: 'declared',
       severity: 'critical',
       suggestion: 's',
-      evidence: [],
+      evidence: ['observed'],
     }
     const defaulted: CrsiSignal = {
       category: 'timeout',
       title: 'defaulted',
       suggestion: 's',
-      evidence: [],
+      evidence: ['observed'],
     }
     const md = pendingLessonsMarkdown([declared, defaulted], '', '2026-11-26T00:00:00.000Z')
     expect(md).toContain('## timeout: declared')
@@ -168,6 +170,27 @@ describe('pendingLessonsMarkdown —— 派生视图（单次观测不渲染）'
     expect(md.match(/^## /gm)).toHaveLength(MAX_PENDING_LESSONS)
   })
 
+  it('不渲染没有证据的教训 —— 一条可引用的证据是门槛', () => {
+    const bare = { ...signal('tool-params', 'rm -rf', 'critical'), evidence: [] }
+    const blank = { ...bare, evidence: ['  '] }
+
+    expect(pendingLessonsMarkdown([bare], '', 'ts')).toBe('')
+    expect(pendingLessonsMarkdown([blank], '', 'ts')).toBe('')
+    // 控制组：同一条信号有证据时正常渲染。
+    expect(
+      pendingLessonsMarkdown([signal('tool-params', 'rm -rf', 'critical')], '', 'ts'),
+    ).toContain('## tool-params: rm -rf')
+  })
+
+  it('不渲染用户已撤回的教训 —— 同内容改名也不行', () => {
+    const s = signal('tool-params', 'rm -rf', 'critical')
+    const revoked = new Set([revocationKeyForSignal(s)])
+
+    expect(pendingLessonsMarkdown([s], '', 'ts', { revoked })).toBe('')
+    // 控制组：没有撤回时同一条信号正常渲染。
+    expect(pendingLessonsMarkdown([s], '', 'ts')).toContain('## tool-params: rm -rf')
+  })
+
   it('没有新信号时产出空串（不是一段空壳 markdown）', () => {
     expect(pendingLessonsMarkdown([], '', '2026-11-26T00:00:00.000Z')).toBe('')
   })
@@ -181,6 +204,15 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     return root
   }
 
+  // Revocation state lives under `miphamHome` in production; every test call must
+  // point it at the temp dir, or the suite revokes lessons in the real CRSI ledger.
+  const stateOpts = () => ({
+    inboxPath: inbox(),
+    pendingPath: pending(),
+    revokedPath: join(dir, 'revoked.jsonl'),
+    snapshotPath: join(dir, 'snapshot.json'),
+  })
+
   it('把达到门槛的收件箱信号渲染成 pending；并入后再跑会收缩', () => {
     const root = makeRepo('# Lessons\n')
     appendSignals([signal('timeout', 'A')], inbox())
@@ -189,8 +221,7 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     appendSignals([signal('search', 'B')], inbox())
 
     const first = refreshPendingLessons(root, {
-      inboxPath: inbox(),
-      pendingPath: pending(),
+      ...stateOpts(),
       timestamp: '2026-11-26T00:00:00.000Z',
     })
     expect(first.total).toBe(2)
@@ -203,8 +234,7 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
       '# Lessons\n\n## timeout: A\n\n- 建议: 已并入\n',
     )
     const second = refreshPendingLessons(root, {
-      inboxPath: inbox(),
-      pendingPath: pending(),
+      ...stateOpts(),
       timestamp: '2026-11-26T00:00:00.000Z',
     })
     expect(second.total).toBe(1)
@@ -217,13 +247,32 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     appendSignals([signal('timeout', 'A')], inbox())
 
     const result = refreshPendingLessons(root, {
-      inboxPath: inbox(),
-      pendingPath: pending(),
+      ...stateOpts(),
       timestamp: '2026-11-26T00:00:00.000Z',
     })
     expect(result.total).toBe(0)
     expect(result.belowThreshold).toBe(1)
     expect(readPendingLessons(pending())).not.toContain('## timeout: A')
+  })
+
+  it('删掉已并入的教训后，同一个信号不会再自动回填（user-revoked）', () => {
+    const root = makeRepo('# Lessons\n\n## tool-params: rm -rf\n\n- 建议: 先确认目标\n')
+    // The signal must carry the same suggestion the lesson was built from; the
+    // revocation key is title + advice, so a different advice is a different lesson.
+    const s = { ...signal('tool-params', 'rm -rf', 'critical'), suggestion: '先确认目标' }
+    appendSignals([s], inbox())
+    const opts = { ...stateOpts(), timestamp: '2026-11-26T00:00:00.000Z' }
+
+    // 第一次：信号已并入 → 没有 pending；同时把 snapshot 种下。
+    expect(refreshPendingLessons(root, opts).total).toBe(0)
+
+    // 用户把这条教训删掉。
+    writeFileSync(join(root, 'apps', 'cli', 'crsi-lessons.md'), '# Lessons\n')
+
+    const after = refreshPendingLessons(root, opts)
+    expect(after.total).toBe(0)
+    expect(readPendingLessons(pending())).not.toContain('## tool-params: rm -rf')
+    expect(loadRevoked(opts.revokedPath)).toEqual(new Set([revocationKeyForSignal(s)]))
   })
 
   // P2 的安全不变量：自动化的是**产出**，不是**合并**。刷新只读 lessons 文件做去重，
@@ -232,15 +281,14 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     const original = '# Lessons\n\n## 已有: 老教训\n'
     const root = makeRepo(original)
     appendSignals([signal('timeout', 'A')], inbox())
-    refreshPendingLessons(root, { inboxPath: inbox(), pendingPath: pending() })
+    refreshPendingLessons(root, stateOpts())
 
     expect(readFileSync(join(root, 'apps', 'cli', 'crsi-lessons.md'), 'utf-8')).toBe(original)
   })
 
   it('不在 mipham-code 仓库里（无 lessons 文件）⇒ 零产出，不写垃圾', () => {
     const result = refreshPendingLessons(dir, {
-      inboxPath: inbox(),
-      pendingPath: pending(),
+      ...stateOpts(),
     })
     expect(result.total).toBe(0)
     expect(existsSync(pending())).toBe(false)

@@ -288,7 +288,10 @@ export function summarizeAudit(input: {
       case 'tool/result': {
         if (event.result.success === false) {
           // Synthesized on resume for calls in flight at death — not a failure.
-          if (event.result.content === interrupted) unknownOutcome++
+          // `outcome` is the structured form; the string check keeps old logs
+          // (written before the field existed) counted the same way.
+          if (event.result.outcome === 'unknown' || event.result.content === interrupted)
+            unknownOutcome++
           else bumpFailure(event.id)
         }
         break

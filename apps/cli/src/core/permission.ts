@@ -153,6 +153,10 @@ export type PermissionDenialReason =
   | 'classifier-deny' // `auto` mode's classifier ruled against the call
   | 'dangerous-rm' // recursive rm whose target is not a path in the command text
   | 'world-writable-chmod' // recursive chmod granting world-write to an unbounded target
+  // 一条同名同参的非幂等调用结果未知，模型又要原样再发一次。这不是权限问题，
+  // 是「上次到底做没做」还没核对 —— 所以它由运行时强制成一次审批，而不是让
+  // 分类器或静态规则裁决（见 `engine.executeTool` 的 replay guard）。
+  | 'unknown-effect-replay'
 
 /**
  * Which denial reasons `auto` mode's classifier is allowed to rule on — an

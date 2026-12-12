@@ -83,6 +83,8 @@ import {
   resolveHandoffTarget,
   runHandoff,
 } from '../core/crsi-handoff'
+import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
+import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { prefilterProposal } from '../core/proposal-guard'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
@@ -1890,20 +1892,29 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     // 读侧允许从 cwd 向上找 —— 而提案里的 `filePath` 仍是仓库根相对路径。
     const fromRoot = join(root, LESSONS_FILE)
     const lessonsPath = existsSync(fromRoot) ? fromRoot : findLessonsFile(process.cwd())
+    if (!lessonsPath) {
+      return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
+    }
+
+    const current = readFileSync(lessonsPath, 'utf-8')
+    // 人可能在会话中删掉了某条教训；先同步撤回，再过滤 pending —— 否则这一轮会把
+    // 他刚删掉的内容重新提议出来。
+    let revoked = new Set<string>()
+    try {
+      syncRevocations(current)
+      revoked = loadRevoked()
+    } catch {
+      // 台账不可用不阻断提议；只是撤回过滤这一轮不生效。
+    }
 
     // 默认读启动时渲染好的派生文件；`--include-single` 是**显式逃生口**：当场从收件箱
     // 以门槛 1 重算 —— 否则旗标只作用于「启动时的渲染」，对已存在的 pending 文件毫无影响。
     let pendingContent = readPendingLessons()
     if (includeSingle) {
-      if (!lessonsPath) {
-        return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
-      }
-      pendingContent = pendingLessonsMarkdown(
-        readSignals(),
-        readFileSync(lessonsPath, 'utf-8'),
-        new Date().toISOString(),
-        { minOccurrences: 1 },
-      )
+      pendingContent = pendingLessonsMarkdown(readSignals(), current, new Date().toISOString(), {
+        minOccurrences: 1,
+        revoked,
+      })
     }
     if (!pendingContent.trim()) {
       return {
@@ -1913,15 +1924,14 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             '或只有单次观测未达门槛（同一信号再次出现后才会提议；确有紧急信号可用 --include-single 显式并入）。',
       }
     }
-    if (!lessonsPath) {
-      return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
-    }
-    const current = readFileSync(lessonsPath, 'utf-8')
 
     // 按标题逐块去重：pending 是派生视图，可能比 lessons 慢一拍（刚合并完还没重新渲染）。
-    const fresh = splitLessonBlocks(pendingContent).filter(
-      (block) => !current.includes(block.split('\n', 1)[0]!),
-    )
+    // 同一次过滤也丢掉用户撤回过的内容（键 = 标题 + 建议，见 crsi-lesson-key）。
+    const fresh = splitLessonBlocks(pendingContent).filter((block) => {
+      if (current.includes(block.split('\n', 1)[0]!)) return false
+      const [summary] = extractCrsiLessonSummaries(block)
+      return !summary || !revoked.has(revocationKey(summary.title, summary.suggestion))
+    })
     if (fresh.length === 0) {
       return { content: 'pending 里的教训都已并入 crsi-lessons.md。' }
     }
@@ -2250,12 +2260,30 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     current = ''
   }
 
-  // 已并入的教训不参与「选最佳信号」。否则最好那条（critical 优先）刚好已并入时，
-  // `produceCrsiProposal` 的幂等判断会让它返回 null —— 排在后面的可学信号一起被挡。
+  let revoked = new Set<string>()
+  if (current) {
+    try {
+      syncRevocations(current)
+      revoked = loadRevoked()
+    } catch {
+      // 台账不可用不阻断提议；只是撤回过滤这一轮不生效。
+    }
+  }
+
+  // 已并入或已被用户撤回的教训不参与「选最佳信号」。否则最好那条（critical 优先）
+  // 刚好不可用时，`produceCrsiProposal` 返回 null —— 排在后面的可学信号一起被挡。
   const freshInsights = insights.filter(
-    (i) => !current.includes(`## ${i.category}: ${i.description}`),
+    (i) =>
+      !current.includes(`## ${i.category}: ${i.description}`) &&
+      !revoked.has(revocationKey(`${i.category}: ${i.description}`, i.suggestion)),
   )
-  const proposal = produceCrsiProposal(freshInsights, metaRules, current, new Date().toISOString())
+  const proposal = produceCrsiProposal(
+    freshInsights,
+    metaRules,
+    current,
+    new Date().toISOString(),
+    revoked,
+  )
 
   if (!proposal) {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }

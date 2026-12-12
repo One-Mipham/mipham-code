@@ -15,6 +15,7 @@ import {
 } from '../../src/core/crsi-producer'
 import type { CrsiInsight } from '../../src/core/auto-memory'
 import type { MetaRule } from '../../src/core/meta-rule-engine'
+import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
 
 function insight(overrides: Partial<CrsiInsight> = {}): CrsiInsight {
   return {
@@ -235,6 +236,24 @@ describe('produceCrsiProposal', () => {
       '2026-08-19T00:00:00Z',
     )
     expect(proposal).toBeNull()
+  })
+
+  it('refuses a lesson with no evidence', () => {
+    expect(produceCrsiProposal([insight({ evidence: [] })], [], '', 'ts')).toBeNull()
+    expect(produceCrsiProposal([insight({ evidence: ['  '] })], [], '', 'ts')).toBeNull()
+  })
+
+  it('refuses a lesson the user revoked', () => {
+    const revoked = new Set([
+      revocationKeyForSignal({
+        category: 'timeout',
+        title: 'Bash 超时过低',
+        suggestion: '增加 Bash timeout',
+      }),
+    ])
+    expect(produceCrsiProposal([insight()], [], '', 'ts', revoked)).toBeNull()
+    // 控制组：不在撤回集里时同一条信号正常产出。
+    expect(produceCrsiProposal([insight()], [], '', 'ts')).not.toBeNull()
   })
 })
 

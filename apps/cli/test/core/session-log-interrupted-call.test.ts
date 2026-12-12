@@ -33,12 +33,17 @@ vi.mock('node:os', async (importOriginal) => {
  * broke on its *next* message with a protocol error, which reads as "resume is
  * broken", not "the last call never finished".
  *
- * Where that log comes from is checked, not assumed: the engine logs the call
- * immediately before its result in one synchronous block, and the buffer is
- * flushed only on exit — so a process killed mid-tool-call leaves no call on
- * disk at all. The reachable route is the **read** side (`save()` appends line
- * by line, `open()` silently drops lines it cannot parse), which the last
- * describe below walks end to end on a real file.
+ * Where that log comes from is checked, not assumed. Two routes exist:
+ *
+ * - **intent first** — for a non-idempotent call the engine writes `tool/intent`
+ *   *before* executing it, so a process killed during the tool leaves the
+ *   intent on disk even though `tool/call` (written only after the tool
+ *   returns) never landed;
+ * - **half-written result** — an older log, or the residual window between
+ *   `tool/call` and its result: `save()` appends line by line and `open()`
+ *   silently drops lines it cannot parse.
+ *
+ * The last describe below walks both end to end on a real file.
  *
  * The repair appends the missing result **as an event**: the model then sees the
  * call and is told the outcome is unknown. It cannot be an unlogged message
@@ -160,6 +165,88 @@ describe('resuming a session that ended during a tool call', () => {
   })
 })
 
+describe('a crash between intent and result', () => {
+  const INTENT: SessionEvent = {
+    type: 'tool/intent',
+    at: 3,
+    id: 'call_9',
+    name: 'Bash',
+    input: { command: 'rm -rf build' },
+  }
+
+  function blocks(derived: Message[]) {
+    return derived
+      .filter((m) => Array.isArray(m.content))
+      .flatMap(
+        (m) =>
+          m.content as Array<{
+            type: string
+            tool_use_id?: string
+            content?: string
+            name?: string
+            input?: unknown
+          }>,
+      )
+  }
+
+  it('replays the attempted call and tells the model the effect may already have happened', () => {
+    const log = logWith(INTENT)
+
+    expect(closeInterruptedToolCalls(log)).toBe(1)
+
+    const derived = deriveMessages(log.events())
+    const use = blocks(derived).find((b) => b.type === 'tool_use')!
+    expect(use).toMatchObject({ id: 'call_9', name: 'Bash' })
+
+    const answered = blocks(derived).find((b) => b.type === 'tool_result')!
+    expect(answered.tool_use_id).toBe('call_9')
+    expect(answered.content).toMatch(/unknown/i)
+    // The point of the contract: an uncertain effect is *not* a licence to retry.
+    expect(answered.content).toMatch(/do not re-run|confirm|reconcil/i)
+    expect(answered.content).not.toMatch(/re-issue the call if it did not take effect/i)
+
+    expect(log.events().find((e) => e.type === 'tool/result')).toMatchObject({
+      result: { outcome: 'unknown' },
+    })
+    expect(() => assertModelVisible(log.events(), derived)).not.toThrow()
+  })
+
+  it('does not duplicate a call that already landed before the crash', () => {
+    const log = logWith(INTENT, {
+      type: 'tool/call',
+      at: 4,
+      id: 'call_9',
+      name: 'Bash',
+      input: { command: 'rm -rf build' },
+    })
+
+    expect(closeInterruptedToolCalls(log)).toBe(1)
+    expect(log.events().filter((e) => e.type === 'tool/call')).toHaveLength(1)
+  })
+
+  it('leaves an intent alone once the operator reconciled it', () => {
+    const log = logWith(INTENT, {
+      type: 'tool/result',
+      at: 4,
+      id: 'call_9',
+      result: { success: false, content: 'unknown', error: 'unknown', outcome: 'unknown' },
+    })
+    log.append({ type: 'tool/reconcile', at: 5, id: 'call_9' })
+
+    expect(closeInterruptedToolCalls(log)).toBe(0)
+  })
+
+  it('does nothing to an intent that already has a definitive result', () => {
+    const log = logWith(INTENT, {
+      type: 'tool/result',
+      at: 4,
+      id: 'call_9',
+      result: { success: true, content: 'removed' },
+    })
+    expect(closeInterruptedToolCalls(log)).toBe(0)
+  })
+})
+
 describe('ContextManager.restoreLog with an interrupted tail', () => {
   function restore(log: SessionLog): ContextManager {
     const context = new ContextManager({ maxTokens: 100_000, compactionThreshold: 0.9 })
@@ -195,18 +282,42 @@ describe('ContextManager.restoreLog with an interrupted tail', () => {
   })
 })
 
-describe('the shape this can actually arrive in: a half-written tail on disk', () => {
+describe('the shape this can actually arrive in on disk', () => {
   /**
-   * 上面几条用例都在内存里造出「有调用、没结果」的日志。**盘上那份真能长成这样吗？**
-   * 这条用例把那条路走完，而不是假设它存在。
+   * 上面几条用例都在内存里造出「有意图/调用、没结果」的日志。**盘上那份真能长成这样吗？**
+   * 这两条用例把两条路都走完，而不是假设它们存在。
    *
-   * 引擎自己的日志顺序到不了这个形状：调用消息与它的结果在同一个同步块里相邻落
-   * （`engine.ts` 先 `addMessage(tool_use)` 再 `addToolResult`），而这批事件只在退出
-   * 时整份刷盘。够得着的是**读侧**：`save()` 逐行追加，`open()` 把读不动的行静默丢掉
-   * （半截 JSON 过不了 `JSON.parse`）—— 写盘写到一半被杀，最后那行半截结果被丢，
-   * 上一次调用就在盘上失去了结果。于是恢复之后的第一句话被整条拒收。
+   * 1. 非幂等调用在执行**前**落 `tool/intent`：进程死在工具中间时，`tool/call`
+   *    （工具返回后才写）根本没落盘，盘上唯一的痕迹就是这条意图。
+   * 2. 旧日志或 call/result 之间的残余窗口：`save()` 逐行追加，`open()` 把读不动的行
+   *    静默丢掉（半截 JSON 过不了 `JSON.parse`）—— 写盘写到一半被杀，最后那行半截
+   *    结果被丢，上一次调用就在盘上失去了结果。
    */
   const SESSIONS_DIR = join(homedir(), '.mipham', 'sessions')
+
+  function writeIntentOnly(name: string): string {
+    mkdirSync(SESSIONS_DIR, { recursive: true })
+    const path = join(SESSIONS_DIR, `${sanitizeSessionName(name)}.jsonl`)
+    const whole = (e: unknown) => JSON.stringify(e) + '\n'
+    writeFileSync(
+      path,
+      whole({ type: 'session/start', at: 1, sessionId: name }) +
+        whole({
+          type: 'user/message',
+          at: 2,
+          message: { role: 'user', content: 'remove the build directory' },
+        }) +
+        whole({
+          type: 'tool/intent',
+          at: 3,
+          id: 'call_9',
+          name: 'Bash',
+          input: { command: 'rm -rf build' },
+        }),
+      'utf-8',
+    )
+    return path
+  }
 
   function writeTruncated(name: string): string {
     mkdirSync(SESSIONS_DIR, { recursive: true })
@@ -227,6 +338,35 @@ describe('the shape this can actually arrive in: a half-written tail on disk', (
     )
     return path
   }
+
+  it('opens an intent-only log and restoring it makes the attempted call visible', () => {
+    const name = 'interrupted-intent-only'
+    const path = writeIntentOnly(name)
+    try {
+      const log = SessionLog.open(name)
+      // 前提先证实：盘上只有执行前的意图，没有调用、也没有结果。
+      expect(log.events().some((e) => e.type === 'tool/intent')).toBe(true)
+      expect(log.events().some((e) => e.type === 'tool/call')).toBe(false)
+      expect(toolResults(log.events())).toEqual([])
+
+      const context = new ContextManager({ maxTokens: 100_000, compactionThreshold: 0.9 })
+      context.restoreLog(log)
+
+      const messages: Message[] = context.getMessages()
+      const json = JSON.stringify(messages)
+      expect(json).toContain('"type":"tool_use"')
+      expect(json).toContain('"type":"tool_result"')
+      expect(json).toMatch(/outcome is unknown/i)
+      expect(json).toMatch(/may already have taken effect/i)
+      // 非幂等调用：文案不能是「再发一次」，只能是「先核对、再让人确认」。
+      expect(json).toMatch(/confirm|reconcil/i)
+      // 调用只补一次，且补出来的就是那条意图。
+      expect(log.events().filter((e) => e.type === 'tool/call')).toHaveLength(1)
+      expect(() => assertModelVisible(log.events(), messages)).not.toThrow()
+    } finally {
+      if (existsSync(path)) rmSync(path)
+    }
+  })
 
   it('opens as an unanswered call, and restoring it answers the call', () => {
     const name = 'interrupted-tail-half-written'

@@ -380,7 +380,11 @@ describe('QueryEngine', () => {
         /* drain */
       }
 
-      expect(capturedSkills).toBe(fakeSkills)
+      // `setSkills` now wraps the provider in a session pin, so the tool sees a
+      // view rather than the same object. It must still answer from that provider
+      // (the pin is a snapshot, not a replacement source).
+      expect(capturedSkills).not.toBe(fakeSkills)
+      expect((capturedSkills as { list(): unknown[] }).list()).toEqual(fakeSkills.list())
     })
   })
 

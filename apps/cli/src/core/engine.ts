@@ -27,6 +27,7 @@ import {
 } from './approval-prompt'
 import { PermissionSystem } from './permission'
 import type { ApprovalDecision } from './permission'
+import { findUnresolvedReplay, isReplaySafeTool } from './tool-policy'
 import type { HookEngine } from './hooks'
 import type { ArtifactServer } from '../artifacts/server'
 import type { AgentRegistry } from '../agent/agent-registry'
@@ -36,6 +37,7 @@ import { AutoMemoryEngine } from './auto-memory.js'
 import type { ToolCallRecord } from './auto-memory.js'
 import type { AgentViewManager } from '../agent-view/agent-view-manager'
 import type { Skills } from '../skills/seam'
+import { PinnedSkills } from '../skills/pinned'
 import { getBackgroundAgentRegistry } from '../agent/background-registry'
 import { RulesLoader } from './rules-loader'
 import { extractBashFileAccess } from './permission-rules'
@@ -527,9 +529,19 @@ export class QueryEngine {
     return this.agentViewManager
   }
 
-  /** 注入技能加载缝（ctx.skills）。 */
+  /**
+   * 注入技能加载缝（ctx.skills），并**钉住本会话看到的目录**。
+   *
+   * 会话中途升级一个已存在的技能，不应从下一次请求起换一套行为；新会话才拿新版本。
+   * 具体语义（新名字照常采纳、quarantine 优先）见 `skills/pinned.ts`。
+   */
   setSkills(provider: Skills): void {
-    this.skillsProvider = provider
+    this.skillsProvider = new PinnedSkills(provider)
+  }
+
+  /** 本会话钉住的技能目录（诊断用；未注入时为 undefined）。 */
+  getPinnedSkills(): PinnedSkills | undefined {
+    return this.skillsProvider instanceof PinnedSkills ? this.skillsProvider : undefined
   }
 
   /** Rules loader for path-scoped rules injection. */
@@ -1958,7 +1970,12 @@ export class QueryEngine {
         const settled = await Promise.all(
           batch.map(async (toolUse) => {
             const started = Date.now()
-            const result = await this.executeToolSafely(toolUse.name, toolUse.input, signal)
+            const result = await this.executeToolSafely(
+              toolUse.name,
+              toolUse.input,
+              toolUse.id,
+              signal,
+            )
             return { result, durationMs: Date.now() - started }
           }),
         )
@@ -1967,7 +1984,7 @@ export class QueryEngine {
       } else {
         const toolUse = toolUses[index]!
         const started = Date.now()
-        const result = await this.executeToolSafely(toolUse.name, toolUse.input, signal)
+        const result = await this.executeToolSafely(toolUse.name, toolUse.input, toolUse.id, signal)
         out.push({ result, durationMs: Date.now() - started })
         index++
       }
@@ -1985,10 +2002,11 @@ export class QueryEngine {
   private async executeToolSafely(
     name: string,
     params: Record<string, unknown>,
+    toolUseId: string,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     try {
-      return await this.executeTool(name, params, signal)
+      return await this.executeTool(name, params, toolUseId, signal)
     } catch (err) {
       const message =
         err instanceof Error ? err.message : String(err).split('\n')[0] || 'Unknown error'
@@ -1999,6 +2017,7 @@ export class QueryEngine {
   private async executeTool(
     name: string,
     params: Record<string, unknown>,
+    toolUseId: string,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     getMetrics().toolCalls.inc({ tool_name: name })
@@ -2133,6 +2152,59 @@ export class QueryEngine {
           }
         }
       }
+    }
+
+    // ── Unknown-effect replay guard ──
+    //
+    // `closeInterruptedToolCalls` marks a call whose process died as unknown.
+    // The model's next move can be to send the same call again — and on a
+    // `self` tool that would just run. For a non-idempotent call that may
+    // already have taken effect, that is a second effect, not a recovery.
+    //
+    // The intent goes to the log *before* execution: `tool/call` is written
+    // only after the tool returns (the assistant message cannot sit in the
+    // context with an unanswered tool_use — a sub-agent seeds its messages
+    // from the parent's), so without this line a kill during the tool leaves
+    // no trace at all.
+    const sessionLog = this.context.getLog()
+    if (sessionLog && !isReplaySafeTool(name)) {
+      const prior = findUnresolvedReplay(sessionLog.events(), name, effectiveParams)
+      if (prior) {
+        // `bypassPermissions` is a standing user decision to run everything;
+        // record the reconciliation and proceed rather than re-asking. Every
+        // other mode asks, and a mode with no human (auto/plan/headless)
+        // fails closed because `requestApproval` denies.
+        const bypass = this.permission.getMode() === 'bypassPermissions'
+        if (!bypass) {
+          const replayDecision: ApprovalDecision = {
+            level: 'ask',
+            source: 'static',
+            denialReason: 'unknown-effect-replay',
+          }
+          const approval = await this.approvalGate(() =>
+            this.requestApproval(tool, effectiveParams, replayDecision, signal),
+          )
+          if (!approval.allowed) {
+            return {
+              success: false,
+              content: '',
+              error:
+                `A previous identical ${name} call has an unknown outcome — it may already ` +
+                `have taken effect, so it was not re-run. Verify the actual state first, then ` +
+                `ask the user to confirm before retrying.`,
+              notRun: true,
+            }
+          }
+        }
+        sessionLog.append({ type: 'tool/reconcile', at: Date.now(), id: prior })
+      }
+      sessionLog.append({
+        type: 'tool/intent',
+        at: Date.now(),
+        id: toolUseId,
+        name,
+        input: effectiveParams,
+      })
     }
 
     try {
