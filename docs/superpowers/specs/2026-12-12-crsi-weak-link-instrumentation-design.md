@@ -191,6 +191,11 @@ select 的 `detail` 走 §5.2 的不透明规则。
 - generate：维持 `oracleCode` 必填且过冻结测试；
 - select：label 唯一、`correct ∈ options`、**所有**候选过 `visibleTestCode`、
   **恰好一个**候选过 `testCode`、且它就是 `correct`；
+- select 的 **label 可判性**：`judgeTaskAnswer(t, t.correct)` 必须通过、
+  错误 label 必须被拒、所有 label 是单个 `A–Z`。oracle 直接比 label，
+  而模型作答要过 `parseSelection` —— 两者不一致时（小写 / 非 ASCII / 多字母
+  label）整轮照样「有效」，judgment 类别却每次作答都被判错。此判据配一条
+  **正对照**：小写 label 的毒题 oracle 仍绿、判题全错，守卫必须拒绝它；
 - 正确 label 分布：至少各出现一次（防止全部答案都是 A）；
 - 题数 / 分组更新：17 → 20（gate 14 → 17，sealed 3 不变）；
   `safe-coding 7 → 9`、`tdd 5 → 6`、`untagged 5`。

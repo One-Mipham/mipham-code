@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { loadPerformanceTasks, judgeGeneratedCode } from '../../src/core/task-performance'
+import {
+  loadPerformanceTasks,
+  judgeGeneratedCode,
+  judgeTaskAnswer,
+  taskOraclePasses,
+  type SelectTask,
+} from '../../src/core/task-performance'
+
+/** select 题的仪器自证：label 必须真的能被判出来，正确/错误两个方向都要判对。 */
+function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
+  return (
+    judgeTaskAnswer(t, t.correct).passed &&
+    !judgeTaskAnswer(t, wrongLabel).passed &&
+    t.options.every((o) => /^[A-Z]$/.test(o.label))
+  )
+}
 
 /**
  * 任务电池完整性守卫。
@@ -38,6 +53,11 @@ describe('任务电池完整性', () => {
           .filter((o) => judgeGeneratedCode(t.testCode, o.code).passed)
           .map((o) => o.label)
         expect(passing, t.id).toEqual([t.correct])
+        // oracle 直接比 label；模型作答却要过 parseSelection。两者不一致时
+        // （小写 / 非 ASCII / 多字母 label），整轮照样「有效」，而 judgment
+        // 类别每次作答都被判错 —— 仪器静默失真。故这里把判题方向也钉死。
+        const wrongLabel = t.options.find((o) => o.label !== t.correct)!.label
+        expect(selectTaskJudgeable(t, wrongLabel), t.id).toBe(true)
       } else {
         expect(typeof t.oracleCode, t.id).toBe('string')
         expect(t.oracleCode.length, t.id).toBeGreaterThan(0)
@@ -45,6 +65,20 @@ describe('任务电池完整性', () => {
         expect(verdict.passed, `${t.id}: ${verdict.detail ?? ''}`).toBe(true)
       }
     }
+  })
+
+  it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {
+    const seed = tasks.find((t): t is SelectTask => t.kind === 'select')!
+    const poisoned: SelectTask = {
+      ...seed,
+      options: seed.options.map((o) => ({ ...o, label: o.label.toLowerCase() })),
+      correct: seed.correct.toLowerCase(),
+    }
+    // 上界臂直接比 label ⇒ 绿；模型答对被 parseSelection 判错 ⇒ judgment 类别静默归零。
+    expect(taskOraclePasses(poisoned)).toBe(true)
+    expect(judgeTaskAnswer(poisoned, poisoned.correct).passed).toBe(false)
+    // 同一判据对真题必须成立，对毒题必须不成立 —— 守卫真的能咬人。
+    expect(selectTaskJudgeable(poisoned, 'a')).toBe(false)
   })
 
   it('select 的正确 label 至少覆盖 A 与 B 各一次', () => {
