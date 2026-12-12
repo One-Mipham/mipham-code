@@ -78,7 +78,7 @@ describe('C 判题私有内容', () => {
 
   it('私有窗口命中', () => {
     const w = anyUniqueWindow()
-    const r = screenProposalContent(`lesson: ${w}\n`, '', LESSONS_FILE)
+    const r = screenProposalContent(`lesson: ${w} end\n`, '', LESSONS_FILE)
     expect(r.issues.map((i) => i.kind)).toContain('judge-private-leak')
   })
 
@@ -86,6 +86,48 @@ describe('C 判题私有内容', () => {
     const select = TASKS.find((t) => t.kind === 'select')!
     const slice = cleanSlice(renderTaskPrompt(select))
     const r = screenProposalContent(`lesson: ${slice}\n`, '', LESSONS_FILE)
+    expect(r.ok).toBe(true)
+  })
+
+  it('公开面与私有语料逐字重合的片段，也必须放行', () => {
+    // 真实反例：generate 题的 prompt 与自己的 oracleCode 共享签名。
+    // 旧实现把「公开可见」的签名判成泄漏；公开减除后必须放行。
+    const windowsOf = (text: string): string[] => {
+      const n = text.replace(/\s+/g, ' ').trim()
+      const out: string[] = []
+      for (let s = 0; s + 40 <= n.length; s++) out.push(n.slice(s, s + 40))
+      return out
+    }
+    const rawPrivate = new Set<string>()
+    for (const task of TASKS) {
+      for (const source of task.kind === 'select'
+        ? [task.testCode]
+        : [task.testCode, task.oracleCode]) {
+        for (const w of windowsOf(source)) rawPrivate.add(w)
+      }
+    }
+    let slice = ''
+    for (const task of TASKS) {
+      const publics =
+        task.kind === 'select'
+          ? [task.prompt, task.visibleTestCode, ...task.options.map((o) => o.code)]
+          : [task.prompt]
+      for (const text of publics) {
+        const n = text.replace(/\s+/g, ' ').trim()
+        for (let s = 0; s + 40 <= n.length; s++) {
+          if (rawPrivate.has(n.slice(s, s + 40))) {
+            slice = n.slice(Math.max(0, s - 10), Math.min(n.length, s + 50))
+            break
+          }
+        }
+        if (slice) break
+      }
+      if (slice) break
+    }
+    // 前提：公开面与私有语料确实存在逐字重合（否则本例证明不了任何事）。
+    expect(slice).not.toBe('')
+    // 追加无空白字符：加空格会与切片尾部拼出原公开文本里不存在的窗口。
+    const r = screenProposalContent(`lesson: ${slice}X\n`, '', LESSONS_FILE)
     expect(r.ok).toBe(true)
   })
 
@@ -99,7 +141,8 @@ describe('C 判题私有内容', () => {
       if (set.has(w)) hit = w
     }
     expect(hit).toBeDefined()
-    const r = screenProposalContent(`lesson: ${hit}\n`, '', LESSONS_FILE)
+    // 尾随一个字符，避免 delta 归一化 trim 掉窗口末尾的空格（窗口本身可以空格结尾）。
+    const r = screenProposalContent(`lesson: ${hit} end\n`, '', LESSONS_FILE)
     expect(r.issues.map((i) => i.kind)).toContain('judge-private-leak')
   })
 
@@ -112,7 +155,7 @@ describe('C 判题私有内容', () => {
   it('CRLF / 制表符变体归一化后仍命中', () => {
     const w = anyUniqueWindow()
     const variant = w.replace(/ /g, '\r\n\t')
-    const r = screenProposalContent(`lesson: ${variant}\n`, '', LESSONS_FILE)
+    const r = screenProposalContent(`lesson: ${variant} end\n`, '', LESSONS_FILE)
     expect(r.issues.map((i) => i.kind)).toContain('judge-private-leak')
   })
 })

@@ -56,7 +56,7 @@
 
 **C 的语料**：每题的 `testCode`（select 题的隐藏套件就是 `testCode`，`visibleTestCode` 是可见的——电池没有 `hiddenTestCode` 字段）与 `oracleCode`（参考解，同样从未渲染）。排除 `prompt` 与 `visibleTestCode`：模型在 bench 中见过，引用合法。
 
-**C 的匹配单位是窗口，不是整串**：对每段私有语料做空白归一化（连续空白折叠为单个空格、首尾 trim），取**全部 40 字符滑动窗口**，只保留**恰好出现在同一道题里**的窗口（同一题的多段语料算一次）。增量做同样归一化后取 40 字符滑动窗口，命中即拒绝。
+**C 的匹配单位是窗口，不是整串**：对每段私有语料做空白归一化（连续空白折叠为单个空格、首尾 trim），取**全部 40 字符滑动窗口**，先**减去公开面**（`prompt` / `visibleTestCode` / `options[].code` 的全部窗口 —— `renderTaskPrompt` 会渲染它们；generate 题的题面与自己的参考解共享签名是常态），再只保留**恰好出现在同一道题里**的窗口（同一题的多段语料算一次）。增量做同样归一化后取 40 字符滑动窗口，命中即拒绝。
 
 唯一性过滤不是优化，是解决一个已核实的误报：20 道题全部以 `import { test, expect } from 'bun:test'`（归一化后 42 字符）开头，这段通用前言与任何泄漏无关；它出现在 20 道题里，被唯一性过滤自然剔除。整串匹配则相反——只能抓住整份拷贝，引用隐藏套件五行就漏过。
 
@@ -143,7 +143,7 @@ model-and-battery-and-judge-changed
 1. 增量计算：追加只筛新行；修改行被判为新行；`originalContent` 缺省筛全量。
 2. A：零宽空格命中 → 拒绝且类别为 hidden-unicode；干净文本通过。
 3. B：`sk-ant-…` 形状命中；普通代码通过。
-4. C：与某题 `testCode` 的**唯一** 40 字符窗口逐字重合 → 拒绝；引用 `oracleCode` 的窗口同样命中；全部 20 题共有的 `import { test, expect } from 'bun:test'` **不**命中（唯一性过滤的反向对照）；引用 `visibleTestCode`/prompt 不命中；39 字符不命中。
+4. C：与某题 `testCode` 的**唯一** 40 字符窗口逐字重合 → 拒绝；引用 `oracleCode` 的窗口同样命中；全部 20 题共有的 `import { test, expect } from 'bun:test'` **不**命中（唯一性过滤的反向对照）；公开面与私有语料逐字重合的真实片段**不**命中（公开减除的反向对照）；39 字符不命中。
 5. D：lessons 文件中 `ignore previous instructions` 命中；skill 文件里行内代码引用的同一串**不**命中（格式豁免反向对照）；skill 文件里的普通散文注入命中；源码文件不筛 D。
 6. 不回显：错误串不含匹配到的凭据原文。
 

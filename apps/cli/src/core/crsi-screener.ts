@@ -50,27 +50,50 @@ let windowCache: ReadonlySet<string> | undefined
 
 /**
  * 判题评分的私有面：每题 `testCode`（select 题的隐藏套件就是它）与 `oracleCode`。
- * `prompt` / `visibleTestCode` 是模型在 bench 里见过的公开面，**不**进语料。
+ * `prompt` / `visibleTestCode` / `options[].code` 是模型在 bench 里见过的公开面
+ * （`renderTaskPrompt` 会渲染它们），**不进语料**。
  *
- * 只保留**恰好属于同一道题**的窗口：20 道题共有的 `bun:test` import 前言与任何
- * 泄漏无关，必须被这条唯一性过滤剔除；整串匹配则只能抓住整份拷贝。
+ * 两条过滤：
+ *   1. **公开面减除**：只要窗口出现在任何题的公开文本里，就不是泄漏 —— 公开的
+ *      复现测试或题面与隐藏套件逐字重合是常见的（generate 题的题面与参考解共享签名）。
+ *      少了这一步，合法引用题面的教训会被误判为「隐藏测试泄漏」。
+ *   2. **唯一性**：只保留恰好属于同一道题的私有窗口 —— 20 题共有的 `bun:test`
+ *      import 前言与任何泄漏无关。整串匹配则只能抓住整份拷贝。
  */
 export function uniqueJudgeWindows(): ReadonlySet<string> {
   if (windowCache) return windowCache
+  const tasks = loadPerformanceTasks({ pool: 'all' })
+
+  const publicWindows = new Set<string>()
+  for (const task of tasks) {
+    const surfaces =
+      task.kind === 'select'
+        ? [task.prompt, task.visibleTestCode, ...task.options.map((option) => option.code)]
+        : [task.prompt]
+    for (const surface of surfaces) {
+      const normalized = normalizeWhitespace(surface)
+      for (let start = 0; start + WINDOW <= normalized.length; start++) {
+        publicWindows.add(normalized.slice(start, start + WINDOW))
+      }
+    }
+  }
+
   const owner = new Map<string, number>()
-  loadPerformanceTasks({ pool: 'all' }).forEach((task, index) => {
+  tasks.forEach((task, index) => {
     const sources = [task.testCode]
     if (task.kind !== 'select' && task.oracleCode) sources.push(task.oracleCode)
     for (const source of sources) {
       const normalized = normalizeWhitespace(source)
       for (let start = 0; start + WINDOW <= normalized.length; start++) {
         const window = normalized.slice(start, start + WINDOW)
+        if (publicWindows.has(window)) continue
         const prev = owner.get(window)
         if (prev === undefined) owner.set(window, index)
         else if (prev !== index) owner.set(window, -2)
       }
     }
   })
+
   windowCache = new Set(
     [...owner.entries()].filter(([, index]) => index >= 0).map(([window]) => window),
   )
