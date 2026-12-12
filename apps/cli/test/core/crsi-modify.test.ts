@@ -636,3 +636,56 @@ describe('决定台账接线', () => {
     expect(d.reason).toBe('方向不对')
   })
 })
+
+describe('决定台账的来源（origin）', () => {
+  it('闸门拒绝记录 runCrsiModification 传入的 origin', async () => {
+    // 沙箱根须是夹具仓库（默认构造会用 cwd，而 cwd 是外层仓库的子目录会被形状闸拒绝）；
+    // blastRadius 闸在 createWorktree 之前，零副作用。
+    const r = await runCrsiModification(
+      { description: 'x', filePath: 'apps/cli/src/x.ts', newContent: 'x', blastRadius: [] },
+      new CrsiSandbox(sandboxRepo),
+      { origin: 'prose' },
+    )
+    expect(r.applied).toBe(false) // blastRadius 为空 ⇒ 闸门拒绝
+    expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'prose' })
+  })
+
+  it('人类批准/拒绝透传 PendingDecisionTarget.origin；缺席则不写该键', async () => {
+    const openPending = async (tag: string) => {
+      const sandbox = new CrsiSandbox(sandboxRepo)
+      vi.spyOn(sandbox, 'runTests').mockReturnValue({
+        passed: true,
+        totalTests: 0,
+        failedTests: 0,
+        output: '',
+      })
+      await runCrsiModification(
+        {
+          description: tag,
+          filePath: WORKTREE_FILE,
+          newContent: `${tag}\n`,
+          blastRadius: [WORKTREE_FILE],
+        },
+        sandbox,
+      )
+      expect(hasPending()).toBe(true)
+    }
+
+    await openPending('origin-approve')
+    setPendingDecisionTarget({ id: 'p1', origin: 'crossover' })
+    expect(approvePending().success).toBe(true)
+
+    await openPending('origin-reject')
+    setPendingDecisionTarget({ id: 'p2', origin: 'rule' })
+    expect(rejectPending('理由').success).toBe(true)
+
+    await openPending('origin-absent')
+    setPendingDecisionTarget({ id: 'p3' })
+    expect(approvePending().success).toBe(true)
+
+    const byId = new Map(readDecisions().map((d) => [d.id, d]))
+    expect(byId.get('p1')!.origin).toBe('crossover')
+    expect(byId.get('p2')!.origin).toBe('rule')
+    expect('origin' in byId.get('p3')!).toBe(false)
+  })
+})

@@ -14,7 +14,12 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { CrsiSandbox, validateBlastRadius, validateMergeConvergence } from './crsi-sandbox'
-import { appendDecision, normalizeProblemKey, type CrsiDecision } from './improvement-track'
+import {
+  appendDecision,
+  normalizeProblemKey,
+  type CrsiDecision,
+  type CrsiProposalOrigin,
+} from './improvement-track'
 import type { CrsiModificationResult } from './crsi-sandbox'
 import {
   appendEvalScore,
@@ -98,6 +103,8 @@ export interface PendingDecisionTarget {
   filePath?: string
   description?: string
   problemKey?: string
+  /** 提案产出者（与 source 的判定者轴正交）；缺席 = 该调用点未标。 */
+  origin?: CrsiProposalOrigin
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
@@ -119,12 +126,17 @@ function gateDecisionId(filePath: string, newContent: string): string {
  * 闸门拒绝落账。只用于**候选质量问题** —— 量具不可用 / 仪器故障不是候选的负证据，
  * 不在这里记（否则会把一次基础设施事故喂成「这个方向被拒过」）。
  */
-function recordGateDecision(proposal: CrsiProposal, reason: string): void {
+function recordGateDecision(
+  proposal: CrsiProposal,
+  reason: string,
+  origin?: CrsiProposalOrigin,
+): void {
   const decision: CrsiDecision = {
     id: gateDecisionId(proposal.filePath, proposal.newContent),
     source: 'gate',
     decision: 'rejected',
     reason: reason.slice(0, 200),
+    ...(origin ? { origin } : {}),
     ...(proposal.description ? { problemKey: normalizeProblemKey(proposal.description) } : {}),
     filePath: proposal.filePath,
     description: proposal.description,
@@ -149,14 +161,15 @@ export function setPendingProbation(probation: PendingProbation | null): void {
 export async function runCrsiModification(
   proposal: CrsiProposal,
   sandbox: CrsiSandbox = new CrsiSandbox(),
-  opts?: { rewardFn?: RewardFn },
+  opts?: { rewardFn?: RewardFn; origin?: CrsiProposalOrigin },
 ): Promise<CrsiModificationResult> {
   // 新改动开始 ⇒ 上一条 pending 的决定目标已失效；本路径若被闸门拒绝会另记 gate 决定。
   pendingDecisionTarget = null
+  const origin = opts?.origin
   // 完整覆盖闸：自修改必须声明 blastRadius，否则 fail-closed（在 worktree 之前，零副作用）。
   const blastRadiusError = validateBlastRadius(proposal)
   if (blastRadiusError) {
-    recordGateDecision(proposal, blastRadiusError)
+    recordGateDecision(proposal, blastRadiusError, origin)
     return {
       modification: {
         id: 'crsi-mod-rejected-blast-radius',
@@ -177,7 +190,7 @@ export async function runCrsiModification(
   // 位置与 blast radius 闸同序 —— 都在 worktree 之前，纯字符串比较、零磁盘 I/O、零副作用。
   const convergenceError = validateMergeConvergence(proposal)
   if (convergenceError) {
-    recordGateDecision(proposal, convergenceError)
+    recordGateDecision(proposal, convergenceError, origin)
     return {
       modification: {
         id: 'crsi-mod-rejected-merge-convergence',
@@ -211,7 +224,7 @@ export async function runCrsiModification(
 
   // apply 失败（受保护路径 / 路径穿越 / 内容不一致）——不跑测试，直接回滚。
   if (!applied.applied) {
-    recordGateDecision(proposal, applied.error ?? 'apply failed')
+    recordGateDecision(proposal, applied.error ?? 'apply failed', origin)
     sandbox.rollback()
     applied.phase = 'failed' // rollback() 会把 phase 置为 'rolled-back'；恢复为 'failed'
     return applied
@@ -227,7 +240,7 @@ export async function runCrsiModification(
     // 而没有任何原因 —— 真实运行（2026-11-25）里那条原因正是
     // `sh: vitest: command not found`，被吞掉后修复无从下手。
     applied.error = `Sandbox tests failed (${testResult.failedTests} failed):\n${testResult.output.slice(-1500)}`
-    recordGateDecision(proposal, `Sandbox tests failed (${testResult.failedTests} failed)`)
+    recordGateDecision(proposal, `Sandbox tests failed (${testResult.failedTests} failed)`, origin)
     return applied
   }
 
@@ -274,7 +287,7 @@ export async function runCrsiModification(
     sandbox.rollback()
     applied.phase = 'failed'
     applied.error = `Anchor regression: ${anchors.join(', ')}`
-    recordGateDecision(proposal, applied.error)
+    recordGateDecision(proposal, applied.error, origin)
     return applied
   }
   // 第二道闸（GUARD，2611.23476）：有逐契约历史时看**方向性 regret** ——
@@ -294,7 +307,7 @@ export async function runCrsiModification(
       sandbox.rollback()
       applied.phase = 'failed'
       applied.error = `Directional regret gate (${rewardFn.name}): ${gate.reason}`
-      recordGateDecision(proposal, applied.error)
+      recordGateDecision(proposal, applied.error, origin)
       return applied
     }
     // 过闸也要让人看见两侧的数：修好 3 条、弄坏 1 条是**放行**，但读者有权知道
@@ -313,7 +326,7 @@ export async function runCrsiModification(
       sandbox.rollback()
       applied.phase = 'failed'
       applied.error = `Reward regression (${rewardFn.name}): score ${report.score} < last ${last}`
-      recordGateDecision(proposal, applied.error)
+      recordGateDecision(proposal, applied.error, origin)
       return applied
     }
   }
@@ -357,6 +370,7 @@ export function approvePending(): {
         source: 'human',
         decision: 'approved',
         outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
+        ...(target.origin ? { origin: target.origin } : {}),
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
         ...(target.description ? { description: target.description } : {}),
@@ -396,6 +410,7 @@ export function rejectPending(reason?: string): { success: boolean; message: str
         id: target.id,
         source: 'human',
         decision: 'rejected',
+        ...(target.origin ? { origin: target.origin } : {}),
         ...(reason ? { reason: reason.slice(0, 200) } : {}),
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
