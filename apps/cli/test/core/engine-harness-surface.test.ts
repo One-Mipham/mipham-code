@@ -79,6 +79,27 @@ describe('engine harness tool surface', () => {
 })
 
 describe('engine prompt density follows the active model', () => {
+  it('getSubAgentServices exposes the same resolver, parameterized by model id', () => {
+    const engine = buildEngine([], [])
+    engine.setHarnessProfileSource((modelId) => ({
+      tier: 'standard',
+      prompt: 'full',
+      tools: [String(modelId)],
+    }))
+    expect(engine.getSubAgentServices().harnessProfileFor?.('child-model').tools).toEqual([
+      'child-model',
+    ])
+  })
+
+  it('without a source, the profile falls back to the model tier (standard = all tools)', () => {
+    const engine = buildEngine([], [])
+    expect(engine.harnessProfileFor('unknown-model')).toEqual({
+      tier: 'standard',
+      prompt: 'full',
+      tools: null,
+    })
+  })
+
   it('switchProvider rebuilds the system prompt through the registered rebuilder', () => {
     const seen: string[][] = []
     const engine = buildEngine([], seen)

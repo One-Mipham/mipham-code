@@ -1,5 +1,6 @@
 import type { InferenceHookConfig } from '../shared/index.ts'
 import type { ToolGateDeps } from '../core/tool-gate'
+import type { HarnessProfile } from '../core/harness-profile'
 
 /**
  * Services the engine hands to every sub-agent it can reach.
@@ -18,4 +19,10 @@ export interface SubAgentServices {
   gate: ToolGateDeps
   /** PreInference DLP config. Absent means the organization did not enable it. */
   inferenceHook?: InferenceHookConfig
+  /**
+   * Per-model harness profile from the parent engine (config overrides
+   * included). Absent in hand-built runtimes — the sub-agent then falls back
+   * to the model's declared `tier`.
+   */
+  harnessProfileFor?: (modelId: string) => HarnessProfile
 }

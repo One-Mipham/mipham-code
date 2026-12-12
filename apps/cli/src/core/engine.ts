@@ -66,7 +66,7 @@ import { MetaRuleEngine } from './meta-rule-engine.js'
 import { DreamEngine } from './dream-engine.js'
 import { ConstitutionLoader } from './constitution-loader.js'
 import { SelfCritique } from './self-critique.js'
-import type { HarnessProfile } from './harness-profile'
+import { resolveHarnessProfile, type HarnessProfile } from './harness-profile'
 import { isDeferredTool } from './deferred-tools'
 import {
   INITIAL_STUCK_STATE,
@@ -551,7 +551,7 @@ export class QueryEngine {
   private reviewTurnGeneration = 0
   /** Review gate: config + runner. Absent means the gate is off. */
   private reviewGate?: ReviewGateConfig
-  private harnessProfileSource?: () => HarnessProfile
+  private harnessProfileSource?: (modelId?: string) => HarnessProfile
   /** Deferred built-ins the model has loaded this session via ToolSearch. */
   private loadedDeferredTools = new Set<string>()
   private stuckState: StuckState = INITIAL_STUCK_STATE
@@ -2304,7 +2304,7 @@ export class QueryEngine {
     // the model sees a tool it can call, calls it, and the gate refuses — every
     // time. Input-scoped rules (`Bash(rm:*)`) are NOT filtered here; they deny
     // some invocations, and the tool itself is still usable.
-    const allowed = this.harnessProfileSource?.().tools ?? null
+    const allowed = this.harnessProfileFor().tools ?? null
     const allowedSet = allowed === null ? null : new Set(allowed)
     return (
       Array.from(this.tools.values())
@@ -2339,8 +2339,20 @@ export class QueryEngine {
    * registry's `/model` switch must take effect on the next turn, not at the
    * next restart. `null`/absent means "advertise every tool".
    */
-  setHarnessProfileSource(source: () => HarnessProfile): void {
+  setHarnessProfileSource(source: (modelId?: string) => HarnessProfile): void {
     this.harnessProfileSource = source
+  }
+
+  /**
+   * Resolved harness profile for a model id (the active model when omitted).
+   * The engine's own tool surface uses it with the active model; sub-agents use
+   * it with the model they resolved, so one source of truth serves both.
+   */
+  harnessProfileFor(modelId: string = this.registry.getActiveModel()): HarnessProfile {
+    return (
+      this.harnessProfileSource?.(modelId) ??
+      resolveHarnessProfile(this.registry.findModel(modelId)?.tier)
+    )
   }
 
   /**
@@ -2352,7 +2364,7 @@ export class QueryEngine {
     if (!isDeferredTool(name) || !this.tools.has(name)) return false
     // A narrowed profile is an allow-list: loading must not be a back door
     // around it, or ToolSearch would report tools the request never carries.
-    const allowed = this.harnessProfileSource?.().tools
+    const allowed = this.harnessProfileFor().tools
     if (allowed !== null && allowed !== undefined && !allowed.includes(name)) return false
     this.loadedDeferredTools.add(name)
     return true
@@ -2990,6 +3002,9 @@ export class QueryEngine {
     return {
       gate: this.getToolGateDeps(),
       inferenceHook: this.inferenceHookConfig,
+      // Same resolver as the engine's own surface, parameterized by the model
+      // the child resolved — a small child must not inherit the parent's set.
+      harnessProfileFor: (modelId: string) => this.harnessProfileFor(modelId),
     }
   }
 

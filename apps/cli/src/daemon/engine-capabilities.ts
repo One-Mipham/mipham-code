@@ -226,13 +226,8 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
 
   // 按模型的提示/工具面：工具面每次请求解析（会话中途 `/model` 下一次就生效），
   // 提示密度在构建与重建时读取。与 CLI 同一个 resolver。
-  const harnessProfile = () => {
-    const modelId = opts.registry.getActiveModel()
-    return resolveHarnessProfile(
-      opts.registry.findModel(modelId)?.tier,
-      opts.harnessProfiles?.[modelId],
-    )
-  }
+  const harnessProfile = (modelId: string = opts.registry.getActiveModel()) =>
+    resolveHarnessProfile(opts.registry.findModel(modelId)?.tier, opts.harnessProfiles?.[modelId])
   engine.setHarnessProfileSource(harnessProfile)
 
   // **每会话新建、不记忆化**：`setRulesLoader` 会顺手 `loader.load()`

@@ -579,13 +579,8 @@ export async function runApp(options: RunOptions): Promise<void> {
   // Per-model harness profile: the tool surface is resolved on every request
   // (a `/model` switch must take effect next turn), and the prompt density is
   // read whenever the prompt is built or rebuilt.
-  const harnessProfile = () => {
-    const modelId = registry.getActiveModel()
-    return resolveHarnessProfile(
-      registry.findModel(modelId)?.tier,
-      config.harness?.profiles?.[modelId],
-    )
-  }
+  const harnessProfile = (modelId: string = registry.getActiveModel()) =>
+    resolveHarnessProfile(registry.findModel(modelId)?.tier, config.harness?.profiles?.[modelId])
 
   // Session spending cap. The flag wins over the user-level setting; a cap that
   // cannot be priced fails closed at request time (see `core/budget.ts`). The

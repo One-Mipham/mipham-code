@@ -9,6 +9,8 @@ import { formatInboundMessage, getMessageBus } from './message-bus'
 import type { HookEngine } from '../core/hooks'
 import { PermissionSystem } from '../core/permission'
 import { noteToolOutcome, reviewLedger } from '../core/merge-gate'
+import { resolveHarnessProfile } from '../core/harness-profile'
+import { isDeferredTool } from '../core/deferred-tools'
 import { buildPermissionBlock } from '../core/instructions'
 import { AgentExperience } from './agent-experience'
 import { PatternAnalyzer } from './pattern-analyzer.js'
@@ -389,6 +391,13 @@ export class SubAgent {
       }
     }
 
+    // Tool surface follows the model this sub-agent actually runs on. The
+    // parent engine's resolver carries config overrides; without it the model's
+    // declared `tier` decides. The prompt is not touched — a sub-agent's prompt
+    // is its own definition or a one-line builtin, not a harness scaffold.
+    const harnessProfile =
+      this.services?.harnessProfileFor?.(finalModel) ??
+      resolveHarnessProfile(this.registry.findModel(finalModel)?.tier)
     // Create isolated context with tool scoping, sized to the resolved model.
     // `systemPrompt` 是运行时**解析出来的那一份**（定义 > 调用方传入 > 内建类型），
     // 定义自己没写时就落到解析结果上 —— 否则 `createAgentContext()` 拿到的是空串，
@@ -404,6 +413,15 @@ export class SubAgent {
           background: false,
           source: 'builtin',
         }
+    // An agent definition that names a tool explicitly means it: neither the
+    // per-model profile nor deferral may hide what the author asked for.
+    const explicitlyRequested = new Set(
+      (resolvedDef.tools ?? '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    )
+
     const contextWindow = this.registry.findModel(finalModel)?.contextWindow
     // `autoCompactWindow` (frontmatter) lets an agent declare a **tighter** budget
     // than its model's native window so it compacts sooner; it can never widen the
@@ -583,7 +601,14 @@ export class SubAgent {
         // running must be usable in the next one. Reading the registry here (and
         // the same registry below when resolving `tu.name`) keeps the advertised
         // list and the executable set from drifting apart.
-        const allowedNow = selectAgentTools(resolvedDef, this.toolRegistry, false)
+        const allowedNow = selectAgentTools(resolvedDef, this.toolRegistry, false).filter((t) => {
+          if (explicitlyRequested.has(t.name)) return true
+          if (harnessProfile.tools !== null && !harnessProfile.tools.includes(t.name)) {
+            return false
+          }
+          if (isDeferredTool(t.name)) return false
+          return true
+        })
         const toolDefs =
           allowedNow.length > 0
             ? allowedNow.map((t) => ({
