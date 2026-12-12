@@ -325,6 +325,15 @@ export interface MiphamConfig {
    */
   harness?: {
     profiles?: Record<string, HarnessProfileOverride>
+    /**
+     * Task-tool completion-evidence gate.
+     *
+     * `warn` (default) records `unverified` and prints a warning; `block`
+     * refuses to mark a task completed without supported post-flight evidence
+     * (a Bash that exited 0, a Write whose file exists, an Edit that applied);
+     * `off` skips the check entirely.
+     */
+    completionEvidence?: 'off' | 'warn' | 'block'
   }
   /** Phase 10 CRSI feature flags. All default to true. */
   crsi?: Partial<CrsiConfig>
@@ -727,9 +736,18 @@ export interface BackgroundAgentConfig {
 }
 
 // ── CLI 内部类型（引用活服务，不可共享）──
+/** `config.harness.completionEvidence` — Task-tool completion gate. */
+export type CompletionEvidenceGate = 'off' | 'warn' | 'block'
+
 export interface ToolContext {
   cwd: string
   sessionId: string
+  /**
+   * Completion-evidence gate for the Task tool (`config.harness.completionEvidence`).
+   * Absent on hand-built contexts (tests, embedders) is treated as `warn`; only
+   * `block` changes whether a completion is accepted.
+   */
+  completionEvidenceGate?: CompletionEvidenceGate
   provider: string
   model: string
   skillsLoader?: import('../skills/seam').Skills

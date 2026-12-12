@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ToolDefinition } from '../../shared/index.ts'
 import type { BackgroundAgentRegistry, BackgroundTask } from '../../agent/background-registry'
-import { hasSupportedEvidenceSince } from '../../core/working-memory'
+import { supportedEvidenceSince } from '../../core/working-memory'
 import { atomicWriteFileSync } from '../../shared/atomic-write'
 import { miphamHome } from '../../core/paths'
 
@@ -18,8 +18,15 @@ export interface Task {
   blockedBy: string[]
   owner?: string
   createdAt: string
-  /** 完成证据：completed 时是否有 supported 决策接地（软门，unverified 只标记不阻断）。 */
+  /** Last time this task entered `in_progress` — the anchor for completion evidence. */
+  startedAt?: string
+  /**
+   * 完成证据：completed 时是否有 supported 决策接地。`warn`（默认）只标记
+   * `unverified`；`block` 会拒绝没有证据的完成；`off` 不写该字段。
+   */
   completionEvidence?: 'supported' | 'unverified'
+  /** 支撑 completed 的检查器来源（`Bash:bash-exit` 之类），供输出与审计引用。 */
+  completionEvidenceSources?: string[]
   /** Set by the `stop` action on a running task ("Task stopped by user."). */
   outputError?: string
 }
@@ -439,7 +446,10 @@ export const taskTool: ToolDefinition = {
         `Description: ${task.description || '(none)'}`,
       ]
       if (task.completionEvidence) {
-        lines.push(`Completion evidence: ${task.completionEvidence}`)
+        const sources = task.completionEvidenceSources?.length
+          ? ` (${task.completionEvidenceSources.join(', ')})`
+          : ''
+        lines.push(`Completion evidence: ${task.completionEvidence}${sources}`)
       }
       if (task.activeForm) lines.push(`Active form: ${task.activeForm}`)
       if (task.owner) lines.push(`Owner: ${task.owner}`)
@@ -484,17 +494,55 @@ export const taskTool: ToolDefinition = {
         }
       }
 
+      // 完成证据闸：在改**任何**字段之前裁决 —— 被拒的完成必须什么都没动。
+      // 锚点是「最近一次进入 in_progress」（没有就开始于创建时刻）：一条证据只能
+      // 支撑它之后开始的那段工作，否则「本会话开过一次 Bash」就能证明任何任务完成。
+      const nextStatus = params.status as Task['status'] | undefined
+      const gateMode = _ctx.completionEvidenceGate ?? 'warn'
+      let completion: { verdict: 'supported' | 'unverified'; sources?: string[] } | undefined
+      if (nextStatus === 'completed' && gateMode !== 'off') {
+        const anchor = Date.parse(task.startedAt ?? task.createdAt)
+        const evidence = supportedEvidenceSince(anchor)
+        if (evidence.length === 0 && gateMode === 'block') {
+          return {
+            success: false,
+            content: '',
+            error:
+              `Task #${taskId} cannot be completed: no supported tool evidence since it ` +
+              `started (${task.startedAt ?? task.createdAt}). Do the work and let a tool ` +
+              `verify it — a Bash that exits 0, a Write whose file exists, an Edit that ` +
+              `applied — then mark it completed. (Set harness.completionEvidence to ` +
+              `"warn" or "off" to relax this gate.)`,
+          }
+        }
+        completion =
+          evidence.length > 0
+            ? {
+                verdict: 'supported',
+                sources: [...new Set(evidence.map((e) => `${e.toolName}:${e.checkerId}`))].sort(),
+              }
+            : { verdict: 'unverified' }
+      }
+
       if (params.subject !== undefined) task.subject = params.subject as string
       if (params.description !== undefined) task.description = params.description as string
       if (params.activeForm !== undefined) task.activeForm = params.activeForm as string
-      if (params.status !== undefined) {
-        task.status = params.status as Task['status']
-        // 完成证据门（软门）：completed 时按「自任务创建以来是否有 supported 决策」标记。
-        // unverified 只标记不阻断（对齐 CRSI「最小干预」）。
-        if (params.status === 'completed') {
-          task.completionEvidence = hasSupportedEvidenceSince(new Date(task.createdAt).getTime())
-            ? 'supported'
-            : 'unverified'
+      if (nextStatus !== undefined) {
+        task.status = nextStatus
+        if (nextStatus === 'in_progress') task.startedAt = new Date().toISOString()
+        if (nextStatus === 'completed') {
+          if (completion) {
+            task.completionEvidence = completion.verdict
+            if (completion.sources) task.completionEvidenceSources = completion.sources
+            else delete task.completionEvidenceSources
+          } else {
+            // `off`: do not leave a stale marker from an earlier completion.
+            delete task.completionEvidence
+            delete task.completionEvidenceSources
+          }
+        } else {
+          delete task.completionEvidence
+          delete task.completionEvidenceSources
         }
       }
       if (params.owner !== undefined) task.owner = params.owner as string
@@ -527,10 +575,18 @@ export const taskTool: ToolDefinition = {
         task.status === 'completed' && task.completionEvidence === 'unverified'
           ? '\n⚠ completed without verified evidence (no supported tool decision since task start)'
           : ''
+      const supportedNote =
+        task.status === 'completed' && task.completionEvidence === 'supported'
+          ? `\nCompletion evidence: supported${
+              task.completionEvidenceSources?.length
+                ? ` (${task.completionEvidenceSources.join(', ')})`
+                : ''
+            }`
+          : ''
 
       return {
         success: true,
-        content: `Task #${taskId} updated.\n${formatTask(task)}${blockedNote}${unverifiedNote}`,
+        content: `Task #${taskId} updated.\n${formatTask(task)}${blockedNote}${supportedNote}${unverifiedNote}`,
       }
     }
 

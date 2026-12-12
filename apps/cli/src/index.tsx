@@ -948,6 +948,7 @@ export async function runApp(options: RunOptions): Promise<void> {
   const engine = new QueryEngine(registry, context, tools, permission, ruleEngine, options.maxTurns)
 
   engine.setHarnessProfileSource(harnessProfile)
+  engine.setCompletionEvidenceGate(config.harness?.completionEvidence ?? 'warn')
 
   // `/autocompact` persists a user override; apply it before the first turn.
   const savedAutocompact = Number.parseFloat(getPreference('autocompactThreshold', ''))

@@ -269,6 +269,48 @@ describe('wireDaemonEngine — behaviour', () => {
     expect(text).not.toContain('SkillsLoader not available')
   })
 
+  it('completion evidence gate: the configured mode reaches the tool context', async () => {
+    const cwd = makeWorkspace()
+    let seen: string | undefined
+    const tools = makeToolMap([
+      {
+        name: 'ProbeGate',
+        description: 'reports the gate mode it was handed',
+        category: 'system',
+        permission: 'self',
+        parameters: {},
+        execute: async (_p, tctx) => {
+          seen = tctx.completionEvidenceGate
+          return { success: true, content: 'ok' }
+        },
+      },
+    ])
+    const registry = scriptedRegistry([
+      async function* () {
+        yield {
+          type: 'tool_use',
+          toolUse: { type: 'tool_use', id: 'g1', name: 'ProbeGate', input: {} },
+        }
+        yield { type: 'stop' }
+      },
+      async function* () {
+        yield { type: 'text', content: 'done' }
+        yield { type: 'stop' }
+      },
+    ])
+
+    const engine = newEngine(registry, tools)
+    wireDaemonEngine(engine, {
+      cwd,
+      registry,
+      sessionId: 'test',
+      completionEvidence: 'block',
+    })
+    await drain(engine, 'go')
+
+    expect(seen).toBe('block')
+  })
+
   it('D2: provider fallback still works on the daemon path (wiring setLlm did not disable it)', async () => {
     const cwd = makeWorkspace()
     const calls = { active: 0, fallback: 0 }

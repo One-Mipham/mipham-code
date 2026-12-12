@@ -129,9 +129,31 @@ export function recordToolEvidence(toolName: string, decision: CheckerDecision):
   evidenceLog.push({ toolName, decision, at: Date.now() })
 }
 
+/** 一次可引用的 supported 证据：哪个工具、哪个检查器、何时。 */
+export interface SupportedEvidence {
+  toolName: string
+  checkerId: string
+  at: number
+}
+
+/**
+ * 某时间点之后的 supported 证据（用于任务完成证据门）。
+ *
+ * 返回证据本身而不只是一个布尔：门拒绝时要说得清为什么，通过时也要能写下
+ * 「是哪条观察支撑的」—— 两者都不能靠调用方再猜一遍。
+ */
+export function supportedEvidenceSince(sinceAt: number): SupportedEvidence[] {
+  const out: SupportedEvidence[] = []
+  for (const e of evidenceLog) {
+    if (e.decision.verdict !== 'supported' || e.at < sinceAt) continue
+    out.push({ toolName: e.toolName, checkerId: e.decision.checkerId, at: e.at })
+  }
+  return out
+}
+
 /** 某时间点之后是否有 supported 决策（用于任务完成证据门）。 */
 export function hasSupportedEvidenceSince(sinceAt: number): boolean {
-  return evidenceLog.some((e) => e.decision.verdict === 'supported' && e.at >= sinceAt)
+  return supportedEvidenceSince(sinceAt).length > 0
 }
 
 /** 测试用：清空证据账本（避免跨测试污染）。 */

@@ -264,6 +264,9 @@ export interface StreamChunk {
 /** OS-level command sandbox for Bash/Git children: off | workspace | strict. */
 export type SandboxMode = 'off' | 'workspace' | 'strict'
 
+/** `config.harness.completionEvidence` — Task-tool completion gate. */
+export type CompletionEvidenceGate = 'off' | 'warn' | 'block'
+
 export interface MiphamConfig {
   version: string
   defaultProvider: string
@@ -306,6 +309,15 @@ export interface MiphamConfig {
    */
   harness?: {
     profiles?: Record<string, HarnessProfileOverride>
+    /**
+     * Task-tool completion-evidence gate.
+     *
+     * `warn` (default) records `unverified` and prints a warning; `block`
+     * refuses to mark a task completed without supported post-flight evidence
+     * (a Bash that exited 0, a Write whose file exists, an Edit that applied);
+     * `off` skips the check entirely.
+     */
+    completionEvidence?: 'off' | 'warn' | 'block'
   }
   /** Phase 10 CRSI feature flags. All default to true. */
   crsi?: Partial<CrsiConfig>

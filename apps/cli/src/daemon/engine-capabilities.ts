@@ -63,6 +63,8 @@ export interface DaemonEngineCapabilities {
   skillsReminder?: 'full' | 'compact' | 'off'
   /** `config.harness.profiles` —— 按模型 id 的提示/工具面覆盖。 */
   harnessProfiles?: Record<string, { prompt?: 'full' | 'compact'; tools?: string[] }>
+  /** `config.harness.completionEvidence` —— Task 完成证据闸；省略即 `warn`。 */
+  completionEvidence?: 'off' | 'warn' | 'block'
 }
 
 /**
@@ -229,6 +231,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   const harnessProfile = (modelId: string = opts.registry.getActiveModel()) =>
     resolveHarnessProfile(opts.registry.findModel(modelId)?.tier, opts.harnessProfiles?.[modelId])
   engine.setHarnessProfileSource(harnessProfile)
+  engine.setCompletionEvidenceGate(opts.completionEvidence ?? 'warn')
 
   // **每会话新建、不记忆化**：`setRulesLoader` 会顺手 `loader.load()`
   // （`engine.ts:352-355`），而 `load()` 是同步、幂等、先清空再读几个小文件

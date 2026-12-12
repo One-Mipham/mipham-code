@@ -8,6 +8,7 @@ import type {
   CrossSessionConfig,
   Message,
   ContentBlock,
+  CompletionEvidenceGate,
 } from '../shared/index.ts'
 import { ProviderRegistry } from '../providers/registry'
 import { UNNAMED_TOOL_CALL } from '../shared/constants'
@@ -564,6 +565,8 @@ export class QueryEngine {
   /** Review gate: config + runner. Absent means the gate is off. */
   private reviewGate?: ReviewGateConfig
   private harnessProfileSource?: (modelId?: string) => HarnessProfile
+  /** Task-tool completion-evidence gate; `warn` matches the historical behaviour. */
+  private completionEvidenceGate: CompletionEvidenceGate = 'warn'
   /** Deferred built-ins the model has loaded this session via ToolSearch. */
   private loadedDeferredTools = new Set<string>()
   private stuckState: StuckState = INITIAL_STUCK_STATE
@@ -2231,6 +2234,7 @@ export class QueryEngine {
       const result = await tool.execute(effectiveParams, {
         cwd,
         sessionId: this.sessionId,
+        completionEvidenceGate: this.completionEvidenceGate,
         provider: this.registry.getActive().config.id,
         model: this.registry.getActiveModel(),
         skillsLoader: this.skillsProvider,
@@ -2460,6 +2464,14 @@ export class QueryEngine {
    */
   setHarnessProfileSource(source: (modelId?: string) => HarnessProfile): void {
     this.harnessProfileSource = source
+  }
+
+  /**
+   * Completion-evidence gate for the Task tool (`config.harness.completionEvidence`).
+   * Default `warn` — identical to the historical behaviour; `block` is opt-in.
+   */
+  setCompletionEvidenceGate(mode: CompletionEvidenceGate): void {
+    this.completionEvidenceGate = mode
   }
 
   /**

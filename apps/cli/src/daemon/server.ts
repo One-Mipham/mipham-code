@@ -363,6 +363,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
       skillsPaths: daemonConfig.skills?.paths,
       skillsReminder: daemonConfig.skills?.reminder,
       harnessProfiles: daemonConfig.harness?.profiles,
+      completionEvidence: daemonConfig.harness?.completionEvidence,
     })
 
     // 审计日志必须在上面那次 DB 回灌**之后**挂 —— 它只记本进程窗口内发生的事，

@@ -7,6 +7,7 @@ import {
   WorkingMemory,
   recordToolEvidence,
   hasSupportedEvidenceSince,
+  supportedEvidenceSince,
   clearEvidenceLog,
 } from '../../src/core/working-memory'
 import { MemoryManager } from '../../src/core/memory/memory-manager'
@@ -131,5 +132,24 @@ describe('证据账本', () => {
     expect(hasSupportedEvidenceSince(Date.now() + 1)).toBe(false) // 未来时窗无证据
     clearEvidenceLog()
     expect(hasSupportedEvidenceSince(t0)).toBe(false) // 清空后无证据
+  })
+
+  it('supportedEvidenceSince 只返回时窗内的 supported 证据，并带来源', () => {
+    clearEvidenceLog()
+    const t0 = Date.now()
+    recordToolEvidence('Bash', { verdict: 'supported', checkerId: 'bash-exit' })
+    recordToolEvidence('Edit', {
+      verdict: 'rejected',
+      checkerId: 'edit-applied',
+      reason: 'not applied',
+    })
+    recordToolEvidence('Write', { verdict: 'supported', checkerId: 'write-exists' })
+
+    expect(supportedEvidenceSince(t0).map((e) => `${e.toolName}:${e.checkerId}`)).toEqual([
+      'Bash:bash-exit',
+      'Write:write-exists',
+    ])
+    expect(supportedEvidenceSince(Date.now() + 60_000)).toEqual([])
+    clearEvidenceLog()
   })
 })

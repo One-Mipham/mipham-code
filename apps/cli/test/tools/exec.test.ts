@@ -586,6 +586,122 @@ describe('Task tool execution', () => {
 })
 
 // ============================================================
+// 完成证据闸
+//
+// 「做完了」必须是工具/环境观察支撑得起的主张，而不是模型的自述。
+// 默认 warn（只标记，行为不变）；block 只在配置里显式打开。
+// ============================================================
+
+describe('Completion evidence gate', () => {
+  const gateCtx = (mode: 'off' | 'warn' | 'block'): ToolContext =>
+    ({ ...ctx, completionEvidenceGate: mode }) as ToolContext
+
+  async function makeTask(): Promise<string> {
+    const r = await taskTool.execute(
+      { action: 'create', subject: `Gated ${Math.random().toString(36).slice(2, 8)}` },
+      ctx,
+    )
+    return r.content.match(/#(\d+)/)![1]!
+  }
+
+  it('block：无证据时拒绝完成，任务保持 in_progress', async () => {
+    clearEvidenceLog()
+    const taskId = await makeTask()
+    await taskTool.execute({ action: 'update', taskId, status: 'in_progress' }, ctx)
+
+    const r = await taskTool.execute(
+      { action: 'update', taskId, status: 'completed', subject: 'must not stick' },
+      gateCtx('block'),
+    )
+
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/cannot be completed/i)
+    expect(r.error).toMatch(/no supported tool evidence/i)
+    // 拒绝必须是「什么都没改」：状态没动、同批的 subject 没落、也没留下 unverified 标记。
+    const get = await taskTool.execute({ action: 'get', taskId }, ctx)
+    expect(get.content).toContain('Status: in_progress')
+    expect(get.content).not.toContain('must not stick')
+    expect(get.content).not.toContain('Completion evidence')
+  })
+
+  it('block：有 supported 证据时完成，并把证据来源写出来', async () => {
+    clearEvidenceLog()
+    const taskId = await makeTask()
+    await taskTool.execute({ action: 'update', taskId, status: 'in_progress' }, ctx)
+    recordToolEvidence('Bash', { verdict: 'supported', checkerId: 'bash-exit' })
+
+    const r = await taskTool.execute(
+      { action: 'update', taskId, status: 'completed' },
+      gateCtx('block'),
+    )
+
+    expect(r.success).toBe(true)
+    expect(r.content).toContain('Completion evidence: supported')
+    expect(r.content).toContain('Bash:bash-exit')
+  })
+
+  it('block：证据早于任务创建不算（不是「历史上有过证据」）', async () => {
+    clearEvidenceLog()
+    vi.useFakeTimers()
+    try {
+      const t0 = new Date('2026-12-12T09:00:00Z').getTime()
+      vi.setSystemTime(t0)
+      recordToolEvidence('Write', { verdict: 'supported', checkerId: 'write-exists' })
+
+      vi.setSystemTime(t0 + 1_000)
+      const taskId = await makeTask()
+      const r = await taskTool.execute(
+        { action: 'update', taskId, status: 'completed' },
+        gateCtx('block'),
+      )
+      expect(r.success).toBe(false)
+      expect(r.error).toMatch(/no supported tool evidence/i)
+    } finally {
+      vi.useRealTimers()
+      clearEvidenceLog()
+    }
+  })
+
+  it('block：重新进入 in_progress 后，旧证据不算（锚在最近一次开始）', async () => {
+    clearEvidenceLog()
+    vi.useFakeTimers()
+    try {
+      const t0 = new Date('2026-12-12T10:00:00Z').getTime()
+      vi.setSystemTime(t0)
+      const taskId = await makeTask()
+      recordToolEvidence('Bash', { verdict: 'supported', checkerId: 'bash-exit' })
+
+      vi.setSystemTime(t0 + 60_000)
+      await taskTool.execute({ action: 'update', taskId, status: 'in_progress' }, ctx)
+      const r = await taskTool.execute(
+        { action: 'update', taskId, status: 'completed' },
+        gateCtx('block'),
+      )
+
+      expect(r.success).toBe(false)
+      expect(r.error).toMatch(/no supported tool evidence/i)
+    } finally {
+      vi.useRealTimers()
+      clearEvidenceLog()
+    }
+  })
+
+  it('off：不计算证据，也不写标记（正控：上面几条不是恒红）', async () => {
+    clearEvidenceLog()
+    const taskId = await makeTask()
+
+    const r = await taskTool.execute(
+      { action: 'update', taskId, status: 'completed' },
+      gateCtx('off'),
+    )
+
+    expect(r.success).toBe(true)
+    const get = await taskTool.execute({ action: 'get', taskId }, ctx)
+    expect(get.content).not.toContain('Completion evidence')
+  })
+})
+
+// ============================================================
 // C1 — worktree isolation covers BOTH roots
 //
 // Worktrees moved from .claude/worktrees/ to .mipham/worktrees/. The
