@@ -147,6 +147,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.68 实测（2026-12-11）：`.vsix` **100,324 B** / sha256 `e84f7dde…` / **10** 文件 / 包内 `0.85.68`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 CRSI 尝试记忆与失败构成，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`12:04:15Z` 首探为**形态②**（公开页 `LastUpdatedDateString` 已跳到 `Fri, 11 Dec 2026 12:02:16 GMT`、`Version` 仍 `0.85.67`、`0.85.68` 命中 0、API `versions[]` 仍 **119 条**）；`12:08:57Z` 探针为**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.68`、`LastUpdatedDateString` = `Fri, 11 Dec 2026 12:08:30 GMT`、`0.85.68` 命中 **6** 次、内嵌 `"version":"0.85.68"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 119 → **120 条**、`versions[0].version` = `0.85.68`、`flags` = `validated`、`lastUpdated` = `2026-12-11T12:08:30.853Z`。**校验窗口 ≈6 分 14 秒**（起点是公开页登记的 `12:02:16Z`，不是点击上传的时刻）。
 
+0.85.69 实测（2026-12-12）：`.vsix` **101,048 B** / sha256 `8775bead…` / **10** 文件 / 包内 `0.85.69`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。网页上传经 CDP（用户 Chrome）于 `04:10:19Z`；初读形态②（`Version` 仍 `0.85.68`、`LastUpdatedDateString` = `Sat, 12 Dec 2026 04:10:06 GMT`）；`04:16:53Z` 转**形态③** —— 公开页 `Version` = `0.85.69`、命中 `0.85.69` **6** 次、内嵌 `"version":"0.85.69"`、`PublisherName` = `miphamai`；同刻 API `versions[]` 120 → **121 条**、`versions[0].version` = `0.85.69`、`flags` = `validated`、`lastUpdated` = `2026-12-12T04:16:53.827Z`。校验窗口 ≈6 分 34 秒。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
