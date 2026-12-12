@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.74] — 2026-12-12
+
+### Added
+
+- **未知副作用契约** —— 非幂等工具执行前先落 `tool/intent`；进程崩溃后恢复时，在途调用被补记为
+  `outcome:'unknown'`，同一调用再次自动执行会被拦下并要求人工确认（`unknown-effect-replay`），
+  确认后记 `tool/reconcile`。无人在场、`auto` 与 `plan` 模式一律拒绝。子代理与 workflow 的
+  直接 `tool.execute` 路径同样受约束：未结算的同参调用 fail-closed 拒绝，执行后以新的
+  `tool/outcome` 事件结算（`outcome:'unknown'` 保持未结算），该事件不进主会话投影。
+- **会话钉住技能** —— 建会话时对已加载技能做快照：已有名字在会话内永远返回旧版，reload 时只采纳
+  新名字；按名隔离（quarantine）优先于快照。
+- **教训撤回与常驻快照** —— 删除常驻教训即写入撤回台账（`revoked.jsonl`，幂等），常驻快照记录
+  每条教训的首次驻留时间；producer 候选与 `pending-lessons.md` 都先过撤回集。
+- **插件安装审阅卡** —— `/install-plugin` 与 `mipham plugin install` 改为两段：第一段只出卡
+  （版本、来源、许可证、sha256 摘要、能力清单），`--approve <sha256>` 才安装；安装前重算摘要，
+  与批准值不符即拒。copyleft 许可证硬拒，缺许可证给警告。
+- **任务完成证据闸** —— `harness.completionEvidence`（`off` / `warn` / `block`，默认 `warn`）：
+  完成任务时要求自最近一次进入 `in_progress` 以来有检查器支持（Bash exit 0、Write 文件存在、
+  Edit 已应用）；`block` 拒绝无证据的完成且不修改任何状态。
+- **目标模式回合路由** —— 设置 `/goal` 后，回合入口把请求交给「执行 → 验证 → 循环」
+  （`--verify-script` 真跑脚本）；`/goal clear` 退出目标模式；attach 的远端引擎保持单趟。
+- **教训 30 天复核** —— `/crsi review` 列出到期常驻教训（默认 30 天）及上次复核时间；
+  `--confirm <序号|all>` 只向 `reviews.jsonl`（0600）追加复核记录并重置计时，不改教训正文、
+  不拦注入。旧快照里没有首见时间的条目明说「时钟从本次起算」，不判到期。
+
+### Changed
+
+- 斜杠命令 151 → 152（新增 `/crsi review`），同步到三份 package-info、文档、i18n 与遥测 allowlist。
+- `CLAUDE.md` 测试表逐行数字与套件报告对齐（core / skills / plugin 三行此前漂移，Test job 的
+  `--check-table` 门禁因此失败）。
+
+### Fixed
+
+- **`/goal clear` 是真正的出口** —— 此前提示写「不带参数的 `/goal` 可清除」，实现却只显示状态，
+  目标一旦设定就无法退出。
+- **完成证据闸不再留下半应用的修改** —— 闸门判定移到所有字段变更之前，`block` 拒绝时任务状态
+  逐字保持原样。
+
 ## [0.85.73] — 2026-12-12
 
 ### Fixed
