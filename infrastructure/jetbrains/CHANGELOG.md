@@ -4,6 +4,27 @@
 > (tag dates) and use the same wording as the VS Code extension's changelog — the plugin is a
 > thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.71 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.71
+- Added: per-task regression readings — `brokenTasks` plus interval-supported
+  `brokenSeparated` (non-overlapping Wilson 95% intervals); shown in SIM and in
+  the `/crsi stats` regression section without changing the verdict.
+- Added: a read-only retirement candidate report in `/crsi stats` — lessons by
+  severity provenance with exact-`problemKey` merge evidence, file-level
+  decisions and block-level handoff reported separately, managed-rule
+  effectiveness readings.
+- Added: `--include-single` escape hatch for `/crsi propose --pending` — it
+  re-derives from the inbox at threshold 1 instead of reading a previously
+  rendered file.
+- Changed: the approval gate now also blocks when interval-supported broken
+  tasks strictly outnumber fixed ones, even if the mean verdict is not
+  regressed; equality passes and absent counts never read as zero.
+- Changed: the inbox threshold (2 occurrences) is waived only for signals that
+  literally declare `severity: critical`.
+- Fixed: a new modification invalidates a stale pending measurement left by a
+  previous process, so an old reading cannot judge a new candidate.
+
 ## 0.85.70 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.70

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.71] — 2026-12-12
+
+### Added
+
+- **逐题回归读数** —— 任务表现测量新增 `brokenTasks`（基线至少过一次、改动后全败）与
+  区间支持的 `brokenSeparated`（两臂 Wilson 95% 区间不重叠）；SIM 块与 `/crsi stats`
+  的「逐题回归」段列出被弄坏的题。只记录，不改 verdict。
+- **退休候选报表** —— `/crsi stats` 新增「退休候选（只列不删）」：教训按档位来历与
+  逐条 `problemKey` 精确匹配的合并证据列出；文件级决定与块级 handoff 分三层报；
+  受管理规则带有效性读数。lesson 级不可测与「未测量 ≠ 无用」逐字写明。
+- **单次信号逃生口** —— `/crsi propose --pending --include-single` 当场从收件箱以门槛 1
+  重算，把尚未复现的单次观测送进同一道沙箱与批准闸门。
+
+### Changed
+
+- **批准闸增加方向性判据** —— `/crsi modify --approve` 除 `regressed` 外，当区间支持的
+  弄坏题数**严格多于**修好题数时也拒绝固化（均值会被少数大题拉高）；相等（净零）放行，
+  计数缺席不拦（未测量 ≠ 零）。计数持久化在 `pending-verdict.json`。
+- **收件箱门槛豁免** —— 同一信号复现 2 次才自动派生教训；逐字声明 `severity: critical`
+  的信号不等复现（豁免只认字面值，避免把「未写档位」读成「判过紧急」）。
+
+### Fixed
+
+- **陈旧测量不再判新候选** —— 新一次修改在入口作废上一进程残留的 `pending-verdict`
+  （磁盘状态在进程退出后仍在，而 pending sandbox 是内存单例）。
+
 ## [0.85.70] — 2026-12-12
 
 ### Added
