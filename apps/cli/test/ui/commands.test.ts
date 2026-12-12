@@ -1555,16 +1555,22 @@ const h = vi.hoisted(() => ({
   proseProposalId: vi.fn(() => 'prose-id-1'),
   hasProposedProse: vi.fn(() => false),
   prefilterProposal: vi.fn(() => ({ pass: true, reasons: [] })),
+  setPendingDecisionTarget: vi.fn(),
+  produceCrsiProposal: vi.fn(),
+  produceCrossoverProposal: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-modify')>()),
   runCrsiModification: h.runCrsiModification,
+  setPendingDecisionTarget: h.setPendingDecisionTarget,
 }))
 
 vi.mock('../../src/core/crsi-producer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-producer')>()),
   produceProseProposal: h.produceProseProposal,
+  produceCrsiProposal: h.produceCrsiProposal,
+  produceCrossoverProposal: h.produceCrossoverProposal,
   collectSkillFiles: h.collectSkillFiles,
   selectCrsiSignal: h.selectCrsiSignal,
   proseProposalId: h.proseProposalId,
@@ -3135,5 +3141,89 @@ describe('/crsi propose --pending', () => {
     const result = await getCommand('/crsi propose')!(mkCtx(), ['--pending'])
     expect(result.content).toContain('没有待并入的教训')
     expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 提案路径的来源（origin）—— 七个产出路径各标一次
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * 失效模式是「只接一条路径 ⇒ 一整类决定落进无来源」：每个路径的
+ * `runCrsiModification`（闸门拒绝用）与 `setPendingDecisionTarget`（人类裁定用）都要带 origin。
+ * prose 与手工路径是**两段式**（提议级 id → 记录 id）—— 两段都带，否则测到后覆盖会抹掉前段、
+ * 或测量失败时后段根本不在。
+ */
+describe('提案路径的来源（origin）', () => {
+  let rootDir: string
+  const LESSONS_PROPOSAL = {
+    description: '教训提议',
+    filePath: 'apps/cli/crsi-lessons.md',
+    newContent: 'x',
+    originalContent: '',
+  }
+
+  beforeEach(() => {
+    // 合成 git 根：默认/交叉两条路径会从 `git rev-parse --show-toplevel` 读
+    // `apps/cli/crsi-lessons.md`；拿真仓库文件当夹具会随工作区状态漂移，故给一棵小树。
+    rootDir = mkdtempSync(join(tmpdir(), 'crsi-origin-root-'))
+    mkdirSync(join(rootDir, 'apps', 'cli'), { recursive: true })
+    writeFileSync(join(rootDir, 'apps', 'cli', 'crsi-lessons.md'), '## 教训: 合成\n正文\n')
+    mockExecSync.mockReturnValue(`${rootDir}\n`)
+    h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
+    h.setPendingDecisionTarget.mockClear()
+    h.appendImprovement.mockClear()
+    h.produceCrsiProposal.mockReturnValue(LESSONS_PROPOSAL)
+    h.produceCrossoverProposal.mockResolvedValue(LESSONS_PROPOSAL)
+  })
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true })
+  })
+
+  it('默认教训路径 ⇒ run 与 target 都带 lessons', async () => {
+    const { content } = await getCommand('/crsi propose')!(mkProseCtx(), [])
+    expect(content).toContain('✅')
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'lessons',
+    })
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'lessons' }),
+    )
+  })
+
+  it('--crossover ⇒ run 与 target 都带 crossover', async () => {
+    const r = await getCommand('/crsi propose')!(mkProseCtx(), ['--crossover'])
+    expect(r.content).toContain('✅') // 先钉住走到了沙箱：否则下面的 0 调用读起来像接线写错
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'crossover',
+    })
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'crossover' }),
+    )
+  })
+
+  it('--prose ⇒ 两段 target 都带 prose，测量记录也带 prose', async () => {
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'prose',
+    })
+    const proseTargets = h.setPendingDecisionTarget.mock.calls.filter(
+      ([t]) => (t as { origin?: string }).origin === 'prose',
+    )
+    expect(proseTargets).toHaveLength(2) // 提议级 + 测量后覆盖
+    const record = h.appendImprovement.mock.calls[0]?.[0] as { origin?: string }
+    expect(record.origin).toBe('prose')
+  })
+
+  it('手工路径测量为 null ⇒ 提议级 target 仍带 manual', async () => {
+    h.measure.mockResolvedValue(null)
+    await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'manual',
+    })
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'manual' }),
+    )
   })
 })

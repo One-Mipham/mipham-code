@@ -126,6 +126,7 @@ import {
   formatCompositionLine,
   formatCompositionHint,
   readDecisions,
+  type CrsiProposalOrigin,
 } from '../core/improvement-track'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
 import { getPreference, setPreference } from '../config/preferences'
@@ -1443,6 +1444,8 @@ async function measureModification(
     newContent: string
     /** 单文件 diff（来自沙箱 apply 时；调用方传入，测量侧只负责落账）。 */
     attemptDiff?: string
+    /** 提案产出者；两段式 target 与测量记录都带它。 */
+    origin: CrsiProposalOrigin
   },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
@@ -1452,6 +1455,7 @@ async function measureModification(
     filePath: params.filePath,
     description: params.description,
     problemKey: normalizeProblemKey(params.description),
+    origin: params.origin,
   })
   let improvementLine = ''
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
@@ -1478,6 +1482,7 @@ async function measureModification(
         rationale: params.description,
         // 与试用期记录同一读数：一次测量只认一个模型 id。
         model,
+        origin: params.origin,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -1489,6 +1494,7 @@ async function measureModification(
         filePath: params.filePath,
         description: params.description,
         problemKey: normalizeProblemKey(params.description),
+        origin: params.origin,
       })
       const rate = improvementRate(readImprovements())
       const label =
@@ -1615,6 +1621,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       filePath,
       originalContent,
       newContent: integration.content,
+      origin: 'integrate',
       ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     const conflictNote = integration.conflicts.length > 0 ? ` · 丢弃冲突 ${conflictList}` : ''
@@ -1667,13 +1674,17 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     { skill: resolveSkillName(filePath, newContent), model: measurementModel(ctx) },
   )
 
-  const result = await runCrsiModification({
-    description,
-    filePath,
-    newContent,
-    originalContent,
-    blastRadius: [filePath],
-  })
+  const result = await runCrsiModification(
+    {
+      description,
+      filePath,
+      newContent,
+      originalContent,
+      blastRadius: [filePath],
+    },
+    undefined,
+    { origin: 'manual' },
+  )
   if (!result.applied || result.phase === 'failed') {
     return {
       content: `❌ 修改未通过（phase: ${result.phase}）。\n${result.error ?? ''}`,
@@ -1686,6 +1697,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     filePath,
     originalContent,
     newContent,
+    origin: 'manual',
     ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
   })
 
@@ -1759,13 +1771,17 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
 
     const inboxDescription = `CRSI inbox: ${fresh.length} 条收件箱教训`
     const inboxContent = `${current.trimEnd()}\n\n${fresh.join('\n')}\n`
-    const result = await runCrsiModification({
-      description: inboxDescription,
-      filePath: LESSONS_FILE,
-      originalContent: current,
-      newContent: inboxContent,
-      blastRadius: [LESSONS_FILE],
-    })
+    const result = await runCrsiModification(
+      {
+        description: inboxDescription,
+        filePath: LESSONS_FILE,
+        originalContent: current,
+        newContent: inboxContent,
+        blastRadius: [LESSONS_FILE],
+      },
+      undefined,
+      { origin: 'pending' },
+    )
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -1774,6 +1790,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       filePath: LESSONS_FILE,
       description: inboxDescription,
       problemKey: normalizeProblemKey(inboxDescription),
+      origin: 'pending',
     })
     return {
       content:
@@ -1852,13 +1869,17 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
     }
 
-    const result = await runCrsiModification({
-      description: proposal.description,
-      filePath: proposal.filePath,
-      newContent: proposal.newContent,
-      originalContent: proposal.originalContent,
-      blastRadius: [proposal.filePath],
-    })
+    const result = await runCrsiModification(
+      {
+        description: proposal.description,
+        filePath: proposal.filePath,
+        newContent: proposal.newContent,
+        originalContent: proposal.originalContent,
+        blastRadius: [proposal.filePath],
+      },
+      undefined,
+      { origin: 'prose' },
+    )
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -1869,6 +1890,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       filePath: proposal.filePath,
       description: proposal.description,
       problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+      origin: 'prose',
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
@@ -1892,6 +1914,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
             rationale: proposal.description,
             model: measurementModel(ctx),
+            origin: 'prose',
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,
             ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
@@ -1905,6 +1928,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           filePath: proposal.filePath,
           description: proposal.description,
           problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+          origin: 'prose',
         })
         if (report.predictionHit !== undefined) {
           predictionLine =
@@ -1992,7 +2016,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     }
 
-    const result = await runCrsiModification(proposal)
+    const result = await runCrsiModification(proposal, undefined, { origin: 'rule' })
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 固化失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -2001,6 +2025,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       filePath: proposal.filePath,
       description: proposal.description,
       problemKey: normalizeProblemKey(proposal.description),
+      origin: 'rule',
     })
 
     return {
@@ -2032,7 +2057,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '没有找到可合并的重叠教训对。' }
     }
 
-    const result = await runCrsiModification(proposal)
+    const result = await runCrsiModification(proposal, undefined, { origin: 'crossover' })
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 合并失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -2041,6 +2066,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       filePath: proposal.filePath,
       description: proposal.description,
       problemKey: normalizeProblemKey(proposal.description),
+      origin: 'crossover',
     })
 
     // 档位迁移：**只呈现、不判定**，与 ε 命中 / 代价 / 事前风险 / 净变化同一纪律
@@ -2078,7 +2104,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }
   }
 
-  const result = await runCrsiModification(proposal)
+  const result = await runCrsiModification(proposal, undefined, { origin: 'lessons' })
   if (!result.applied || result.phase === 'failed') {
     return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
   }
@@ -2087,6 +2113,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     filePath: proposal.filePath,
     description: proposal.description,
     problemKey: normalizeProblemKey(proposal.description),
+    origin: 'lessons',
   })
 
   return {

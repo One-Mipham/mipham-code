@@ -170,6 +170,8 @@ export interface ImprovementContext {
   expectedFixes?: string[]
   /** 本次尝试的单文件 diff（由调用方在 worktree 覆盖整树 diff 之前留下）。 */
   attemptDiff?: string
+  /** 提案产出者；缺席 = 该调用点未标（不是「无来源类别」）。 */
+  origin?: CrsiProposalOrigin
 }
 
 export function buildImprovementReport(
@@ -231,6 +233,7 @@ export function buildImprovementReport(
     ...(context?.problemKey ? { problemKey: context.problemKey } : {}),
     ...(context?.rationale ? { rationale: context.rationale } : {}),
     ...(context?.model ? { model: context.model } : {}),
+    ...(context?.origin ? { origin: context.origin } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
