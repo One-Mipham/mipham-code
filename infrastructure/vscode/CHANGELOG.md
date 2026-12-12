@@ -3,6 +3,29 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.69 (2026-12-12)
+
+- Version sync with Mipham Code CLI 0.85.69
+- Added: weak-link instrumentation — `/crsi bench --capture` prints a per-category
+  capture table after the aggregate rate (usable/total pairs, both-arm means,
+  capture and resampling interval). `n` counts usable pairs (`tasksUsed`), not
+  category size; any unreadable category suppresses the lowest readout, and any
+  category with `n < 5` keeps its numbers but downgrades the sentence to
+  "not enough samples, no weak-link conclusion". The table never feeds the
+  verdict, gates or probation; an invalid round prints one void line instead.
+- Added: deterministic select/judgment tasks — both candidates pass the visible
+  reproduction test and exactly one passes the hidden suite; the model answers
+  with a label only, and `parseSelection` never guesses (two labels or an empty
+  reply is judged wrong). The battery grows 17 -> 20 (gate 17 / sealed 3) with
+  three seed judgment tasks. Hidden suites and answer keys never reach the
+  prompt or the failure digest.
+- Fixed: probation windows record the model and task-battery digest; any change
+  on those axes invalidates the window with the reason shown.
+- Fixed: the null-model check denominator counts only tasks actually fed an
+  empty solution; unchecked select tasks no longer inflate `X/N`.
+- Fixed: category readouts carry their rate and usable-sample count, and the
+  unmeasurable-run warning prints before the void line it explains.
+
 ## 0.85.68 (2026-12-11)
 
 - Version sync with Mipham Code CLI 0.85.68
