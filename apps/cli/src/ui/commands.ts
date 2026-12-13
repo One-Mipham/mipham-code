@@ -126,6 +126,7 @@ import {
   renderProblemHistory,
   SIM_MAX_ATTEMPTS,
   measurementTaxSummary,
+  formatTaxPerImproved,
   appendImprovement,
   readImprovements,
   improvementRate,
@@ -1487,6 +1488,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       )
     }
   }
+  // 成本记到结果上：分母只算带 token 的 improved（未报 token 的不进分母、也不当免费）。
+  const taxPerImproved = formatTaxPerImproved(tax)
+  if (taxPerImproved) lines.push(taxPerImproved)
 
   // ── 试用期：未结窗口也打出来（「开了没读数」与「从未开窗」不同形） ──
   lines.push(...formatProbationLines())

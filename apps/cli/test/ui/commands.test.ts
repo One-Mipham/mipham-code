@@ -2426,6 +2426,10 @@ describe('/crsi stats 的 SIM 分组与 RSI Tax 段', () => {
     expect(content).toContain('- tool timeout: 1/2 improved（均值 delta +17.5）')
     expect(content).toContain('- mcp schema: 1/1 improved（均值 delta +40.0）')
     expect(content).toContain('2 条记录 · 合计 170 tokens · 均值 85/条')
+    // P0：成本记到结果上 —— 分母只算带 token 的 improved，未报 token 的单独说明。
+    expect(content).toContain(
+      '每次 improved 的验证 token: 170（合计 170 ÷ 1 次带 token 的 improved；另有 1 次 improved 未报 token，未计入；只计测量两臂，不含 propose/modify 的生成调用）',
+    )
   })
 })
 

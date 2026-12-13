@@ -809,24 +809,61 @@ export function brokenSummary(records: ImprovementRecord[]): BrokenSummary {
   return out
 }
 
-/** RSI Tax 的台账汇总：只统计带 token 量的记录。 */
-export function measurementTaxSummary(records: ImprovementRecord[]): {
+export interface MeasurementTaxSummary {
+  /** 带 token 量的记录数（两条数组同生同灭，只统计成对的）。 */
   records: number
   totalTokens: number
   meanTokens: number
-} {
-  const measured = records.filter(
-    (r) => r.baselineTokens !== undefined && r.postTokens !== undefined,
-  )
+  /** 带 token 量的 improved 记录数 —— 每次 improved 成本的分母。 */
+  improved: number
+  /** 没有 token 量的 improved 记录数：不计入分母，也不当作免费。 */
+  improvedWithoutTokens: number
+  /** 合计验证 token ÷ 带 token 的 improved 次数；无可用分母 → null（不是 0）。 */
+  tokensPerImproved: number | null
+}
+
+/** RSI Tax 的台账汇总：只统计带 token 量的记录。 */
+export function measurementTaxSummary(records: ImprovementRecord[]): MeasurementTaxSummary {
+  const hasTokens = (r: ImprovementRecord): boolean =>
+    r.baselineTokens !== undefined && r.postTokens !== undefined
+  const measured = records.filter(hasTokens)
   const totalTokens = measured.reduce(
     (sum, r) => sum + [...r.baselineTokens!, ...r.postTokens!].reduce((a, b) => a + b, 0),
     0,
   )
+  const improved = measured.filter((r) => r.verdict === 'improved').length
+  const improvedWithoutTokens = records.filter(
+    (r) => r.verdict === 'improved' && !hasTokens(r),
+  ).length
   return {
     records: measured.length,
     totalTokens,
     meanTokens: measured.length > 0 ? Math.round(totalTokens / measured.length) : 0,
+    improved,
+    improvedWithoutTokens,
+    tokensPerImproved: improved > 0 ? Math.round(totalTokens / improved) : null,
   }
+}
+
+/**
+ * 成本记到结果上：每次 improved 的验证 token（HarnessPro 的 CoP 思路，
+ * 落在**过程**成本上）。只计测量两臂 —— propose/modify 的生成调用不在这里，
+ * 与「RSI Tax 只记录、不进闸」同一条纪律。无记录 → null；0 次 improved →
+ * 明说未测得，不拿 0 当分母、也不当免费。
+ */
+export function formatTaxPerImproved(s: MeasurementTaxSummary): string | null {
+  if (s.records === 0 && s.improvedWithoutTokens === 0) return null
+  if (s.tokensPerImproved === null) {
+    if (s.improvedWithoutTokens > 0) {
+      return `每次 improved 的验证 token: 未测得（${s.improvedWithoutTokens} 次 improved 未报 token）`
+    }
+    return '每次 improved 的验证 token: 暂无（0 次 improved —— 未测得 ≠ 便宜）'
+  }
+  const unmeasured =
+    s.improvedWithoutTokens > 0
+      ? `；另有 ${s.improvedWithoutTokens} 次 improved 未报 token，未计入`
+      : ''
+  return `每次 improved 的验证 token: ${s.tokensPerImproved.toLocaleString()}（合计 ${s.totalTokens.toLocaleString()} ÷ ${s.improved} 次带 token 的 improved${unmeasured}；只计测量两臂，不含 propose/modify 的生成调用）`
 }
 
 /** RSI Tax 的只读展示；缺席 → null（调用方整行不打印）。 */

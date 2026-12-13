@@ -23,6 +23,7 @@ import {
   fixedSummary,
   brokenSummary,
   measurementTaxSummary,
+  formatTaxPerImproved,
   wilsonInterval,
   improvementRate,
   improvementSignalStrong,
@@ -649,6 +650,64 @@ describe('RSI Tax：测量 token（只记录，不进闸）', () => {
     expect(s.records).toBe(2)
     expect(s.totalTokens).toBe(170)
     expect(s.meanTokens).toBe(85)
+  })
+})
+
+describe('每次 improved 的验证 token（成本记到结果上）', () => {
+  const mk = (
+    verdict: ImprovementRecord['verdict'],
+    tokens?: [number[], number[]],
+  ): ImprovementRecord => ({
+    id: randomUUID(),
+    timestamp: new Date().toISOString(),
+    skillName: 's',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [0],
+    deltaMean: 0,
+    noise: 0,
+    minEffect: 20,
+    verdict,
+    ...(tokens ? { baselineTokens: tokens[0], postTokens: tokens[1] } : {}),
+  })
+
+  it('分母只算带 token 的 improved；未报 token 的 improved 单独计数', () => {
+    const s = measurementTaxSummary([
+      mk('improved', [[100], [50]]),
+      mk('improved', [[40], [10]]),
+      mk('inconclusive', [[10], [10]]),
+      mk('improved'),
+    ])
+    expect(s.records).toBe(3)
+    expect(s.totalTokens).toBe(220)
+    expect(s.improved).toBe(2)
+    expect(s.improvedWithoutTokens).toBe(1)
+    expect(s.tokensPerImproved).toBe(110)
+    expect(formatTaxPerImproved(s)).toBe(
+      '每次 improved 的验证 token: 110（合计 220 ÷ 2 次带 token 的 improved；另有 1 次 improved 未报 token，未计入；只计测量两臂，不含 propose/modify 的生成调用）',
+    )
+  })
+
+  it('0 次 improved ⇒ 不算比值，明说未测得而不是便宜', () => {
+    const s = measurementTaxSummary([mk('inconclusive', [[10], [10]])])
+    expect(s.tokensPerImproved).toBeNull()
+    expect(formatTaxPerImproved(s)).toBe(
+      '每次 improved 的验证 token: 暂无（0 次 improved —— 未测得 ≠ 便宜）',
+    )
+  })
+
+  it('只有未报 token 的 improved ⇒ 未测得，不拿 0 当分母', () => {
+    const s = measurementTaxSummary([mk('improved')])
+    expect(s.records).toBe(0)
+    expect(s.tokensPerImproved).toBeNull()
+    expect(formatTaxPerImproved(s)).toBe(
+      '每次 improved 的验证 token: 未测得（1 次 improved 未报 token）',
+    )
+  })
+
+  it('连记录都没有 ⇒ 不打这一行（整段由「暂无带 token 量的记录」负责）', () => {
+    expect(formatTaxPerImproved(measurementTaxSummary([]))).toBeNull()
   })
 })
 
