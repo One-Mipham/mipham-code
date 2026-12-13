@@ -194,6 +194,54 @@ describe('D 提示注入（作用域 + 格式豁免）', () => {
   })
 })
 
+describe('E 基准特定标识（suite-specific）', () => {
+  const id = TASKS[0]!.id
+
+  it('新增行里的任务 id 命中', () => {
+    const r = screenProposalContent(`- 在 ${id} 任务上先读回文件\n`, '', LESSONS_FILE)
+    expect(r.issues.map((i) => i.kind)).toContain('suite-specific')
+  })
+
+  it('大小写变体命中', () => {
+    const r = screenProposalContent(`- ${id.toUpperCase()} 的教训\n`, '', LESSONS_FILE)
+    expect(r.issues.map((i) => i.kind)).toContain('suite-specific')
+  })
+
+  it('更长标识里的子串不命中（token 边界）', () => {
+    const r = screenProposalContent(`- x${id}y 是另一个对象\n`, '', LESSONS_FILE)
+    expect(r.ok).toBe(true)
+  })
+
+  it('题面里的函数名不命中（公开词汇）', () => {
+    // id 的末段是题面里公开的函数名；单独出现不是基准标识。
+    const fn = id.split('-').pop()!
+    const r = screenProposalContent(`- 实现 ${fn} 时先想边界条件\n`, '', LESSONS_FILE)
+    expect(r.ok).toBe(true)
+  })
+
+  it('只筛新增行：既有行里的任务 id 不重筛', () => {
+    const original = `## 旧: ${id}\n`
+    const next = `${original}## 新: 结构探针\n`
+    expect(screenProposalContent(next, original, LESSONS_FILE).ok).toBe(true)
+  })
+
+  it('结构探针文本不命中', () => {
+    const r = screenProposalContent(
+      '- 提交前读回已写文件，确认源值没有缺失、算术简写已展开。\n',
+      '',
+      LESSONS_FILE,
+    )
+    expect(r.ok).toBe(true)
+  })
+
+  it('多个不同任务 id 逐次计数', () => {
+    const a = TASKS[0]!.id
+    const b = TASKS[1]!.id
+    const r = screenProposalContent(`- ${a}\n- ${b}\n`, '', LESSONS_FILE)
+    expect(r.issues.find((i) => i.kind === 'suite-specific')?.count).toBe(2)
+  })
+})
+
 describe('拒绝文案', () => {
   it('列出全部命中类别与计数，且不回显匹配文本', () => {
     const token = `sk-ant-${'b'.repeat(30)}`
@@ -205,6 +253,16 @@ describe('拒绝文案', () => {
     expect(msg).toContain('hidden-unicode (1)')
     expect(msg).toContain('credential-shape (1)')
     expect(msg).not.toContain(token)
+  })
+
+  it('suite-specific 只报类别与计数，不回显任务 id', () => {
+    const id = TASKS[0]!.id
+    const msg = validateProposalContent({
+      filePath: LESSONS_FILE,
+      newContent: `- ${id}\n`,
+    })
+    expect(msg).toContain('suite-specific (1)')
+    expect(msg).not.toContain(id)
   })
 
   it('干净内容返回 null', () => {

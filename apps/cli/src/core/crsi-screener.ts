@@ -24,7 +24,11 @@ import { loadPerformanceTasks } from './task-performance'
 const WINDOW = 40
 
 export type ScreenIssueKind =
-  'hidden-unicode' | 'credential-shape' | 'judge-private-leak' | 'prompt-injection'
+  | 'hidden-unicode'
+  | 'credential-shape'
+  | 'judge-private-leak'
+  | 'prompt-injection'
+  | 'suite-specific'
 
 export interface ScreenIssue {
   kind: ScreenIssueKind
@@ -100,6 +104,34 @@ export function uniqueJudgeWindows(): ReadonlySet<string> {
   return windowCache
 }
 
+/** 任务电池的任务 id（含 sealed），小写缓存。 */
+let suiteIdCache: ReadonlySet<string> | undefined
+
+/**
+ * 任务 id 是**基准标识符**，不进公开面减除：`renderTaskPrompt` 从不渲染 id，
+ * 它既没有「公开引用」的正当情形，也不该出现在任何交付的 Harness 内容里。
+ */
+function suiteSpecificIds(): ReadonlySet<string> {
+  if (!suiteIdCache) {
+    suiteIdCache = new Set(loadPerformanceTasks({ pool: 'all' }).map((t) => t.id.toLowerCase()))
+  }
+  return suiteIdCache
+}
+
+/**
+ * 按 `[a-z0-9_-]` 划 token 计数：id 必须是独立 token，更长标识里的子串不算。
+ * 大小写不敏感；中文与标点天然是分隔符。
+ */
+function countSuiteHits(delta: string): number {
+  const ids = suiteSpecificIds()
+  if (ids.size === 0) return 0
+  let hits = 0
+  for (const token of delta.toLowerCase().split(/[^a-z0-9_-]+/)) {
+    if (ids.has(token)) hits++
+  }
+  return hits
+}
+
 /**
  * 只筛新增的行：`originalContent` 的行多重集合扣掉后剩下的 `newContent` 行。
  * 追加型教训提案因此不会把已接受的内容重筛一遍；原位修改的行算作新增。
@@ -163,6 +195,9 @@ export function screenProposalContent(
     }
     if (hits > 0) issues.push({ kind: 'judge-private-leak', count: hits })
   }
+
+  const suiteHits = countSuiteHits(delta)
+  if (suiteHits > 0) issues.push({ kind: 'suite-specific', count: suiteHits })
 
   if (isPromptTextFile(filePath)) {
     const promptText =
