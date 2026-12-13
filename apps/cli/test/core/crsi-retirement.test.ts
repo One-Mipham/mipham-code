@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildRetirementReport, readRetirementEvidence } from '../../src/core/crsi-retirement'
 import { normalizeProblemKey } from '../../src/core/improvement-track'
-import type { CrsiDecision } from '../../src/core/improvement-track'
+import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
 
 const LESSONS = `# Lessons
 
@@ -66,6 +66,7 @@ describe('buildRetirementReport', () => {
           lastEvaluatedAt: '2026-12-01',
         },
       ],
+      records: [],
     })
 
   it('只列不删 + 未测量 ≠ 无用 + lesson 级不可测的边界', () => {
@@ -111,14 +112,26 @@ describe('buildRetirementReport', () => {
 
 describe('buildRetirementReport —— 缺席与空态', () => {
   it('没有有效性记录 ⇒ 明说「未触发过 ≠ 无用」', () => {
-    const out = buildRetirementReport({ lessons: LESSONS, decisions: [], handoffs: [], rules: [] })
+    const out = buildRetirementReport({
+      lessons: LESSONS,
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [],
+    })
     expect(out).toContain('无有效性记录（未触发过 ≠ 无用）')
     expect(out).toContain('块级 handoff: 无记录（整块效果未测过 —— 不等于无效果）')
     expect(out).toContain('最近 lessons 文件决定: 无记录')
   })
 
   it('教训文件为空 ⇒ 没有可列候选，规则表仍出', () => {
-    const out = buildRetirementReport({ lessons: '', decisions: [], handoffs: [], rules: [] })
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [],
+    })
     expect(out).toContain('没有可列候选：教训文件为空或未找到')
     expect(out).toContain('managed-tool-params-dangerous-commands')
   })
@@ -153,5 +166,95 @@ describe('readRetirementEvidence', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('pruner：近期编辑无正收益（只列不删）', () => {
+  const rec = (
+    id: string,
+    filePath: string,
+    verdict: 'improved' | 'regressed' | 'inconclusive',
+    timestamp: string,
+  ): ImprovementRecord => ({
+    id,
+    timestamp,
+    skillName: 's',
+    changeSet: [filePath],
+    causal: true,
+    baselineScores: [0],
+    postScores: [verdict === 'improved' ? 100 : 0],
+    deltaMean: verdict === 'improved' ? 100 : 0,
+    noise: 0,
+    minEffect: 20,
+    verdict,
+  })
+
+  it('窗口内同一文件 ≥2 次测量且 0 improved ⇒ 列为候选；有改进的文件不列', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        rec('r1', 'a.ts', 'inconclusive', '2026-12-01T00:00:00Z'),
+        rec('r2', 'a.ts', 'regressed', '2026-12-02T00:00:00Z'),
+        rec('r3', 'b.ts', 'improved', '2026-12-03T00:00:00Z'),
+      ],
+    })
+    expect(out).toContain('### 近期编辑无正收益（只列不删）')
+    expect(out).toContain('a.ts — 2 次测量，0 improved')
+    expect(out).not.toContain('b.ts —')
+  })
+
+  it('只有一次尝试不算（一次观测不足以退休）', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [rec('r1', 'a.ts', 'regressed', '2026-12-01T00:00:00Z')],
+    })
+    expect(out).toContain('没有「≥2 次测量且 0 improved」的文件')
+  })
+
+  it('窗口外的旧尝试不计入窗口读数', () => {
+    const newer = Array.from({ length: 10 }, (_, i) =>
+      rec(`n${i}`, 'b.ts', 'inconclusive', `2026-12-${String(i + 2).padStart(2, '0')}T00:00:00Z`),
+    )
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [rec('old', 'a.ts', 'regressed', '2026-01-01T00:00:00Z'), ...newer],
+    })
+    // a.ts 在最近 10 次里只有 0 次（旧记录被挤出窗口）⇒ 不列；b.ts 10 次 0 improved ⇒ 列。
+    expect(out).toContain('b.ts — 10 次测量，0 improved')
+    expect(out).not.toContain('a.ts —')
+  })
+
+  it('没有测量记录 ⇒ 明说「暂无」，不冒充零候选', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [],
+    })
+    expect(out).toContain('暂无测量记录')
+  })
+
+  it('未测量 ≠ 无用：候选段逐字声明删除仍由人决定', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        rec('r1', 'a.ts', 'inconclusive', '2026-12-01T00:00:00Z'),
+        rec('r2', 'a.ts', 'regressed', '2026-12-02T00:00:00Z'),
+      ],
+    })
+    expect(out).toContain('未测量 ≠ 无用；这里只把候选摆出来，删除仍由人决定。')
   })
 })

@@ -77,6 +77,12 @@ describe('/crsi managed rules', () => {
     const health = await getCommand('/crsi health')!(mkCtx(), [])
     expect(health.content).toContain('受管 1')
   })
+
+  it('reports managed-rule activation, not just declaration', async () => {
+    const stats = await getCommand('/crsi stats')!(mkCtx(), [])
+    expect(stats.content).toContain('受管理规则激活')
+    expect(stats.content).toContain('1/1 条规则至少有一个真实样本可命中')
+  })
 })
 
 describe('/version runtime label', () => {

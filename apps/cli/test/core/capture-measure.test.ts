@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Llm } from '../../src/providers/llm'
 import { loadPerformanceTasks, renderTaskPrompt } from '../../src/core/task-performance'
-import { measureCapture, measureSealed } from '../../src/core/capture-measure'
+import { measureCapture, measureOod, measureSealed } from '../../src/core/capture-measure'
 
 /** 按渲染后的提示词找题并给出正确作答（select 交 label，generate 交参考解）。 */
 function oracleForPrompt(prompt: string): string {
@@ -84,5 +84,31 @@ describe('measureSealed', () => {
     expect(res.capture.tasksTotal).toBe(1)
     expect(res.capture.rate).toBeCloseTo(1, 6)
     expect(res.oraclePassed).toBe(true)
+  })
+})
+
+describe('measureOod（跨任务族探针）', () => {
+  it('跑全部 ood 题，给出同一套率与 oracle 判定', async () => {
+    const res = await measureOod(armSplitLlm, {
+      skillName: 'safe-coding',
+      skillText: '校验输入',
+      k: 1,
+    })
+    const ood = loadPerformanceTasks({ pool: 'ood' })
+    expect(res.off).toHaveLength(1)
+    expect(res.off[0]!.total).toBe(ood.length)
+    expect(res.capture.tasksTotal).toBe(ood.length)
+    expect(res.capture.rate).toBeCloseTo(1, 6)
+    expect(res.oraclePassed).toBe(true)
+  })
+
+  it('不按 skill 绑定过滤：没有绑定 ood 题的 skill 也跑满整池', async () => {
+    const res = await measureOod(armSplitLlm, {
+      skillName: 'tdd',
+      skillText: '测试先行',
+      k: 1,
+    })
+    expect(res.off[0]!.total).toBe(3)
+    expect(res.capture.rate).toBeCloseTo(1, 6)
   })
 })

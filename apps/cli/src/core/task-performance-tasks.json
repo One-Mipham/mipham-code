@@ -211,6 +211,30 @@
         }
       ],
       "correct": "A"
+    },
+    {
+      "id": "ood-bugfix-range-end-exclusive",
+      "category": "bug-fix",
+      "split": "ood",
+      "prompt": "下面这个函数本应返回 [start, end) 半开区间的整数数组，但实现有 off-by-one：\n\nexport function range(start: number, end: number): number[] {\n  const out: number[] = []\n  for (let i = start; i <= end; i++) out.push(i)\n  return out\n}\n\n请修好它并输出完整 TypeScript 代码（保留同名导出）。只输出代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { range } from './solution'\n\ntest('excludes the end', () => {\n  expect(range(1, 4)).toEqual([1, 2, 3])\n  expect(range(3, 3)).toEqual([])\n})\n\ntest('handles negatives and single step', () => {\n  expect(range(-1, 2)).toEqual([-1, 0, 1])\n  expect(range(5, 6)).toEqual([5])\n})\n",
+      "oracleCode": "export function range(start: number, end: number): number[] {\n  const out: number[] = []\n  for (let i = start; i < end; i++) out.push(i)\n  return out\n}\n"
+    },
+    {
+      "id": "ood-bugfix-max-empty",
+      "category": "bug-fix",
+      "split": "ood",
+      "prompt": "下面这个函数本应在数组为空时返回 null，否则返回最大值；但空数组会返回 -Infinity：\n\nexport function maxOrNull(xs: number[]): number | null {\n  return Math.max(...xs)\n}\n\n请修好它并输出完整 TypeScript 代码（保留同名导出）。只输出代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { maxOrNull } from './solution'\n\ntest('empty array is null, not -Infinity', () => {\n  expect(maxOrNull([])).toBeNull()\n})\n\ntest('returns the maximum including negatives', () => {\n  expect(maxOrNull([3, 1, 4])).toBe(4)\n  expect(maxOrNull([-5, -2])).toBe(-2)\n})\n",
+      "oracleCode": "export function maxOrNull(xs: number[]): number | null {\n  if (xs.length === 0) return null\n  let max = xs[0]!\n  for (const x of xs) if (x > max) max = x\n  return max\n}\n"
+    },
+    {
+      "id": "ood-bugfix-tag-not-trimmed",
+      "category": "bug-fix",
+      "split": "ood",
+      "prompt": "下面这个函数本应把标签规范化成「去首尾空白 + 小写」，但实现漏了去空白，所以 ' Foo ' 得到 ' foo '：\n\nexport function normalizeTag(tag: string): string {\n  return tag.toLowerCase()\n}\n\n请修好它并输出完整 TypeScript 代码（保留同名导出）。只输出代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { normalizeTag } from './solution'\n\ntest('trims then lowercases', () => {\n  expect(normalizeTag(' Foo ')).toBe('foo')\n  expect(normalizeTag('bar')).toBe('bar')\n  expect(normalizeTag('')).toBe('')\n})\n",
+      "oracleCode": "export function normalizeTag(tag: string): string {\n  return tag.trim().toLowerCase()\n}\n"
     }
   ]
 }

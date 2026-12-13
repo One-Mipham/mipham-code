@@ -141,3 +141,21 @@ export async function measureSealed(
   const oraclePassed = tasks.every(taskOraclePasses)
   return { off: arms.off, on: arms.on, capture: arms.capture, oraclePassed }
 }
+
+/**
+ * 只跑 ood 池的**跨任务族探针**（`/crsi bench --ood`）。
+ *
+ * 与 sealed 的关键差别：**不按 skill 绑定过滤**。OOD 要回答的正是「这份 skill 在它
+ * 从未被绑定过的任务族上还吃得到多少」；按绑定过滤会把跨族读成同族。
+ * 与 sealed 同一纪律：永不进裁定，样本小，只当探针读。
+ */
+export async function measureOod(
+  llm: Llm,
+  opts: { skillName: string; skillText: string; k?: number; timeoutMs?: number },
+): Promise<SealedMeasurement> {
+  const k = opts.k ?? 1
+  const tasks = loadPerformanceTasks({ pool: 'ood' })
+  const arms = await runArms(llm, tasks, opts.skillText, k, opts.timeoutMs)
+  const oraclePassed = tasks.every(taskOraclePasses)
+  return { off: arms.off, on: arms.on, capture: arms.capture, oraclePassed }
+}

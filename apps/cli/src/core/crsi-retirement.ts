@@ -15,7 +15,13 @@
  * 「未测量 ≠ 无用」：没有证据只说明没测过；删除仍需人的判断。
  */
 import { LESSONS_FILE, extractCrsiLessonSummaries, type CrsiLessonSummary } from './crsi-producer'
-import { normalizeProblemKey, readDecisions, type CrsiDecision } from './improvement-track'
+import {
+  normalizeProblemKey,
+  readDecisions,
+  type CrsiDecision,
+  type ImprovementRecord,
+  type ImprovementVerdict,
+} from './improvement-track'
 import { MANAGED_RULES } from './crsi-managed-rules'
 import { findLessonsFile } from './crsi-inbox'
 import { readHandoffs } from './crsi-handoff'
@@ -45,6 +51,64 @@ export interface RetirementEvidence {
 
 export interface RetirementReportInput extends RetirementEvidence {
   rules: RetirementRule[]
+  /** 测量台账；pruner 段据此找「近期被编辑但没有正收益」的文件。 */
+  records: ImprovementRecord[]
+}
+
+/** pruner 的观察窗（最近多少次测量）与最小尝试数。两者都是**读数参数**，不是判定。 */
+export const PRUNE_WINDOW = 10
+export const PRUNE_MIN_ATTEMPTS = 2
+
+export interface StaleEdit {
+  filePath: string
+  attempts: number
+  lastVerdict: ImprovementVerdict
+  lastTimestamp: string
+}
+
+/**
+ * pruner（RRSI ②）：最近 `window` 次测量里，同一文件被编辑 ≥ `minAttempts` 次，
+ * 且没有一次 `improved` ⇒ 列为删除候选。
+ *
+ * 严格正收益 = `verdict === 'improved'`；`inconclusive` 不算收益。
+ * 只回答「哪些文件在这个窗口里没带来正收益」，不做退休判定、不删除。
+ */
+export function recentEditsWithoutGain(
+  records: ImprovementRecord[],
+  opts: { window?: number; minAttempts?: number } = {},
+): StaleEdit[] {
+  const window = opts.window ?? PRUNE_WINDOW
+  const minAttempts = opts.minAttempts ?? PRUNE_MIN_ATTEMPTS
+  const recent = [...records].sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-window)
+  const groups = new Map<
+    string,
+    { attempts: number; improved: number; lastVerdict: ImprovementVerdict; lastTimestamp: string }
+  >()
+  for (const r of recent) {
+    for (const filePath of new Set(r.changeSet)) {
+      const g = groups.get(filePath) ?? {
+        attempts: 0,
+        improved: 0,
+        lastVerdict: r.verdict,
+        lastTimestamp: r.timestamp,
+      }
+      g.attempts += 1
+      if (r.verdict === 'improved') g.improved += 1
+      // recent 按时间升序 ⇒ 后写覆盖先写就是「最近一次」。
+      g.lastVerdict = r.verdict
+      g.lastTimestamp = r.timestamp
+      groups.set(filePath, g)
+    }
+  }
+  return [...groups.entries()]
+    .filter(([, g]) => g.attempts >= minAttempts && g.improved === 0)
+    .map(([filePath, g]) => ({
+      filePath,
+      attempts: g.attempts,
+      lastVerdict: g.lastVerdict,
+      lastTimestamp: g.lastTimestamp,
+    }))
+    .sort((a, b) => b.attempts - a.attempts || a.filePath.localeCompare(b.filePath))
 }
 
 /**
@@ -180,6 +244,28 @@ export function buildRetirementReport(input: RetirementReportInput): string {
           input.rules.find((r) => r.ruleId === rule.id),
         ),
       )
+    }
+  }
+
+  lines.push('', '### 近期编辑无正收益（只列不删）')
+  if (input.records.length === 0) {
+    lines.push('暂无测量记录 —— 不是「没有无收益编辑」。')
+  } else {
+    const stale = recentEditsWithoutGain(input.records)
+    if (stale.length === 0) {
+      lines.push(
+        `最近 ${PRUNE_WINDOW} 次测量里没有「≥${PRUNE_MIN_ATTEMPTS} 次测量且 0 improved」的文件。`,
+      )
+    } else {
+      lines.push(
+        `最近 ${PRUNE_WINDOW} 次测量里，以下文件被编辑 ≥${PRUNE_MIN_ATTEMPTS} 次且没有一次 improved：`,
+      )
+      for (const s of stale) {
+        lines.push(
+          `- ${s.filePath} — ${s.attempts} 次测量，0 improved（最近 ${s.lastVerdict} @ ${s.lastTimestamp.slice(0, 10)}）`,
+        )
+      }
+      lines.push('未测量 ≠ 无用；这里只把候选摆出来，删除仍由人决定。')
     }
   }
 

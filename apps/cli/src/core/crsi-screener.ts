@@ -66,7 +66,7 @@ let windowCache: ReadonlySet<string> | undefined
  *   1. **公开面减除**：只要窗口出现在任何题的公开文本里，就不是泄漏 —— 公开的
  *      复现测试或题面与隐藏套件逐字重合是常见的（generate 题的题面与参考解共享签名）。
  *      少了这一步，合法引用题面的教训会被误判为「隐藏测试泄漏」。
- *   2. **唯一性**：只保留恰好属于同一道题的私有窗口 —— 20 题共有的 `bun:test`
+ *   2. **唯一性**：只保留恰好属于同一道题的私有窗口 —— 全部题共有的 `bun:test`
  *      import 前言与任何泄漏无关。整串匹配则只能抓住整份拷贝。
  */
 export function uniqueJudgeWindows(): ReadonlySet<string> {

@@ -109,7 +109,8 @@ import {
   JUDGE_VERSION,
   resolveSkillName,
 } from '../core/task-performance'
-import { measureCapture, measureSealed } from '../core/capture-measure'
+import { measureCapture, measureOod, measureSealed } from '../core/capture-measure'
+import { inspectActivation } from '../core/crsi-activation'
 import { assessCategoryCapture, computeCaptureByCategory } from '../core/capture-rate'
 import { randomUUID } from 'node:crypto'
 import {
@@ -1302,6 +1303,18 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     }
   }
 
+  // ── 受管理规则的激活（行为闸）：只读；完整性测试用同一份样本判红 ──
+  const activation = inspectActivation()
+  const activationTotal =
+    activation.firing.length + activation.dormant.length + activation.missing.length
+  lines.push('')
+  lines.push('### 受管理规则激活（行为闸）')
+  lines.push(
+    `${activation.firing.length}/${activationTotal} 条规则至少有一个真实样本可命中` +
+      `（缺样本 ${activation.missing.length} · 休眠 ${activation.dormant.length} · 孤儿样本 ${activation.unknown.length}）。`,
+  )
+  lines.push('只读：不改规则行为；`test/integrity/crsi-activation.test.ts` 用同一份样本判红。')
+
   // ── ε 预测命中（prose 路径） ──
   // 作废条款：样本不足就不下结论；台账攒够 20 条而判定样本仍 < 5 ⇒ 明写机制失效。
   // 只打印、不写台账：本命令是只读的，而该结论每次都能从同一份 improvements.jsonl 重算出来。
@@ -1488,7 +1501,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     status: r.status,
     lastEvaluatedAt: r.lastEvaluatedAt,
   }))
-  lines.push('', buildRetirementReport({ ...retirement, rules: retirementRules }))
+  lines.push('', buildRetirementReport({ ...retirement, rules: retirementRules, records }))
 
   return { content: lines.join('\n') }
 }
@@ -2432,6 +2445,44 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       return { content: `❌ 未找到 skill: ${skillName}` }
     }
     skill = { name: skillName, text: body }
+  }
+
+  if (args.includes('--ood')) {
+    if (!skill) {
+      return {
+        content: '❌ `--ood` 需要 `--skill <name>`：OOD 探针测的是某份 skill 在跨任务族上的表现。',
+      }
+    }
+    const kIdx = args.indexOf('--k')
+    // 与 sealed 同缺省：探针出的是旁证数，不是裁定数。
+    const k = kIdx >= 0 ? Math.max(1, Number(args[kIdx + 1]) || 1) : 1
+    const o = await measureOod(llm, { skillName: skill.name, skillText: skill.text, k })
+    const avg = o.off.length > 0 ? o.off.reduce((a, r) => a + r.score, 0) / o.off.length : 0
+    const avgOn = o.on.length > 0 ? o.on.reduce((a, r) => a + r.score, 0) / o.on.length : 0
+    const lines = [
+      `## 🧭 OOD 跨任务族探针（skill: ${skill.name}, k=${k}）`,
+      '',
+      `off 均分: **${avg.toFixed(1)}/100** · on 均分: **${avgOn.toFixed(1)}/100**`,
+    ]
+    if (!o.oraclePassed) {
+      lines.push('', '❌ 参考解未过自己的冻结测试 ⇒ 该读数不可信（先修题或参考解）。')
+    } else if (o.capture.rate === null) {
+      lines.push(
+        '',
+        `没有率：${o.capture.tasksTotal} 题里没有一道有 headroom（off 已满分）—— 这不是 0。`,
+      )
+    } else {
+      lines.push(
+        '',
+        `rate = ${o.capture.numerator.toFixed(1)}/${o.capture.denominator.toFixed(1)} over ${o.capture.tasksUsed} of ${o.capture.tasksTotal} tasks ⇒ **${(o.capture.rate * 100).toFixed(1)}%**`,
+      )
+    }
+    lines.push(
+      '',
+      'OOD 题不绑定任何 skill：它回答的是「这份 skill 在从未被绑定过的任务族上还吃得到多少」。',
+      '小样本探针（3 道 bug-fix 题），不进裁定、不加分、不开试用期。',
+    )
+    return { content: lines.join('\n') }
   }
 
   if (args.includes('--sealed')) {

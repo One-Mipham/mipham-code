@@ -13,9 +13,10 @@ export type PerformanceTaskCategory = 'test-driven' | 'bug-fix' | 'judgment'
 
 /**
  * 任务分池。`gate` = 参与候选选择与改进判定；`sealed` = **只在读数值时出现**，
- * 永不进入任何裁定（见设计文档 §4.3）。
+ * 永不进入任何裁定（见设计文档 §4.3）；`ood` = 跨任务族探针（bug-fix），
+ * 同样永不进裁定，只给 `/crsi bench --ood` 的只读读数。
  */
-export type TaskPool = 'gate' | 'sealed'
+export type TaskPool = 'gate' | 'sealed' | 'ood'
 
 /** 执行形态：`generate` 交代码，`select` 交字母。缺省即 `generate`。 */
 export type TaskKind = 'generate' | 'select'

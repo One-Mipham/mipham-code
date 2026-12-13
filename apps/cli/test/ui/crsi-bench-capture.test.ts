@@ -23,9 +23,11 @@ vi.mock('../../src/core/probation', async (importOriginal) => ({
 
 const measure = vi.fn()
 const measureSealedOnly = vi.fn()
+const measureOodOnly = vi.fn()
 vi.mock('../../src/core/capture-measure', () => ({
   measureCapture: (...a: unknown[]) => measure(...a),
   measureSealed: (...a: unknown[]) => measureSealedOnly(...a),
+  measureOod: (...a: unknown[]) => measureOodOnly(...a),
 }))
 
 import { JUDGE_VERSION, loadPerformanceTasks } from '../../src/core/task-performance'
@@ -90,6 +92,7 @@ beforeEach(() => {
   settle.mockReset()
   measure.mockReset()
   measureSealedOnly.mockReset()
+  measureOodOnly.mockReset()
 })
 
 const bench = () => getCommand('/crsi bench')!
@@ -224,5 +227,38 @@ describe('/crsi bench --sealed 是独立读面（设计 §4.3）', () => {
     const { content } = await bench()(mkCtx(), ['--sealed'])
     expect(content).toContain('--skill')
     expect(measureSealedOnly).not.toHaveBeenCalled()
+  })
+})
+
+describe('/crsi bench --ood 是跨任务族探针', () => {
+  it('只跑 ood 臂、只报读数，**永不**推进观察窗', async () => {
+    measureOodOnly.mockResolvedValue({
+      off: [runStub(20)],
+      on: [runStub(60)],
+      capture: captureStub(0.5),
+      oraclePassed: true,
+    })
+    const { content } = await bench()(mkCtx(), ['--ood', '--skill', 'safe-coding'])
+    expect(content).toContain('OOD')
+    expect(content).toContain('50.0%')
+    expect(content).toContain('不进裁定')
+    expect(settle).not.toHaveBeenCalled()
+  })
+
+  it('没有 --skill ⇒ 拒绝（OOD 探针仍是某份 skill 的读数）', async () => {
+    const { content } = await bench()(mkCtx(), ['--ood'])
+    expect(content).toContain('需要 `--skill <name>`')
+    expect(measureOodOnly).not.toHaveBeenCalled()
+  })
+
+  it('参考解没过 ⇒ 明说读数不可信（与 sealed 同一处置）', async () => {
+    measureOodOnly.mockResolvedValue({
+      off: [runStub(20)],
+      on: [runStub(60)],
+      capture: captureStub(0.5),
+      oraclePassed: false,
+    })
+    const { content } = await bench()(mkCtx(), ['--ood', '--skill', 'safe-coding'])
+    expect(content).toContain('参考解未过')
   })
 })

@@ -25,9 +25,9 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 20 题，id 唯一', () => {
-    expect(tasks).toHaveLength(20)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(20)
+  it('共 23 题，id 唯一', () => {
+    expect(tasks).toHaveLength(23)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(23)
   })
 
   it('每组题数（untagged 5 / safe-coding 9 / tdd 6）', () => {
@@ -36,7 +36,7 @@ describe('任务电池完整性', () => {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 5, 'safe-coding': 9, tdd: 6 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 9, tdd: 6 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -101,7 +101,7 @@ describe('sealed 池与选择路径隔离', () => {
 
   it('每题显式声明 split（缺省即隐式，不做猜测）', () => {
     for (const t of loadPerformanceTasks({ pool: 'all' })) {
-      expect(t.split === 'gate' || t.split === 'sealed', t.id).toBe(true)
+      expect(t.split === 'gate' || t.split === 'sealed' || t.split === 'ood', t.id).toBe(true)
     }
   })
 
@@ -117,5 +117,20 @@ describe('sealed 池与选择路径隔离', () => {
       expect(gate, String(group)).toHaveLength(gateCount)
       expect(sealed, String(group)).toHaveLength(1)
     }
+  })
+})
+
+describe('ood 池（跨任务族）与裁定路径隔离', () => {
+  it('缺省 gate 不含 ood；ood 池是 3 道 bug-fix 题', () => {
+    const gate = loadPerformanceTasks()
+    const ood = loadPerformanceTasks({ pool: 'ood' })
+    expect(ood).toHaveLength(3)
+    expect(ood.every((t) => t.category === 'bug-fix')).toBe(true)
+    const gateIds = new Set(gate.map((t) => t.id))
+    expect(ood.some((t) => gateIds.has(t.id))).toBe(false)
+  })
+
+  it('ood 不绑定 skill（跨族读数不是某份 skill 的留出集）', () => {
+    expect(loadPerformanceTasks({ pool: 'ood' }).every((t) => t.skill === undefined)).toBe(true)
   })
 })

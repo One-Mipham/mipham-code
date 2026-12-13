@@ -73,7 +73,7 @@ describe('B 凭据形状', () => {
 })
 
 describe('C 判题私有内容', () => {
-  it('20 题共有的 bun:test 前言不命中', () => {
+  it('全部题共有的 bun:test 前言不命中', () => {
     const r = screenProposalContent("import { test, expect } from 'bun:test'\n", '', LESSONS_FILE)
     expect(r.ok).toBe(true)
   })
