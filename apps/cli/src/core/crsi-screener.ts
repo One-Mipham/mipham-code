@@ -5,11 +5,15 @@
  * 但 producer 的三条产出路径把失败信号直接写进去，core/ 下没有任何 sanitize 调用。
  * 论文（Terminal-RSI，RSR 的 leakage review）给的框架：递归写回知识库前必须过审查。
  *
- * 四条检查全是纯字符串运算、无网络、无 LLM：
+ * 五条检查全是纯字符串运算、无网络、无 LLM：
  *   A 危险不可见字符（零宽/双向控制）
  *   B 凭据形状（复用已接线的 redactCredentialLeak，身份比较=检测）
  *   C 判题私有内容逐字泄漏（testCode / oracleCode 的**唯一** 40 字符窗口）
+ *   E 基准特定标识（任务电池 id，按 token 边界，含 sealed）
  *   D 提示注入（只筛会进入提示文本的文件；skill 正文对代码段豁免）
+ *
+ * 另：`validateProposalOrigin`（P1b）在同一位置校验「声明的组件 = 改动的目标」，
+ * 不属于内容筛查，故单独导出、由 `runCrsiModification` 作为第四道 pre-worktree 闸调用。
  *
  * **拒绝，不清洗**：清洗会让「合并进去的」与「人类审阅的」不同形。错误串只报类别与
  * 计数，绝不回显匹配文本（凭据/私有内容不能进日志与决定台账）。
@@ -17,8 +21,9 @@
 
 import { stripDangerousUnicode } from '../shared/sanitize'
 import { SecurityGate } from '../security/gate'
-import { LESSONS_FILE } from './crsi-producer'
-import { loadPerformanceTasks } from './task-performance'
+import { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-producer'
+import { isSkillFile, loadPerformanceTasks } from './task-performance'
+import type { CrsiProposalOrigin } from './improvement-track'
 
 /** 私有内容的最小匹配窗口。40 字符 + 空白归一化把偶合压到可忽略。 */
 const WINDOW = 40
@@ -224,4 +229,32 @@ export function validateProposalContent(proposal: ScreenableProposal): string | 
   if (result.ok) return null
   const detail = result.issues.map((issue) => `${issue.kind} (${issue.count})`).join(', ')
   return `Content screen rejected: ${detail}`
+}
+
+/**
+ * P1b：声明组件必须与改动目标一致。
+ *
+ * `origin` 是提案的组件轴 —— 它决定归因、试用期与退休报表指向谁。声明 `rule`
+ * 却改 lessons，会让这些下游读数全部指错对象；论文的 critic 也在评测前拒绝
+ * 「声明的组件不是 diff 改的组件」。只约束有**唯一合法目标族**的来源：
+ * `manual` / `integrate` 不声明组件，任意目标放行（不是漏检，是没有可对照的声明）。
+ */
+const ORIGIN_TARGETS: Partial<
+  Record<CrsiProposalOrigin, { matches: (filePath: string) => boolean; want: string }>
+> = {
+  lessons: { matches: (p) => p === LESSONS_FILE, want: LESSONS_FILE },
+  pending: { matches: (p) => p === LESSONS_FILE, want: LESSONS_FILE },
+  crossover: { matches: (p) => p === LESSONS_FILE, want: LESSONS_FILE },
+  rule: { matches: (p) => p === MANAGED_RULES_FILE, want: MANAGED_RULES_FILE },
+  prose: { matches: isSkillFile, want: 'apps/cli/skills/<dir>/*.SKILL.md' },
+}
+
+export function validateProposalOrigin(
+  proposal: { filePath: string },
+  origin?: CrsiProposalOrigin,
+): string | null {
+  if (!origin) return null
+  const target = ORIGIN_TARGETS[origin]
+  if (!target || target.matches(proposal.filePath)) return null
+  return `Component mismatch: origin '${origin}' targets ${proposal.filePath}, but ${origin} proposals must target ${target.want}`
 }

@@ -34,7 +34,7 @@ import {
 } from './eval-harness'
 import { mechanismSentinel, type RewardFn, type ScoreReport } from './reward-fn'
 import { openProbation, recordNoInstrument } from './probation'
-import { validateProposalContent } from './crsi-screener'
+import { validateProposalContent, validateProposalOrigin } from './crsi-screener'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -232,6 +232,27 @@ export async function runCrsiModification(
       applied: false,
       phase: 'failed',
       error: contentError,
+    }
+  }
+
+  // 组件一致性闸（P1b）：声明的来源必须是该来源唯一合法的目标文件族。
+  // 位置与前三道同序 —— 纯字符串比较、零磁盘 I/O、零副作用。
+  const originError = validateProposalOrigin(proposal, origin)
+  if (originError) {
+    recordGateDecision(proposal, originError, origin)
+    return {
+      modification: {
+        id: 'crsi-mod-rejected-origin-mismatch',
+        description: proposal.description,
+        filePath: proposal.filePath,
+        newContent: proposal.newContent,
+        originalContent: proposal.originalContent ?? '',
+        crsiInsightId: proposal.crsiInsightId,
+        timestamp: new Date().toISOString(),
+      },
+      applied: false,
+      phase: 'failed',
+      error: originError,
     }
   }
 

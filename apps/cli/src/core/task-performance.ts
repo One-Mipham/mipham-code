@@ -509,7 +509,7 @@ interface ResolvedSkillProposal {
 }
 
 /** 路径门：只认内置 skill 文件。 */
-function isSkillFile(filePath: string): boolean {
+export function isSkillFile(filePath: string): boolean {
   return (
     filePath.startsWith('apps/cli/skills/') &&
     (filePath.endsWith('.SKILL.md') || filePath.endsWith('.mipham-skill.md'))

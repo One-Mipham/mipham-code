@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import {
   screenProposalContent,
   validateProposalContent,
+  validateProposalOrigin,
   uniqueJudgeWindows,
 } from '../../src/core/crsi-screener'
 import { loadPerformanceTasks, renderTaskPrompt } from '../../src/core/task-performance'
-import { LESSONS_FILE } from '../../src/core/crsi-producer'
+import { LESSONS_FILE, MANAGED_RULES_FILE } from '../../src/core/crsi-producer'
+import type { CrsiProposalOrigin } from '../../src/core/improvement-track'
 
 const TASKS = loadPerformanceTasks({ pool: 'all' })
 
@@ -239,6 +241,55 @@ describe('E 基准特定标识（suite-specific）', () => {
     const b = TASKS[1]!.id
     const r = screenProposalContent(`- ${a}\n- ${b}\n`, '', LESSONS_FILE)
     expect(r.issues.find((i) => i.kind === 'suite-specific')?.count).toBe(2)
+  })
+})
+
+describe('F 声明组件与改动目标一致（P1b）', () => {
+  const SKILL = 'apps/cli/skills/standard/safe-coding.SKILL.md'
+  const MIPHAM_SKILL = 'apps/cli/skills/mipham/om-security.mipham-skill.md'
+
+  const allowed: Array<[CrsiProposalOrigin, string]> = [
+    ['lessons', LESSONS_FILE],
+    ['pending', LESSONS_FILE],
+    ['crossover', LESSONS_FILE],
+    ['rule', MANAGED_RULES_FILE],
+    ['prose', SKILL],
+    ['prose', MIPHAM_SKILL],
+  ]
+  for (const [origin, filePath] of allowed) {
+    it(`${origin} → ${filePath} 放行`, () => {
+      expect(validateProposalOrigin({ filePath }, origin)).toBeNull()
+    })
+  }
+
+  for (const origin of ['manual', 'integrate'] as const) {
+    it(`${origin} 不声明组件，任意目标放行`, () => {
+      expect(validateProposalOrigin({ filePath: 'apps/cli/src/anything.ts' }, origin)).toBeNull()
+    })
+  }
+
+  it('没有声明来源时放行（不是「没检查」，是没有可对照的声明）', () => {
+    expect(validateProposalOrigin({ filePath: 'apps/cli/src/anything.ts' })).toBeNull()
+  })
+
+  const mismatches: Array<[CrsiProposalOrigin, string]> = [
+    ['rule', LESSONS_FILE],
+    ['lessons', MANAGED_RULES_FILE],
+    ['pending', SKILL],
+    ['crossover', 'apps/cli/src/core/something.ts'],
+    ['prose', LESSONS_FILE],
+  ]
+  for (const [origin, filePath] of mismatches) {
+    it(`${origin} → ${filePath} 被拒`, () => {
+      const msg = validateProposalOrigin({ filePath }, origin)
+      expect(msg).toContain(`origin '${origin}'`)
+      expect(msg).toContain('must target')
+    })
+  }
+
+  it('拒绝串指出该来源的合法目标', () => {
+    const msg = validateProposalOrigin({ filePath: LESSONS_FILE }, 'rule')
+    expect(msg).toContain(MANAGED_RULES_FILE)
   })
 })
 

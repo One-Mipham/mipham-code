@@ -43,6 +43,8 @@ function initSandboxRepo(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'crsi-modify-repo-')))
   mkdirSync(join(root, 'apps', 'cli'), { recursive: true })
   writeFileSync(join(root, WORKTREE_FILE), 'crsi-modify fixture body\n')
+  // 组件一致性闸（P1b）的正向对照：lessons 来源必须能改到 lessons 文件。
+  writeFileSync(join(root, LESSONS_FILE), '## 既有教训\n')
   const git = (args: string) => execSync(`git ${args}`, { cwd: root, stdio: 'ignore' })
   git('init -q')
   git('config user.email crsi-modify@test.invalid')
@@ -462,6 +464,58 @@ describe('runCrsiModification', () => {
     expect(result.phase).toBe('failed')
     expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'prose' })
     expect(readDecisions().at(-1)!.reason).toContain('credential-shape')
+  })
+})
+
+describe('组件一致性闸（P1b）', () => {
+  it('声明的来源与改动目标不一致 ⇒ 拒绝，且不创建 worktree', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const spy = vi.spyOn(sandbox, 'createWorktree')
+    const result = await runCrsiModification(
+      {
+        description: '声明 rule，实际改 lessons',
+        filePath: LESSONS_FILE,
+        newContent: '## 新教训\n',
+        blastRadius: [LESSONS_FILE],
+      },
+      sandbox,
+      { origin: 'rule' },
+    )
+    expect(result.applied).toBe(false)
+    expect(result.phase).toBe('failed')
+    expect(result.error).toContain("origin 'rule'")
+    expect(spy).not.toHaveBeenCalled()
+    expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'rule' })
+  })
+
+  it('来源与目标一致 ⇒ 通过组件闸并进入 pending', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    const result = await runCrsiModification(
+      {
+        description: 'lessons 追加',
+        filePath: LESSONS_FILE,
+        originalContent: '## 既有教训\n',
+        newContent: '## 既有教训\n\n## 新教训：提交前读回文件\n',
+        blastRadius: [LESSONS_FILE],
+      },
+      sandbox,
+      {
+        origin: 'lessons',
+        rewardFn: {
+          name: 'component-gate-stub',
+          description: '正反对照测试替身',
+          evaluate: () => ({ total: 1, passed: 1, score: 100, failures: [] }),
+        },
+      },
+    )
+    expect(result.phase).toBe('passed')
+    expect(hasPending()).toBe(true)
   })
 })
 
