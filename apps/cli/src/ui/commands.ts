@@ -79,11 +79,14 @@ import {
   appendHandoffRecord,
   handoffPath,
   prepareHandoff,
+  readHandoffs,
   renderHandoffPreview,
   renderHandoffReport,
   resolveHandoffTarget,
   runHandoff,
 } from '../core/crsi-handoff'
+import { PROTECTED_PATHS } from '../core/crsi-sandbox'
+import { buildRsiPositioning } from '../core/rsi-positioning'
 import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
 import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-review'
 import { revocationKey } from '../core/crsi-lesson-key'
@@ -1537,6 +1540,29 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
     const latest = probations.reduce((a, b) => (a.timestamp >= b.timestamp ? a : b))
     ledgers.probation = { count: probations.length, latestTimestamp: latest.timestamp }
   }
+
+  // RSI 档位自评：结构档位由保护域机械判定，效果档位只读 handoff 台账。
+  const handoffs = readHandoffs()
+  let handoffLedger:
+    { count: number; verdicts: Record<string, number>; latestTimestamp: string } | undefined
+  if (handoffs.length > 0) {
+    const verdicts: Record<string, number> = {}
+    for (const record of handoffs) {
+      const verdict = record.aggregate.verdict
+      verdicts[verdict] = (verdicts[verdict] ?? 0) + 1
+    }
+    const latest = handoffs.reduce((a, b) => (a.timestamp >= b.timestamp ? a : b))
+    handoffLedger = {
+      count: handoffs.length,
+      verdicts,
+      latestTimestamp: latest.timestamp,
+    }
+  }
+  ledgers.rsiPositioning = buildRsiPositioning({
+    protectedPaths: PROTECTED_PATHS,
+    improvements: ledgers.improvements,
+    handoffs: handoffLedger,
+  })
 
   return { content: buildCapabilityReport(ctx.engine, ledgers) }
 }

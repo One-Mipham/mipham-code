@@ -130,6 +130,14 @@ describe('buildCapabilityReport', () => {
     expect(report).toContain('未启用 (opt-in)')
   })
 
+  it('renders the RSI positioning block when the command supplies it', () => {
+    const report = buildCapabilityReport(stubEngine(), {
+      rsiPositioning: '### 🧭 RSI 档位自评\n\n| 结构 | L3 |',
+    })
+    expect(report).toContain('### 🧭 RSI 档位自评')
+    expect(report).toContain('| 结构 | L3 |')
+  })
+
   it('marks self-critique as enabled when wired', () => {
     const report = buildCapabilityReport(
       stubEngine({ getSelfCritique: () => ({ getConfig: () => ({ enabled: true }) }) }),

@@ -48,6 +48,8 @@ export interface CapabilityLedgers {
   lastEval?: { score: number; passed: number; total: number; timestamp: string }
   improvements?: { count: number; verdicts: Record<string, number>; latestTimestamp: string }
   probation?: { count: number; latestTimestamp: string }
+  /** 由命令按保护域 + 台账预计算；报告只负责渲染，保持纯函数。 */
+  rsiPositioning?: string
 }
 
 /** A ledger row, stamped with the file and the record's own timestamp. */
@@ -180,6 +182,10 @@ export function buildCapabilityReport(
     )
   } else {
     lines.push(ledgerRow('试用期', '无记录', 'probation.jsonl'))
+  }
+
+  if (ledgers.rsiPositioning) {
+    lines.push('', ledgers.rsiPositioning)
   }
 
   lines.push(
