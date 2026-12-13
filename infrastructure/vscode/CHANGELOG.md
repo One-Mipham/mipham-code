@@ -3,6 +3,22 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.76 (2026-12-13)
+
+- Version sync with Mipham Code CLI 0.85.76
+- Added: `/crsi inventory` reports a four-ruler RSI self-assessment — structural
+  level is mechanical (all improvement-mechanism files must stay in the protected
+  path set; a missing file flips the row to "L4 or unknown"), effect level reads
+  the improvement and handoff ledgers (no record means not measured, not zero),
+  autonomy is declarative, and human-AI division is explicitly not measured.
+- Added: `/crsi modify --approve` prints a compute-attribution line comparing
+  both arms' generation tokens; surplus compute is not a harness gain, missing
+  usage says "not measured" rather than zero, and a zero baseline avoids division.
+- Added: the approval receipt also discloses gate-pool reuse and sealed size
+  (Winner's Curse: reuse inflates selection scores; disclosure corrects nothing)
+  and restates both arms' failure composition with the truncation hint.
+- All three additions are report-only: no approval is blocked or allowed by them.
+
 ## 0.85.75 (2026-12-13)
 
 - Version sync with Mipham Code CLI 0.85.75
