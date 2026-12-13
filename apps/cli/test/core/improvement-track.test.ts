@@ -467,6 +467,25 @@ describe('pending 闸', () => {
     expect(line).toContain('截断未减少')
   })
 
+  it('失败路由：model-bound 追加一行（report-only）', () => {
+    const line = formatPendingComposition({
+      verdict: 'improved',
+      baselineComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      postComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+    })
+    expect(line).toContain('📍 路由: model-bound')
+  })
+
+  it('失败路由：churn（逐题修好/弄坏）不标 model-bound', () => {
+    const line = formatPendingComposition({
+      verdict: 'inconclusive',
+      baselineComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      postComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      brokenSeparated: 1,
+    })
+    expect(line ?? '').not.toContain('📍 路由')
+  })
+
   it('失败构成：缺席时整行不打（旧 manifest 不伪造构成）', () => {
     expect(formatPendingComposition({ verdict: 'improved' })).toBeNull()
     expect(formatPendingComposition(null)).toBeNull()

@@ -9,6 +9,7 @@ import type {
   TaskEvidence,
 } from './task-performance'
 import { miphamHome } from './paths.ts'
+import { routeFailure, formatFailureRouting } from './failure-routing'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
 
@@ -1395,9 +1396,15 @@ export function formatPendingComposition(m: PendingMeasurement | null): string |
   if (!m) return null
   const line = formatCompositionLine(m)
   const hint = formatCompositionHint(m)
-  if (!line && !hint) return null
-  if (line && hint) return `🧩 ${line}；${hint}`
-  return `🧩 ${line ?? hint}`
+  const routingLine = formatFailureRouting(
+    routeFailure(m.baselineComposition, m.postComposition, {
+      fixedSeparated: m.fixedSeparated,
+      brokenSeparated: m.brokenSeparated,
+    }),
+  )
+  if (!line && !hint) return routingLine
+  const base = line && hint ? `🧩 ${line}；${hint}` : `🧩 ${line ?? hint}`
+  return routingLine ? `${base}\n${routingLine}` : base
 }
 
 /**
