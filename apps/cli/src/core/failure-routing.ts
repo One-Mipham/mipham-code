@@ -93,3 +93,9 @@ export function routeFailure(
 
   return null
 }
+
+/** 一行展示（report-only）；`null` 进、`null` 出，缺席不是「没有路由」的读数。 */
+export function formatFailureRouting(routing: FailureRouting | null): string | null {
+  if (!routing) return null
+  return `📍 路由: ${routing.route}（${routing.reason}）`
+}

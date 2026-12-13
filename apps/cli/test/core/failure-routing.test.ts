@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { routeFailure } from '../../src/core/failure-routing'
+import { routeFailure, formatFailureRouting } from '../../src/core/failure-routing'
 import type { FailureComposition } from '../../src/core/task-performance'
 
 const c = (passed: number, wrong: number, truncated = 0, uncertain = 0): FailureComposition => ({
@@ -67,5 +67,22 @@ describe('routeFailure', () => {
 
   it('null-model gate failure suppresses routing', () => {
     expect(routeFailure(c(3, 2), c(3, 2), { nullModelGateFailed: true })).toBeNull()
+  })
+})
+
+describe('formatFailureRouting', () => {
+  it('returns null for null routing', () => {
+    expect(formatFailureRouting(null)).toBeNull()
+  })
+  it('renders each route with a distinct marker', () => {
+    const mk = (route: 'harness-fixable' | 'model-bound' | 'instrument') => ({
+      route,
+      behavioral: { wrongDelta: 0, truncatedDelta: 0, seenDelta: 0 },
+      source: 'rule' as const,
+      reason: 'r',
+    })
+    expect(formatFailureRouting(mk('harness-fixable'))).toContain('harness')
+    expect(formatFailureRouting(mk('model-bound'))).toContain('model')
+    expect(formatFailureRouting(mk('instrument'))).toContain('instrument')
   })
 })
