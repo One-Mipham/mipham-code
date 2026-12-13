@@ -759,7 +759,7 @@ export async function selectTargetSkill(
   return extractFilePath(response, skillFiles)
 }
 
-const PROSE_GENERATE_PROMPT_VERSION = '1.4.0'
+const PROSE_GENERATE_PROMPT_VERSION = '1.5.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -796,6 +796,10 @@ function buildGenerateProsePrompt(
     '',
     '当前内容：',
     originalContent,
+    '',
+    // RRSI P5：可迁移的修改是结构探针，不是领域词汇。这是写作要求，不是判定 ——
+    // 算子仍只生成、不做裁决（A1）。
+    '写作要求：可迁移的改进是**结构探针**（读回交付物、补齐缺失的源值、展开未展开的算术简写），不是领域词汇；优先写可核对的动作与读数。',
     '',
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',

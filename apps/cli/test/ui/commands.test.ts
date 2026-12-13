@@ -1585,6 +1585,7 @@ const h = vi.hoisted(() => ({
   readDecisions: vi.fn((): unknown[] => []),
   appendProseProposal: vi.fn(),
   runCrsiModification: vi.fn(),
+  approvePending: vi.fn(),
   produceProseProposal: vi.fn(),
   collectSkillFiles: vi.fn(),
   selectCrsiSignal: vi.fn(),
@@ -1599,11 +1600,18 @@ const h = vi.hoisted(() => ({
   readRetirementEvidence: vi.fn(),
 }))
 
-vi.mock('../../src/core/crsi-modify', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/core/crsi-modify')>()),
-  runCrsiModification: h.runCrsiModification,
-  setPendingDecisionTarget: h.setPendingDecisionTarget,
-}))
+vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-modify')>()
+  return {
+    ...actual,
+    runCrsiModification: h.runCrsiModification,
+    setPendingDecisionTarget: h.setPendingDecisionTarget,
+    // 默认走真身（既有 --approve 用例靠「没有待批准沙箱」的真空回执驱动）；
+    // 只有显式安排了返回值的用例才被代理，好让成功分支的附注可测。
+    approvePending: () =>
+      h.approvePending.getMockImplementation() ? h.approvePending() : actual.approvePending(),
+  }
+})
 
 vi.mock('../../src/core/crsi-producer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-producer')>()),
@@ -3361,6 +3369,29 @@ describe('/crsi modify --approve 的方向性闸', () => {
     const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
     expect(result.content).not.toContain('禁止固化')
   })
+
+  it('批准回执带成本-收益读数（warn 级，不参与放行判断）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'inconclusive',
+      deltaMean: 3,
+      noise: 5,
+      tokenBefore: 100,
+      tokenAfter: 200,
+    })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('💰 成本-收益')
+    expect(result.content).toContain('验证 token 300')
+    expect(result.content).toContain('噪声带')
+    // warn 级：结论仍是放行到 approvePending，而不是被这一行拦下。
+    expect(result.content).not.toContain('禁止固化')
+  })
+
+  it('没有成本-收益读数时整行不打（未测 ≠ 免费）', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('成本-收益')
+  })
 })
 
 // 测量结果必须把区间支持计数交给 pending 闸（只写 verdict 会让方向性闸永远看不到数）。
@@ -3382,7 +3413,23 @@ describe('测量结果把 broken/fixed 区间支持计数交给 pending 闸', ()
     expect(h.setPendingVerdict).toHaveBeenCalledWith('inconclusive', {
       fixedSeparated: 1,
       brokenSeparated: 2,
+      deltaMean: 7,
+      noise: 0,
     })
+  })
+
+  it('测量回执带跨类别迁移读数（只读、未判定）', async () => {
+    h.measure.mockResolvedValueOnce({
+      ...SAMPLE,
+      taskEvidence: [
+        { id: 'perf-impl-quicksort', basePass: 0, baseSeen: 5, postPass: 5, postSeen: 5 },
+        { id: 'perf-judge-unique-rename', basePass: 5, baseSeen: 5, postPass: 0, postSeen: 5 },
+      ],
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('类别迁移')
+    expect(result.content).toContain('test-driven +100.0')
+    expect(result.content).toContain('judgment -100.0')
   })
 })
 
@@ -3405,6 +3452,47 @@ describe('/crsi stats 的退休候选段', () => {
     } finally {
       h.readRetirementEvidence.mockReset()
     }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 停滞提示（origin 轴，只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的停滞提示', () => {
+  const rec = (n: number) => ({
+    id: `stall-${n}`,
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
+    skillName: 'research',
+    changeSet: ['apps/cli/skills/research/SKILL.md'],
+    causal: true,
+    baselineScores: [50],
+    postScores: [50],
+    deltaMean: 0,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'inconclusive' as const,
+    origin: 'lessons' as const,
+  })
+
+  beforeEach(() => {
+    h.readDecisions.mockReturnValue([])
+  })
+
+  it('最近 5 次同源零改进 → 一行只读提示 + 未试族', async () => {
+    h.readImprovements.mockReturnValue([1, 2, 3, 4, 5].map(rec))
+    const content = await runCrsiStats()
+    expect(content).toContain('停滞提示')
+    expect(content).toContain('未试过的机制族：rule、prose、crossover')
+  })
+
+  it('样本不足时不打（不拿 3 次冒充停滞）', async () => {
+    h.readImprovements.mockReturnValue([1, 2, 3].map(rec))
+    expect(await runCrsiStats()).not.toContain('停滞提示')
+  })
+
+  afterEach(() => {
+    h.readImprovements.mockReturnValue([])
   })
 })
 

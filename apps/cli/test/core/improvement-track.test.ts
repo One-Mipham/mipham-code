@@ -33,12 +33,16 @@ import {
   setPendingVerdict,
   getPendingVerdict,
   getPendingMeasurement,
+  formatPendingCostBenefit,
   shouldBlockApproval,
   formatCompositionLine,
   formatCompositionHint,
   appendDecision,
   readDecisions,
   latestDecision,
+  detectOriginStall,
+  categoryTransfer,
+  formatCategoryTransferLine,
   MIN_EFFECT_FLOOR,
   NOISE_K,
 } from '../../src/core/improvement-track'
@@ -294,6 +298,62 @@ describe('pending 闸', () => {
     })
     // 旧读侧不破：getPendingVerdict 仍只回 verdict。
     expect(getPendingVerdict()).toBe('improved')
+  })
+
+  it('set 带成本-收益读数 → get 原样读回（批准时的人类读面）', () => {
+    setPendingVerdict('improved', {
+      deltaMean: 12.5,
+      noise: 4,
+      tokenBefore: 120,
+      tokenAfter: 240,
+    })
+    expect(getPendingMeasurement()).toEqual({
+      verdict: 'improved',
+      deltaMean: 12.5,
+      noise: 4,
+      tokenBefore: 120,
+      tokenAfter: 240,
+    })
+  })
+
+  it('成本-收益行：收益高于噪声带只报读数，不加警告', () => {
+    expect(
+      formatPendingCostBenefit({
+        verdict: 'improved',
+        deltaMean: 12.5,
+        noise: 4,
+        tokenBefore: 120,
+        tokenAfter: 240,
+      }),
+    ).toBe('💰 成本-收益: +12.5 分 / 验证 token 360 · 29 token/分')
+  })
+
+  it('成本-收益行：收益落在噪声带内 → warn 级（仍不拦合并）', () => {
+    const line = formatPendingCostBenefit({
+      verdict: 'inconclusive',
+      deltaMean: 3,
+      noise: 5,
+      tokenBefore: 100,
+      tokenAfter: 200,
+    })
+    expect(line).toContain('⚠️')
+    expect(line).toContain('噪声带')
+  })
+
+  it('成本-收益行：没换来正收益时明说', () => {
+    const line = formatPendingCostBenefit({
+      verdict: 'inconclusive',
+      deltaMean: 0,
+      noise: 5,
+      tokenBefore: 100,
+      tokenAfter: 200,
+    })
+    expect(line).toContain('未换来可测收益')
+  })
+
+  it('成本-收益行：读数缺席 → null（未测 ≠ 免费）', () => {
+    expect(formatPendingCostBenefit({ verdict: 'improved' })).toBeNull()
+    expect(formatPendingCostBenefit(null)).toBeNull()
   })
 
   it('方向性闸：弄坏的题多于修好的题即拦，即使 verdict 不是 regressed', () => {
@@ -1575,5 +1635,128 @@ describe('失败构成与尝试记忆（A+B）', () => {
     const rec = record({ attemptDiff: 'x'.repeat(5000) })
     const block = renderSimBlock([rec], undefined, undefined, [])
     expect(block).toContain('diff 摘要已截断')
+  })
+})
+
+describe('停滞检测（origin 轴）：同源连续零改进 → 指向未试过的机制族', () => {
+  const mk = (
+    n: number,
+    origin: ImprovementRecord['origin'],
+    verdict: ImprovementRecord['verdict'] = 'inconclusive',
+  ): ImprovementRecord => ({
+    ...mkRecord(verdict),
+    id: `stall-${n}`,
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
+    origin,
+  })
+
+  it('window 内同源且零改进 → 指出未试过的机制族', () => {
+    const records = [1, 2, 3, 4, 5].map((n) => mk(n, 'lessons'))
+    expect(detectOriginStall([], records)).toEqual({
+      origin: 'lessons',
+      measured: 5,
+      untried: ['rule', 'prose', 'crossover'],
+    })
+  })
+
+  it('样本不足 window → null（不拿 3 次冒充停滞）', () => {
+    expect(detectOriginStall([], [mk(1, 'lessons'), mk(2, 'lessons')])).toBeNull()
+  })
+
+  it('window 内混源 → null（不是停滞，是没聚焦）', () => {
+    const records = [
+      mk(1, 'lessons'),
+      mk(2, 'lessons'),
+      mk(3, 'rule'),
+      mk(4, 'lessons'),
+      mk(5, 'lessons'),
+    ]
+    expect(detectOriginStall([], records)).toBeNull()
+  })
+
+  it('window 内有 improved → null（还在产出）', () => {
+    const records = [1, 2, 3, 4].map((n) => mk(n, 'lessons')).concat(mk(5, 'lessons', 'improved'))
+    expect(detectOriginStall([], records)).toBeNull()
+  })
+
+  it('已试过的族不再建议；全试过 → null', () => {
+    const records = [
+      ...[1, 2, 3, 4, 5].map((n) => mk(n, 'lessons')),
+      mk(6, 'rule'),
+      mk(7, 'prose'),
+      mk(8, 'crossover'),
+    ]
+    expect(detectOriginStall([], records)).toBeNull()
+  })
+
+  it('决定台账里的尝试也算「试过」（被拒的提案仍是一次尝试）', () => {
+    const records = [1, 2, 3, 4, 5].map((n) => mk(n, 'lessons'))
+    const decisions = [
+      {
+        id: 'd1',
+        source: 'human' as const,
+        decision: 'rejected' as const,
+        origin: 'rule' as const,
+        timestamp: '2026-01-01T00:00:00.000Z',
+      },
+    ]
+    expect(detectOriginStall(decisions, records)?.untried).toEqual(['prose', 'crossover'])
+  })
+})
+
+describe('跨类别迁移读数（report-only）', () => {
+  const tasks = [
+    { id: 'a1', category: 'test-driven' as const },
+    { id: 'a2', category: 'test-driven' as const },
+    { id: 'b1', category: 'bug-fix' as const },
+    { id: 'j1', category: 'judgment' as const },
+  ]
+  const ev = (
+    id: string,
+    basePass: number,
+    baseSeen: number,
+    postPass: number,
+    postSeen: number,
+  ) => ({
+    id,
+    basePass,
+    baseSeen,
+    postPass,
+    postSeen,
+  })
+
+  it('按类别平均逐题通过率变化', () => {
+    const rows = categoryTransfer(
+      [ev('a1', 0, 5, 5, 5), ev('a2', 5, 5, 5, 5), ev('b1', 5, 5, 0, 5)],
+      tasks,
+    )
+    expect(rows).toEqual([
+      { category: 'test-driven', delta: 50, tasks: 2 },
+      { category: 'bug-fix', delta: -100, tasks: 1 },
+    ])
+  })
+
+  it('两臂都没量到的题 / 不在电池里的题不计（缺席 ≠ 0）', () => {
+    const rows = categoryTransfer([ev('a1', 0, 0, 5, 5), ev('unknown', 0, 5, 5, 5)], tasks)
+    expect(rows).toEqual([])
+  })
+
+  it('没有逐题读数 → 空（调用方整行不打）', () => {
+    expect(categoryTransfer(undefined, tasks)).toEqual([])
+    expect(categoryTransfer([], tasks)).toEqual([])
+  })
+
+  it('格式化：只报测得类别与样本数，标签写明未判定', () => {
+    const line = formatCategoryTransferLine(
+      [ev('a1', 0, 5, 5, 5), ev('a2', 5, 5, 5, 5), ev('b1', 5, 5, 0, 5)],
+      tasks,
+    )
+    expect(line).toBe(
+      '🧭 类别迁移（只读，未判定）: test-driven +50.0（2 题） · bug-fix -100.0（1 题）',
+    )
+  })
+
+  it('没有可计配对 → null', () => {
+    expect(formatCategoryTransferLine(undefined, tasks)).toBeNull()
   })
 })

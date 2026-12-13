@@ -131,11 +131,14 @@ import {
   predictionHitRate,
   setPendingVerdict,
   getPendingMeasurement,
+  formatPendingCostBenefit,
   approvalBlockReason,
   formatCompositionLine,
   formatCompositionHint,
+  formatCategoryTransferLine,
   readDecisions,
   summarizeByOrigin,
+  detectOriginStall,
   rateWithCI,
   type RateWithCI,
   type CrsiProposalOrigin,
@@ -1320,7 +1323,8 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 按来源（产出者）：只读读数，永不进裁决 ──
   // 批准率只含人类裁定（闸门拒绝单列）；分母为 0 印 `—`（null ≠ 0）；n<5 按列各自降级。
-  const rollup = summarizeByOrigin(readDecisions(), records)
+  const decisions = readDecisions()
+  const rollup = summarizeByOrigin(decisions, records)
   lines.push('', '### 按来源（产出者）')
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`
   const fmtRate = (r: RateWithCI, hits: number, total: number) =>
@@ -1389,6 +1393,16 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       )
     }
     lines.push(`样本不足，不比较来源：${parts.join(' · ')}`)
+  }
+
+  // ── 停滞提示（origin 轴）：只读，不改判定，也不替人选方向 ──
+  const stall = detectOriginStall(decisions, records)
+  if (stall) {
+    lines.push('')
+    lines.push(
+      `🔁 停滞提示：最近 ${stall.measured} 次测量都来自 ${stall.origin}、0 次 improved；未试过的机制族：${stall.untried.join('、')}。`,
+    )
+    lines.push('只读提示：不改判定，也不替你选方向。')
   }
 
   // ── SIM：按问题分组（只读视图；分组不是过滤器，无键的旧记录仍在总台账里） ──
@@ -1546,16 +1560,35 @@ function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefine
  * 逐题区间读数 → pending manifest 的计数。
  * 缺席必须保持缺席（不是 0）：方向性闸读到 0 会把它当成「测过了、零题弄坏」。
  */
-function pendingCounts(report: { fixedSeparated?: string[]; brokenSeparated?: string[] }): {
+function pendingCounts(report: {
+  fixedSeparated?: string[]
+  brokenSeparated?: string[]
+  deltaMean?: number
+  noise?: number
+  baselineTokens?: number[]
+  postTokens?: number[]
+}): {
   fixedSeparated?: number
   brokenSeparated?: number
+  deltaMean?: number
+  noise?: number
+  tokenBefore?: number
+  tokenAfter?: number
 } {
+  const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
     ...(report.fixedSeparated !== undefined
       ? { fixedSeparated: report.fixedSeparated.length }
       : {}),
     ...(report.brokenSeparated !== undefined
       ? { brokenSeparated: report.brokenSeparated.length }
+      : {}),
+    // 成本-收益读数与两侧计数同路进 manifest：批准那一刻人类才看到代价。
+    // 只展示、不进闸（`approvalBlockReason` 不读这些键）。
+    ...(report.deltaMean !== undefined ? { deltaMean: report.deltaMean } : {}),
+    ...(report.noise !== undefined ? { noise: report.noise } : {}),
+    ...(report.baselineTokens !== undefined && report.postTokens !== undefined
+      ? { tokenBefore: sum(report.baselineTokens), tokenAfter: sum(report.postTokens) }
       : {}),
   }
 }
@@ -1644,6 +1677,8 @@ async function measureModification(
       const taxLine = formatRsiTaxLine(report)
       const compositionLine = formatCompositionLine(report)
       const compositionHint = formatCompositionHint(report)
+      // RRSI P4：逐题证据按类别平均，回答「好处是不是只落在某一类题上」。只读、未判定。
+      const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       improvementLine =
@@ -1654,6 +1689,7 @@ async function measureModification(
         (nullLine ? `\n${nullLine}` : '') +
         (compositionLine ? `\n${compositionLine}` : '') +
         (compositionHint ? `\n${compositionHint}` : '') +
+        (transferLine ? `\n${transferLine}` : '') +
         (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
@@ -1665,7 +1701,8 @@ async function measureModification(
 
 const crsiModifyCmd: CommandHandler = async (ctx, args) => {
   if (args[0] === '--approve') {
-    const reason = approvalBlockReason(getPendingMeasurement() ?? 'inconclusive')
+    const measurement = getPendingMeasurement()
+    const reason = approvalBlockReason(measurement ?? 'inconclusive')
     if (reason) {
       return { content: `❌ ${reason}，禁止固化。请 /crsi modify --reject 丢弃，或改进后再试。` }
     }
@@ -1675,7 +1712,9 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const probationNote = r.probationOpened
       ? `\n🧪 已开启试用期：后续 ${PROBATION_WINDOW} 次同口径重测（同 skill、gate 池、k≥3）后出裁定；退化只提示回退，不自动执行。`
       : ''
-    return { content: `✅ ${r.message}${probationNote}` }
+    // RRSI P2：成本-收益读面放在人类真正做决定的那一刻。warn 级 —— 不参与上面的放行判断。
+    const costBenefit = formatPendingCostBenefit(measurement)
+    return { content: `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}` }
   }
   if (args[0] === '--reject') {
     const reason = args.slice(1).join(' ').trim()
@@ -2119,6 +2158,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         if (compositionLine) predictionLine += `\n${compositionLine}`
         const compositionHint = formatCompositionHint(report)
         if (compositionHint) predictionLine += `\n${compositionHint}`
+        // RRSI P4 同理：两条渲染路径都接（只接一条 = 局部正确全局遗漏）。
+        const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
+        if (transferLine) predictionLine += `\n${transferLine}`
       }
     } catch {
       // 测量失败（LLM 不可用等）不阻断提案流程 —— 与手工路径 :889 的处置一致。

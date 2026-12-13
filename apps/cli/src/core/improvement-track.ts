@@ -2,7 +2,12 @@
 // A1 不破：verdict / minEffect / 改进率全是确定性算术（均值/标准差/阈值/Wilson），无 LLM 裁判。
 import { chmodSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { atomicWriteFileSync } from '../shared/atomic-write'
-import type { FailureComposition, SkillDeltaSample } from './task-performance'
+import type {
+  FailureComposition,
+  PerformanceTaskCategory,
+  SkillDeltaSample,
+  TaskEvidence,
+} from './task-performance'
 import { miphamHome } from './paths.ts'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
@@ -967,6 +972,47 @@ export function summarizeByOrigin(
   return { origins, missing: { decisions: missingDecisions, records: missingRecords } }
 }
 
+/** 机制族（proposal-side 的「还能换哪条路试」清单）。manual/integrate 是人的直写，不算机制族。 */
+const AI_ORIGINS: CrsiProposalOrigin[] = ['lessons', 'rule', 'prose', 'crossover']
+
+export interface OriginStall {
+  /** 最近 window 次测量共同的来源。 */
+  origin: CrsiProposalOrigin
+  /** 观察到的测量次数（= window）。 */
+  measured: number
+  /** 从未尝试过的机制族（决定台账与测量台账都算尝试）。 */
+  untried: CrsiProposalOrigin[]
+}
+
+/**
+ * 停滞检测（RRSI 提案侧正则化的自家版本）：最近 `window` 次**测量**全部来自同一来源、
+ * 且没有一次 `improved` ⇒ 建议换一个从未试过的机制族。
+ *
+ * 只读提示，不进任何判定。样本不足、混源、或窗口内有改进时一律 `null` ——
+ * 「没聚焦」与「聚焦了但走不动」是两种事实，不能都叫停滞。
+ * 一次被拒的提案也算「试过」：被拒是这条路的读数，不是没走过。
+ */
+export function detectOriginStall(
+  decisions: CrsiDecision[],
+  records: ImprovementRecord[],
+  opts?: { window?: number },
+): OriginStall | null {
+  const window = opts?.window ?? 5
+  const measured = dedupeLatestById(records).filter((r) => r.origin !== undefined)
+  if (measured.length < window) return null
+  const recent = [...measured].sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-window)
+  const origin = recent[0]!.origin!
+  if (recent.some((r) => r.origin !== origin)) return null
+  if (recent.some((r) => r.verdict === 'improved')) return null
+
+  const attempted = new Set<CrsiProposalOrigin>()
+  for (const d of dedupeLatestById(decisions)) if (d.origin) attempted.add(d.origin)
+  for (const r of measured) attempted.add(r.origin!)
+  const untried = AI_ORIGINS.filter((o) => !attempted.has(o))
+  if (untried.length === 0) return null
+  return { origin, measured: window, untried }
+}
+
 /** 循环有效性：改进率 Wilson 95% CI 下界 > 假阳性基线（默认 5%）。 */
 export function improvementSignalStrong(records: ImprovementRecord[]): boolean {
   const { lo } = improvementRate(records)
@@ -1099,11 +1145,24 @@ export interface PendingMeasurement {
   fixedSeparated?: number
   /** Wilson 区间不重叠、支持「真的弄坏了」的题数。 */
   brokenSeparated?: number
+  /**
+   * 成本-收益读数（RRSI P2）：均值收益、噪声底线，以及两臂验证 token 的**汇总**。
+   * 只在测量路径写入；缺席 = 未测 / 旧 manifest —— 批准回执整行不打（未测 ≠ 免费）。
+   * 只展示、不进任何闸：`approvalBlockReason` 不看这些字段。
+   */
+  deltaMean?: number
+  noise?: number
+  tokenBefore?: number
+  tokenAfter?: number
 }
 
 export interface PendingMeasurementCounts {
   fixedSeparated?: number
   brokenSeparated?: number
+  deltaMean?: number
+  noise?: number
+  tokenBefore?: number
+  tokenAfter?: number
 }
 
 export function setPendingVerdict(
@@ -1122,6 +1181,10 @@ export function setPendingVerdict(
       verdict: v,
       ...(counts?.fixedSeparated !== undefined && { fixedSeparated: counts.fixedSeparated }),
       ...(counts?.brokenSeparated !== undefined && { brokenSeparated: counts.brokenSeparated }),
+      ...(counts?.deltaMean !== undefined && { deltaMean: counts.deltaMean }),
+      ...(counts?.noise !== undefined && { noise: counts.noise }),
+      ...(counts?.tokenBefore !== undefined && { tokenBefore: counts.tokenBefore }),
+      ...(counts?.tokenAfter !== undefined && { tokenAfter: counts.tokenAfter }),
       timestamp: new Date().toISOString(),
     }),
   )
@@ -1148,6 +1211,10 @@ export function getPendingMeasurement(): PendingMeasurement | null {
       ...(typeof parsed.brokenSeparated === 'number'
         ? { brokenSeparated: parsed.brokenSeparated }
         : {}),
+      ...(typeof parsed.deltaMean === 'number' ? { deltaMean: parsed.deltaMean } : {}),
+      ...(typeof parsed.noise === 'number' ? { noise: parsed.noise } : {}),
+      ...(typeof parsed.tokenBefore === 'number' ? { tokenBefore: parsed.tokenBefore } : {}),
+      ...(typeof parsed.tokenAfter === 'number' ? { tokenAfter: parsed.tokenAfter } : {}),
     }
   } catch {
     return null // manifest 损坏 → 视为无 pending（与旧 `?? 'inconclusive'` 的 fail-open 一致）
@@ -1156,6 +1223,32 @@ export function getPendingMeasurement(): PendingMeasurement | null {
 
 export function getPendingVerdict(): ImprovementVerdict | null {
   return getPendingMeasurement()?.verdict ?? null
+}
+
+/**
+ * 批准回执上的成本-收益一行（RRSI P2）。**只展示、不进闸** ——
+ * `approvalBlockReason` 不读这里的任何字段，所以这一行再刺眼也不会拦下合并。
+ *
+ * 缺席（未测量 / 旧 manifest / 没报 token）→ `null`，整行不打：未测不是免费。
+ * 收益落在噪声带内、或没换来正收益时加 `⚠️` 前缀并逐字说明原因。
+ */
+export function formatPendingCostBenefit(m: PendingMeasurement | null): string | null {
+  if (
+    !m ||
+    m.deltaMean === undefined ||
+    m.tokenBefore === undefined ||
+    m.tokenAfter === undefined
+  ) {
+    return null
+  }
+  const gain = m.deltaMean
+  const tax = m.tokenBefore + m.tokenAfter
+  const noise = m.noise ?? 0
+  const sign = gain > 0 ? '+' : ''
+  const perPoint =
+    gain !== 0 ? ` · ${Math.round(tax / Math.abs(gain)).toLocaleString()} token/分` : ''
+  const qualifier = gain <= 0 ? '（未换来可测收益）' : gain <= noise ? '（收益在噪声带内）' : ''
+  return `${gain <= noise ? '⚠️ ' : ''}💰 成本-收益: ${sign}${gain.toFixed(1)} 分 / 验证 token ${tax.toLocaleString()}${perPoint}${qualifier}`
 }
 
 /**
@@ -1212,6 +1305,58 @@ export function appendDecision(decision: CrsiDecision): void {
   } catch {
     // best effort
   }
+}
+
+const CATEGORY_ORDER: PerformanceTaskCategory[] = ['test-driven', 'bug-fix', 'judgment']
+
+export interface CategoryTransfer {
+  category: PerformanceTaskCategory
+  /** 该类别的平均逐题通过率变化（百分点）。 */
+  delta: number
+  /** 参与平均的题数（两臂都量到的题）。 */
+  tasks: number
+}
+
+/**
+ * 跨类别迁移读数（RRSI P4，report-only）：把两臂逐题通过率按类别平均。
+ *
+ * 回答的是「这次改动的好处是不是只落在某一类题上」——不是「迁移好不好」。
+ * 只计两臂都真的量到的题（`baseSeen/postSeen > 0`）与电池里认得的 id；
+ * 缺席的题不补 0（未测 ≠ 没变）。没有任何可计配对时返回空数组，调用方整行不打。
+ */
+export function categoryTransfer(
+  evidence: TaskEvidence[] | undefined,
+  tasks: Array<{ id: string; category: PerformanceTaskCategory }>,
+): CategoryTransfer[] {
+  if (!evidence || evidence.length === 0) return []
+  const categoryById = new Map(tasks.map((t) => [t.id, t.category]))
+  const groups = new Map<PerformanceTaskCategory, number[]>()
+  for (const e of evidence) {
+    if (e.baseSeen === 0 || e.postSeen === 0) continue
+    const category = categoryById.get(e.id)
+    if (!category) continue
+    const delta = (e.postPass / e.postSeen - e.basePass / e.baseSeen) * 100
+    const xs = groups.get(category) ?? []
+    xs.push(delta)
+    groups.set(category, xs)
+  }
+  return CATEGORY_ORDER.filter((c) => groups.has(c)).map((category) => {
+    const xs = groups.get(category)!
+    return { category, delta: xs.reduce((a, b) => a + b, 0) / xs.length, tasks: xs.length }
+  })
+}
+
+/** 类别迁移的一行展示；没有可计配对 → null，整行不打。标签必须带「未判定」。 */
+export function formatCategoryTransferLine(
+  evidence: TaskEvidence[] | undefined,
+  tasks: Array<{ id: string; category: PerformanceTaskCategory }>,
+): string | null {
+  const rows = categoryTransfer(evidence, tasks)
+  if (rows.length === 0) return null
+  const parts = rows.map(
+    (r) => `${r.category} ${r.delta >= 0 ? '+' : ''}${r.delta.toFixed(1)}（${r.tasks} 题）`,
+  )
+  return `🧭 类别迁移（只读，未判定）: ${parts.join(' · ')}`
 }
 
 /** 同一 id 后写覆盖先写（append-only 台账的读侧语义）。 */
