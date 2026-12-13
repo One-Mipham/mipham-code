@@ -486,6 +486,15 @@ describe('pending 闸', () => {
     expect(line ?? '').not.toContain('📍 路由')
   })
 
+  it('失败路由：空模型闸失败的测量经 manifest 读回后仍不标 model-bound（生产路径）', () => {
+    setPendingVerdict('inconclusive', {
+      baselineComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      postComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      nullModelGate: 'failed',
+    })
+    expect(formatPendingComposition(getPendingMeasurement()) ?? '').not.toContain('model-bound')
+  })
+
   it('失败构成：缺席时整行不打（旧 manifest 不伪造构成）', () => {
     expect(formatPendingComposition({ verdict: 'improved' })).toBeNull()
     expect(formatPendingComposition(null)).toBeNull()

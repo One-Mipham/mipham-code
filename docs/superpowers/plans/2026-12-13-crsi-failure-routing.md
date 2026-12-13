@@ -24,7 +24,7 @@
 
 1. **两臂同为 0 失败（干净测量）**：必须 `null`，不得因 `0 >= 0` 落 `model-bound`。（Task 1）
 2. **回归（`post.wrong > baseline.wrong`）**：`null`，交给方向闸，不得标 `model-bound`。（Task 1）
-3. **全截断 / `seen=0`**：`null`（没量到内容失败），不得标 `model-bound`。（Task 1）
+3. **全截断 / `seen=0`**：绝不得标 `model-bound`；按 spec §4.2 规则 3，截断未减少 → `instrument`，减少 → `null`。（Task 1）
 4. **修 3 坏 3（`wrong` 相等但 `brokenSeparated>0`）**：`null`，聚合计数看不见的 churn 不能冒充 `model-bound`。（Task 1）
 5. **缺臂（旧 manifest）**：`null` 且 `formatPendingComposition` 输出与改动前逐字相同。（Task 3）
 

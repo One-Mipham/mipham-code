@@ -1617,6 +1617,7 @@ function pendingCounts(report: {
   noise?: number
   baselineTokens?: number[]
   postTokens?: number[]
+  nullModelGate?: 'passed' | 'failed'
 }): {
   skillName?: string
   baselineComposition?: FailureComposition
@@ -1627,6 +1628,7 @@ function pendingCounts(report: {
   noise?: number
   tokenBefore?: number
   tokenAfter?: number
+  nullModelGate?: 'passed' | 'failed'
 } {
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
@@ -1648,6 +1650,8 @@ function pendingCounts(report: {
     ...(report.baselineTokens !== undefined && report.postTokens !== undefined
       ? { tokenBefore: sum(report.baselineTokens), tokenAfter: sum(report.postTokens) }
       : {}),
+    // 空模型闸失败 ⇒ 该测量不可归因；随 manifest 带到批准那一刻，路由才能让位。
+    ...(report.nullModelGate !== undefined ? { nullModelGate: report.nullModelGate } : {}),
   }
 }
 

@@ -1203,6 +1203,8 @@ export interface PendingMeasurement {
   noise?: number
   tokenBefore?: number
   tokenAfter?: number
+  /** 空模型闸读数；`failed` 时该测量的改进不可归因，路由须让位（缺席 = 旧 manifest）。 */
+  nullModelGate?: 'passed' | 'failed'
 }
 
 export interface PendingMeasurementCounts {
@@ -1215,6 +1217,7 @@ export interface PendingMeasurementCounts {
   noise?: number
   tokenBefore?: number
   tokenAfter?: number
+  nullModelGate?: 'passed' | 'failed'
 }
 
 export function setPendingVerdict(
@@ -1242,6 +1245,7 @@ export function setPendingVerdict(
       ...(counts?.noise !== undefined && { noise: counts.noise }),
       ...(counts?.tokenBefore !== undefined && { tokenBefore: counts.tokenBefore }),
       ...(counts?.tokenAfter !== undefined && { tokenAfter: counts.tokenAfter }),
+      ...(counts?.nullModelGate !== undefined && { nullModelGate: counts.nullModelGate }),
       timestamp: new Date().toISOString(),
     }),
   )
@@ -1287,6 +1291,9 @@ export function getPendingMeasurement(): PendingMeasurement | null {
       ...(typeof parsed.noise === 'number' ? { noise: parsed.noise } : {}),
       ...(typeof parsed.tokenBefore === 'number' ? { tokenBefore: parsed.tokenBefore } : {}),
       ...(typeof parsed.tokenAfter === 'number' ? { tokenAfter: parsed.tokenAfter } : {}),
+      ...(parsed.nullModelGate === 'passed' || parsed.nullModelGate === 'failed'
+        ? { nullModelGate: parsed.nullModelGate }
+        : {}),
     }
   } catch {
     return null // manifest 损坏 → 视为无 pending（与旧 `?? 'inconclusive'` 的 fail-open 一致）
@@ -1400,6 +1407,7 @@ export function formatPendingComposition(m: PendingMeasurement | null): string |
     routeFailure(m.baselineComposition, m.postComposition, {
       fixedSeparated: m.fixedSeparated,
       brokenSeparated: m.brokenSeparated,
+      nullModelGateFailed: m.nullModelGate === 'failed',
     }),
   )
   if (!line && !hint) return routingLine
