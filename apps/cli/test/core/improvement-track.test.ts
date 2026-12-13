@@ -36,6 +36,8 @@ import {
   getPendingMeasurement,
   formatPendingCostBenefit,
   formatPendingComputeAttribution,
+  formatPendingSelectionReuse,
+  formatPendingComposition,
   shouldBlockApproval,
   formatCompositionLine,
   formatCompositionHint,
@@ -318,6 +320,21 @@ describe('pending 闸', () => {
     })
   })
 
+  it('set 带 skillName 与两臂构成 → get 原样读回', () => {
+    const composition = { passed: 1, wrong: 2, truncated: 3, uncertain: 0, seen: 3 }
+    setPendingVerdict('improved', {
+      skillName: 'tdd',
+      baselineComposition: composition,
+      postComposition: composition,
+    })
+    expect(getPendingMeasurement()).toEqual({
+      verdict: 'improved',
+      skillName: 'tdd',
+      baselineComposition: composition,
+      postComposition: composition,
+    })
+  })
+
   it('成本-收益行：收益高于噪声带只报读数，不加警告', () => {
     expect(
       formatPendingCostBenefit({
@@ -405,6 +422,54 @@ describe('pending 闸', () => {
     expect(line).toContain('无法计算比例')
     expect(line).not.toContain('NaN')
     expect(line).not.toContain('Infinity')
+  })
+
+  it('选择集复用：给出已测次数、池大小与 sealed 不足', () => {
+    const line = formatPendingSelectionReuse(
+      { verdict: 'improved', skillName: 'tdd' },
+      { measurements: 4, poolSize: 5, sealedCount: 1 },
+    )
+    expect(line).toContain('skill「tdd」')
+    expect(line).toContain('gate 池（5 题）')
+    expect(line).toContain('已用于 4 次测量')
+    expect(line).toContain('Winner')
+    expect(line).toContain('sealed 仅 1 题')
+  })
+
+  it('选择集复用：没有 skillName / 没测过 / 池为空 → 不打（缺席不是 0 次复用）', () => {
+    expect(
+      formatPendingSelectionReuse(
+        { verdict: 'improved' },
+        { measurements: 4, poolSize: 5, sealedCount: 1 },
+      ),
+    ).toBeNull()
+    expect(
+      formatPendingSelectionReuse(
+        { verdict: 'improved', skillName: 'tdd' },
+        { measurements: 0, poolSize: 5, sealedCount: 1 },
+      ),
+    ).toBeNull()
+    expect(
+      formatPendingSelectionReuse(
+        { verdict: 'improved', skillName: 'tdd' },
+        { measurements: 4, poolSize: 0, sealedCount: 0 },
+      ),
+    ).toBeNull()
+  })
+
+  it('失败构成：批准回执复述两臂构成与过程失败提示', () => {
+    const line = formatPendingComposition({
+      verdict: 'improved',
+      baselineComposition: { passed: 1, wrong: 2, truncated: 3, uncertain: 0, seen: 3 },
+      postComposition: { passed: 1, wrong: 2, truncated: 3, uncertain: 0, seen: 3 },
+    })
+    expect(line).toContain('🧩 构成:')
+    expect(line).toContain('截断未减少')
+  })
+
+  it('失败构成：缺席时整行不打（旧 manifest 不伪造构成）', () => {
+    expect(formatPendingComposition({ verdict: 'improved' })).toBeNull()
+    expect(formatPendingComposition(null)).toBeNull()
   })
 
   it('方向性闸：弄坏的题多于修好的题即拦，即使 verdict 不是 regressed', () => {

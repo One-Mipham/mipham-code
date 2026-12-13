@@ -3421,6 +3421,32 @@ describe('/crsi modify --approve 的方向性闸', () => {
     expect(result.content).toContain('🔬 算力归因')
     expect(result.content).toContain('未测（provider 未报 usage）——不是 0')
   })
+
+  it('批准回执带选择集复用披露与两臂失败构成（只展示，不参与放行判断）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'improved',
+      skillName: 'tdd',
+      baselineComposition: { passed: 1, wrong: 2, truncated: 3, uncertain: 0, seen: 3 },
+      postComposition: { passed: 1, wrong: 2, truncated: 3, uncertain: 0, seen: 3 },
+    })
+    h.readImprovements.mockReturnValueOnce([{ skillName: 'tdd' }, { skillName: 'tdd' }])
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('📏 选择集复用')
+    expect(result.content).toContain('已用于 2 次测量')
+    expect(result.content).toContain('gate 池（5 题）')
+    expect(result.content).toContain('🧩 构成:')
+    expect(result.content).toContain('截断未减少')
+    expect(result.content).not.toContain('禁止固化')
+  })
+
+  it('没有 skillName / 构成时两条披露都不打（缺席不是零）', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('📏 选择集复用')
+    expect(result.content).not.toContain('🧩 构成:')
+  })
 })
 
 // 测量结果必须把区间支持计数交给 pending 闸（只写 verdict 会让方向性闸永远看不到数）。
@@ -3439,12 +3465,16 @@ describe('测量结果把 broken/fixed 区间支持计数交给 pending 闸', ()
       ],
     })
     await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
-    expect(h.setPendingVerdict).toHaveBeenCalledWith('inconclusive', {
-      fixedSeparated: 1,
-      brokenSeparated: 2,
-      deltaMean: 7,
-      noise: 0,
-    })
+    expect(h.setPendingVerdict).toHaveBeenCalledWith(
+      'inconclusive',
+      expect.objectContaining({
+        skillName: 'research',
+        fixedSeparated: 1,
+        brokenSeparated: 2,
+        deltaMean: 7,
+        noise: 0,
+      }),
+    )
   })
 
   it('测量回执带跨类别迁移读数（只读、未判定）', async () => {

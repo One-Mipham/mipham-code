@@ -112,6 +112,7 @@ import {
   JUDGE_VERSION,
   resolveSkillName,
 } from '../core/task-performance'
+import type { FailureComposition } from '../core/task-performance'
 import { measureCapture, measureOod, measureSealed } from '../core/capture-measure'
 import { inspectActivation } from '../core/crsi-activation'
 import { assessCategoryCapture, computeCaptureByCategory } from '../core/capture-rate'
@@ -138,6 +139,8 @@ import {
   getPendingMeasurement,
   formatPendingCostBenefit,
   formatPendingComputeAttribution,
+  formatPendingSelectionReuse,
+  formatPendingComposition,
   approvalBlockReason,
   formatCompositionLine,
   formatCompositionHint,
@@ -1605,6 +1608,9 @@ function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefine
  * 缺席必须保持缺席（不是 0）：方向性闸读到 0 会把它当成「测过了、零题弄坏」。
  */
 function pendingCounts(report: {
+  skillName?: string
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
   fixedSeparated?: string[]
   brokenSeparated?: string[]
   deltaMean?: number
@@ -1612,6 +1618,9 @@ function pendingCounts(report: {
   baselineTokens?: number[]
   postTokens?: number[]
 }): {
+  skillName?: string
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
   fixedSeparated?: number
   brokenSeparated?: number
   deltaMean?: number
@@ -1621,6 +1630,11 @@ function pendingCounts(report: {
 } {
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
+    ...(report.skillName !== undefined ? { skillName: report.skillName } : {}),
+    ...(report.baselineComposition !== undefined
+      ? { baselineComposition: report.baselineComposition }
+      : {}),
+    ...(report.postComposition !== undefined ? { postComposition: report.postComposition } : {}),
     ...(report.fixedSeparated !== undefined
       ? { fixedSeparated: report.fixedSeparated.length }
       : {}),
@@ -1760,8 +1774,23 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const costBenefit = formatPendingCostBenefit(measurement)
     // HDA-lite：两臂生成 token 的差额 = 算力混杂读数。同样只展示、不进闸。
     const computeAttribution = formatPendingComputeAttribution(measurement)
+    // Winner's Curse：gate 池复用次数与 sealed 规模，只披露、不做校正。
+    const skillName = measurement?.skillName
+    const selectionReuse = skillName
+      ? formatPendingSelectionReuse(measurement, {
+          measurements: readImprovements().filter((r) => r.skillName === skillName).length,
+          poolSize: loadPerformanceTasks().filter((t) => t.skill === skillName).length,
+          sealedCount: loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === skillName)
+            .length,
+        })
+      : null
+    // Ceiling：批准可能晚于测量，失败构成要跟着进决定现场。
+    const composition = formatPendingComposition(measurement)
     return {
-      content: `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}`,
+      content:
+        `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}` +
+        (selectionReuse ? `\n${selectionReuse}` : '') +
+        (composition ? `\n${composition}` : ''),
     }
   }
   if (args[0] === '--reject') {

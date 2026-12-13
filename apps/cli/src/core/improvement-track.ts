@@ -1107,7 +1107,10 @@ function compositionPart(c: FailureComposition): string {
 }
 
 /** 两臂失败构成的一行展示；缺席（旧记录/未测）返回 null，整行不打。 */
-export function formatCompositionLine(report: ImprovementReport): string | null {
+export function formatCompositionLine(report: {
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+}): string | null {
   const b = report.baselineComposition
   const p = report.postComposition
   if (!b || !p) return null
@@ -1118,7 +1121,10 @@ export function formatCompositionLine(report: ImprovementReport): string | null 
  * 确定性提醒（不改 verdict）：截断是过程失败，减少它不会按题数抬高分数
  * （截断题本来就不进分母），所以只能陈述事实，不能宣称能力提升。
  */
-export function formatCompositionHint(report: ImprovementReport): string | null {
+export function formatCompositionHint(report: {
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+}): string | null {
   const b = report.baselineComposition
   const p = report.postComposition
   if (!b || !p) return null
@@ -1178,6 +1184,11 @@ export function pendingVerdictPath(): string {
  */
 export interface PendingMeasurement {
   verdict: ImprovementVerdict
+  /** 测量对象（skill 名）。缺席 = 旧 manifest 或非 skill 提案。 */
+  skillName?: string
+  /** 两臂失败构成（只读披露；缺席 = 旧 manifest）。 */
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
   /** Wilson 区间不重叠、支持「真的修好了」的题数。 */
   fixedSeparated?: number
   /** Wilson 区间不重叠、支持「真的弄坏了」的题数。 */
@@ -1194,6 +1205,9 @@ export interface PendingMeasurement {
 }
 
 export interface PendingMeasurementCounts {
+  skillName?: string
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
   fixedSeparated?: number
   brokenSeparated?: number
   deltaMean?: number
@@ -1216,6 +1230,11 @@ export function setPendingVerdict(
     file,
     JSON.stringify({
       verdict: v,
+      ...(counts?.skillName !== undefined && { skillName: counts.skillName }),
+      ...(counts?.baselineComposition !== undefined && {
+        baselineComposition: counts.baselineComposition,
+      }),
+      ...(counts?.postComposition !== undefined && { postComposition: counts.postComposition }),
       ...(counts?.fixedSeparated !== undefined && { fixedSeparated: counts.fixedSeparated }),
       ...(counts?.brokenSeparated !== undefined && { brokenSeparated: counts.brokenSeparated }),
       ...(counts?.deltaMean !== undefined && { deltaMean: counts.deltaMean }),
@@ -1224,6 +1243,14 @@ export function setPendingVerdict(
       ...(counts?.tokenAfter !== undefined && { tokenAfter: counts.tokenAfter }),
       timestamp: new Date().toISOString(),
     }),
+  )
+}
+
+function isFailureComposition(value: unknown): value is FailureComposition {
+  if (typeof value !== 'object' || value === null) return false
+  const c = value as Record<string, unknown>
+  return ['passed', 'wrong', 'truncated', 'uncertain', 'seen'].every(
+    (key) => typeof c[key] === 'number',
   )
 }
 
@@ -1242,6 +1269,13 @@ export function getPendingMeasurement(): PendingMeasurement | null {
     }
     return {
       verdict: parsed.verdict,
+      ...(typeof parsed.skillName === 'string' ? { skillName: parsed.skillName } : {}),
+      ...(isFailureComposition(parsed.baselineComposition)
+        ? { baselineComposition: parsed.baselineComposition }
+        : {}),
+      ...(isFailureComposition(parsed.postComposition)
+        ? { postComposition: parsed.postComposition }
+        : {}),
       ...(typeof parsed.fixedSeparated === 'number'
         ? { fixedSeparated: parsed.fixedSeparated }
         : {}),
@@ -1323,6 +1357,47 @@ export function formatPendingComputeAttribution(m: PendingMeasurement | null): s
         ? '按生成 token 计，收益不能用更多算力解释'
         : '按生成 token 计，两臂算力相同'
   return `${head} 改动臂 ${afterText} vs 基线 ${beforeText} tokens（${pctText}）；${tail}`
+}
+
+export interface SelectionReuseStats {
+  /** 该 skill 已产生的测量记录数（含本次）。 */
+  measurements: number
+  /** 该 skill 的 gate 池题数。 */
+  poolSize: number
+  /** 该 skill 的 sealed 留出题数。 */
+  sealedCount: number
+}
+
+/**
+ * 批准回执上的选择集复用披露（Winner's Curse，arXiv 2610.09239）。
+ *
+ * 只陈述两件事：gate 池已被该 skill 复用多少次、sealed 留出集有多小。
+ * **不做校正、不进闸** —— 论文测过的接受规则没有赢过贪心，所以这里也不假装
+ * 能用一个公式把偏差扣掉；它只把「选择集复用会放大虚高」摆到人眼前。
+ *
+ * skillName / 测量数 / 池大小任一缺席 → `null`（缺席不是「0 次复用」）。
+ */
+export function formatPendingSelectionReuse(
+  m: PendingMeasurement | null,
+  stats: SelectionReuseStats,
+): string | null {
+  if (!m?.skillName || stats.measurements <= 0 || stats.poolSize <= 0) return null
+  const sealed = stats.sealedCount > 0 ? `sealed 仅 ${stats.sealedCount} 题` : 'sealed 无题'
+  return `📏 选择集复用: skill「${m.skillName}」的 gate 池（${stats.poolSize} 题）已用于 ${stats.measurements} 次测量；复用会放大选择虚高（Winner's Curse, arXiv 2610.09239），${sealed}，不足以估计偏差`
+}
+
+/**
+ * 批准回执上复述两臂失败构成（Ceiling，arXiv 2610.11655）。
+ * 测量当时打印过一次，但批准可能发生在之后；决定那一刻仍应看得到过程/内容构成。
+ * 缺席 → `null`（旧 manifest 不伪造构成）。
+ */
+export function formatPendingComposition(m: PendingMeasurement | null): string | null {
+  if (!m) return null
+  const line = formatCompositionLine(m)
+  const hint = formatCompositionHint(m)
+  if (!line && !hint) return null
+  if (line && hint) return `🧩 ${line}；${hint}`
+  return `🧩 ${line ?? hint}`
 }
 
 /**
