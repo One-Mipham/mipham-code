@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.75] — 2026-12-13
+
+### Added
+
+- **基准特定标识筛查（`suite-specific`）** —— 写回内容闸新增第五类检查：任务电池的
+  任务 id（含 sealed）按 token 边界、大小写不敏感地匹配新增行，命中即拒；错误串只报
+  类别与计数，不回显 id。动机是 RRSI 的 adaptive overfitting：在有限进化集上「记住
+  任务名」的提案，换到留出集就会原形毕露。
+- **组件一致性闸（P1b）** —— `runCrsiModification` 新增第四道 pre-worktree 闸：
+  `lessons` / `pending` / `crossover` 只能改 lessons 文件，`rule` 只能改 managed
+  rules，`prose` 只能改内置 skill；`manual` / `integrate` 不声明组件，不约束。
+  声明组件与 diff 实际改动不一致时拒绝，并在决定台账里保留 origin。
+
+### Fixed
+
+- **内容闸自身进入保护域** —— `crsi-screener.ts` 此前不在 `PROTECTED_ROLES` 的
+  `selfImprovement` 清单里，自修改循环理论上可以改弱审查自己的那道闸。现同时加入
+  语义角色清单与关键文件金丝雀，`protection-completeness` 契约覆盖。
+
 ## [0.85.74] — 2026-12-12
 
 ### Added

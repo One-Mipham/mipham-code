@@ -3,6 +3,19 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.75 (2026-12-13)
+
+- Version sync with Mipham Code CLI 0.85.75
+- Added: `suite-specific` content screen — task ids from the whole battery
+  (gate + sealed) are rejected in added lines, matched as case-insensitive
+  tokens; rejections report only the category and count.
+- Added: component-consistency gate — a proposal's declared origin must match
+  the file it changes (`lessons` / `pending` / `crossover` → lessons, `rule` →
+  managed rules, `prose` → bundled skill); `manual` / `integrate` are
+  unconstrained because they declare no component.
+- Fixed: the content gate itself is now in the read-only boundary, so the
+  self-improvement loop cannot weaken the screen that guards its own writes.
+
 ## 0.85.74 (2026-12-12)
 
 - Version sync with Mipham Code CLI 0.85.74
