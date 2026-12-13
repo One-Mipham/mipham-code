@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.76] — 2026-12-13
+
+### Added
+
+- **RSI 档位自评（`/crsi inventory`）** —— 新增 `core/rsi-positioning.ts`，用四把
+  互不换算的尺子报告系统位置：结构（Alibaba L1–L5，由 `PROTECTED_PATHS` 机械判定，
+  缺机制文件即改口「L4 或未知」）、自主性（Duan，声明式）、效果（Weco，读改进与
+  handoff 台账；无记录 = 未测得，不是 0）、人机分工（Anthropic AL，明确不测）。
+  自评不是认证，四把尺子不互相换算。
+- **算力归因（批准回执）** —— `/crsi modify --approve` 比较两臂生成 token 总量：
+  多出的算力逐字说明「不算 harness 收益」，少烧说明「收益不能用更多算力解释」，
+  未报 usage 明说「未测」而不是 0；这是 token 代理，不是等算力基线重跑。只展示、
+  不进闸。
+- **选择集复用与失败构成披露（批准回执）** —— 回执打印该 skill 的 gate 池复用次数
+  与 sealed 规模，并注明复用会放大选择虚高（Winner's Curse）、sealed 不足以估计
+  偏差；同时复述两臂失败构成与「截断未减少先修输出上限」的提示。两条都只披露、
+  不校正、不进闸。`PendingMeasurement` 增 `skillName` 与两臂构成，旧或畸形
+  manifest 字段缺席而不补 0。
+
+### Tests
+
+- 套件 6,715 → 6,729（6,724 passed + 5 skipped / 517 文件）。新增用例覆盖四把尺子
+  的保护域漂移、算力归因的四种状态、选择集复用与构成的缺席语义、manifest 往返，
+  以及批准回执接线。
+
 ## [0.85.75] — 2026-12-13
 
 ### Added
