@@ -1766,6 +1766,34 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
     expect(secondRecord.predictionHit).toBe(false)
     expect(second.content).toContain('未命中 ⚠️')
   })
+
+  it('model-bound 路由 → 回执打 📍 与建议人工 reject', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      postComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('📍 路由: model-bound')
+    expect(result.content).toContain('建议人工 reject')
+  })
+
+  it('harness-fixable 路由 → 📍 但不建议 reject', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineComposition: { passed: 3, wrong: 4, truncated: 0, uncertain: 0, seen: 7 },
+      postComposition: { passed: 5, wrong: 2, truncated: 0, uncertain: 0, seen: 7 },
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('📍 路由: harness-fixable')
+    expect(result.content).not.toContain('建议人工 reject')
+  })
+
+  it('缺构成 → 无 📍、无建议（旧回执不变）', async () => {
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).not.toContain('📍 路由')
+    expect(result.content).not.toContain('建议人工 reject')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

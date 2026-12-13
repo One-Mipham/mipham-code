@@ -152,6 +152,7 @@ import {
   type RateWithCI,
   type CrsiProposalOrigin,
 } from '../core/improvement-track'
+import { routeFailure, formatFailureRouting, formatRoutingAdvice } from '../core/failure-routing'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
 import { getPreference, setPreference } from '../config/preferences'
 import {
@@ -2316,6 +2317,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         if (compositionLine) predictionLine += `\n${compositionLine}`
         const compositionHint = formatCompositionHint(report)
         if (compositionHint) predictionLine += `\n${compositionHint}`
+        // 失败路由（阶段二）：model-bound 时给行动建议；report-only，不改 verdict。
+        const routing = routeFailure(report.baselineComposition, report.postComposition, {
+          fixedSeparated: report.fixedSeparated?.length,
+          brokenSeparated: report.brokenSeparated?.length,
+          nullModelGateFailed: report.nullModelGate === 'failed',
+        })
+        if (routing) predictionLine += `\n${formatFailureRouting(routing)}`
+        const routingAdvice = formatRoutingAdvice(routing)
+        if (routingAdvice) predictionLine += `\n${routingAdvice}`
         // RRSI P4 同理：两条渲染路径都接（只接一条 = 局部正确全局遗漏）。
         const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
         if (transferLine) predictionLine += `\n${transferLine}`

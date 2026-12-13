@@ -2,7 +2,7 @@
 
 > **日期**：2026-12-13
 > **主题**：把「失败构成只展示」升级为「失败归因三态路由」——决定一条失败该交给 harness 修、还是报告为模型能力问题、还是先修仪器
-> **状态**：**已实现（阶段一）** —— `b8e9c619..cfc294b2`（2026-12-13）；纯函数 + 回执展示，producer 接线留阶段二；套件 6,746
+> **状态**：**已实现（阶段一 + 阶段二 prose 出口）** —— 阶段一 `b8e9c619..cfc294b2`；阶段二 prose 出口见 §十（2026-12-13）；lessons 路径无测量不接；套件 6,752
 > **外部参照**（一手核实）：
 >
 > - _CoEvo-RSI: A Recursive Self-Improvement Framework for Long-Horizon Model–Harness Co-Evolution_（arXiv:**2612.06756**，Oxford/TUM/Stanford/MBZUAI/CMU）——双信号（Behavioral-Change + Self-Judgment + 匹配干预校准）、cross-checkpoint 组件失配、38/233 提案被安全闸拒
