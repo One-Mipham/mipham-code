@@ -3497,6 +3497,91 @@ describe('/crsi stats 的停滞提示', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi propose --explore —— 停滞时改走未试机制族
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi propose --explore', () => {
+  const rec = (n: number, origin = 'lessons') => ({
+    id: `explore-${n}`,
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
+    skillName: 's',
+    changeSet: ['apps/cli/skills/research/SKILL.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [0],
+    deltaMean: 0,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'inconclusive' as const,
+    origin,
+  })
+  const stall = () => [1, 2, 3, 4, 5].map((n) => rec(n))
+  const signal = {
+    category: 'timeout',
+    title: 't',
+    suggestion: 's',
+    evidence: ['e'],
+  }
+  const ruleProposal = {
+    filePath: 'apps/cli/src/core/crsi-managed-rules.ts',
+    newContent: 'x',
+    originalContent: '',
+    description: 'rule',
+    blastRadius: ['apps/cli/src/core/crsi-managed-rules.ts'],
+  }
+
+  it('停滞 + rule 可行 ⇒ 改走 rule，并在回执首行说明路由原因', async () => {
+    h.readImprovements.mockReturnValue(stall())
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue(signal)
+    h.produceRuleProposal.mockReturnValue(ruleProposal)
+
+    const result = await getCommand('/crsi propose')!(mkCtx(), ['--explore'])
+    expect(result.content).toContain('探索路由')
+    expect(result.content).toContain('lessons')
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'rule',
+    })
+  })
+
+  it('没有停滞信号 ⇒ 不改路由（显式换族仍需 --rule/--prose/--crossover）', async () => {
+    h.readImprovements.mockReturnValue([])
+    const result = await getCommand('/crsi propose')!(mkCtx(), ['--explore'])
+    expect(result.content).toContain('没有停滞信号')
+    expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+
+  it('rule 不可行 / 无 LLM / 无 skill 文件 ⇒ 明说没有可行的未试族，而不是乱选', async () => {
+    h.readImprovements.mockReturnValue(stall())
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue({ ...signal, category: 'style' })
+    h.produceRuleProposal.mockReturnValue(null)
+    h.collectSkillFiles.mockReturnValue([])
+
+    const result = await getCommand('/crsi propose')!(mkCtx(), ['--explore'])
+    expect(result.content).toContain('没有可行的未试机制族')
+    expect(result.content).toContain('rule')
+    expect(h.runCrsiModification).not.toHaveBeenCalled()
+  })
+
+  it('rule 不可行但 prose 可行 ⇒ 改走 prose', async () => {
+    h.readImprovements.mockReturnValue(stall())
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue({ ...signal, category: 'style' })
+    h.produceRuleProposal.mockReturnValue(null)
+    h.collectSkillFiles.mockReturnValue([PROSE_FILE])
+    h.hasProposedProse.mockReturnValue(false)
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--explore'])
+    expect(result.content).toContain('探索路由')
+    expect(result.content).toContain('prose')
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'prose',
+    })
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // P2 单信号门槛：plain propose 只吃达到门槛的收件箱信号
 // ═══════════════════════════════════════════════════════════════
 

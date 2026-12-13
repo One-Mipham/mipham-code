@@ -1935,6 +1935,83 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     // 非 git 目录 → 回退 cwd
   }
 
+  // ── 探索路径：/crsi propose --explore ──
+  // RRSI 提案侧：停滞时不只提示换族，而是**显式**改走第一个可行的未试机制族。
+  // 复用既有分支：把 args 换成对应旗标递归一次，再在回执首行说明路由原因。
+  if (args[0] === '--explore') {
+    const stall = detectOriginStall(readDecisions(), readImprovements())
+    if (!stall) {
+      return {
+        content:
+          '没有停滞信号（最近 5 次测量不是「同源且零改进」）—— --explore 不改路由。' +
+          '\n要强制换族请显式用 --rule / --prose / --crossover。',
+      }
+    }
+
+    const signal = selectCrsiSignal(insights, metaRules)
+    const llm = ctx.engine.getLlm?.() ?? ctx.engine.getRegistry?.()
+    const skillFiles = collectSkillFiles(root)
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const read = (rel: string): string => {
+      try {
+        return readFileSync(join(root, rel), 'utf-8')
+      } catch {
+        return ''
+      }
+    }
+
+    const reasons: string[] = []
+    const feasible: Record<string, boolean> = {
+      lessons: true,
+      rule: false,
+      prose: false,
+      crossover: false,
+    }
+    if (!signal) {
+      reasons.push('rule：没有可用的失败信号', 'prose：没有可用的失败信号')
+    } else {
+      feasible.rule = produceRuleProposal(signal, read(MANAGED_RULES_FILE)) !== null
+      if (!feasible.rule) {
+        reasons.push('rule：信号 category 不是 timeout/tool-params，或同名规则已存在')
+      }
+      feasible.prose = skillFiles.length > 0 && !!llm && !hasProposedProse(proseProposalId(signal))
+      if (!feasible.prose) {
+        reasons.push('prose：无 LLM / 无 skill 文件 / 该信号已生成过散文提议')
+      }
+    }
+    const lessons = read(LESSONS_FILE)
+    feasible.crossover =
+      lessons.trim().length > 0 && splitLessonBlocks(lessons).length >= 2 && !!llm
+    if (!feasible.crossover) reasons.push('crossover：教训不足两块或无 LLM')
+
+    const pick = stall.untried.find((o) => feasible[o])
+    if (!pick) {
+      return {
+        content:
+          `🔁 停滞：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved。\n` +
+          `没有可行的未试机制族（${stall.untried.join('、')}）：\n- ${reasons.join('\n- ')}\n` +
+          '补齐前置条件后重试，或显式用 --rule / --prose / --crossover。',
+      }
+    }
+
+    const flag =
+      pick === 'lessons'
+        ? []
+        : pick === 'rule'
+          ? ['--rule']
+          : pick === 'prose'
+            ? ['--prose']
+            : ['--crossover']
+    const inner = await crsiProposeCmd(ctx, flag)
+    return {
+      content:
+        `🧭 探索路由：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved；` +
+        `改走未试族 ${pick}（按 lessons → rule → prose → crossover 取第一个可行的）。\n\n` +
+        inner.content,
+    }
+  }
+
   // ── 收件箱路径：/crsi propose --pending ──
   // 启动时 `refreshPendingLessons` 已把收件箱里尚未并入的信号渲染成 pending 文件
   // （不需要人在场）。这里只负责把它送进沙箱 gate 与人类审阅 —— 合并仍要批准。
@@ -9069,11 +9146,11 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi inventory': 'Live capability self-report — CRSI/SIS/constitution state',
   '/crsi modify': 'Run a code self-modification through the sandbox (worktree → tests → approve)',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval': 'Run the ground-truth CRSI eval harness and record the score',
   '/crsi bench':
-    'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，均需 --skill）',
+    'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，--ood 出跨任务族探针，均需 --skill）',
   '/crsi review': '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时',
   '/crsi handoff':
     'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
