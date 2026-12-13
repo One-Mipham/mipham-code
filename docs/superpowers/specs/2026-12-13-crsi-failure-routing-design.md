@@ -191,3 +191,23 @@ export interface FailureRouting {
 | 关联键 / 阻断 / 重新武装                               | 列为阶段二前置（§六），不在阶段一假装解决                         |
 | 聚合 `wrong` 相等掩盖任务 churn                        | 已修：`routeFailure` 接受可选 separated 计数，churn → `null`      |
 | 与空模型闸（`inconclusive`）矛盾                       | 已修：`nullModelGateFailed` → `null`                              |
+
+---
+
+## 十、阶段二（已批准：prose 出口，A 语义）
+
+> **状态**：已批准（2026-12-13）。范围经用户选择：只做 producer 出口、语义 A「测量后披露」。
+
+**目标**：prose 提案测量回执上，`model-bound` 明确提示「建议人工 reject」（report-only）。
+
+**非目标**：不改 verdict、不写台账、不跳过 propose 选择、不接 lessons 路径、不做 LLM 自判或干预校准。
+
+**改动**：
+
+- `failure-routing.ts` 新增 `formatRoutingAdvice(routing: FailureRouting | null): string | null` —— 仅 `model-bound` 返回建议行，其余 `null`。
+- `ui/commands.ts` prose 测量块（`compositionHint` 之后）接线 `routeFailure` + `formatFailureRouting` + `formatRoutingAdvice`，输入取 `report.baselineComposition` / `postComposition` / `fixedSeparated?.length` / `brokenSeparated?.length` / `nullModelGate === 'failed'`。
+- 测试：`formatRoutingAdvice` 三条单测（model-bound → 建议；其他 route → null；null → null）。
+
+**为什么接 prose 而非 lessons**：prose 是唯一有两臂测量的路径（先生成 proposal、后测量）；lessons 路径无测量，拿不到 route。spec §4.3 原写的 `produceCrsiProposal` 出口按代码现实修正为 prose 路径。
+
+**留给 builder**：`fixedSeparated?.length` 用可选链，缺席即不传（缺席 ≠ 0）。
