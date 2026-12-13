@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { routeFailure, formatFailureRouting } from '../../src/core/failure-routing'
+import {
+  routeFailure,
+  formatFailureRouting,
+  formatRoutingAdvice,
+} from '../../src/core/failure-routing'
 import type { FailureComposition } from '../../src/core/task-performance'
 
 const c = (passed: number, wrong: number, truncated = 0, uncertain = 0): FailureComposition => ({
@@ -84,5 +88,24 @@ describe('formatFailureRouting', () => {
     expect(formatFailureRouting(mk('harness-fixable'))).toContain('harness')
     expect(formatFailureRouting(mk('model-bound'))).toContain('model')
     expect(formatFailureRouting(mk('instrument'))).toContain('instrument')
+  })
+})
+
+describe('formatRoutingAdvice', () => {
+  const mk = (route: 'harness-fixable' | 'model-bound' | 'instrument') => ({
+    route,
+    behavioral: { wrongDelta: 0, truncatedDelta: 0, seenDelta: 0 },
+    source: 'rule' as const,
+    reason: 'r',
+  })
+  it('model-bound → 建议人工 reject', () => {
+    expect(formatRoutingAdvice(mk('model-bound'))).toContain('建议人工 reject')
+  })
+  it('其他 route → null', () => {
+    expect(formatRoutingAdvice(mk('harness-fixable'))).toBeNull()
+    expect(formatRoutingAdvice(mk('instrument'))).toBeNull()
+  })
+  it('null → null', () => {
+    expect(formatRoutingAdvice(null)).toBeNull()
   })
 })

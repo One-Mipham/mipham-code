@@ -99,3 +99,10 @@ export function formatFailureRouting(routing: FailureRouting | null): string | n
   if (!routing) return null
   return `📍 路由: ${routing.route}（${routing.reason}）`
 }
+
+/** 仅在 model-bound 时给出行动建议（prose 提案回执用）；其余 route 只打事实行。 */
+export function formatRoutingAdvice(routing: FailureRouting | null): string | null {
+  return routing?.route === 'model-bound'
+    ? '⚠️ 建议人工 reject：该改动未改变答错数，harness 杠杆预期有限'
+    : null
+}
