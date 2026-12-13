@@ -5,6 +5,7 @@ import {
   isProtectedPath,
   PROTECTED_ROLES,
   PROTECTED_PATHS,
+  PROTECTED_CRITICAL_FILES,
   measureScaffold,
   validateMergeConvergence,
 } from '../../src/core/crsi-sandbox'
@@ -608,6 +609,12 @@ describe('PROTECTED_ROLES (语义保护清单)', () => {
       'apps/cli/src/agent/crsi-provenance-bridge.ts',
     ]
     for (const f of newlyProtected) expect(isProtectedPath(f)).toBe(true)
+  })
+
+  it('内容闸自身在保护域（改弱闸 = 递归改掉自己的审查）', () => {
+    const f = 'apps/cli/src/core/crsi-screener.ts'
+    expect(isProtectedPath(f)).toBe(true)
+    expect(PROTECTED_CRITICAL_FILES).toContain(f)
   })
 
   it('可编辑补充（producer 产物）不被保护', () => {
