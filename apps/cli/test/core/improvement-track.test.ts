@@ -35,6 +35,7 @@ import {
   getPendingVerdict,
   getPendingMeasurement,
   formatPendingCostBenefit,
+  formatPendingComputeAttribution,
   shouldBlockApproval,
   formatCompositionLine,
   formatCompositionHint,
@@ -355,6 +356,55 @@ describe('pending 闸', () => {
   it('成本-收益行：读数缺席 → null（未测 ≠ 免费）', () => {
     expect(formatPendingCostBenefit({ verdict: 'improved' })).toBeNull()
     expect(formatPendingCostBenefit(null)).toBeNull()
+  })
+
+  it('算力归因：改动臂多烧 token → 明说多出的算力不算 harness 收益', () => {
+    expect(
+      formatPendingComputeAttribution({
+        verdict: 'improved',
+        tokenBefore: 10000,
+        tokenAfter: 12000,
+      }),
+    ).toBe(
+      '🔬 算力归因: 改动臂 12,000 vs 基线 10,000 tokens（+20.0%）；按生成 token 计，多出的算力不算 harness 收益',
+    )
+  })
+
+  it('算力归因：改动臂不增反降 → 收益不能用更多算力解释', () => {
+    const line = formatPendingComputeAttribution({
+      verdict: 'improved',
+      tokenBefore: 10000,
+      tokenAfter: 9800,
+    })
+    expect(line).toContain('-2.0%')
+    expect(line).toContain('不能用更多算力解释')
+  })
+
+  it('算力归因：两臂相同 → 明说算力相同', () => {
+    const line = formatPendingComputeAttribution({
+      verdict: 'improved',
+      tokenBefore: 10000,
+      tokenAfter: 10000,
+    })
+    expect(line).toContain('0.0%')
+    expect(line).toContain('两臂算力相同')
+  })
+
+  it('算力归因：读数缺席 → 明说未测，不把 0 当默认', () => {
+    const expected = '🔬 算力归因: 未测（provider 未报 usage）——不是 0'
+    expect(formatPendingComputeAttribution({ verdict: 'improved' })).toBe(expected)
+    expect(formatPendingComputeAttribution(null)).toBe(expected)
+  })
+
+  it('算力归因：基线 token 为 0 → 不除零，明说无法计算比例', () => {
+    const line = formatPendingComputeAttribution({
+      verdict: 'improved',
+      tokenBefore: 0,
+      tokenAfter: 500,
+    })
+    expect(line).toContain('无法计算比例')
+    expect(line).not.toContain('NaN')
+    expect(line).not.toContain('Infinity')
   })
 
   it('方向性闸：弄坏的题多于修好的题即拦，即使 verdict 不是 regressed', () => {

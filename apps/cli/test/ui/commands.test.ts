@@ -3396,6 +3396,31 @@ describe('/crsi modify --approve 的方向性闸', () => {
     const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
     expect(result.content).not.toContain('成本-收益')
   })
+
+  it('批准回执带算力归因（只展示，不参与放行判断）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'improved',
+      deltaMean: 12,
+      noise: 3,
+      tokenBefore: 1000,
+      tokenAfter: 1500,
+    })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('🔬 算力归因')
+    expect(result.content).toContain('+50.0%')
+    expect(result.content).toContain('多出的算力不算 harness 收益')
+    // 只展示：算力增量再大也不拦合并。
+    expect(result.content).not.toContain('禁止固化')
+  })
+
+  it('没有 token 读数时算力归因明说未测', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('🔬 算力归因')
+    expect(result.content).toContain('未测（provider 未报 usage）——不是 0')
+  })
 })
 
 // 测量结果必须把区间支持计数交给 pending 闸（只写 verdict 会让方向性闸永远看不到数）。

@@ -137,6 +137,7 @@ import {
   setPendingVerdict,
   getPendingMeasurement,
   formatPendingCostBenefit,
+  formatPendingComputeAttribution,
   approvalBlockReason,
   formatCompositionLine,
   formatCompositionHint,
@@ -1757,7 +1758,11 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       : ''
     // RRSI P2：成本-收益读面放在人类真正做决定的那一刻。warn 级 —— 不参与上面的放行判断。
     const costBenefit = formatPendingCostBenefit(measurement)
-    return { content: `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}` }
+    // HDA-lite：两臂生成 token 的差额 = 算力混杂读数。同样只展示、不进闸。
+    const computeAttribution = formatPendingComputeAttribution(measurement)
+    return {
+      content: `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}`,
+    }
   }
   if (args[0] === '--reject') {
     const reason = args.slice(1).join(' ').trim()

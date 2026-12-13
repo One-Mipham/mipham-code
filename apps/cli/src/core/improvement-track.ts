@@ -1289,6 +1289,43 @@ export function formatPendingCostBenefit(m: PendingMeasurement | null): string |
 }
 
 /**
+ * 批准回执上的算力归因一行（HDA-lite，arXiv 2610.22466）。**只展示、不进闸** ——
+ * `approvalBlockReason` 不读这里的任何字段。
+ *
+ * 两臂跑的是同一批题、同样的 k，故 token 总和可直接比：改动臂多烧的部分是
+ * 「算力混杂」，不能算作 harness 收益。这是**生成 token 代理**，不是论文的等算力
+ * 基线重跑；文案逐字说明这一点，避免把代理读成归因结论。
+ *
+ * 缺席（provider 没报 usage）→ 明说「未测」而不是 0：旧 manifest / 没报 usage
+ * 与「真的没花 token」不是同一件事。
+ */
+export function formatPendingComputeAttribution(m: PendingMeasurement | null): string {
+  const head = '🔬 算力归因:'
+  const before = m?.tokenBefore
+  const after = m?.tokenAfter
+  if (before === undefined || after === undefined) {
+    return `${head} 未测（provider 未报 usage）——不是 0`
+  }
+  const beforeText = before.toLocaleString()
+  const afterText = after.toLocaleString()
+  if (before === 0) {
+    return after === 0
+      ? `${head} 两臂 token 均为 0（provider 报 0）——无法从算力解释任何差异`
+      : `${head} 改动臂 ${afterText} vs 基线 0 tokens；基线 token 为 0，无法计算比例（未测 ≠ 0）`
+  }
+  const extra = after - before
+  const pct = (extra / before) * 100
+  const pctText = `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`
+  const tail =
+    extra > 0
+      ? '按生成 token 计，多出的算力不算 harness 收益'
+      : extra < 0
+        ? '按生成 token 计，收益不能用更多算力解释'
+        : '按生成 token 计，两臂算力相同'
+  return `${head} 改动臂 ${afterText} vs 基线 ${beforeText} tokens（${pctText}）；${tail}`
+}
+
+/**
  * 拒绝固化的理由；`null` = 放行。
  *
  * 两道判据：① `regressed`（均值倒退）；② **方向性闸** —— 区间支持的弄坏题数
