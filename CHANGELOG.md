@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.77] — 2026-12-13
+
+### Added
+
+- **失败路由（`/crsi propose --prose`）** —— 测量回执新增 `📍 路由:` 一行，按两臂失败构成判
+  `harness-fixable` / `model-bound` / `instrument`；`model-bound` 时给出 `⚠️ 建议人工 reject`
+  （报告制：不改 verdict、不写新台账，`approvalBlockReason` 不读）。
+
+### Fixed
+
+- 截断减少而答错数不变的测量不再被判成 `model-bound`（过程改善不是「没动」）。
+- 批准回执与 prose 提案回执共用同一套路由判据（缺席 ≠ flat、回归与 churn 不冒充 model-bound）。
+
 ## [0.85.76] — 2026-12-13
 
 ### Added

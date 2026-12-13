@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.77 (2026-12-13)
+
+- Version sync with Mipham Code CLI 0.85.77
+- Added: `/crsi propose --prose` receipts show a failure-routing line and a manual-reject
+  hint when a change is model-bound (report-only; no verdict or ledger change).
+
 ## 0.85.76 (2026-12-13)
 
 - Version sync with Mipham Code CLI 0.85.76
