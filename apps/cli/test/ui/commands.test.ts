@@ -1794,6 +1794,19 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
     expect(result.content).not.toContain('📍 路由')
     expect(result.content).not.toContain('建议人工 reject')
   })
+
+  it('空模型闸失败 → 路由让位，无 📍、无建议', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      nullModelPassed: 2,
+      nullModelTotal: 5,
+      baselineComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+      postComposition: { passed: 3, wrong: 2, truncated: 0, uncertain: 0, seen: 5 },
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).not.toContain('📍 路由')
+    expect(result.content).not.toContain('建议人工 reject')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════
