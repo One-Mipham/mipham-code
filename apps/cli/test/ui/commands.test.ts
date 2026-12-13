@@ -1789,10 +1789,21 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
     expect(result.content).not.toContain('建议人工 reject')
   })
 
-  it('缺构成 → 无 📍、无建议（旧回执不变）', async () => {
+  it('缺构成 → 无 📍、无建议，且回执逐字不变（inline snapshot）', async () => {
     const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
     expect(result.content).not.toContain('📍 路由')
     expect(result.content).not.toContain('建议人工 reject')
+    expect(result.content).toMatchInlineSnapshot(`
+      "✅ 已生成散文提议并跑过测试。审阅 diff：
+
+      DIFF
+
+
+      🎯 ε 预测命中: 命中 ✅（预测 7，实际 delta 7.0）
+      📐 净变化（未判定）: 字符 0，行 0
+      📋 事前声明风险（未验证）: 可能让 skill 变长
+      /crsi modify --approve 合并 | /crsi modify --reject 丢弃"
+    `)
   })
 
   it('空模型闸失败 → 路由让位，无 📍、无建议', async () => {

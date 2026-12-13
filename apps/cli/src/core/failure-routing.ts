@@ -81,8 +81,14 @@ export function routeFailure(
   // 回归不是「没动」：交给 verdict / 方向闸，不标 model-bound。
   if (post.wrong > baseline.wrong) return null
 
-  // 严格相等、确实量到了内容失败 → harness 杠杆预期有限。
-  if (post.wrong === baseline.wrong && baseline.wrong > 0 && post.seen > 0) {
+  // 严格相等、确实量到了内容失败，且两臂截断都没变 → harness 杠杆预期有限。
+  // 截断减少是过程改善（可能把截断题转成通过），不能仅凭 wrong 不变就说「没动」。
+  if (
+    post.wrong === baseline.wrong &&
+    baseline.wrong > 0 &&
+    post.seen > 0 &&
+    post.truncated === baseline.truncated
+  ) {
     return {
       route: 'model-bound',
       behavioral,

@@ -69,6 +69,12 @@ describe('routeFailure', () => {
     expect(r?.behavioral.wrongDelta).toBe(0)
   })
 
+  it('truncation decreased while wrong unchanged → null (process improved, not "no movement")', () => {
+    // baseline 4 pass / 4 wrong / 8 truncated → post 12 pass / 4 wrong / 0 truncated
+    // 截断被解决，分数可能真提升；不能仅凭 wrong 不变就判 model-bound。
+    expect(routeFailure(c(4, 4, 8), c(12, 4, 0))).toBeNull()
+  })
+
   it('null-model gate failure suppresses routing', () => {
     expect(routeFailure(c(3, 2), c(3, 2), { nullModelGateFailed: true })).toBeNull()
   })
