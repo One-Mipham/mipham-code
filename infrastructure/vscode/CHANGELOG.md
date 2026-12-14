@@ -3,6 +3,15 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.78 (2026-12-15)
+
+- Version sync with Mipham Code CLI 0.85.78
+- Fixed: benchmark Harbor adapter works with the 0.85.77 daemon bearer-token auth,
+  new stats/mode frames, preinstalled-dependency short-circuit, optional setup apt
+  proxy, local binary mirror and retry on transient install failures.
+- Changed: public benchmark records updated (Terminal-Bench 2.0 Mean 0.600,
+  SWE-bench Verified Mean 0.900 for v0.85.77 reruns).
+
 ## 0.85.77 (2026-12-13)
 
 - Version sync with Mipham Code CLI 0.85.77

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.78] — 2026-12-15
+
+### Fixed
+
+- **基准适配器兼容 v0.85.77 daemon** —— Harbor 适配器与 driver 从 `$HOME/.mipham/daemon.token`
+  读取 bearer token 并在 REST / WebSocket 握手上发送；接受新增 `stats` / `mode` 服务端帧且不重复
+  计入 usage；镜像已有 curl/bash/stdbuf/python3/CA 时跳过 apt；可选 setup apt 代理
+  （`MIPHAM_BENCH_APT_PROXY`，安装后删除）；支持 `MIPHAM_BENCH_BINARY_LOCAL` /
+  `MIPHAM_BENCH_BINARY_URL` 与瞬时安装失败重试；二进制固定到 v0.85.77。
+
+### Changed
+
+- **公开基准成绩更新** —— v0.85.77 同题复跑：Terminal-Bench 2.0 十题 Mean **0.600**（6 × 1.0），
+  SWE-bench Verified 十题 Mean **0.900**（9 × 1.0）；`benchmarks/README.md` /
+  `benchmarks/results/README.md` 记录最终逐题读数与补跑条件，旧 v0.81.7 与初跑快照归档在
+  `benchmarks/results/archive/`。
+
 ## [0.85.77] — 2026-12-13
 
 ### Added
