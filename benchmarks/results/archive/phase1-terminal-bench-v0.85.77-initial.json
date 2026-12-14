@@ -1,0 +1,370 @@
+{
+  "schemaVersion": 1,
+  "dataset": "terminal-bench@2.0",
+  "trials": [
+    {
+      "trial": "adaptive-rejection-sampler__ZjcfAH4",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50462037,
+        "usage": {
+          "inputTokens": 0,
+          "outputTokens": 0
+        },
+        "sessionCounters": {
+          "id": "4acbfce6-d842-44e1-9721-129b84cdc113",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T10:41:51.313Z",
+          "updatedAt": "2026-12-14T10:56:51.945Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 0,
+          "tokenOut": 0
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 0,
+          "errors": 0
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "4acbfce6-d842-44e1-9721-129b84cdc113",
+        "elapsedSec": 903.339
+      }
+    },
+    {
+      "trial": "bn-fit-modify__9PFctrt",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50462037,
+        "usage": {
+          "inputTokens": 14530,
+          "outputTokens": 12374
+        },
+        "sessionCounters": {
+          "id": "319d014e-2cd2-4fc4-852b-42a0c1ab9235",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T11:05:07.042Z",
+          "updatedAt": "2026-12-14T11:17:56.394Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 637634,
+          "tokenOut": 12374
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 39,
+          "errors": 15
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "319d014e-2cd2-4fc4-852b-42a0c1ab9235",
+        "elapsedSec": 772.075
+      }
+    },
+    {
+      "trial": "break-filter-js-from-html__ehvEpNk",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50505050,
+        "usage": {
+          "inputTokens": 12665,
+          "outputTokens": 16203
+        },
+        "sessionCounters": {
+          "id": "8c4db6ba-5db2-422d-8703-f2d257b31bdc",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T10:08:36.328Z",
+          "updatedAt": "2026-12-14T10:19:59.094Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 453113,
+          "tokenOut": 16203
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 24,
+          "errors": 6
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "8c4db6ba-5db2-422d-8703-f2d257b31bdc",
+        "elapsedSec": 685.61
+      }
+    },
+    {
+      "trial": "build-cython-ext__rZYhsSr",
+      "result": {
+        "schemaVersion": 1,
+        "status": "deadline_exceeded",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50290741,
+        "usage": {
+          "inputTokens": 96735,
+          "outputTokens": 23496
+        },
+        "sessionCounters": {
+          "id": "03332e9b-eb25-4364-bdc3-5ee315221871",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T12:37:37.367Z",
+          "updatedAt": "2026-12-14T12:37:37.367Z",
+          "closedAt": null,
+          "turnCount": 0,
+          "tokenIn": 0,
+          "tokenOut": 0
+        },
+        "turns": 0,
+        "toolResults": {
+          "total": 92,
+          "errors": 11
+        },
+        "stopReason": null,
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "03332e9b-eb25-4364-bdc3-5ee315221871",
+        "elapsedSec": 821.155
+      }
+    },
+    {
+      "trial": "build-pmars__kdSC2jr",
+      "result": {
+        "schemaVersion": 1,
+        "status": "deadline_exceeded",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50435133,
+        "usage": {
+          "inputTokens": 26914,
+          "outputTokens": 18082
+        },
+        "sessionCounters": {
+          "id": "2a2d8b3c-3a3f-40c7-b815-a4177c1fb5b7",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T11:29:19.269Z",
+          "updatedAt": "2026-12-14T11:29:19.269Z",
+          "closedAt": null,
+          "turnCount": 0,
+          "tokenIn": 0,
+          "tokenOut": 0
+        },
+        "turns": 0,
+        "toolResults": {
+          "total": 70,
+          "errors": 7
+        },
+        "stopReason": null,
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "2a2d8b3c-3a3f-40c7-b815-a4177c1fb5b7",
+        "elapsedSec": 824.263
+      }
+    },
+    {
+      "trial": "build-pov-ray__W6FVfwa",
+      "result": {
+        "schemaVersion": 1,
+        "status": "deadline_exceeded",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50390137,
+        "usage": {
+          "inputTokens": 28920,
+          "outputTokens": 10479
+        },
+        "sessionCounters": {
+          "id": "0ab208de-9ce6-41a7-a4b7-84e1a895fec7",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T11:51:58.421Z",
+          "updatedAt": "2026-12-14T11:51:58.421Z",
+          "closedAt": null,
+          "turnCount": 0,
+          "tokenIn": 0,
+          "tokenOut": 0
+        },
+        "turns": 0,
+        "toolResults": {
+          "total": 40,
+          "errors": 7
+        },
+        "stopReason": null,
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "0ab208de-9ce6-41a7-a4b7-84e1a895fec7",
+        "elapsedSec": 820.813
+      }
+    },
+    {
+      "trial": "cancel-async-tasks__FYSKCqe",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50476182,
+        "usage": {
+          "inputTokens": 3867,
+          "outputTokens": 10278
+        },
+        "sessionCounters": {
+          "id": "aa8028e5-44c7-41b7-8749-0746b6f469f9",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T10:29:11.052Z",
+          "updatedAt": "2026-12-14T10:33:18.305Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 239515,
+          "tokenOut": 10278
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 15,
+          "errors": 7
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "aa8028e5-44c7-41b7-8749-0746b6f469f9",
+        "elapsedSec": 250.19
+      }
+    },
+    {
+      "trial": "circuit-fibsqrt__nk4nHvx",
+      "result": {
+        "schemaVersion": 1,
+        "status": "deadline_exceeded",
+        "error": null,
+        "workdir": "/app",
+        "budgetTokens": 50350738,
+        "usage": {
+          "inputTokens": 8886,
+          "outputTokens": 51111
+        },
+        "sessionCounters": {
+          "id": "f00a928d-bc80-4681-a18d-278e872a94b3",
+          "name": "mipham-code-t2",
+          "cwd": "/app",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T12:12:59.233Z",
+          "updatedAt": "2026-12-14T12:12:59.233Z",
+          "closedAt": null,
+          "turnCount": 0,
+          "tokenIn": 0,
+          "tokenOut": 0
+        },
+        "turns": 0,
+        "toolResults": {
+          "total": 33,
+          "errors": 4
+        },
+        "stopReason": null,
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "f00a928d-bc80-4681-a18d-278e872a94b3",
+        "elapsedSec": 828.09
+      }
+    }
+  ],
+  "totals": {
+    "inputTokens": 192517,
+    "outputTokens": 142023,
+    "tokens": 334540,
+    "budgetExceededTasks": 0,
+    "completedTasks": 4
+  },
+  "ledger": {
+    "ceiling": 50505050,
+    "entries": [
+      {
+        "tokens": 28868,
+        "note": "8c4db6ba-5db2-422d-8703-f2d257b31bdc",
+        "at": "2026-12-14T10:19:59+00:00"
+      },
+      {
+        "tokens": 14145,
+        "note": "aa8028e5-44c7-41b7-8749-0746b6f469f9",
+        "at": "2026-12-14T10:33:18+00:00"
+      },
+      {
+        "tokens": 0,
+        "note": "4acbfce6-d842-44e1-9721-129b84cdc113",
+        "at": "2026-12-14T10:56:48+00:00"
+      },
+      {
+        "tokens": 26904,
+        "note": "319d014e-2cd2-4fc4-852b-42a0c1ab9235",
+        "at": "2026-12-14T11:17:56+00:00"
+      },
+      {
+        "tokens": 44996,
+        "note": "2a2d8b3c-3a3f-40c7-b815-a4177c1fb5b7",
+        "at": "2026-12-14T11:43:00+00:00"
+      },
+      {
+        "tokens": 39399,
+        "note": "0ab208de-9ce6-41a7-a4b7-84e1a895fec7",
+        "at": "2026-12-14T12:05:36+00:00"
+      },
+      {
+        "tokens": 59997,
+        "note": "f00a928d-bc80-4681-a18d-278e872a94b3",
+        "at": "2026-12-14T12:26:44+00:00"
+      },
+      {
+        "tokens": 120231,
+        "note": "03332e9b-eb25-4364-bdc3-5ee315221871",
+        "at": "2026-12-14T12:51:15+00:00"
+      }
+    ]
+  }
+}

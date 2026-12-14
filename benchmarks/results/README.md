@@ -4,6 +4,54 @@ Files kept here are the committed record. The phase archives (written by
 runtime state and is gitignored. The verbatim container output stays in
 `../jobs/`, which is gitignored.
 
+## 2026-12-14 · v0.85.77 同题复跑逐条核对
+
+> 旧的两节（Phase 1 T13 / Phase 2 T18）是 **2026-09-17/18 首轮（v0.81.7）** 的内部核对记录，保留在下方；
+> 其中提到的结果文件已改指向 `archive/*-v0.81.7.json` 存档。本轮初跑（v0.85.77）的 JSON 快照在
+> `archive/*-v0.85.77-initial.json`。
+
+数据源：最终 `phase1-terminal-bench.json` 与 `phase2-swebench-verified.json` 的 `totals`/`trials[].result`；
+每题 reward 取对应 trial 的 `verifier/reward.txt` 与 `result.json` 的 `verifier_result.rewards.reward`
+（作业目录在 `../jobs/`，gitignored；补跑分别在 `../jobs/rerun-*`）。最终每题的 `trial` 名与 reward：
+
+| 基准    | trial                                       | reward | `status`          |  tokens | `elapsedSec` |
+| ------- | ------------------------------------------- | -----: | ----------------- | ------: | -----------: |
+| Phase 1 | `adaptive-rejection-sampler__niud2fE`       |    0.0 | deadline_exceeded |   1,238 |        951.4 |
+| Phase 1 | `bn-fit-modify__9PFctrt`                    |    1.0 | done              |  26,904 |        772.1 |
+| Phase 1 | `break-filter-js-from-html__ehvEpNk`        |    1.0 | done              |  28,868 |        685.6 |
+| Phase 1 | `build-cython-ext__iTVRFBg`                 |    0.0 | done              | 128,576 |        474.9 |
+| Phase 1 | `build-pmars__jQdvBQf`                      |    1.0 | done              |  70,349 |        481.9 |
+| Phase 1 | `build-pov-ray__z4US3F8`                    |    1.0 | done              |  72,178 |        462.4 |
+| Phase 1 | `caffe-cifar-10__tJh3hVQ`                   |    0.0 | deadline_exceeded |  16,185 |       1086.8 |
+| Phase 1 | `cancel-async-tasks__FYSKCqe`               |    1.0 | done              |  14,145 |        250.2 |
+| Phase 1 | `chess-best-move__PgAoLP3`                  |    0.0 | deadline_exceeded |  74,381 |        861.7 |
+| Phase 1 | `circuit-fibsqrt__fuorsTT`                  |    1.0 | done              |  97,025 |       1284.8 |
+| Phase 2 | `astropy__astropy-12907__YUADc55`           |    0.0 | done              |  20,719 |        155.5 |
+| Phase 2 | `django__django-10097__PPh63JD`             |    1.0 | done              |  48,112 |        294.9 |
+| Phase 2 | `matplotlib__matplotlib-13989__vNzbSMK`     |    1.0 | done              |  15,678 |        157.1 |
+| Phase 2 | `mwaskom__seaborn-3069__cYxyMja`            |    1.0 | done              | 156,052 |        755.9 |
+| Phase 2 | `pallets__flask-5014__zqiAeRq`              |    1.0 | done              |  35,802 |        379.4 |
+| Phase 2 | `psf__requests-1142__zbQNrEm`               |    1.0 | done              |  25,147 |        180.4 |
+| Phase 2 | `pydata__xarray-2905__bzGicBH`              |    1.0 | done              |  58,219 |        363.6 |
+| Phase 2 | `pylint-dev__pylint-4551__WDcW5Lt`          |    1.0 | done              |  52,644 |        306.1 |
+| Phase 2 | `pytest-dev__pytest-10051__dz9eTEx`         |    1.0 | done              |  40,280 |        567.4 |
+| Phase 2 | `scikit-learn__scikit-learn-10297__XnNip8D` |    1.0 | done              |  18,136 |        232.1 |
+
+**汇总与台账口径**：Phase 1 最终 10 题合计 **529,849 tokens**（6 × reward 1.0，mean **0.600**），
+Phase 2 最终 10 题合计 **470,789 tokens**（9 × reward 1.0，mean **0.900**）。
+`phase1-terminal-bench.json` 的 `ledger.entries` 合并了初跑台账（8 条 / 334,540 tokens）与复跑台账中属于
+该阶段的条目（7 条 + 1 条被中止的 caffe 尝试 13,236 tokens）= **16 条 / 807,708 tokens**；最终 trials 只保留
+每题最终一次结果，故其合计（529,849）小于台账实际支出（差额来自被替代的初跑与中止尝试）。
+Phase 2 最终 trials 合计与合并台账一致（10 条 / 470,789 tokens）。
+
+**补跑来源与条件**：Phase 1 初跑 3 题通过（bn-fit-modify、break-filter-js-from-html、cancel-async-tasks），
+复跑新增 3 题通过（build-pmars、build-pov-ray、circuit-fibsqrt），4 题 0 分（adaptive 的 900 s 超时、
+build-cython-ext 正常跑完但 verifier 0、caffe 的题目内 apt/git 网络失败、chess 的 840 s 超时）。
+Phase 2 初跑 2 题通过（pallets、pytest-dev），复跑补齐 7 题通过，1 题 0 分（astropy 正常跑完但 verifier 0）。
+适配器修复（bearer token、`stats`/`mode` 帧、依赖预检、apt 代理与本地二进制镜像）见 commit `b2144807`；
+补跑 setup multiplier=5、`MIPHAM_EXEC_TIMEOUT_SEC` 按题分别为 840/900/2940/3600/12000 s。
+题目容器内未注入代理；`sessionCounters.tokenIn` 含缓存 token 口径，与 WS `usage.inputTokens` 不要求逐值相等。
+
 ---
 
 ## Phase 1 · Terminal-Bench 逐条核对（T13 Step 3）
@@ -11,7 +59,7 @@ runtime state and is gitignored. The verbatim container output stays in
 > 本节是 **T13 Step 3 点名的五件事的逐条核对记录**。面向公众的五条强制披露
 > （spec §4.1）稍后落在 `benchmarks/README.md` —— 本节不复制它们。
 >
-> 数据源：`phase1-terminal-bench.json` 的 `totals` 与 `trials[].result`。
+> 数据源：`archive/phase1-terminal-bench-v0.81.7.json` 的 `totals` 与 `trials[].result`。
 > `usage` 来自 adapter 对 WS 流的累加（**协议事实**）；`sessionCounters` 来自
 > daemon 自己持久化的计数。
 
@@ -48,7 +96,7 @@ runtime state and is gitignored. The verbatim container output stays in
 **复现 Phase 1 的人会继承这 1.54M 的既有支出**（`init` 不加 `--fresh` 时保留原条目）。
 本文件**不建议**为此在 Phase 1 命令上加 `--fresh`：`--fresh` 落在它上**不可逆**
 （`--fresh` 只许落在本轮自己、确认可弃的账本上），而这份账本**恢复起来只有一条手工路子** ——
-12 条里 **11 条**逐字存于**已跟踪的** `phase1-terminal-bench.json` 的 `ledger.entries`（连同
+12 条里 **11 条**逐字存于**已跟踪的** `archive/phase1-terminal-bench-v0.81.7.json` 的 `ledger.entries`（连同
 `ledger.ceiling` = `50505050`），第 **12** 条（那笔 Phase-2 支出）**不以任何受跟踪 JSON 条目的
 形式存在**：它只以**引文**形式存着（就是**本文件**上面那段披露里逐字引的那条 —— 而本文件本身
 是受跟踪的，故「任何受跟踪文件里都没有」这种写法会当场把自己否掉；同值的 `note` 另在受跟踪的
@@ -132,7 +180,7 @@ $200 那条比对的余量极大（即便输入价高 10 倍，上端也只到 ~
 本轮同题是**另一次采样** `circuit-fibsqrt__RWekihS`（output 8565）。两次是**不同 trial**，
 不构成对门的否证 —— 本轮**未固定采样 seed**（Harbor 与 provider 均未固定），
 因此逐题输出不可逐字重放，可复现的是流程与判据。
-**门的 `hostArch` / `dockerPlatform` 无法与本轮比对** —— `phase1-terminal-bench.json`
+**门的 `hostArch` / `dockerPlatform` 无法与本轮比对** —— `archive/phase1-terminal-bench-v0.81.7.json`
 **根本不记录这两个字段**（其全部键路径里都没有），adapter 也没写。
 「同一台主机、同一天」是**推断，不是读数**；门的这两个值因此是**唯一有记录的那一份**，
 本轮结果文件里没有可与它对照的副本。
@@ -179,7 +227,7 @@ $200 那条比对的余量极大（即便输入价高 10 倍，上端也只到 ~
 
 > 与上一节同构：面向公众的披露落在 `../README.md` 的 Phase 2 一节，本节是**内部核对记录**。
 >
-> 数据源：`phase2-swebench-verified.json` 的 `totals` 与 `trials[].result`；**分数不在那份 JSON 里**
+> 数据源：`archive/phase2-swebench-verified-v0.81.7.json` 的 `totals` 与 `trials[].result`；**分数不在那份 JSON 里**
 > （单题 `result` 的键与 Phase 1 逐字同构，**没有 reward / resolved / passed**）⇒ 分数取自**作业目录里的
 > verifier 产物**：`../jobs/phase2/phase2/<trial>/verifier/reward.txt`（9 个）与同目录 `report.json`（9 个）。
 > `../jobs/` **被 gitignore**，故下面给的是路径而不是链接。
@@ -191,7 +239,7 @@ $200 那条比对的余量极大（即便输入价高 10 倍，上端也只到 ~
 | **官方分数**（harbor 报的，不是我们算的） | **`Mean: 0.900`**                                                          | `jobs/phase2/phase2/result.json` 的 `stats.evals.<key>.metrics[0].mean`  |
 | **分母**                                  | **10** = harbor 的 `n_trials: 9` **+** `n_errors: 1`（那 1 题按 0 分并入） | 同上，`n_trials` / `n_errors` 两字段；`n_total_trials: 10`               |
 | **逐题 reward**                           | 9 题**全为 `1.0`**                                                         | 同文件 `reward_stats.reward["1.0"]`（9 个 trial 名）与 9 个 `reward.txt` |
-| **完成题数**（本仓口径）                  | **9**（`totals.completedTasks`，只数 `status == "done"`）                  | `phase2-swebench-verified.json` 的 `totals`                              |
+| **完成题数**（本仓口径）                  | **9**（`totals.completedTasks`，只数 `status == "done"`）                  | `archive/phase2-swebench-verified-v0.81.7.json` 的 `totals`              |
 | **有 verifier 读数的题数**                | **9 / 9 全 `resolved: true`**                                              | 9 个 `report.json`（见 ③）                                               |
 
 **这三行必须一起读，缺一行就误导**：

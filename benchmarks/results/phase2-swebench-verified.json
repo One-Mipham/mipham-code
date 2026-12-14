@@ -3,411 +3,455 @@
   "dataset": "swebench-verified@1.0",
   "trials": [
     {
-      "trial": "django__django-10097__FNKHehU",
+      "trial": "astropy__astropy-12907__YUADc55",
       "result": {
         "schemaVersion": 1,
         "status": "done",
         "error": null,
         "workdir": "/testbed",
-        "budgetTokens": 23145750,
+        "budgetTokens": 50353136,
         "usage": {
-          "inputTokens": 632305,
-          "outputTokens": 9966
+          "inputTokens": 11892,
+          "outputTokens": 8827
         },
         "sessionCounters": {
-          "id": "ccafcf9f-6afd-46fc-b57b-5431daabdd93",
+          "id": "e20331f8-2def-4979-bfa9-4a3c1507bb67",
           "name": "mipham-code-t2",
           "cwd": "/testbed",
           "provider": "deepseek",
           "model": "deepseek-v4-pro",
           "status": "active",
-          "createdAt": "2026-09-17T15:49:35.979Z",
-          "updatedAt": "2026-09-17T15:52:24.903Z",
+          "createdAt": "2026-12-14T16:43:10.625Z",
+          "updatedAt": "2026-12-14T16:45:43.216Z",
           "closedAt": null,
           "turnCount": 1,
-          "tokenIn": 632305,
-          "tokenOut": 9966
+          "tokenIn": 362740,
+          "tokenOut": 8827
         },
         "turns": 1,
         "toolResults": {
-          "total": 34,
-          "errors": 5
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "ccafcf9f-6afd-46fc-b57b-5431daabdd93",
-        "elapsedSec": 171.691
-      }
-    },
-    {
-      "trial": "matplotlib__matplotlib-13989__L4EKnnY",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 10508452,
-        "usage": {
-          "inputTokens": 565229,
-          "outputTokens": 5981
-        },
-        "sessionCounters": {
-          "id": "7644dbf7-1b1d-4c0a-9e87-2128decb909f",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T16:39:06.142Z",
-          "updatedAt": "2026-09-17T16:40:59.583Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 565229,
-          "tokenOut": 5981
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 31,
-          "errors": 5
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "7644dbf7-1b1d-4c0a-9e87-2128decb909f",
-        "elapsedSec": 116.087
-      }
-    },
-    {
-      "trial": "mwaskom__seaborn-3069__g7TcRAH",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 20449273,
-        "usage": {
-          "inputTokens": 9906019,
-          "outputTokens": 34802
-        },
-        "sessionCounters": {
-          "id": "1571d61c-464b-4cf7-954a-e3d9d322e177",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T16:24:30.210Z",
-          "updatedAt": "2026-09-17T16:35:02.079Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 9906019,
-          "tokenOut": 34802
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 72,
-          "errors": 11
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "1571d61c-464b-4cf7-954a-e3d9d322e177",
-        "elapsedSec": 634.632
-      }
-    },
-    {
-      "trial": "pallets__flask-5014__4qvoGWk",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 21046995,
-        "usage": {
-          "inputTokens": 592103,
-          "outputTokens": 5619
-        },
-        "sessionCounters": {
-          "id": "c2c8b7fe-9d1a-4af9-aae8-7b1662c0aad8",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T16:18:11.618Z",
-          "updatedAt": "2026-09-17T16:20:29.871Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 592103,
-          "tokenOut": 5619
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 33,
-          "errors": 10
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "c2c8b7fe-9d1a-4af9-aae8-7b1662c0aad8",
-        "elapsedSec": 141.079
-      }
-    },
-    {
-      "trial": "psf__requests-1142__5Bq9gWu",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 9937242,
-        "usage": {
-          "inputTokens": 468386,
-          "outputTokens": 7160
-        },
-        "sessionCounters": {
-          "id": "8049ec83-aa15-463b-b06f-79bae16e95d8",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T16:44:38.036Z",
-          "updatedAt": "2026-09-17T16:46:31.862Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 468386,
-          "tokenOut": 7160
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 31,
-          "errors": 4
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "8049ec83-aa15-463b-b06f-79bae16e95d8",
-        "elapsedSec": 116.538
-      }
-    },
-    {
-      "trial": "pydata__xarray-2905__xMqLTAn",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 5692658,
-        "usage": {
-          "inputTokens": 3204283,
-          "outputTokens": 20014
-        },
-        "sessionCounters": {
-          "id": "11288408-c349-4904-bc71-693f03088f65",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T16:58:56.797Z",
-          "updatedAt": "2026-09-17T17:06:17.470Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 3204283,
-          "tokenOut": 20014
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 76,
+          "total": 22,
           "errors": 6
         },
         "stopReason": "end_turn",
         "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "11288408-c349-4904-bc71-693f03088f65",
-        "elapsedSec": 443.432
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "e20331f8-2def-4979-bfa9-4a3c1507bb67",
+        "elapsedSec": 155.469
       }
     },
     {
-      "trial": "pylint-dev__pylint-4551__SQnEg4H",
+      "trial": "django__django-10097__PPh63JD",
       "result": {
         "schemaVersion": 1,
         "status": "done",
         "error": null,
         "workdir": "/testbed",
-        "budgetTokens": 9461696,
+        "budgetTokens": 50401248,
         "usage": {
-          "inputTokens": 3742218,
-          "outputTokens": 26820
+          "inputTokens": 36818,
+          "outputTokens": 11294
         },
         "sessionCounters": {
-          "id": "82117280-b7d7-43dd-9b30-5d4bef78b978",
+          "id": "f73f9aa0-a3ad-4962-90c2-1657057da68a",
           "name": "mipham-code-t2",
           "cwd": "/testbed",
           "provider": "deepseek",
           "model": "deepseek-v4-pro",
           "status": "active",
-          "createdAt": "2026-09-17T16:49:24.448Z",
-          "updatedAt": "2026-09-17T16:56:36.245Z",
+          "createdAt": "2026-12-14T16:30:06.929Z",
+          "updatedAt": "2026-12-14T16:34:58.817Z",
           "closedAt": null,
           "turnCount": 1,
-          "tokenIn": 3742218,
-          "tokenOut": 26820
+          "tokenIn": 860370,
+          "tokenOut": 11294
         },
         "turns": 1,
         "toolResults": {
-          "total": 84,
-          "errors": 17
+          "total": 38,
+          "errors": 4
         },
         "stopReason": "end_turn",
         "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "82117280-b7d7-43dd-9b30-5d4bef78b978",
-        "elapsedSec": 435.163
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "f73f9aa0-a3ad-4962-90c2-1657057da68a",
+        "elapsedSec": 294.949
       }
     },
     {
-      "trial": "pytest-dev__pytest-10051__yEUrcqE",
+      "trial": "matplotlib__matplotlib-13989__vNzbSMK",
       "result": {
         "schemaVersion": 1,
         "status": "done",
         "error": null,
         "workdir": "/testbed",
-        "budgetTokens": 22503479,
+        "budgetTokens": 50176365,
         "usage": {
-          "inputTokens": 1443185,
-          "outputTokens": 13299
+          "inputTokens": 10475,
+          "outputTokens": 5203
         },
         "sessionCounters": {
-          "id": "98ef9347-56f6-4611-8e40-f5aace7ef5c9",
+          "id": "e8b88488-9f78-4c82-9515-f62a76a43853",
           "name": "mipham-code-t2",
           "cwd": "/testbed",
           "provider": "deepseek",
           "model": "deepseek-v4-pro",
           "status": "active",
-          "createdAt": "2026-09-17T16:06:52.135Z",
-          "updatedAt": "2026-09-17T16:11:38.933Z",
+          "createdAt": "2026-12-14T17:04:31.708Z",
+          "updatedAt": "2026-12-14T17:07:05.861Z",
           "closedAt": null,
           "turnCount": 1,
-          "tokenIn": 1443185,
-          "tokenOut": 13299
+          "tokenIn": 396011,
+          "tokenOut": 5203
         },
         "turns": 1,
         "toolResults": {
-          "total": 42,
+          "total": 25,
+          "errors": 9
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "e8b88488-9f78-4c82-9515-f62a76a43853",
+        "elapsedSec": 157.082
+      }
+    },
+    {
+      "trial": "mwaskom__seaborn-3069__cYxyMja",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50332417,
+        "usage": {
+          "inputTokens": 126156,
+          "outputTokens": 29896
+        },
+        "sessionCounters": {
+          "id": "ec964798-5aed-42a3-aacf-4fd0575657f0",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T16:48:46.217Z",
+          "updatedAt": "2026-12-14T17:01:19.229Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 6077132,
+          "tokenOut": 29896
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 79,
+          "errors": 8
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "ec964798-5aed-42a3-aacf-4fd0575657f0",
+        "elapsedSec": 755.865
+      }
+    },
+    {
+      "trial": "pallets__flask-5014__zqiAeRq",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50464770,
+        "usage": {
+          "inputTokens": 26843,
+          "outputTokens": 8959
+        },
+        "sessionCounters": {
+          "id": "c8141642-9a69-437f-a91d-310ec902b939",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T14:44:22.910Z",
+          "updatedAt": "2026-12-14T14:50:39.468Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 1097691,
+          "tokenOut": 8959
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 46,
+          "errors": 10
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "c8141642-9a69-437f-a91d-310ec902b939",
+        "elapsedSec": 379.431
+      }
+    },
+    {
+      "trial": "psf__requests-1142__zbQNrEm",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50160687,
+        "usage": {
+          "inputTokens": 18220,
+          "outputTokens": 6927
+        },
+        "sessionCounters": {
+          "id": "4894fbdb-6591-419b-a7f6-ae537daf79ef",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T17:09:09.022Z",
+          "updatedAt": "2026-12-14T17:12:06.569Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 532012,
+          "tokenOut": 6927
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 27,
+          "errors": 2
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "4894fbdb-6591-419b-a7f6-ae537daf79ef",
+        "elapsedSec": 180.377
+      }
+    },
+    {
+      "trial": "pydata__xarray-2905__bzGicBH",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50082896,
+        "usage": {
+          "inputTokens": 41888,
+          "outputTokens": 16331
+        },
+        "sessionCounters": {
+          "id": "5c7b6fc4-cf1a-4a31-bb3b-e1ff3a2b7fd9",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T17:19:04.890Z",
+          "updatedAt": "2026-12-14T17:25:05.603Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 2339232,
+          "tokenOut": 16331
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 62,
+          "errors": 8
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "5c7b6fc4-cf1a-4a31-bb3b-e1ff3a2b7fd9",
+        "elapsedSec": 363.605
+      }
+    },
+    {
+      "trial": "pylint-dev__pylint-4551__WDcW5Lt",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50135540,
+        "usage": {
+          "inputTokens": 35777,
+          "outputTokens": 16867
+        },
+        "sessionCounters": {
+          "id": "9b297fb4-fc05-4aed-8141-09349561f5d5",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T17:13:03.623Z",
+          "updatedAt": "2026-12-14T17:18:06.707Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 2067265,
+          "tokenOut": 16867
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 59,
+          "errors": 11
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "9b297fb4-fc05-4aed-8141-09349561f5d5",
+        "elapsedSec": 306.05
+      }
+    },
+    {
+      "trial": "pytest-dev__pytest-10051__dz9eTEx",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50505050,
+        "usage": {
+          "inputTokens": 24797,
+          "outputTokens": 15483
+        },
+        "sessionCounters": {
+          "id": "dac7e3fa-efd8-4549-8732-952ef1e95858",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T13:49:26.204Z",
+          "updatedAt": "2026-12-14T14:25:17.916Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 1296477,
+          "tokenOut": 15483
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 46,
+          "errors": 3
+        },
+        "stopReason": "end_turn",
+        "binaryPath": "/tmp/mipham/mipham",
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "dac7e3fa-efd8-4549-8732-952ef1e95858",
+        "elapsedSec": 567.442
+      }
+    },
+    {
+      "trial": "scikit-learn__scikit-learn-10297__XnNip8D",
+      "result": {
+        "schemaVersion": 1,
+        "status": "done",
+        "error": null,
+        "workdir": "/testbed",
+        "budgetTokens": 50024677,
+        "usage": {
+          "inputTokens": 10725,
+          "outputTokens": 7411
+        },
+        "sessionCounters": {
+          "id": "dfc9b38a-5d2a-4c53-b90b-c713de78416b",
+          "name": "mipham-code-t2",
+          "cwd": "/testbed",
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro",
+          "status": "active",
+          "createdAt": "2026-12-14T17:26:19.404Z",
+          "updatedAt": "2026-12-14T17:30:08.563Z",
+          "closedAt": null,
+          "turnCount": 1,
+          "tokenIn": 518373,
+          "tokenOut": 7411
+        },
+        "turns": 1,
+        "toolResults": {
+          "total": 30,
           "errors": 5
         },
         "stopReason": "end_turn",
         "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "98ef9347-56f6-4611-8e40-f5aace7ef5c9",
-        "elapsedSec": 289.76
-      }
-    },
-    {
-      "trial": "scikit-learn__scikit-learn-10297__KkuaEwv",
-      "result": {
-        "schemaVersion": 1,
-        "status": "done",
-        "error": null,
-        "workdir": "/testbed",
-        "budgetTokens": 2468361,
-        "usage": {
-          "inputTokens": 876924,
-          "outputTokens": 10025
-        },
-        "sessionCounters": {
-          "id": "938f7f15-ae4b-4417-8676-0fb8e883eb88",
-          "name": "mipham-code-t2",
-          "cwd": "/testbed",
-          "provider": "deepseek",
-          "model": "deepseek-v4-pro",
-          "status": "active",
-          "createdAt": "2026-09-17T17:08:58.463Z",
-          "updatedAt": "2026-09-17T17:11:40.738Z",
-          "closedAt": null,
-          "turnCount": 1,
-          "tokenIn": 876924,
-          "tokenOut": 10025
-        },
-        "turns": 1,
-        "toolResults": {
-          "total": 41,
-          "errors": 5
-        },
-        "stopReason": "end_turn",
-        "binaryPath": "/tmp/mipham/mipham",
-        "binaryVersion": "@miphamai/cli v0.81.7",
-        "binarySha256": "a0fa72aaa529b94e45d34049d30e7a30d02ba3769da2c189d94f9347a9e8d670",
-        "sessionId": "938f7f15-ae4b-4417-8676-0fb8e883eb88",
-        "elapsedSec": 164.944
+        "binaryVersion": "@miphamai/cli v0.85.77",
+        "binarySha256": "1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c",
+        "sessionId": "dfc9b38a-5d2a-4c53-b90b-c713de78416b",
+        "elapsedSec": 232.078
       }
     }
   ],
   "totals": {
-    "inputTokens": 21430652,
-    "outputTokens": 133686,
-    "tokens": 21564338,
+    "inputTokens": 343591,
+    "outputTokens": 127198,
+    "tokens": 470789,
     "budgetExceededTasks": 0,
-    "completedTasks": 9
+    "completedTasks": 10
   },
   "ledger": {
-    "ceiling": 23145750,
+    "ceiling": 50505050,
     "entries": [
       {
-        "tokens": 642271,
-        "note": "ccafcf9f-6afd-46fc-b57b-5431daabdd93",
-        "at": "2026-09-17T15:52:25+00:00"
+        "tokens": 40280,
+        "note": "dac7e3fa-efd8-4549-8732-952ef1e95858",
+        "at": "2026-12-14T14:25:18+00:00"
       },
       {
-        "tokens": 1456484,
-        "note": "98ef9347-56f6-4611-8e40-f5aace7ef5c9",
-        "at": "2026-09-17T16:11:39+00:00"
+        "tokens": 35802,
+        "note": "c8141642-9a69-437f-a91d-310ec902b939",
+        "at": "2026-12-14T14:50:39+00:00"
       },
       {
-        "tokens": 597722,
-        "note": "c2c8b7fe-9d1a-4af9-aae8-7b1662c0aad8",
-        "at": "2026-09-17T16:20:30+00:00"
+        "tokens": 48112,
+        "note": "f73f9aa0-a3ad-4962-90c2-1657057da68a",
+        "at": "2026-12-14T16:34:59+00:00"
       },
       {
-        "tokens": 9940821,
-        "note": "1571d61c-464b-4cf7-954a-e3d9d322e177",
-        "at": "2026-09-17T16:35:02+00:00"
+        "tokens": 20719,
+        "note": "e20331f8-2def-4979-bfa9-4a3c1507bb67",
+        "at": "2026-12-14T16:45:43+00:00"
       },
       {
-        "tokens": 571210,
-        "note": "7644dbf7-1b1d-4c0a-9e87-2128decb909f",
-        "at": "2026-09-17T16:40:59+00:00"
+        "tokens": 156052,
+        "note": "ec964798-5aed-42a3-aacf-4fd0575657f0",
+        "at": "2026-12-14T17:01:19+00:00"
       },
       {
-        "tokens": 475546,
-        "note": "8049ec83-aa15-463b-b06f-79bae16e95d8",
-        "at": "2026-09-17T16:46:32+00:00"
+        "tokens": 15678,
+        "note": "e8b88488-9f78-4c82-9515-f62a76a43853",
+        "at": "2026-12-14T17:07:06+00:00"
       },
       {
-        "tokens": 3769038,
-        "note": "82117280-b7d7-43dd-9b30-5d4bef78b978",
-        "at": "2026-09-17T16:56:36+00:00"
+        "tokens": 25147,
+        "note": "4894fbdb-6591-419b-a7f6-ae537daf79ef",
+        "at": "2026-12-14T17:12:06+00:00"
       },
       {
-        "tokens": 3224297,
-        "note": "11288408-c349-4904-bc71-693f03088f65",
-        "at": "2026-09-17T17:06:17+00:00"
+        "tokens": 52644,
+        "note": "9b297fb4-fc05-4aed-8141-09349561f5d5",
+        "at": "2026-12-14T17:18:06+00:00"
       },
       {
-        "tokens": 886949,
-        "note": "938f7f15-ae4b-4417-8676-0fb8e883eb88",
-        "at": "2026-09-17T17:11:40+00:00"
+        "tokens": 58219,
+        "note": "5c7b6fc4-cf1a-4a31-bb3b-e1ff3a2b7fd9",
+        "at": "2026-12-14T17:25:05+00:00"
+      },
+      {
+        "tokens": 18136,
+        "note": "dfc9b38a-5d2a-4c53-b90b-c713de78416b",
+        "at": "2026-12-14T17:30:08+00:00"
       }
     ]
   }

@@ -13,6 +13,73 @@
 > 逐字未动**：下面的「五条强制披露」「规格分歧」「仪器与平台」「已知限制」讲的是 Phase 1，
 > Phase 2 的同名内容在末尾那一节里另起。
 
+## 2026-12-14 · v0.85.77 同题复跑（当前成绩）
+
+> 下方从「结论」起至文件末尾是 **2026-09-17/18 首轮（v0.81.7）** 的对外披露原文，保留作历史记录；
+> 其中链接的结果文件已改指向 `results/archive/*-v0.81.7.json` 存档。当前结果文件是
+> [`results/phase1-terminal-bench.json`](results/phase1-terminal-bench.json) 与
+> [`results/phase2-swebench-verified.json`](results/phase2-swebench-verified.json)，
+> 本轮初跑快照在 `results/archive/*-v0.85.77-initial.json`。
+
+本轮仍为 `terminal-bench@2.0`（固定 10 题子集）与 `swebench-verified@1.0`（10 个仓库各 1 题），`k=1`，
+模型 `deepseek-v4-pro`，被测二进制 `@miphamai/cli v0.85.77`（sha256
+`1968cca3c19ecfecef7e00c5f2ad74d1b91c604447889f64243e11aed2a68d5c`）。首轮结束后，对**本地安装/网络失败**
+或**被固定 840 s 上限截断**的题做了同题补跑，最终每题取一次结果（初跑与补跑均无采样 seed）：
+
+| 基准               | 最终 10 题 reward | 官方 mean（10 题均值） | 有 agent 结果 | 最终 10 题 tokens |                                   初跑+补跑台账实际支出 |
+| ------------------ | ----------------- | ---------------------: | ------------: | ----------------: | ------------------------------------------------------: |
+| Terminal-Bench 2.0 | 6 × 1.0 + 4 × 0.0 |              **0.600** |       10 / 10 |           529,849 | 807,708（含被替代的初跑与一次中止的 caffe 尝试 13,236） |
+| SWE-bench Verified | 9 × 1.0 + 1 × 0.0 |              **0.900** |       10 / 10 |           470,789 |                                                 470,789 |
+
+**Terminal-Bench 2.0 逐题（最终）**
+
+| 题                           | `status`          | reward |   input | output |    合计 | `elapsedSec` | 备注                                |
+| ---------------------------- | ----------------- | -----: | ------: | -----: | ------: | -----------: | ----------------------------------- |
+| `adaptive-rejection-sampler` | deadline_exceeded |    0.0 |     703 |    535 |   1,238 |        951.4 | 复跑；harbor `AgentTimeoutError`    |
+| `bn-fit-modify`              | done              |    1.0 |  14,530 | 12,374 |  26,904 |        772.1 | 初跑                                |
+| `break-filter-js-from-html`  | done              |    1.0 |  12,665 | 16,203 |  28,868 |        685.6 | 初跑                                |
+| `build-cython-ext`           | done              |    0.0 | 105,034 | 23,542 | 128,576 |        474.9 | 复跑；正常跑完，verifier 0          |
+| `build-pmars`                | done              |    1.0 |  41,499 | 28,850 |  70,349 |        481.9 | 复跑                                |
+| `build-pov-ray`              | done              |    1.0 |  45,915 | 26,263 |  72,178 |        462.4 | 复跑                                |
+| `caffe-cifar-10`             | deadline_exceeded |    0.0 |   8,814 |  7,371 |  16,185 |       1086.8 | 复跑；题目内 apt 502 / git clone 慢 |
+| `cancel-async-tasks`         | done              |    1.0 |   3,867 | 10,278 |  14,145 |        250.2 | 初跑                                |
+| `chess-best-move`            | deadline_exceeded |    0.0 |  20,805 | 53,576 |  74,381 |        861.7 | 复跑；840 s 上限                    |
+| `circuit-fibsqrt`            | done              |    1.0 |  13,331 | 83,694 |  97,025 |       1284.8 | 复跑                                |
+
+**SWE-bench Verified 逐题（最终）**
+
+| 题                                 | `status` | reward |   input | output |    合计 | `elapsedSec` | 来源                       |
+| ---------------------------------- | -------- | -----: | ------: | -----: | ------: | -----------: | -------------------------- |
+| `astropy__astropy-12907`           | done     |    0.0 |  11,892 |  8,827 |  20,719 |        155.5 | 复跑；正常跑完，verifier 0 |
+| `django__django-10097`             | done     |    1.0 |  36,818 | 11,294 |  48,112 |        294.9 | 复跑                       |
+| `matplotlib__matplotlib-13989`     | done     |    1.0 |  10,475 |  5,203 |  15,678 |        157.1 | 复跑                       |
+| `mwaskom__seaborn-3069`            | done     |    1.0 | 126,156 | 29,896 | 156,052 |        755.9 | 复跑                       |
+| `pallets__flask-5014`              | done     |    1.0 |  26,843 |  8,959 |  35,802 |        379.4 | 初跑                       |
+| `psf__requests-1142`               | done     |    1.0 |  18,220 |  6,927 |  25,147 |        180.4 | 复跑                       |
+| `pydata__xarray-2905`              | done     |    1.0 |  41,888 | 16,331 |  58,219 |        363.6 | 复跑                       |
+| `pylint-dev__pylint-4551`          | done     |    1.0 |  35,777 | 16,867 |  52,644 |        306.1 | 复跑                       |
+| `pytest-dev__pytest-10051`         | done     |    1.0 |  24,797 | 15,483 |  40,280 |        567.4 | 初跑                       |
+| `scikit-learn__scikit-learn-10297` | done     |    1.0 |  10,725 |  7,411 |  18,136 |        232.1 | 复跑                       |
+
+### 本轮条件与强制披露沿用
+
+1. **scaffold 成绩、pass@1、无 seed、x86 模拟、模型选型**：与下方首轮五条强制披露相同
+   （宿主 arm64、容器 `linux/amd64` 模拟；`k=1`；未固定 seed；`deepseek-v4-pro`）。
+2. **本轮修过的适配器问题**（commit `b2144807`）：v0.85.77 daemon 的 bearer token 认证（REST + WebSocket）；
+   新增 `stats`/`mode` 服务端帧按非计数帧处理避免 usage 重复计入；镜像已有依赖时跳过 apt；
+   `MIPHAM_BENCH_APT_PROXY` 仅用于 setup 的 apt 且安装后删除；`MIPHAM_BENCH_BINARY_LOCAL` /
+   `MIPHAM_BENCH_BINARY_URL`；setup 失败重试。
+3. **补跑条件**：`--agent-setup-timeout-multiplier 5`（默认 360 s → 1800 s）；首轮 Phase 1 固定
+   `MIPHAM_EXEC_TIMEOUT_SEC=840`、Phase 2 `2940`；Phase 1 五道零分题按各自 task.toml 的超时补跑
+   （`adaptive-rejection-sampler`/`build-pmars`/`build-cython-ext` 900 s、`circuit-fibsqrt` 3600 s、
+   `build-pov-ray` 12000 s），`chess-best-move` 与 `caffe-cifar-10` 仍按 840 s 复跑。二进制经本地镜像上传
+   （sha256 与 release 资产一致）。
+4. **网络边界**：宿主代理只用于 Harbor setup 的 apt 与镜像准备；**未注入题目容器内部**。因此 `caffe-cifar-10`
+   的题目内 `apt-get`/`git clone` 撞 502/慢、`adaptive-rejection-sampler` 安装 R 吃掉大部分 900 s 预算；
+   这些是本地网络/模拟环境限制，不是模型答错。
+5. **均值口径**：最终 `Mean` 是 10 题 harbor verifier reward 的均值（与 harbor `metrics.mean` 同口径）；
+   因补跑跨多个 job，它不是某个单次 `harbor run` 的 `metrics[0].mean`。
+
 ## 结论
 
 Phase 1（`terminal-bench@2.0`，10 题，`k=1`）跑完：harbor 建了 10 个 trial，
@@ -20,7 +87,7 @@ Phase 1（`terminal-bench@2.0`，10 题，`k=1`）跑完：harbor 建了 10 个 
 —— 8 题的 reward **全为 0.0**。8 题合计 **7,973,562 tokens**，是 50.5M 上限的 **15.79%**
 （上限一次都没有咬住）。
 
-- 结果文件：[`results/phase1-terminal-bench.json`](results/phase1-terminal-bench.json)
+- 结果文件：[`results/archive/phase1-terminal-bench-v0.81.7.json`](results/archive/phase1-terminal-bench-v0.81.7.json)
 - 逐条核对：[`results/README.md`](results/README.md)
 
 ## 一、复现命令
@@ -508,7 +575,7 @@ ceiling = 整轮美元预算 ÷ 最贵费率
 
 ⇒ **`23,145,750` 这个值的历史身份**：它当时是照 T16 的单题实测重推的，**按本条口径它本不该
 被施加**。**本轮不改数值、不回改任何已提交产物** —— `results/phase2-calibration.json`
-一个字不动，`results/phase2-swebench-verified.json` 里那次的 `ledger.ceiling` 也不动：
+一个字不动，`results/archive/phase2-swebench-verified-v0.81.7.json` 里那次的 `ledger.ceiling` 也不动：
 **它们是记录**。本条只定**往后各轮**的口径。
 
 **口径与题数无关。** 换成 20 题、换成别的基准，换算方式不变（仍是 `$ 预算 ÷ 最贵费率`）；
