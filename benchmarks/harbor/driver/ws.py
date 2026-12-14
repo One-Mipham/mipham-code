@@ -145,12 +145,15 @@ class WsConnection:
         path: str,
         *,
         timeout_sec: float | None = None,
+        token: str | None = None,
     ) -> "WsConnection":
         sock = socket.create_connection((host, port), timeout=timeout_sec)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
+        auth = f"Authorization: Bearer {token}\r\n" if token else ""
         request = (
             f"GET {path} HTTP/1.1\r\n"
             f"Host: {host}:{port}\r\n"
+            f"{auth}"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\n"

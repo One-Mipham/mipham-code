@@ -13,6 +13,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     responses: dict[tuple[str, str], tuple[int, dict]] = {}
     seen: list[tuple[str, str, dict | None]] = []
+    seen_headers: list[dict[str, str]] = []
 
     def _reply(self, status: int, body: dict) -> None:
         payload = json.dumps(body).encode("utf-8")
@@ -24,6 +25,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler's API
         _Handler.seen.append(("GET", self.path, None))
+        _Handler.seen_headers.append(dict(self.headers))
         status, body = _Handler.responses.get(
             ("GET", self.path), (404, {"ok": False, "error": "Not found"})
         )
@@ -34,6 +36,7 @@ class _Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8") if length else ""
         parsed = json.loads(raw) if raw else None
         _Handler.seen.append(("POST", self.path, parsed))
+        _Handler.seen_headers.append(dict(self.headers))
         status, body = _Handler.responses.get(
             ("POST", self.path), (404, {"ok": False, "error": "Not found"})
         )
@@ -47,6 +50,7 @@ class DaemonClientTest(unittest.TestCase):
     def setUp(self) -> None:
         _Handler.responses = {}
         _Handler.seen = []
+        _Handler.seen_headers = []
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -72,6 +76,25 @@ class DaemonClientTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             with self.assertRaises(client.DaemonError):
                 client.read_port(home, timeout_sec=0.3)
+
+    def test_read_token_returns_the_token_in_the_token_file(self):
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".mipham"))
+            with open(os.path.join(home, ".mipham", "daemon.token"), "w") as handle:
+                handle.write("a" * 64 + "\n")
+            self.assertEqual(client.read_token(home, timeout_sec=0.5), "a" * 64)
+
+    def test_read_token_gives_up_loudly(self):
+        with tempfile.TemporaryDirectory() as home:
+            with self.assertRaises(client.DaemonError):
+                client.read_token(home, timeout_sec=0.3)
+
+    def test_requests_carry_the_bearer_token(self):
+        # v0.85.77 requires the token from loopback too; without this header
+        # every REST call is a 401 and the task never starts.
+        _Handler.responses[("GET", "/api/v1/health")] = (200, {"ok": True, "pid": 7})
+        client.DaemonClient(self.port, "test-token").health()
+        self.assertEqual(_Handler.seen_headers[-1].get("Authorization"), "Bearer test-token")
 
     def test_create_session_sends_cwd_and_returns_the_id(self):
         path = "/api/v1/sessions"

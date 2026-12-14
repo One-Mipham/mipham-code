@@ -49,6 +49,27 @@ class ReduceMessageTest(unittest.TestCase):
         self.assertTrue(state.finished)
         self.assertEqual(state.last_error, "nope")
 
+    def test_stats_is_accepted_and_does_not_double_count_usage(self):
+        # v0.85.77 sends `stats` with cumulative usage buckets. The per-request
+        # `usage` frames are still the increments we sum; folding both would
+        # bill every token twice.
+        state = protocol.TurnState()
+        protocol.reduce_message(
+            state, '{"type":"usage","sessionId":"s","inputTokens":100,"outputTokens":20}'
+        )
+        protocol.reduce_message(
+            state,
+            '{"type":"stats","sessionId":"s","estimatedTokens":5,"usage":'
+            '{"inputTokens":100,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0}}',
+        )
+        self.assertEqual(state.input_tokens, 100)
+        self.assertEqual(state.output_tokens, 20)
+
+    def test_mode_frame_is_accepted(self):
+        state = protocol.TurnState()
+        protocol.reduce_message(state, '{"type":"mode","sessionId":"s","mode":"default"}')
+        self.assertEqual(state.total_tokens, 0)
+
     def test_unknown_type_is_loud(self):
         # Protocol drift must not be silently swallowed: a new server frame
         # that we ignore is a counter we never see.

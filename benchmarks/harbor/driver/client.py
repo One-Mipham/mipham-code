@@ -1,8 +1,9 @@
 """REST client for the Mipham daemon (spec §3.3 steps ②③⑤).
 
-Loopback needs no token (spec §3.4), so there is nothing to authenticate with
-here — ``/api/v1/health`` is unauthenticated by design (``auth.ts:87``) and the
-rest trusts a genuine loopback source address (``auth.ts:89-92``).
+The daemon requires a bearer token from every peer, loopback included: the peer
+address says *where* a request came from, not *who* sent it (``auth.ts``).
+Only ``/api/v1/health`` is unauthenticated. The token is the one the daemon
+writes under ``$HOME/.mipham/daemon.token`` at startup.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import urllib.error
 import urllib.request
 
 PORT_FILE_RELATIVE = os.path.join(".mipham", "daemon.port")
+TOKEN_FILE_RELATIVE = os.path.join(".mipham", "daemon.token")
 
 
 class DaemonError(Exception):
@@ -34,17 +36,42 @@ def read_port(home: str, timeout_sec: float = 30.0) -> int:
             time.sleep(0.2)
 
 
+def read_token(home: str, timeout_sec: float = 30.0) -> str:
+    """Wait for ``$HOME/.mipham/daemon.token`` and return it.
+
+    The daemon writes the file atomically at startup, so an empty read means
+    the write has not happened yet, not that auth is disabled.
+    """
+    path = os.path.join(home, TOKEN_FILE_RELATIVE)
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                token = handle.read().strip()
+            if token:
+                return token
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            raise DaemonError(f"no readable token file at {path} after {timeout_sec}s")
+        time.sleep(0.2)
+
+
 class DaemonClient:
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, token: str | None = None) -> None:
         self._base = f"http://127.0.0.1:{port}"
+        self._token = token
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
         request = urllib.request.Request(
             self._base + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=30) as response:

@@ -18,9 +18,26 @@ TASK_NOTIFICATION = "task_notification"
 DONE = "done"
 ERROR = "error"
 SESSION_STATE = "session_state"
+STATS = "stats"
+MODE = "mode"
 
+# `stats` and `mode` carry readings, not turn events. `stats.usage` is the
+# generation's *cumulative* buckets, while `usage` frames are per-request
+# increments — folding both would count every token twice, so `stats` is
+# deliberately non-counting here.
 SERVER_TYPES = frozenset(
-    {TEXT, TOOL_USE, TOOL_RESULT, USAGE, TASK_NOTIFICATION, DONE, ERROR, SESSION_STATE}
+    {
+        TEXT,
+        TOOL_USE,
+        TOOL_RESULT,
+        USAGE,
+        TASK_NOTIFICATION,
+        DONE,
+        ERROR,
+        SESSION_STATE,
+        STATS,
+        MODE,
+    }
 )
 
 

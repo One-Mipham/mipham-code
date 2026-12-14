@@ -152,7 +152,8 @@ def run() -> dict:
             return result
 
         port = client_module.read_port(env["HOME"])
-        daemon = client_module.DaemonClient(port)
+        token = client_module.read_token(env["HOME"])
+        daemon = client_module.DaemonClient(port, token)
         daemon.wait_until_ready()
 
         session_id = daemon.create_session(
@@ -177,7 +178,11 @@ def run() -> dict:
         # has by definition already blown the deadline: waking up then is the
         # deadline arriving late, not a healthy task being cut short.
         connection = ws.WsConnection.connect(
-            "127.0.0.1", port, f"/api/v1/sessions/{session_id}/stream", timeout_sec=deadline_sec
+            "127.0.0.1",
+            port,
+            f"/api/v1/sessions/{session_id}/stream",
+            timeout_sec=deadline_sec,
+            token=token,
         )
         daemon.prompt(session_id, prompt)
         result["status"] = "running"

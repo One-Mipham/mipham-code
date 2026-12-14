@@ -5,16 +5,20 @@ because the daemon binds loopback *inside* the container and a host-side Python
 process cannot reach it. One driver process per trial performs all seven steps
 of spec §3.3 (see ``driver/main.py`` for why they cannot be split).
 
-Auth is by source address alone — loopback needs no token (spec §3.4). The only
-credential is ``DEEPSEEK_API_KEY``, forwarded from the host environment through
-``--ae`` and never written to a file, a log, or the results.
+The daemon requires its bearer token from every peer, loopback included; the
+driver reads the one the daemon writes under ``$HOME/.mipham/daemon.token``.
+The only credential that crosses the host/container boundary is
+``DEEPSEEK_API_KEY``, forwarded from the host environment through ``--ae`` and
+never written to a file, a log, or the results.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
+import shlex
 import tempfile
 from pathlib import Path
 from typing import override
@@ -45,8 +49,9 @@ class MiphamCode(BaseInstalledAgent):
     options_model = MiphamCodeOptions
 
     _BINARY_URL = (
-        "https://github.com/One-Mipham/mipham-code/releases/download/v0.81.7/mipham-linux-x64"
+        "https://github.com/One-Mipham/mipham-code/releases/download/v0.85.77/mipham-linux-x64"
     )
+    _BINARY_URL_ENV = "MIPHAM_BENCH_BINARY_URL"
     _BINARY_PATH = "/tmp/mipham/mipham"
     _DRIVER_DIR = "/logs/agent/mipham-driver"
     _PROMPT_PATH = "/logs/agent/mipham-prompt.txt"
@@ -68,6 +73,17 @@ class MiphamCode(BaseInstalledAgent):
         return stdout.strip()
 
     @staticmethod
+    def binary_url() -> str:
+        """The pinned release URL, or a host-side mirror of the same bytes.
+
+        ``MIPHAM_BENCH_BINARY_URL`` exists for hosts where a 113 MB GitHub
+        download inside every trial's setup window is too slow or times out.
+        The mirror must serve the identical release artifact (verify sha256);
+        unset, the tagged release URL is used.
+        """
+        return os.environ.get(MiphamCode._BINARY_URL_ENV) or MiphamCode._BINARY_URL
+
+    @staticmethod
     def install_command() -> str:
         """The shell that fetches the prebuilt binary.
 
@@ -79,7 +95,7 @@ class MiphamCode(BaseInstalledAgent):
         return (
             "set -euo pipefail; "
             f"mkdir -p {Path(MiphamCode._BINARY_PATH).parent.as_posix()} && "
-            f"curl -fsSL {MiphamCode._BINARY_URL} -o {MiphamCode._BINARY_PATH} && "
+            f"curl -fsSL {MiphamCode.binary_url()} -o {MiphamCode._BINARY_PATH} && "
             f"chmod 0755 {MiphamCode._BINARY_PATH} && "
             f"{MiphamCode._BINARY_PATH} --version"
         )
@@ -137,13 +153,99 @@ class MiphamCode(BaseInstalledAgent):
             or "bypassPermissions",
         }
 
+    _APT_PROXY_ENV = "MIPHAM_BENCH_APT_PROXY"
+    _APT_PROXY_FILE = "/etc/apt/apt.conf.d/99mipham-bench-proxy"
+    _BINARY_LOCAL_ENV = "MIPHAM_BENCH_BINARY_LOCAL"
+    _DEPENDENCY_CHECK = (
+        "command -v curl >/dev/null 2>&1 && command -v bash >/dev/null 2>&1 && "
+        "command -v stdbuf >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && "
+        "test -s /etc/ssl/certs/ca-certificates.crt"
+    )
+
+    async def _system_dependencies_present(self, environment: BaseEnvironment) -> bool:
+        """True when curl/bash/stdbuf/python3 and a CA bundle already exist.
+
+        Harbor's ``ensure_system_dependencies`` always installs
+        ``ca-certificates`` (its spec sets ``always_install=True``), so it runs
+        ``apt-get`` even on images where everything is already present — and a
+        flaky apt path then costs the whole trial. Checking first skips apt on
+        those images entirely.
+        """
+        result = await environment.exec(command=self._DEPENDENCY_CHECK, user="root")
+        return result.return_code == 0
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(
-            environment,
-            ("curl", "bash", "ca_certificates", "coreutils", "python3"),
+        """Install the system packages the agent needs, then the binary.
+
+        ``MIPHAM_BENCH_APT_PROXY`` (host-side, e.g. ``http://host.docker.internal:7897``)
+        routes *apt only* through the host proxy for the duration of this step.
+        On hosts where archive.ubuntu.com is slow or unreachable this is what
+        lets setup finish; it is removed afterwards so the task itself sees the
+        pristine apt configuration. Model calls never use this proxy.
+        """
+        proxy = os.environ.get(self._APT_PROXY_ENV)
+        if not await self._system_dependencies_present(environment):
+            if proxy:
+                # Retries belong in the same file as the proxy: a flaky proxy
+                # answers 502 on one index and 200 on the next (observed), and
+                # harbor's apt-get invocation carries no retry option of its own.
+                lines = " ".join(
+                    shlex.quote(f"Acquire::{kind}::Proxy \"{proxy}\";")
+                    for kind in ("http", "https")
+                )
+                lines += " " + shlex.quote('Acquire::Retries "5";')
+                await self.exec_as_root(
+                    environment,
+                    command=f"printf '%s\\n' {lines} > {self._APT_PROXY_FILE}",
+                )
+            try:
+                # A flaky proxy can fail one whole apt run (observed 502 on a
+                # single index even with Acquire::Retries); re-running the step
+                # is cheap next to losing the trial to an install error.
+                for attempt in range(3):
+                    try:
+                        await self.ensure_system_dependencies(
+                            environment,
+                            ("curl", "bash", "ca_certificates", "coreutils", "python3"),
+                        )
+                        break
+                    except Exception:
+                        if attempt == 2:
+                            raise
+                        await asyncio.sleep(5)
+            finally:
+                if proxy:
+                    await self.exec_as_root(
+                        environment, command=f"rm -f {self._APT_PROXY_FILE}"
+                    )
+        # A local copy of the same artifact skips the slow in-container GitHub
+        # download: upload_file copies it straight into the container.
+        local_binary = os.environ.get(self._BINARY_LOCAL_ENV)
+        if local_binary:
+            await self.exec_as_agent(
+                environment,
+                command=f"mkdir -p {Path(self._BINARY_PATH).parent.as_posix()}",
+            )
+            await environment.upload_file(local_binary, self._BINARY_PATH)
+            await self.exec_as_agent(
+                environment,
+                command=(
+                    f"chmod 0755 {self._BINARY_PATH} && "
+                    f"{self._BINARY_PATH} --version"
+                ),
+            )
+            return
+        # The release binary sits on github.com, which is blocked from some
+        # hosts without the proxy; route only that download, same env var. A
+        # host-side mirror (MIPHAM_BENCH_BINARY_URL) must not be proxied.
+        needs_proxy = bool(proxy) and "github.com" in self.binary_url()
+        install_env = (
+            {"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy} if needs_proxy else None
         )
-        await self.exec_as_agent(environment, command=self.install_command())
+        await self.exec_as_agent(
+            environment, command=self.install_command(), env=install_env
+        )
 
     _DRIVER_MODULE = "benchmarks.harbor.driver"
     _LEDGER_ENV = "MIPHAM_BENCH_LEDGER"

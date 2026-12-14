@@ -47,6 +47,177 @@ class InstallCommandTest(unittest.TestCase):
         self.assertNotIn("install.sh", command)
 
 
+class InstallAptProxyTest(unittest.TestCase):
+    """The apt proxy is opt-in, used only for dependency install, and removed."""
+
+    def _install(self, proxy: str | None) -> list[tuple[str, object]]:
+        calls: list[tuple[str, object]] = []
+
+        class Probe(mipham_code.MiphamCode):
+            async def _system_dependencies_present(self, environment):
+                return False
+
+            async def exec_as_root(self, environment, command, env=None):
+                calls.append(("root", command))
+
+            async def ensure_system_dependencies(self, environment, dependencies):
+                calls.append(("deps", dependencies))
+
+            async def exec_as_agent(
+                self, environment, command, env=None, cwd=None, timeout_sec=None
+            ):
+                calls.append(("agent", (command, env)))
+
+        previous = os.environ.pop(mipham_code.MiphamCode._APT_PROXY_ENV, None)
+        if proxy is not None:
+            os.environ[mipham_code.MiphamCode._APT_PROXY_ENV] = proxy
+        try:
+            with tempfile.TemporaryDirectory() as logs:
+                agent = Probe(logs_dir=Path(logs), extra_env={})
+                asyncio.run(agent.install(object()))
+        finally:
+            os.environ.pop(mipham_code.MiphamCode._APT_PROXY_ENV, None)
+            if previous is not None:
+                os.environ[mipham_code.MiphamCode._APT_PROXY_ENV] = previous
+        return calls
+
+    def test_no_proxy_env_leaves_the_install_unchanged(self):
+        calls = self._install(None)
+        self.assertEqual([kind for kind, _ in calls], ["deps", "agent"])
+        self.assertIsNone(calls[1][1][1])
+
+    def test_the_proxy_wraps_only_the_dependency_step_and_is_removed(self):
+        calls = self._install("http://host.docker.internal:7897")
+        self.assertEqual([kind for kind, _ in calls], ["root", "deps", "root", "agent"])
+        self.assertIn("http://host.docker.internal:7897", calls[0][1])
+        self.assertIn("Acquire::http::Proxy", calls[0][1])
+        self.assertIn("rm -f", calls[2][1])
+        self.assertEqual(calls[1][1], ("curl", "bash", "ca_certificates", "coreutils", "python3"))
+        # The binary download also needs the proxy (github.com), same env var.
+        self.assertEqual(
+            calls[3][1][1],
+            {
+                "HTTP_PROXY": "http://host.docker.internal:7897",
+                "HTTPS_PROXY": "http://host.docker.internal:7897",
+            },
+        )
+
+    def test_present_dependencies_skip_apt_entirely(self):
+        calls: list[tuple[str, object]] = []
+
+        class Probe(mipham_code.MiphamCode):
+            async def _system_dependencies_present(self, environment):
+                return True
+
+            async def exec_as_root(self, environment, command, env=None):
+                calls.append(("root", command))
+
+            async def exec_as_agent(
+                self, environment, command, env=None, cwd=None, timeout_sec=None
+            ):
+                calls.append(("agent", (command, env)))
+
+        with tempfile.TemporaryDirectory() as logs:
+            agent = Probe(logs_dir=Path(logs), extra_env={})
+            asyncio.run(agent.install(object()))
+        self.assertEqual([kind for kind, _ in calls], ["agent"])
+
+    def test_a_transient_dependency_failure_is_retried(self):
+        calls: list[tuple[str, object]] = []
+
+        class Probe(mipham_code.MiphamCode):
+            attempts = 0
+
+            async def _system_dependencies_present(self, environment):
+                return False
+
+            async def exec_as_root(self, environment, command, env=None):
+                calls.append(("root", command))
+
+            async def ensure_system_dependencies(self, environment, dependencies):
+                Probe.attempts += 1
+                calls.append(("deps", dependencies))
+                if Probe.attempts == 1:
+                    raise RuntimeError("apt 502")
+
+            async def exec_as_agent(
+                self, environment, command, env=None, cwd=None, timeout_sec=None
+            ):
+                calls.append(("agent", command))
+
+        with mock.patch.object(mipham_code.asyncio, "sleep", new=lambda *_a: _async_noop()):
+            with tempfile.TemporaryDirectory() as logs:
+                agent = Probe(logs_dir=Path(logs), extra_env={})
+                asyncio.run(agent.install(object()))
+        self.assertEqual(Probe.attempts, 2)
+        self.assertEqual([kind for kind, _ in calls], ["deps", "deps", "agent"])
+
+
+async def _async_noop() -> None:
+    return None
+
+
+class BinaryUrlOverrideTest(unittest.TestCase):
+    def test_env_override_replaces_the_release_url(self):
+        previous = os.environ.pop(mipham_code.MiphamCode._BINARY_URL_ENV, None)
+        os.environ[mipham_code.MiphamCode._BINARY_URL_ENV] = (
+            "http://host.docker.internal:18080/mipham-linux-x64"
+        )
+        try:
+            self.assertIn(
+                "http://host.docker.internal:18080/mipham-linux-x64",
+                mipham_code.MiphamCode.install_command(),
+            )
+        finally:
+            os.environ.pop(mipham_code.MiphamCode._BINARY_URL_ENV, None)
+            if previous is not None:
+                os.environ[mipham_code.MiphamCode._BINARY_URL_ENV] = previous
+
+
+class LocalBinaryUploadTest(unittest.TestCase):
+    def test_local_binary_is_uploaded_instead_of_downloaded(self):
+        uploaded: list[tuple[str, str]] = []
+        calls: list[str] = []
+
+        class FakeEnvironment:
+            async def upload_file(self, source, target):
+                uploaded.append((str(source), target))
+
+        class Probe(mipham_code.MiphamCode):
+            async def _system_dependencies_present(self, environment):
+                return True
+
+            async def exec_as_agent(
+                self, environment, command, env=None, cwd=None, timeout_sec=None
+            ):
+                calls.append(command)
+
+        previous = os.environ.pop(mipham_code.MiphamCode._BINARY_LOCAL_ENV, None)
+        os.environ[mipham_code.MiphamCode._BINARY_LOCAL_ENV] = (
+            "/tmp/mipham-mirror/mipham-linux-x64"
+        )
+        try:
+            with tempfile.TemporaryDirectory() as logs:
+                asyncio.run(
+                    Probe(logs_dir=Path(logs), extra_env={}).install(FakeEnvironment())
+                )
+        finally:
+            os.environ.pop(mipham_code.MiphamCode._BINARY_LOCAL_ENV, None)
+            if previous is not None:
+                os.environ[mipham_code.MiphamCode._BINARY_LOCAL_ENV] = previous
+        self.assertEqual(
+            uploaded,
+            [
+                (
+                    "/tmp/mipham-mirror/mipham-linux-x64",
+                    mipham_code.MiphamCode._BINARY_PATH,
+                )
+            ],
+        )
+        self.assertIn("mkdir -p", calls[0])
+        self.assertFalse(any("curl" in command for command in calls))
+
+
 class DriverEnvContractTest(unittest.TestCase):
     """The one seam where two tasks must agree, checked where it is free.
 

@@ -180,7 +180,8 @@ class _RunHarness(unittest.TestCase):
             "client_module",
             types.SimpleNamespace(
                 read_port=lambda home, timeout_sec=30.0: self.daemon.port,
-                DaemonClient=lambda port: self.daemon,
+                read_token=lambda home, timeout_sec=30.0: "test-token",
+                DaemonClient=lambda port, token=None: self.daemon,
                 DaemonError=_FakeClientError,
             ),
         )
@@ -191,12 +192,13 @@ class _RunHarness(unittest.TestCase):
 
         class _WsConnection:
             @classmethod
-            def connect(cls, host, port, path, *, timeout_sec=None):
+            def connect(cls, host, port, path, *, timeout_sec=None, token=None):
                 harness.connect_args = {
                     "host": host,
                     "port": port,
                     "path": path,
                     "timeout_sec": timeout_sec,
+                    "token": token,
                 }
                 return harness.connection
 
@@ -306,6 +308,15 @@ class DaemonErrorFrameTest(_RunHarness):
         # No new status word: an errored turn is still a completed turn, and
         # `stopReason` plus `error` are what say how it ended.
         self.assertEqual(result["status"], "done")
+
+
+class AuthTokenTest(_RunHarness):
+    def test_the_daemon_token_reaches_the_websocket_handshake(self):
+        # The stream endpoint enforces the same token as REST. Reading it for
+        # REST but not forwarding it here would fail one step after the smoke
+        # that caught the first half of this bug.
+        main.run()
+        self.assertEqual(self.connect_args["token"], "test-token")
 
 
 class ConnectionTimeoutTest(_RunHarness):
