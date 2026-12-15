@@ -3,6 +3,22 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.79 (2026-12-15)
+
+- Version sync with Mipham Code CLI 0.85.79
+- Fixed: Bash allow rules no longer cover inner commands run through `xargs`
+  (`Bash(rm:*)` / `Bash(sed:*)` do not match `xargs rm` / `xargs sed`); naming
+  `xargs` in the rule itself still works.
+- Fixed: sub-agents now inherit the parent session's allow and ask permission
+  rules (previously only deny rules).
+- Fixed: an MCP `tools/list_changed` notification received while the initial
+  `tools/list` request is still in flight is queued and drained after connect
+  instead of being dropped.
+- Fixed: `Memory write` refuses to overwrite an existing file until it has been
+  read in the same session (new files are unaffected).
+- Fixed: stream idle timeout accepts an absolute override via
+  `MIPHAM_STREAM_IDLE_TIMEOUT_MS` (invalid or non-positive values are ignored).
+
 ## 0.85.78 (2026-12-15)
 
 - Version sync with Mipham Code CLI 0.85.78

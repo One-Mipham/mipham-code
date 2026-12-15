@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.79] — 2026-12-15
+
+### Fixed
+
+- **Bash allow 规则不再覆盖 `xargs` 内的命令** —— `Bash(rm:*)` / `Bash(sed:*)` 不再放行
+  `xargs rm` / `xargs sed`；规则本身点名 `xargs` 时仍可匹配。
+- **子代理继承父会话的 allow / ask 权限规则** —— 此前只继承 deny 规则，`ask` 约束与允许
+  规则在下一跳消失。
+- **MCP 连接期到达的 `tools/list_changed` 不再丢失** —— 初始 `tools/list` 在途时收到通知
+  会排队，连接建立后立即补刷工具清单。
+- **`Memory write` 覆盖已存在文件前须先在本会话 `read` 过** —— 未读即拒；写入新文件不受限。
+- **流式空闲超时支持 `MIPHAM_STREAM_IDLE_TIMEOUT_MS` 绝对覆盖** —— 优先于按 effort 缩放的
+  默认值，非法或非正数忽略。
+
 ## [0.85.78] — 2026-12-15
 
 ### Fixed
