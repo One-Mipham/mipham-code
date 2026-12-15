@@ -45,7 +45,7 @@ export const memoryTool: ToolDefinition = {
     },
     required: ['action'],
   },
-  async execute(params, _ctx) {
+  async execute(params, ctx) {
     const action = params.action as string
     mkdirSync(MEMORY_DIR, { recursive: true })
 
@@ -79,13 +79,28 @@ export const memoryTool: ToolDefinition = {
     if (action === 'read') {
       if (!existsSync(filePath))
         return { success: false, content: '', error: `Memory "${name}" not found` }
+      ctx.readFiles?.add(filePath)
       return { success: true, content: readFileSync(filePath, 'utf-8') }
     }
 
     if (action === 'write') {
+      // Overwriting a memory the model has not read this session can erase
+      // content it never saw (CC 2.1.347-023). Same fail-closed rule as Write:
+      // no tracking means "not read" unless the file is new.
+      if (existsSync(filePath) && !ctx.readFiles?.has(filePath)) {
+        return {
+          success: false,
+          content: '',
+          error:
+            `Memory "${name}" already exists and has not been read this session — ` +
+            `read it first (Memory read) so you do not overwrite content you have not seen.`,
+        }
+      }
       const body = formatMemory(name, params.content as string)
       // 与 MemoryManager 写的是同一批 .md：两侧都走原子写，权限语义保持一致。
       atomicWriteFileSync(filePath, body, { mode: 0o644 })
+      ctx.readFiles?.add(filePath)
+      ctx.readFilesComplete?.add(filePath)
       return { success: true, content: `Memory "${name}" written` }
     }
 

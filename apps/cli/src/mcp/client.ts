@@ -382,7 +382,16 @@ export class McpClient {
    */
   private scheduleToolsRefresh(name: string): void {
     const connection = this.connections.get(name)
-    if (!connection || connection.status !== 'connected') return
+    if (!connection) return
+    if (connection.status === 'connecting') {
+      // The initial `tools/list` is still in flight. Dropping the notification
+      // here lost every change that landed while the first list loaded — the
+      // session kept the stale tool list until reload (CC 2.1.347-019). Remember
+      // it; connectOnce drains this once the initial list has landed.
+      connection.toolsRefreshQueued = true
+      return
+    }
+    if (connection.status !== 'connected') return
 
     if (connection.toolsRefreshInFlight) {
       // Don't drop a change that landed during the round trip — queue one more.
@@ -640,6 +649,13 @@ export class McpClient {
         // caller registered zero tools and nothing re-emitted when the list
         // landed. The `connecting` promise covers this window instead.
         connection.status = 'connected'
+        // A `tools/list_changed` that arrived while the first list was loading
+        // was queued by scheduleToolsRefresh; drain it now against the live
+        // connection (CC 2.1.347-019).
+        if (connection.toolsRefreshQueued) {
+          connection.toolsRefreshQueued = false
+          void this.runToolsRefresh(config.name)
+        }
       })
       if (plan.resolved) {
         this.npxCacheReporter?.({

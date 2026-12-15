@@ -497,10 +497,32 @@ describe('Memory tool execution', () => {
     expect(result.error).toContain('Unknown action')
   })
 
-  it('overwrites existing memory', async () => {
-    await memoryTool.execute({ action: 'write', name: 'overwrite', content: 'original' }, ctx)
-    await memoryTool.execute({ action: 'write', name: 'overwrite', content: 'updated' }, ctx)
-    const result = await memoryTool.execute({ action: 'read', name: 'overwrite' }, ctx)
+  it('refuses to overwrite an existing memory that was not read this session', async () => {
+    const freshCtx: ToolContext = { ...ctx, readFiles: new Set() }
+    await memoryTool.execute({ action: 'write', name: 'overwrite', content: 'original' }, freshCtx)
+    // Simulate a second session (new tracker) that never read the memory.
+    const secondCtx: ToolContext = { ...ctx, readFiles: new Set() }
+    const refused = await memoryTool.execute(
+      { action: 'write', name: 'overwrite', content: 'updated' },
+      secondCtx,
+    )
+    expect(refused.success).toBe(false)
+    expect(refused.error).toContain('has not been read')
+
+    const check = await memoryTool.execute({ action: 'read', name: 'overwrite' }, secondCtx)
+    expect(check.content).toContain('original')
+  })
+
+  it('overwrites existing memory after it was read', async () => {
+    const freshCtx: ToolContext = { ...ctx, readFiles: new Set() }
+    await memoryTool.execute({ action: 'write', name: 'overwrite', content: 'original' }, freshCtx)
+    await memoryTool.execute({ action: 'read', name: 'overwrite' }, freshCtx)
+    const updated = await memoryTool.execute(
+      { action: 'write', name: 'overwrite', content: 'updated' },
+      freshCtx,
+    )
+    expect(updated.success).toBe(true)
+    const result = await memoryTool.execute({ action: 'read', name: 'overwrite' }, freshCtx)
     expect(result.content).toContain('updated')
   })
 })

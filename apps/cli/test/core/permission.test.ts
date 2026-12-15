@@ -815,6 +815,38 @@ describe('PermissionSystem', () => {
     })
   })
 
+  describe('sub-agent inherits allow and ask rules (CC 2.1.347-016)', () => {
+    it('a parent WebFetch allow rule covers the page read through a sub-agent', () => {
+      const ps = new PermissionSystem('default')
+      const webFetch = makeTool('WebFetch', 'ask', 'network')
+      ps.allow('WebFetch')
+      expect(ps.check(webFetch, {})).toBe('bypass')
+
+      const sub = ps.createSubAgentPermission('default')
+      expect(sub.check(webFetch, {})).toBe('bypass')
+    })
+
+    it('a parent ask rule keeps asking inside the sub-agent', () => {
+      const ps = new PermissionSystem('acceptEdits')
+      const bash = makeTool('Bash', 'ask', 'exec')
+      ps.ask('Bash(rm:*)')
+      expect(ps.check(bash, { command: 'rm -rf build' })).toBe('ask')
+
+      const sub = ps.createSubAgentPermission('inherit')
+      expect(sub.check(bash, { command: 'rm -rf build' })).toBe('ask')
+    })
+
+    it('deny still outranks an inherited allow rule', () => {
+      const ps = new PermissionSystem('default')
+      ps.allow('Bash(git:*)')
+      ps.deny('Bash(git push:*)')
+      const sub = ps.createSubAgentPermission('inherit')
+      const bash = makeTool('Bash', 'ask', 'exec')
+      expect(sub.check(bash, { command: 'git status' })).toBe('bypass')
+      expect(sub.check(bash, { command: 'git push origin main' })).toBe('ask')
+    })
+  })
+
   // A rule added mid-session must take effect for a tool+input pair that was
   // already checked — otherwise `/permissions allow X` writes settings.json and
   // silently does nothing until restart.

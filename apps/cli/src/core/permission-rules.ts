@@ -862,12 +862,15 @@ function effectiveCommand(tokens: string[]): {
   base: string
   args: string[]
   payload: string | null
+  wrappers: string[]
 } {
   let i = 0
   let payload: string | null = null
+  const wrappers: string[] = []
   while (i < tokens.length) {
     const name = (tokens[i] || '').split('/').pop() || ''
     if (!PREFIX_COMMANDS.has(name)) break
+    wrappers.push(name)
     i++ // skip the wrapper
     while (i < tokens.length && tokens[i]!.startsWith('-')) {
       const opt = tokens[i]!
@@ -903,10 +906,21 @@ function effectiveCommand(tokens: string[]): {
       payload = stripQuotes(tokens.slice(i).join(' '))
     }
   }
-  if (i >= tokens.length) return { base: '', args: [], payload }
+  if (i >= tokens.length) return { base: '', args: [], payload, wrappers }
   const base = (tokens[i] || '').split('/').pop() || ''
   if (payload === null && SHELL_COMMANDS.has(base)) payload = shellPayload(tokens, i)
-  return { base, args: tokens.slice(i + 1), payload }
+  return { base, args: tokens.slice(i + 1), payload, wrappers }
+}
+
+/**
+ * True when a wrapper chain in the segment includes `xargs` — the one prefix
+ * command whose arguments for the inner program come from stdin rather than
+ * from the command text an allow rule matched (CC 2.1.347-064).
+ */
+function runsViaXargs(segment: string): boolean {
+  const tokens = stripLeadingShellNoise(segment).split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return false
+  return effectiveCommand(tokens).wrappers.includes('xargs')
 }
 
 /**
@@ -1381,10 +1395,17 @@ export function matchBashRule(
       // let benign prefixes match, and letting them carry a stripped
       // `--exec-path=…` past this guard would turn the fix into a bypass.
       if (segmentMode === 'all' && embedsForeignCommand(group.raw)) return false
+      // `xargs` supplies its program's arguments from stdin, so a grant naming
+      // the inner program (`Bash(rm:*)`, `Bash(sed:*)`) would authorize a
+      // command whose operands never appear in the text the rule matched. Only
+      // the segment as written may satisfy an allow rule here — a rule that
+      // names `xargs` itself still matches it (CC 2.1.347-064).
+      const variants =
+        segmentMode === 'all' && runsViaXargs(group.raw) ? [group.raw] : group.variants
       // The variants are alternative readings of *this* command — any one of
       // them matching is enough. (Across segments the caller still applies
       // 'all' / 'any'; this is the within-segment OR.)
-      return group.variants.some(
+      return variants.some(
         (seg) => (!boundary || boundary.test(seg)) && wildcardMatch(subPattern!, seg),
       )
     })

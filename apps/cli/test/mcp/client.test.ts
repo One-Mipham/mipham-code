@@ -596,6 +596,51 @@ describe('McpClient', () => {
     it('ignores a notification for an unknown server', () => {
       expect(() => McpClient.getInstance().onToolsChanged('nope')).not.toThrow()
     })
+
+    it('does not lose a tools/list_changed that lands during the initial connect', async () => {
+      let listCalls = 0
+      const client = McpClient.getInstance()
+      const reply = (id: unknown, result: unknown) =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string }
+        if (body.method === 'initialize') {
+          return reply(body.id, {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: 'race-mock', version: '1.0.0' },
+          })
+        }
+        if (body.method === 'tools/list') {
+          listCalls++
+          if (listCalls === 1) {
+            // The server changed its list while the first list was in flight.
+            client.onToolsChanged('race')
+          }
+          return reply(body.id, {
+            tools: [
+              {
+                name: listCalls === 1 ? 'stale_tool' : 'fresh_tool',
+                description: '',
+                inputSchema: {},
+              },
+            ],
+          })
+        }
+        return new Response('', { status: 202 })
+      })
+      try {
+        await client.connect({ name: 'race', url: 'http://localhost:8011/mcp' })
+        await settle(200)
+        expect(listCalls).toBe(2)
+        expect(client.getConnection('race')?.tools.map((t) => t.name)).toEqual(['fresh_tool'])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
   })
 
   describe('liveness', () => {

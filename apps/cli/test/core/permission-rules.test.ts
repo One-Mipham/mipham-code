@@ -411,6 +411,38 @@ describe('matchBashRule — prefix wrapper commands do not bypass Read/Write/Edi
   })
 })
 
+describe('matchBashRule — xargs-supplied arguments are not covered by an allow rule', () => {
+  // CC 2.1.347-064: `xargs` feeds its program arguments from stdin, so the
+  // command text the rule matched (`rm`) is not the command that will run.
+  it('does not let Bash(rm:*) / Bash(sed:*) cover the program xargs runs', () => {
+    expect(matchBashRule('Bash(rm:*)', 'Bash', { command: 'xargs rm -rf build' }, 'all')).toBe(
+      false,
+    )
+    expect(matchBashRule('Bash(sed:*)', 'Bash', { command: 'xargs sed -i s/a/b/ f' }, 'all')).toBe(
+      false,
+    )
+    expect(matchBashRule('Bash(rm:*)', 'Bash', { command: 'sudo xargs rm -rf build' }, 'all')).toBe(
+      false,
+    )
+  })
+
+  it('a rule that names xargs itself still grants it', () => {
+    expect(matchBashRule('Bash(xargs:*)', 'Bash', { command: 'xargs rm -rf build' }, 'all')).toBe(
+      true,
+    )
+  })
+
+  it('plain rm stays covered (positive control)', () => {
+    expect(matchBashRule('Bash(rm:*)', 'Bash', { command: 'rm -rf node_modules' }, 'all')).toBe(
+      true,
+    )
+  })
+
+  it('deny/ask keeps the wide reading (unchanged)', () => {
+    expect(matchBashRule('Bash(rm:*)', 'Bash', { command: 'xargs rm -rf build' }, 'any')).toBe(true)
+  })
+})
+
 describe('matchBashRule — attached-wildcard allow rules stop at the word boundary', () => {
   it('Bash(ls*) grants ls but not lsof', () => {
     // `^ls.*$` also matched `lsof -i -P` — an allow rule handed over every

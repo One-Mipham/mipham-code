@@ -34,6 +34,32 @@ describe('streamIdleTimeoutMs', () => {
       )
     }
   })
+
+  it('honours MIPHAM_STREAM_IDLE_TIMEOUT_MS as an absolute override', () => {
+    const prev = process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS
+    try {
+      process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS = '300000'
+      expect(streamIdleTimeoutMs()).toBe(300_000)
+      // Absolute: the effort multiplier does not stack on top of it.
+      expect(streamIdleTimeoutMs('max')).toBe(300_000)
+    } finally {
+      if (prev === undefined) delete process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS
+      else process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS = prev
+    }
+  })
+
+  it('ignores malformed or non-positive overrides', () => {
+    const prev = process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS
+    try {
+      for (const bad of ['abc', '0', '-5', '']) {
+        process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS = bad
+        expect(streamIdleTimeoutMs(), bad).toBe(STREAM_IDLE_TIMEOUT_BASE_MS)
+      }
+    } finally {
+      if (prev === undefined) delete process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS
+      else process.env.MIPHAM_STREAM_IDLE_TIMEOUT_MS = prev
+    }
+  })
 })
 
 describe('retryDelayMs', () => {

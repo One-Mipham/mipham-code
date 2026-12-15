@@ -28,9 +28,9 @@ prompt-exclude-header: true
 > **仓库**: One-Mipham/mipham-code
 > **公司**: One Mipham Corporation | 品牌: MiphamAI
 > **产品**: 多模型开源智能编程终端
-> **版本**: 2.95.29
-> **最后更新**: 2026-12-15 — **0.85.78 发布：Harbor adapter 适配 v0.85.77 + 同题复跑成绩更新（2.95.29）** —— `benchmarks/harbor/` 适配器接入 daemon bearer token 鉴权与 `stats`/`mode` 帧（不再误计为 usage），新增 `MIPHAM_BENCH_BINARY_URL/LOCAL` 与 apt 代理覆盖，124 个 benchmark Python 测试全绿；同题复跑 10+10 题：Terminal-Bench Mean **0.600**（6/10，v0.81.7 为 0.200）、SWE-bench Verified Mean **0.900**（9/10）；结果与披露进 `benchmarks/README.md` / `benchmarks/results/README.md`。CLI 套件不变 6,754（6,749 passed + 5 skipped / 518 文件），命令 152。**发布读数（2026-12-15）**：主干 CI `49395634456` **10/10**（head `e5b7dd72`）→ GPG tag **`v0.85.78`** → `e5b7dd72`（tag 对象 `26f12ff8`、GitHub `verified: true`）→ release `49396272114` **9/9**（6 资产、非 draft、`published_at 2026-12-14T21:45:08Z`：DMG 2,268,260 B / JetBrains zip 1,648,631 B）；JetBrains 发布 `21:27:39Z`；npm `latest` = 0.85.78、`time` = `2026-12-14T21:32:06.858Z`、250 → **251** 版、unpacked 6,364,150 B / 426 文件、shasum `9c9dae51…`；`.vsix` **104,457 B** / sha256 `055c790b…` / **10** 文件 / 包内 `0.85.78`（**已上架 Marketplace**：`2026-12-14T22:48:24.55Z` validated、公开页 `Version` = 0.85.78）；两站已部署：`websites` `aa2a067`（两站 package-info 0.85.78、bench 卡片按分数降序：SWE-bench 0.900 → Terminal-Bench 0.600）、国内 `deploy-cn.sh` `Commit: aa2a067`、HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_Es8cBzPR53bkPtAN9jx6KdzdTx4y` READY、`▲ Aliased https://mipham.ai`、HTTP 200；复核两站 `/mipham-code` 各 3×0.85.78 / 2×0.85.77（0.85.77 为跑分版本披露）、SWE-bench 卡片在 Terminal-Bench 之前（Mean 0.900 / 0.600）。
-> **前一条（2.95.28）**: 2026-12-13 — **0.85.77 发布：CRSI 失败路由（2.95.28）** —— 新增 `core/failure-routing.ts`：把批准回执里的失败构成按确定性优先级路由成三态（`harness-fixable`：答错下降且已见题数不降；`model-bound`：答错与截断都不变、已见>0；`instrument`：任一臂测不准或截断未减少），借 CoEvo-RSI 双信号但去掉「可训练模型」这个前提；`formatFailureRouting` 在 `formatPendingComposition` 追加 `📍 路由` 一行，`nullModelGate` 经 pending manifest 落盘才能触发空模型让位；prose 提案回执在 `model-bound` 时给 `⚠️ 建议人工 reject`（report-only：不改 verdict、不进台账、不拦合并；`approvalBlockReason` 不读路由字段）。修复：截断减少而答错不变不再判 `model-bound`；缺构成回执改 inline snapshot 逐字锁。套件 6,729 → **6,754**（6,749 passed + 5 skipped / 518 文件），命令 152。**发布读数（2026-12-13）**：主干 CI `49092697726` **10/10**（head `3d3cede0`）→ GPG tag **`v0.85.77`** → `3d3cede0` → release `49092748880` **9/9**（6 资产、非 draft、`published_at 09:32:21Z`：DMG 2,268,266 B / JetBrains zip 1,648,633 B）；npm `latest` = 0.85.77、`time` = `09:34:13.216Z`、249 → **250** 版、unpacked 6,364,150 B / 426 文件、shasum `1c8853e1…`；`.vsix` **104,269 B** / sha256 `890742b6…` / 包内 `0.85.77`（**已上架 Marketplace**：`2026-12-13T09:41:47.947Z` validated）；两站已部署：`websites` `4d09bb6`（两站 package-info 0.85.77 / 6754）、国内 `Commit: 4d09bb6`、网站 HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_LNaU5Wkh9fx9UGJfunNybhnqgkvW` READY、HTTP 200；复核两站各 **3×0.85.77 / 0×0.85.76、2×6754 / 0×6729**（94,750 / 87,887 B）。
+> **版本**: 2.95.30
+> **最后更新**: 2026-12-15 — **CC 2.1.347 对标：5 项修复（2.95.30）** —— ① Bash allow 规则不再覆盖 `xargs` 跑的内层命令（`Bash(rm:*)` / `Bash(sed:*)` 对 `xargs rm` / `xargs sed` 不再放行；规则点名 `xargs` 本身仍可）；② 子代理继承父会话的 **allow / ask 规则**（此前只带 deny，`WebFetch` allow 不覆盖子代理读的页面，`ask` 规则的约束也在下一跳消失）；③ MCP 初始 `tools/list` 在途时到达的 `tools/list_changed` 不再丢失（连接期入队、连上后排空）；④ `Memory write` 覆盖已存在文件前必须先在本会话 `read` 过（未读即拒，新文件不受限）；⑤ 流式空闲超时支持 `MIPHAM_STREAM_IDLE_TIMEOUT_MS` 绝对覆盖（非法值忽略）。套件 6,754 → **6,765**（6,760 passed + 5 skipped / 518 文件），0 失败；命令 152。
+> **前一条（2.95.29）**: 2026-12-15 — **0.85.78 发布：Harbor adapter 适配 v0.85.77 + 同题复跑成绩更新（2.95.29）** —— `benchmarks/harbor/` 适配器接入 daemon bearer token 鉴权与 `stats`/`mode` 帧（不再误计为 usage），新增 `MIPHAM_BENCH_BINARY_URL/LOCAL` 与 apt 代理覆盖，124 个 benchmark Python 测试全绿；同题复跑 10+10 题：Terminal-Bench Mean **0.600**（6/10，v0.81.7 为 0.200）、SWE-bench Verified Mean **0.900**（9/10）；结果与披露进 `benchmarks/README.md` / `benchmarks/results/README.md`。CLI 套件不变 6,754（6,749 passed + 5 skipped / 518 文件），命令 152。**发布读数（2026-12-15）**：主干 CI `49395634456` **10/10**（head `e5b7dd72`）→ GPG tag **`v0.85.78`** → `e5b7dd72`（tag 对象 `26f12ff8`、GitHub `verified: true`）→ release `49396272114` **9/9**（6 资产、非 draft、`published_at 2026-12-14T21:45:08Z`：DMG 2,268,260 B / JetBrains zip 1,648,631 B）；JetBrains 发布 `21:27:39Z`；npm `latest` = 0.85.78、`time` = `2026-12-14T21:32:06.858Z`、250 → **251** 版、unpacked 6,364,150 B / 426 文件、shasum `9c9dae51…`；`.vsix` **104,457 B** / sha256 `055c790b…` / **10** 文件 / 包内 `0.85.78`（**已上架 Marketplace**：`2026-12-14T22:48:24.55Z` validated、公开页 `Version` = 0.85.78）；两站已部署：`websites` `aa2a067`（两站 package-info 0.85.78、bench 卡片按分数降序：SWE-bench 0.900 → Terminal-Bench 0.600）、国内 `deploy-cn.sh` `Commit: aa2a067`、HTTP 200（Engine 网关 000000 为服务器既有状态）、国际 `dpl_Es8cBzPR53bkPtAN9jx6KdzdTx4y` READY、`▲ Aliased https://mipham.ai`、HTTP 200；复核两站 `/mipham-code` 各 3×0.85.78 / 2×0.85.77（0.85.77 为跑分版本披露）、SWE-bench 卡片在 Terminal-Bench 之前（Mean 0.900 / 0.600）。
 > **维护人**: One Mipham Corporation 技术委员会
 
 ---
@@ -74,7 +74,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 
 - **激活行为闸** — `core/crsi-activation.ts`：每条受管理规则必须有一份真实工具参数样本能在 `match` 上命中；缺样本（新增规则忘配）、样本不命中（规则事实休眠）、样本指向不存在的规则（改名孤儿）都由 `test/integrity/crsi-activation.test.ts` 判红。只回答「会不会被选中」，不改规则行为
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose|--crossover|--explore]|prose-clear|lessons|review [--confirm <序号|all>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：6,754 测试（6,749 passed + 5 skipped，518 文件）
+  测试：6,765 测试（6,760 passed + 5 skipped，518 文件）
 
 ---
 
@@ -112,7 +112,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 518 个测试文件，6754 个测试
+│   │   ├── test/               # 518 个测试文件，6765 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -138,7 +138,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（6754 个测试）
+pnpm test         # vitest run（6765 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -349,14 +349,14 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 158     | 2676     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 45      | 831      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 158     | 2683     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 45      | 832      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 365      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 67      | 740      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 193      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 16      | 149      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
-| providers       | 15      | 238      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
-| mcp             | 17      | 238      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
+| providers       | 15      | 240      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
+| mcp             | 17      | 239      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | lsp             | 4       | 21       | protocol / config / client / auto（`Diagnostics` 工具 + 写后自动注入）                                                                                                                                                               |
 | vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
@@ -372,7 +372,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 27      | 182      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **518** | **6754** | 0 失败（6,749 passed + 5 skipped，518 文件）                                                                                                                                                                                         |
+| **合计**        | **518** | **6765** | 0 失败（6,760 passed + 5 skipped，518 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

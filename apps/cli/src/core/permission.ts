@@ -442,6 +442,18 @@ export class PermissionSystem {
       subPerm.deny(denyEntry.pattern)
     }
 
+    // Ask and allow rules travel with the session too. Deny-only propagation
+    // used to leave a sub-agent with the parent's bans but none of its grants
+    // (`WebFetch` allow rules stopped covering pages read through a sub-agent,
+    // and an `ask` rule's protection vanished one hop down) (CC 2.1.347-016).
+    // Re-added through the same compile path so rule warnings travel too.
+    for (const askEntry of this.askRules) {
+      subPerm.ask(askEntry.pattern)
+    }
+    for (const allowEntry of this.allowRules) {
+      subPerm.allow(allowEntry.pattern)
+    }
+
     // The classifier travels with the `auto` mode, not with the agent: a sub-agent
     // gets it exactly when its *resolved* mode is `auto`, and not otherwise. That
     // makes the two natural ways in behave consistently — an agent that names `auto`

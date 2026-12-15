@@ -370,8 +370,24 @@ const EFFORT_TIMEOUT_MULTIPLIER: Record<string, number> = {
   max: 4,
 }
 
+/**
+ * Environment override for the streaming idle budget, in milliseconds.
+ *
+ * A self-hosted gateway or a slow reasoning model can legitimately stay silent
+ * longer than the effort-scaled default; raising this is the escape hatch
+ * (CC 2.1.347-075). A positive finite value wins over the base and the effort
+ * multiplier; malformed or non-positive values are ignored so a typo cannot
+ * disable the stall guard.
+ */
+export const STREAM_IDLE_TIMEOUT_ENV = 'MIPHAM_STREAM_IDLE_TIMEOUT_MS'
+
 /** Compute the streaming idle timeout for a given reasoning-effort level. */
 export function streamIdleTimeoutMs(effort?: string): number {
+  const raw = process.env[STREAM_IDLE_TIMEOUT_ENV]
+  if (raw !== undefined && raw.trim() !== '') {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
   const multiplier = effort ? (EFFORT_TIMEOUT_MULTIPLIER[effort] ?? 1) : 1
   return STREAM_IDLE_TIMEOUT_BASE_MS * multiplier
 }
