@@ -22,6 +22,8 @@ import {
   renderProblemHistory,
   fixedSummary,
   brokenSummary,
+  attributionVerdict,
+  attributionSummary,
   measurementTaxSummary,
   formatTaxPerImproved,
   wilsonInterval,
@@ -2238,5 +2240,68 @@ describe('SIM 出处：任务电池 digest / 判题器版本进记录与设置�
     expect(lines[2]).toContain('2026-12-01')
     expect(lines[3]).toContain('2026-12-02')
     expect(lines[3]).toContain('⚠️ 异设置：判题器')
+  })
+})
+
+// 改变证据归因（Harness² arXiv 2610.14224，只读）：按逐题两臂读数分类。
+describe('attributionVerdict / attributionSummary（Harness² 证据归因，只读）', () => {
+  const rec = (
+    id: string,
+    fixedTasks: string[] | undefined,
+    brokenTasks: string[] | undefined,
+  ): ImprovementRecord => ({
+    id,
+    timestamp: '2026-12-16T00:00:00Z',
+    skillName: 's',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(fixedTasks !== undefined ? { fixedTasks } : {}),
+    ...(brokenTasks !== undefined ? { brokenTasks } : {}),
+  })
+
+  it('缺任一逐题集 ⇒ null（未归因，不是 no-observed-effect）', () => {
+    expect(attributionVerdict(rec('a', undefined, []))).toBeNull()
+    expect(attributionVerdict(rec('b', [], undefined))).toBeNull()
+    expect(attributionVerdict(rec('c', undefined, undefined))).toBeNull()
+  })
+
+  it('按修好/弄坏两集分类：helped / hurt / mixed / no-observed-effect', () => {
+    expect(attributionVerdict(rec('a', ['x'], []))).toBe('helped')
+    expect(attributionVerdict(rec('b', [], ['y']))).toBe('hurt')
+    expect(attributionVerdict(rec('c', ['x'], ['y']))).toBe('mixed')
+    expect(attributionVerdict(rec('d', [], []))).toBe('no-observed-effect')
+  })
+
+  it('汇总把未测单列，不折叠进 no-observed-effect', () => {
+    const s = attributionSummary([
+      rec('a', ['x'], []),
+      rec('b', [], ['y']),
+      rec('c', ['x'], ['y']),
+      rec('d', [], []),
+      rec('e', undefined, undefined),
+    ])
+    expect(s).toEqual({
+      helped: 1,
+      hurt: 1,
+      mixed: 1,
+      noObservedEffect: 1,
+      unmeasured: 1,
+    })
+  })
+
+  it('空台账 ⇒ 全零', () => {
+    expect(attributionSummary([])).toEqual({
+      helped: 0,
+      hurt: 0,
+      mixed: 0,
+      noObservedEffect: 0,
+      unmeasured: 0,
+    })
   })
 })

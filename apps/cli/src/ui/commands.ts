@@ -126,6 +126,7 @@ import {
   groupImprovementsByProblem,
   fixedSummary,
   brokenSummary,
+  attributionSummary,
   renderSimBlock,
   renderProblemHistory,
   SIM_MAX_ATTEMPTS,
@@ -1507,6 +1508,22 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
         (bx.noInterval > 0 ? `（${bx.noInterval} 条只有回归集）` : ''),
     )
     if (bx.noBroken > 0) lines.push(`另有 ${bx.noBroken} 条旧记录没有逐题计数（缺席 ≠ 零回归）`)
+  }
+
+  // ── 改变证据归因（Harness²）：逐条按执行结果归类，只读、不进任何门禁 ──
+  const attr = attributionSummary(records)
+  const attributed = attr.helped + attr.hurt + attr.mixed + attr.noObservedEffect
+  lines.push('', '### 改变证据归因（Harness²，只读）')
+  if (attributed === 0) {
+    lines.push(`暂无可归因记录（${attr.unmeasured} 条缺逐题两臂读数 —— 缺席 ≠ 无观测效果）。`)
+  } else {
+    lines.push(
+      `helped ${attr.helped} · hurt ${attr.hurt} · mixed ${attr.mixed} · no-observed-effect ${attr.noObservedEffect}` +
+        `（另有 ${attr.unmeasured} 条缺逐题两臂读数，未归因）`,
+    )
+    lines.push(
+      '只读：mixed = 同一次改动既修好又弄坏题；单文件提案无法判断多组件混杂（不冒充 confounded）。',
+    )
   }
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──

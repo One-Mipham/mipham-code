@@ -383,7 +383,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.6.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.7.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -400,6 +400,22 @@ describe('生成提示词内联常驻教训', () => {
     )
     expect(seen[0]).toContain('结构探针')
     expect(seen[0]).toContain('领域词汇')
+  })
+
+  // Harness²（2610.14224）证据纪律 + Evo²（2610.13025）keep 合法动作：证据不足可保留原文。
+  it('提示词要求证据纪律：只写有失败信号或实测对比支持的改动', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).toContain('证据纪律')
+    expect(seen[0]).toContain('失败信号或实测对比支持')
+    expect(seen[0]).toContain('保留当前内容不改')
   })
 
   const SIM_BLOCK = [

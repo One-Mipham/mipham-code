@@ -837,6 +837,60 @@ export function brokenSummary(records: ImprovementRecord[]): BrokenSummary {
   return out
 }
 
+/**
+ * 逐条改动的证据归因（Harness²，arXiv 2610.14224：每条编辑要能按执行结果归为
+ * helped / hurt / no observed effect；采用本身不证明改动有效）。
+ *
+ * 只用既有逐题两臂读数做确定性分类，**只读、不进任何门禁**。
+ * 与论文的 `confounded` 刻意不同形：本仓是单提案单文件，无法从「同时修好与弄坏」
+ * 推出「多组件混杂且无执行隔离」，故双向同时出现只报 `mixed`，不冒充 `confounded`。
+ * 任一逐题集缺席 = 未测，返回 null（不归因，也不当成「无观测效果」）。
+ */
+export type AttributionVerdict = 'helped' | 'hurt' | 'mixed' | 'no-observed-effect'
+
+export function attributionVerdict(
+  r: Pick<ImprovementRecord, 'fixedTasks' | 'brokenTasks'>,
+): AttributionVerdict | null {
+  if (r.fixedTasks === undefined || r.brokenTasks === undefined) return null
+  const fixed = r.fixedTasks.length
+  const broken = r.brokenTasks.length
+  if (fixed > 0 && broken > 0) return 'mixed'
+  if (fixed > 0) return 'helped'
+  if (broken > 0) return 'hurt'
+  return 'no-observed-effect'
+}
+
+export interface AttributionSummary {
+  helped: number
+  hurt: number
+  mixed: number
+  noObservedEffect: number
+  /** 缺任一逐题集 ⇒ 未归因（缺席 ≠ 无观测效果）。 */
+  unmeasured: number
+}
+
+/** `/crsi stats` 的证据归因汇总（只读）。 */
+export function attributionSummary(records: ImprovementRecord[]): AttributionSummary {
+  const out: AttributionSummary = {
+    helped: 0,
+    hurt: 0,
+    mixed: 0,
+    noObservedEffect: 0,
+    unmeasured: 0,
+  }
+  for (const r of records) {
+    const verdict = attributionVerdict(r)
+    if (verdict === null) {
+      out.unmeasured++
+    } else if (verdict === 'no-observed-effect') {
+      out.noObservedEffect++
+    } else {
+      out[verdict]++
+    }
+  }
+  return out
+}
+
 export interface MeasurementTaxSummary {
   /** 带 token 量的记录数（两条数组同生同灭，只统计成对的）。 */
   records: number

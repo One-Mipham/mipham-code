@@ -4043,3 +4043,47 @@ describe('/crsi stats 的峰值后回落段', () => {
     h.readImprovements.mockReturnValue([])
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 改变证据归因（Harness²，只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的改变证据归因段', () => {
+  const rec = (id: string, fixedTasks?: string[], brokenTasks?: string[]): unknown => ({
+    id,
+    timestamp: '2026-12-16T00:00:00.000Z',
+    skillName: 's',
+    changeSet: [],
+    causal: true,
+    baselineScores: [],
+    postScores: [],
+    deltaMean: 30,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(fixedTasks !== undefined ? { fixedTasks } : {}),
+    ...(brokenTasks !== undefined ? { brokenTasks } : {}),
+  })
+
+  it('没有逐题两臂读数 ⇒ 明说未归因而非无观测效果', async () => {
+    h.readImprovements.mockReturnValue([rec('a'), rec('b', ['x'])])
+    const content = await runCrsiStats()
+    expect(content).toContain('### 改变证据归因（Harness²，只读）')
+    expect(content).toContain('暂无可归因记录（2 条缺逐题两臂读数')
+    expect(content).toContain('缺席 ≠ 无观测效果')
+  })
+
+  it('四类计数分开报，mixed 不冒充 confounded', async () => {
+    h.readImprovements.mockReturnValue([
+      rec('a', ['x'], []),
+      rec('b', [], ['y']),
+      rec('c', ['x'], ['y']),
+      rec('d', [], []),
+      rec('e'),
+    ])
+    const content = await runCrsiStats()
+    expect(content).toContain('helped 1 · hurt 1 · mixed 1 · no-observed-effect 1')
+    expect(content).toContain('另有 1 条缺逐题两臂读数，未归因')
+    expect(content).toContain('不冒充 confounded')
+  })
+})

@@ -759,7 +759,7 @@ export async function selectTargetSkill(
   return extractFilePath(response, skillFiles)
 }
 
-const PROSE_GENERATE_PROMPT_VERSION = '1.6.0'
+const PROSE_GENERATE_PROMPT_VERSION = '1.7.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -807,6 +807,9 @@ function buildGenerateProsePrompt(
     // RRSI P5：可迁移的修改是结构探针，不是领域词汇。这是写作要求，不是判定 ——
     // 算子仍只生成、不做裁决（A1）。
     '写作要求：可迁移的改进是**结构探针**（读回交付物、补齐缺失的源值、展开未展开的算术简写），不是领域词汇；优先写可核对的动作与读数。',
+    // Harness²（2610.14224）证据纪律：每条改动要有失败信号/执行对比支持，事实与流程
+    // 分开写，证据不足时保留原文；Evo²（2610.13025）Reflector 的 keep 是合法动作。
+    '证据纪律：只写有失败信号或实测对比支持的改动；已核实的事实写成事实并标明出处，可迁移的流程写成流程；证据不足以支持改动时保留当前内容不改，不要为改而改。',
     '',
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',
