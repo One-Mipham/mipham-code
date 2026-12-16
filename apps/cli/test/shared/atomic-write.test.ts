@@ -103,3 +103,23 @@ describe('atomicWriteFileSync', () => {
     expect(tmpLeftovers()).toEqual([])
   })
 })
+
+// A writable settings file inside a read-only directory must
+// still save (the atomic temp file cannot be created there).
+describe('atomicWriteFileSync — read-only directory fallback', () => {
+  it('writes the existing writable file directly when the directory refuses temp files', async () => {
+    const { chmodSync, writeFileSync, mkdtempSync } = await import('node:fs')
+    const d = mkdtempSync(join(tmpdir(), 'mipham-atomic-ro-'))
+    const target = join(d, 'config.json')
+    writeFileSync(target, 'old', { mode: 0o600 })
+    chmodSync(d, 0o555)
+    try {
+      atomicWriteFileSync(target, 'new')
+      expect(readFileSync(target, 'utf-8')).toBe('new')
+      expect(readdirSync(d).filter((f) => f.endsWith('.tmp'))).toEqual([])
+    } finally {
+      chmodSync(d, 0o755)
+      rmSync(d, { recursive: true, force: true })
+    }
+  })
+})

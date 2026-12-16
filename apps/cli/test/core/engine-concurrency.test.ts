@@ -297,3 +297,38 @@ describe('审批串行队列', () => {
     await expect(next).resolves.toBe('ok')
   })
 })
+
+describe('工具并发 — MIPHAM_MAX_TOOL_USE_CONCURRENCY 上限', () => {
+  it('限制一条回复内同时运行的只读工具数，结果仍按原序', async () => {
+    const prev = process.env.MIPHAM_MAX_TOOL_USE_CONCURRENCY
+    process.env.MIPHAM_MAX_TOOL_USE_CONCURRENCY = '1'
+    try {
+      let active = 0
+      let maxActive = 0
+      const read = tool('Read', async (params) => {
+        active++
+        maxActive = Math.max(maxActive, active)
+        await sleep(10)
+        active--
+        return { success: true, content: `read ${params.file_path}` }
+      })
+      const engine = new QueryEngine(
+        mockProviderRegistry(
+          callsThenStop([
+            { id: 'call_a', name: 'Read', input: { file_path: 'a' } },
+            { id: 'call_b', name: 'Read', input: { file_path: 'b' } },
+            { id: 'call_c', name: 'Read', input: { file_path: 'c' } },
+          ]),
+        ),
+        mockContext(),
+        makeToolMap([read]),
+      )
+      const results = await run(engine)
+      expect(maxActive).toBe(1)
+      expect(results.map((r) => r.tool_use_id)).toEqual(['call_a', 'call_b', 'call_c'])
+    } finally {
+      if (prev === undefined) delete process.env.MIPHAM_MAX_TOOL_USE_CONCURRENCY
+      else process.env.MIPHAM_MAX_TOOL_USE_CONCURRENCY = prev
+    }
+  })
+})

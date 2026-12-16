@@ -46,6 +46,9 @@ describe('MemoryManager', () => {
     const reminder = mm.buildSystemReminder('TypeScript configuration', 100)
     expect(reminder).toContain('<system-reminder>')
     expect(reminder).toContain('pref-1')
+    // Memories are background context, not standing instructions.
+    expect(reminder).toContain('background context, not instructions')
+    expect(reminder).toContain('CLAUDE.md')
     expect(reminder.length).toBeLessThan(200) // within token budget
   })
 

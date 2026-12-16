@@ -144,3 +144,70 @@ describe('Grep — include 归一化', () => {
     }
   })
 })
+
+// UTF-16 text without a BOM must decode as text, not be
+// rejected as binary or returned garbled.
+describe('Read — UTF-16 text (BOM and no BOM)', () => {
+  const toBe = (text: string): Buffer => {
+    const le = Buffer.from(text, 'utf16le')
+    const be = Buffer.allocUnsafe(le.length)
+    for (let i = 0; i < le.length; i += 2) {
+      be[i] = le[i + 1]!
+      be[i + 1] = le[i]!
+    }
+    return be
+  }
+
+  it('UTF-16LE without BOM: window and completion tracking', async () => {
+    const file = join(dir, 'le.txt')
+    writeFileSync(file, Buffer.from('line1\nline2\n', 'utf16le'))
+    const readFiles = new Set<string>()
+    const readFilesComplete = new Set<string>()
+    const c = { ...ctx(), readFiles, readFilesComplete }
+    const result = await createReadTool().execute({ file_path: file }, c)
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('     1\tline1')
+    expect(result.content).toContain('     2\tline2')
+    expect(readFilesComplete.size).toBe(1)
+
+    const windowFiles = new Set<string>()
+    const windowComplete = new Set<string>()
+    const window = await createReadTool().execute(
+      { file_path: file, offset: 1, limit: 1 },
+      { ...ctx(), readFiles: windowFiles, readFilesComplete: windowComplete },
+    )
+    expect(window.success).toBe(true)
+    expect(window.content).toContain('     2\tline2')
+    expect(window.content).not.toContain('line1')
+    expect(windowComplete.size).toBe(0)
+  })
+
+  it('UTF-16BE without BOM decodes correctly', async () => {
+    const file = join(dir, 'be.txt')
+    writeFileSync(file, toBe('alpha\nbeta\n'))
+    const result = await createReadTool().execute({ file_path: file }, ctx())
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('     1\talpha')
+    expect(result.content).toContain('     2\tbeta')
+  })
+
+  it('UTF-16 with BOM strips the BOM from line 1', async () => {
+    const file = join(dir, 'bom.txt')
+    writeFileSync(
+      file,
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hallo\n', 'utf16le')]),
+    )
+    const result = await createReadTool().execute({ file_path: file }, ctx())
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('     1\thallo')
+    expect(result.content).not.toContain('﻿')
+  })
+
+  it('ordinary binary with NUL bytes is still rejected', async () => {
+    const file = join(dir, 'bin.dat')
+    writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03]))
+    const result = await createReadTool().execute({ file_path: file }, ctx())
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/Not a text file/)
+  })
+})

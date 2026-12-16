@@ -137,6 +137,20 @@ export const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'ToolSearch',
 ])
 
+export const MAX_TOOL_USE_CONCURRENCY_ENV = 'MIPHAM_MAX_TOOL_USE_CONCURRENCY'
+
+/**
+ * Optional cap on how many read-only tool calls from one reply run at once.
+ * Positive integer only; absent or malformed values mean the default
+ * unbounded batch.
+ */
+export function maxToolUseConcurrency(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env[MAX_TOOL_USE_CONCURRENCY_ENV]?.trim()
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isSafeInteger(n) && n >= 1 ? n : null
+}
+
 /**
  * How long a turn may go without producing anything it can act on (a text
  * delta, a tool call, a tool result) before it is declared stalled.
@@ -203,6 +217,8 @@ export class QueryEngine {
   readonly isRemote = false
 
   private hookEngine?: HookEngine
+  /** Non-blocking hook failures queued for the next warning chunk. */
+  private pendingHookWarnings: string[] = []
   private artifactServer?: ArtifactServer
   private agentRegistry?: AgentRegistry
   private agentViewManager?: AgentViewManager
@@ -498,6 +514,14 @@ export class QueryEngine {
   /** Register a hook engine for pre/post tool-use lifecycle events. */
   setHookEngine(hooks: HookEngine): void {
     this.hookEngine = hooks
+    hooks.setFailureListener((event, error) => {
+      this.pendingHookWarnings.push(`Hook failed (${event}), continued: ${error}`)
+    })
+  }
+
+  /** Take warnings queued by non-blocking hook failures. */
+  private takeHookWarnings(): string[] {
+    return this.pendingHookWarnings.splice(0)
   }
 
   /** Get the registered hook engine (for health inspection). */
@@ -1126,6 +1150,9 @@ export class QueryEngine {
         return
       }
     }
+    for (const warning of this.takeHookWarnings()) {
+      yield { type: 'warning', content: warning }
+    }
 
     // Add user message to context
     this.context.addMessage({ role: 'user', content: userInput })
@@ -1383,6 +1410,9 @@ export class QueryEngine {
     const toolCallRecords: ToolCallRecord[] = []
     const writtenThisRound: string[] = []
     const roundResults = await this.executeToolRound(toolUses, signal)
+    for (const warning of this.takeHookWarnings()) {
+      yield { type: 'warning', content: warning }
+    }
     for (let index = 0; index < toolUses.length; index++) {
       const toolUse = toolUses[index]!
       const { result, durationMs } = roundResults[index]!
@@ -1891,6 +1921,9 @@ export class QueryEngine {
       // Execute tools and feed results back to the model for the next turn
       const writtenThisRound: string[] = []
       const roundResults = await this.executeToolRound(toolUses, signal)
+      for (const warning of this.takeHookWarnings()) {
+        yield { type: 'warning', content: warning }
+      }
       for (let index = 0; index < toolUses.length; index++) {
         const toolUse = toolUses[index]!
         const { result } = roundResults[index]!
@@ -1970,19 +2003,24 @@ export class QueryEngine {
         let end = index
         while (end < toolUses.length && this.canRunConcurrently(toolUses[end]!)) end++
         const batch = toolUses.slice(index, end)
-        const settled = await Promise.all(
-          batch.map(async (toolUse) => {
-            const started = Date.now()
-            const result = await this.executeToolSafely(
-              toolUse.name,
-              toolUse.input,
-              toolUse.id,
-              signal,
-            )
-            return { result, durationMs: Date.now() - started }
-          }),
-        )
-        out.push(...settled)
+        const limit = maxToolUseConcurrency()
+        const chunkSize = limit ?? batch.length
+        for (let start = 0; start < batch.length; start += chunkSize) {
+          const chunk = batch.slice(start, start + chunkSize)
+          const settled = await Promise.all(
+            chunk.map(async (toolUse) => {
+              const started = Date.now()
+              const result = await this.executeToolSafely(
+                toolUse.name,
+                toolUse.input,
+                toolUse.id,
+                signal,
+              )
+              return { result, durationMs: Date.now() - started }
+            }),
+          )
+          out.push(...settled)
+        }
         index = end
       } else {
         const toolUse = toolUses[index]!
@@ -3381,6 +3419,9 @@ export class QueryEngine {
   ): AsyncGenerator<StreamChunk> {
     const { block, systemMessage } = await this.stopCheck(roundsLeft, signal)
     if (systemMessage) yield { type: 'warning', content: systemMessage }
+    for (const warning of this.takeHookWarnings()) {
+      yield { type: 'warning', content: warning }
+    }
     if (!block) return
 
     // A block asks for more work, and more work means another round — which the

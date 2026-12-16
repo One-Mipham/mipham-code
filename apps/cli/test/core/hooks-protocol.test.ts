@@ -121,3 +121,31 @@ describe('parseHookStdout', () => {
     expect(parseHookStdout('not json', preCtx).allowed).toBe(true)
   })
 })
+
+describe('parseHookStdout — invalid JSON is reported as a hook error', () => {
+  it('empty stdout stays a clean allow', () => {
+    const r = parseHookStdout('   ', preCtx)
+    expect(r.allowed).toBe(true)
+    expect(r.hookError).toBeUndefined()
+  })
+
+  it('non-JSON stdout is allowed but flagged', () => {
+    const r = parseHookStdout('not json', preCtx)
+    expect(r.allowed).toBe(true)
+    expect(r.hookError).toContain('not valid JSON')
+    // Observation hooks keep their clean-allow contract: only the operator
+    // warning is added, nothing is injected into the model.
+    expect(r.additionalContext).toBeUndefined()
+  })
+
+  it('JSON that is not an object is flagged instead of throwing', () => {
+    const r = parseHookStdout('null', preCtx)
+    expect(r.allowed).toBe(true)
+    expect(r.hookError).toContain('not a JSON object')
+  })
+
+  it('allowPlainText lets an MCP hook keep plain prose as context', () => {
+    const r = parseHookStdout('plain tool output', preCtx, { allowPlainText: true })
+    expect(r).toEqual({ allowed: true })
+  })
+})

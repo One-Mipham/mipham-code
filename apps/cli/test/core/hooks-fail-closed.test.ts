@@ -257,3 +257,78 @@ describe('failureMode reaches the definition the engine reads', () => {
     expect(defs[0]!.failureMode).toBe('open')
   })
 })
+
+describe('non-blocking hook failures reach the operator', () => {
+  it('the engine propagates hookError and notifies the listener', async () => {
+    const engine = new HookEngine()
+    const seen: Array<[string, string]> = []
+    engine.setFailureListener((event, error) => seen.push([event, error]))
+    engine.register({
+      event: 'PostToolUse',
+      handler: async () => ({
+        allowed: true,
+        hookError: 'timed out after 1s',
+        additionalContext: 'Hook error: timed out after 1s',
+      }),
+    })
+
+    const r = await engine.executePostToolUse('Bash', {}, { success: true, content: 'ok' }, 's')
+
+    expect(r.allowed).toBe(true)
+    expect(r.hookError).toBe('timed out after 1s')
+    expect(seen).toEqual([['PostToolUse', 'timed out after 1s']])
+  })
+
+  it('a -p style engine turn yields a warning chunk when a hook cannot run', async () => {
+    const { QueryEngine } = await import('../../src/core/engine')
+    const { ContextManager } = await import('../../src/core/context')
+    const { PermissionSystem } = await import('../../src/core/permission')
+    const { ProviderRegistry } = await import('../../src/providers/registry')
+
+    const registry = new ProviderRegistry(
+      [{ id: 'test', name: 'Test', protocol: 'openai-compatible', apiKey: 'key', models: [] }],
+      'test',
+      'test-model',
+    )
+    registry.register('test', {
+      config: {
+        id: 'test',
+        name: 'Test',
+        protocol: 'openai-compatible' as const,
+        apiKey: 'key',
+        models: [],
+      },
+      chat: async function* () {
+        yield { type: 'text' as const, content: 'done' }
+        yield { type: 'stop' as const }
+      },
+      listModels: async () => [],
+      healthCheck: async () => true,
+    })
+
+    const hooks = new HookEngine()
+    hooks.register({
+      event: 'UserPromptSubmit',
+      handler: async () => ({
+        allowed: true,
+        hookError: 'timed out after 1s',
+        additionalContext: 'Hook error: timed out after 1s',
+      }),
+    })
+    const engine = new QueryEngine(
+      registry,
+      new ContextManager({ maxTokens: 100_000, compactionThreshold: 0.9 }),
+      new Map(),
+      new PermissionSystem('default'),
+    )
+    engine.setHookEngine(hooks)
+
+    const warnings: string[] = []
+    for await (const chunk of engine.process('hello')) {
+      if (chunk.type === 'warning') warnings.push(chunk.content ?? '')
+    }
+    expect(
+      warnings.some((w) => w.includes('Hook failed (UserPromptSubmit)') && w.includes('timed out')),
+    ).toBe(true)
+  })
+})

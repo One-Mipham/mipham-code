@@ -209,6 +209,131 @@ function windowFromFd(
   return { lines, complete }
 }
 
+type TextEncoding = 'utf16le' | 'utf16be'
+
+/**
+ * Detect UTF-16 text, including files without a BOM.
+ *
+ * A BOM is conclusive. Without one, UTF-16 text in a Latin-ish script has a NUL
+ * byte in every other byte position; accept only when one parity is dominated
+ * by NULs and the other is almost NUL-free, so ordinary binary containing NULs
+ * stays on the binary-rejection path.
+ */
+function detectUtf16(head: Buffer): TextEncoding | null {
+  if (head.length >= 2) {
+    if (head[0] === 0xff && head[1] === 0xfe) return 'utf16le'
+    if (head[0] === 0xfe && head[1] === 0xff) return 'utf16be'
+  }
+  if (head.length < 4) return null
+  const pairs = Math.floor(head.length / 2)
+  let evenZero = 0
+  let oddZero = 0
+  for (let p = 0; p < pairs; p++) {
+    if (head[p * 2] === 0) evenZero++
+    if (head[p * 2 + 1] === 0) oddZero++
+  }
+  if (oddZero >= pairs * 0.3 && evenZero <= pairs * 0.05) return 'utf16le'
+  if (evenZero >= pairs * 0.3 && oddZero <= pairs * 0.05) return 'utf16be'
+  return null
+}
+
+function decodeUtf16(bytes: Buffer, encoding: TextEncoding): string {
+  let text: string
+  if (encoding === 'utf16le') {
+    text = bytes.toString('utf16le')
+  } else {
+    const usable = bytes.length - (bytes.length % 2)
+    const swapped = Buffer.allocUnsafe(usable)
+    for (let i = 0; i < usable; i += 2) {
+      swapped[i] = bytes[i + 1]!
+      swapped[i + 1] = bytes[i]!
+    }
+    text = swapped.toString('utf16le')
+  }
+  // A BOM decodes to U+FEFF; strip it so it does not become line-1 content.
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
+/** Like {@link windowFromFd}, but scans UTF-16 code units and newline pairs. */
+function windowFromFdUtf16(
+  fd: number,
+  offset: number,
+  limit: number,
+  encoding: TextEncoding,
+  maxScanBytes: number = MAX_SCAN_BYTES,
+): { lines: string[]; complete: boolean } | null {
+  if (limit <= 0) return { lines: [], complete: false }
+
+  const buf = Buffer.allocUnsafe(CHUNK_BYTES)
+  let scanned = 0
+  let lineNo = 0
+  let windowStart = offset <= 0 ? 0 : -1
+  let windowEnd = -1
+  let eof = false
+
+  while (windowEnd === -1 && scanned < maxScanBytes) {
+    let n = 0
+    while (n < buf.length) {
+      const r = readSync(fd, buf, n, buf.length - n, scanned + n)
+      if (r <= 0) break
+      n += r
+    }
+    if (n <= 0) {
+      eof = true
+      break
+    }
+    const pairs = Math.floor(n / 2)
+    for (let p = 0; p < pairs; p++) {
+      const i = p * 2
+      const isNewline =
+        encoding === 'utf16le'
+          ? buf[i] === 0x0a && buf[i + 1] === 0x00
+          : buf[i] === 0x00 && buf[i + 1] === 0x0a
+      if (!isNewline) continue
+      lineNo++
+      if (lineNo === offset) windowStart = scanned + i + 2
+      if (lineNo === offset + limit) {
+        windowEnd = scanned + i
+        break
+      }
+    }
+    scanned += n
+    if (n < buf.length) {
+      eof = true
+      break
+    }
+  }
+
+  let complete: boolean
+  if (windowEnd === -1) {
+    if (!eof) return null
+    windowEnd = scanned
+    complete = offset <= 0
+  } else {
+    let hasMore = true
+    try {
+      hasMore = readSync(fd, Buffer.allocUnsafe(1), 0, 1, windowEnd + 2) > 0
+    } catch {
+      hasMore = true
+    }
+    complete = offset <= 0 && !hasMore
+  }
+  if (windowStart === -1) return { lines: [], complete: false }
+
+  const out = Buffer.allocUnsafe(windowEnd - windowStart)
+  let got = 0
+  while (got < out.length) {
+    const r = readSync(fd, out, got, out.length - got, windowStart + got)
+    if (r <= 0) break
+    got += r
+  }
+  if (got === 0) return { lines: [], complete }
+  const text = decodeUtf16(out.subarray(0, got), encoding)
+  const lines = text.split('\n')
+  if (text.endsWith('\n')) lines.pop()
+  return { lines, complete }
+}
+
 export function createReadTool(credentialConfig?: CredentialMaskingConfig): ToolDefinition {
   return {
     name: 'Read',
@@ -310,6 +435,18 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
         const offset = (params.offset as number) || 0
         const limit = (params.limit as number) || DEFAULT_LIMIT
 
+        // UTF-16 (with or without BOM) must be decoded before line splitting;
+        // the UTF-8 byte scanner would see NUL bytes and reject valid text as
+        // binary, or return garbled content.
+        const head = Buffer.allocUnsafe(Math.min(4096, Math.max(0, stat.size)))
+        let headLen = 0
+        while (headLen < head.length) {
+          const r = readSync(fd, head, headLen, head.length - headLen, headLen)
+          if (r <= 0) break
+          headLen += r
+        }
+        const utf16 = detectUtf16(head.subarray(0, headLen))
+
         // ── Credential masking ──
         // The rule matches on path alone, so this is decided before any read: a
         // masked file needs its whole content (the mask is content-shaped), while
@@ -327,7 +464,8 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
             await import('../../core/credential-masker')
           const rule = matchCredentialFile(filePath, credentialConfig)
           if (rule) {
-            const masked = maskContent(readFileSync(fd, 'utf-8'), rule)
+            const decoded = utf16 ? decodeUtf16(readFileSync(fd), utf16) : readFileSync(fd, 'utf-8')
+            const masked = maskContent(decoded, rule)
             // Full-file mask: return the sentinel immediately (offset/limit don't apply)
             result =
               masked === CREDENTIAL_SENTINEL
@@ -339,7 +477,9 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
         if (result === null) {
           const allowLarge = params.allow_large === true
           const scanBudget = allowLarge ? MAX_SCAN_BYTES_LARGE : MAX_SCAN_BYTES
-          const window = windowFromFd(fd, offset, limit, scanBudget)
+          const window = utf16
+            ? windowFromFdUtf16(fd, offset, limit, utf16, scanBudget)
+            : windowFromFd(fd, offset, limit, scanBudget)
           if (window === null) {
             return {
               success: false,

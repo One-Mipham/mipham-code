@@ -97,36 +97,43 @@ export function buildHookStdin(ctx: HookContext, cwd: string): Record<string, un
  * Parse a hook script's stdout JSON into a HookResult, following the Claude
  * Code output contract. Supports the modern `hookSpecificOutput` carrier
  * (permissionDecision / updatedInput / additionalContext) plus the legacy
- * root-level `decision` and `continue` fields. Non-JSON or empty stdout = allow.
+ * root-level `decision` and `continue` fields.
+ *
+ * Empty stdout = allow. Non-empty stdout that is not a JSON object cannot be a
+ * contract answer: it stays allowed (fail-open, and no `additionalContext` is
+ * injected into the model) but is marked `hookError` so the engine can warn
+ * the operator instead of silently treating a broken hook as a clean allowance
+ * MCP tool hooks pass `allowPlainText` because plain prose
+ * is their context channel.
  */
-export function parseHookStdout(stdout: string | null | undefined, ctx: HookContext): HookResult {
-  const result = parseHookStdoutFields(stdout, ctx)
-  if (!stdout) return result
-  // Root-level `systemMessage` is common to every event in the Claude hook
-  // contract — it is the one output meant for the *user*, not the model. It sat
-  // unread here: a hook could warn the operator and the message went nowhere.
+export function parseHookStdout(
+  stdout: string | null | undefined,
+  ctx: HookContext,
+  opts: { allowPlainText?: boolean } = {},
+): HookResult {
+  if (!stdout || stdout.trim() === '') return { allowed: true }
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(stdout) as Record<string, unknown>
-    const message = parsed.systemMessage
-    if (typeof message === 'string' && message.trim() !== '') {
-      return { ...result, systemMessage: message }
-    }
+    parsed = JSON.parse(stdout)
   } catch {
-    // Non-JSON stdout already parsed as "allow"; there is nothing to attach.
+    if (opts.allowPlainText) return { allowed: true }
+    return { allowed: true, hookError: 'hook stdout is not valid JSON' }
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    if (opts.allowPlainText) return { allowed: true }
+    return { allowed: true, hookError: 'hook stdout is not a JSON object' }
+  }
+  const result = parseHookStdoutFields(parsed as Record<string, unknown>, ctx)
+  // Root-level `systemMessage` is common to every event in the Claude hook
+  // contract — it is the one output meant for the *user*, not the model.
+  const message = (parsed as Record<string, unknown>).systemMessage
+  if (typeof message === 'string' && message.trim() !== '') {
+    return { ...result, systemMessage: message }
   }
   return result
 }
 
-function parseHookStdoutFields(stdout: string | null | undefined, _ctx: HookContext): HookResult {
-  if (!stdout) return { allowed: true }
-
-  let parsed: Record<string, unknown>
-  try {
-    parsed = JSON.parse(stdout) as Record<string, unknown>
-  } catch {
-    return { allowed: true }
-  }
-
+function parseHookStdoutFields(parsed: Record<string, unknown>, _ctx: HookContext): HookResult {
   const hso = parsed.hookSpecificOutput as Record<string, unknown> | undefined
   if (hso) {
     const decision = hso.permissionDecision as string | undefined
@@ -656,7 +663,7 @@ async function executeMcpTool(cfg: HookConfig, ctx: HookContext): Promise<HookRe
     )
   }
 
-  const parsed = parseHookStdout(body, ctx)
+  const parsed = parseHookStdout(body, ctx, { allowPlainText: true })
   const decided =
     !parsed.allowed ||
     parsed.additionalContext !== undefined ||

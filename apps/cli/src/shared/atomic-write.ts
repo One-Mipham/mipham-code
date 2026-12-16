@@ -35,6 +35,16 @@ export function atomicWriteFileSync(
     } catch {
       // Already renamed away (or never created) — nothing to clean.
     }
+    // A sandbox can make the directory read-only while the file itself stays
+    // writable. Atomic rename is then impossible because the
+    // temp file cannot be created; fall back to writing the already-authorised
+    // file directly rather than losing the save. All other failures keep their
+    // original error.
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      writeFileSync(path, content, { encoding: 'utf-8', mode: options.mode ?? 0o600 })
+      return
+    }
     throw err
   }
 }

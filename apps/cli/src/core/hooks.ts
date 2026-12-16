@@ -64,6 +64,7 @@ export class HookEngine {
   private hooks: HookDefinition[] = []
   /** Health tracking per hook key (event[:toolName]) */
   private health = new Map<string, HookHealth>()
+  private failureListener?: (event: HookEvent, error: string) => void
 
   /**
    * The workspace this engine's hooks run *for*.
@@ -76,6 +77,15 @@ export class HookEngine {
    * directory the daemon happened to be started from.
    */
   constructor(private readonly cwd: string = process.cwd()) {}
+
+  /**
+   * Called when a non-blocking hook could not run (spawn failure, timeout,
+   * invalid output). The engine turns these into warning chunks so a `-p` run
+   * that continued on fail-open tells the caller.
+   */
+  setFailureListener(listener?: (event: HookEvent, error: string) => void): void {
+    this.failureListener = listener
+  }
 
   register(hook: HookDefinition): void {
     this.hooks.push(hook)
@@ -421,6 +431,10 @@ export class HookEngine {
         // counted as successes and the auto-disable unreachable.
         if (hookResult.hookError) {
           this.recordFailure(key)
+          result.hookError = result.hookError
+            ? `${result.hookError}\n${hookResult.hookError}`
+            : hookResult.hookError
+          if (hookResult.allowed) this.failureListener?.(event, hookResult.hookError)
         } else {
           this.recordSuccess(key)
         }
@@ -483,14 +497,17 @@ export class HookEngine {
         this.recordFailure(key)
         // A handler that throws is a hook that could not answer. For a guard
         // that is not "allow" — see `guardFailureBlocks`.
+        const message = (err as { message?: string }).message || String(err)
         if (guardFailureBlocks(hook)) {
-          const message = (err as { message?: string }).message || String(err)
           guardDenial ??= {
             allowed: false,
             reason:
               `Hook "${key}" failed and the PreToolUse guard is fail-closed: ${message} ` +
               `(set "failureMode": "open" on this hook to allow instead).`,
           }
+        } else {
+          result.hookError = result.hookError ? `${result.hookError}\n${message}` : message
+          this.failureListener?.(event, message)
         }
         // Other events observe what already happened; the failure stays diagnostic.
       }
