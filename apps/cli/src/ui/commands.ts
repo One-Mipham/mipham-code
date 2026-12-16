@@ -135,6 +135,8 @@ import {
   readImprovements,
   improvementRate,
   predictionHitRate,
+  taskPredictionCalibration,
+  detectPostPeakRegressions,
   setPendingVerdict,
   getPendingMeasurement,
   formatPendingCostBenefit,
@@ -1343,6 +1345,22 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     )
   }
 
+  // ── 逐题预测校准（S3Gym Self-Judging 可靠性）：只读，不进任何判定 ──
+  // 事件级承认/过度自信/欠自信分开报；没有配对记录时明说缺席，不冒充「校准完美」。
+  const calib = taskPredictionCalibration(records)
+  lines.push('', '### 逐题预测校准（Self-Judging 可靠性，只读）')
+  if (calib.paired === 0) {
+    lines.push('暂无逐题预测校准读数（0 条记录同时有预测与逐题实测 —— 缺席 ≠ 校准完美）。')
+  } else {
+    const hitRate = calib.hitRate === null ? '—' : `${(calib.hitRate * 100).toFixed(0)}%`
+    lines.push(
+      `配对记录: ${calib.paired} 条（另有 ${calib.unpredicted} 条无预测、${calib.predictedOnly} 条缺实测、${calib.noTaskReadings} 条无逐题读数 —— 缺席不入校准）`,
+    )
+    lines.push(
+      `预测修好 ${calib.predicted} 题次 · 命中 ${calib.hits} · 过度自信 ${calib.overConfident} · 欠自信 ${calib.underConfident}（命中率 ${calib.hits}/${calib.predicted} = ${hitRate}）`,
+    )
+  }
+
   // ── 按来源（产出者）：只读读数，永不进裁决 ──
   // 批准率只含人类裁定（闸门拒绝单列）；分母为 0 印 `—`（null ≠ 0）；n<5 按列各自降级。
   const decisions = readDecisions()
@@ -1425,6 +1443,20 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       `🔁 停滞提示：最近 ${stall.measured} 次测量都来自 ${stall.origin}、0 次 improved；未试过的机制族：${stall.untried.join('、')}。`,
     )
     lines.push('只读提示：不改判定，也不替你选方向。')
+  }
+
+  // ── 峰值后回落（RSIBench-Data / HarnessDev）：历史最佳检查点只读提示 ──
+  const postPeak = detectPostPeakRegressions(records)
+  if (postPeak.length > 0) {
+    lines.push('', '### 峰值后回落（只读，历史最佳检查点）')
+    for (const p of postPeak) {
+      lines.push(
+        `- skill「${p.skillName}」: 历史最佳 ${p.bestScore.toFixed(1)}（${p.bestTimestamp}）后连续 ${p.belowStreak} 次低于峰值` +
+          `（峰值后共 ${p.laterCount} 次测量，最新 ${p.latestScore.toFixed(1)}，-${p.drop.toFixed(1)}）；` +
+          '保留最佳检查点，考虑停止或切换机制族。',
+      )
+    }
+    lines.push('只读提示：不改判定，不自动回退。')
   }
 
   // ── SIM：按问题分组（只读视图；分组不是过滤器，无键的旧记录仍在总台账里） ──

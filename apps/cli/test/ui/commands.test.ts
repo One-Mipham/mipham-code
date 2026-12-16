@@ -3946,3 +3946,89 @@ describe('/crsi stats 的按来源段', () => {
     expect(content).not.toMatch(/\| (lessons|rule|prose|crossover|pending|manual|integrate) \|/)
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 逐题预测校准（S3Gym Self-Judging 可靠性，只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的逐题预测校准段', () => {
+  const rec = (predictedFixes?: string[], fixedTasks?: string[]): unknown => ({
+    id: `r-${Math.random()}`,
+    timestamp: '2026-12-16T00:00:00.000Z',
+    skillName: 's',
+    changeSet: [],
+    causal: true,
+    baselineScores: [],
+    postScores: [],
+    deltaMean: 30,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(predictedFixes !== undefined ? { predictedFixes } : {}),
+    ...(fixedTasks !== undefined ? { fixedTasks } : {}),
+  })
+
+  it('没有配对记录 ⇒ 明说缺席不是校准完美', async () => {
+    h.readImprovements.mockReturnValue([rec(undefined, ['a']), rec()])
+    const content = await runCrsiStats()
+    expect(content).toContain('### 逐题预测校准（Self-Judging 可靠性，只读）')
+    expect(content).toContain('暂无逐题预测校准读数')
+    expect(content).toContain('缺席 ≠ 校准完美')
+  })
+
+  it('配对记录：命中 / 过度自信 / 欠自信与命中率分开报', async () => {
+    h.readImprovements.mockReturnValue([rec(['a', 'b'], ['a']), rec(undefined, ['z']), rec()])
+    const content = await runCrsiStats()
+    expect(content).toContain('配对记录: 1 条（另有 1 条无预测、0 条缺实测、1 条无逐题读数')
+    expect(content).toContain('预测修好 2 题次 · 命中 1 · 过度自信 1 · 欠自信 0')
+    expect(content).toContain('命中率 1/2 = 50%')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 峰值后回落（只读，历史最佳检查点）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的峰值后回落段', () => {
+  const rec = (id: string, timestamp: string, postScores: number[]): unknown => ({
+    id,
+    timestamp,
+    skillName: 'research',
+    changeSet: ['apps/cli/skills/research/SKILL.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores,
+    deltaMean: postScores[0] ?? 0,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'inconclusive',
+  })
+
+  it('历史最佳后连续 2 次低于峰值 ⇒ 只读提示 + 建议保留检查点', async () => {
+    h.readImprovements.mockReturnValue([
+      rec('a', '2026-12-16T00:00:00.000Z', [80]),
+      rec('b', '2026-12-16T00:01:00.000Z', [50]),
+      rec('c', '2026-12-16T00:02:00.000Z', [40]),
+    ])
+    const content = await runCrsiStats()
+    expect(content).toContain('### 峰值后回落（只读，历史最佳检查点）')
+    expect(content).toContain('历史最佳 80.0')
+    expect(content).toContain('连续 2 次低于峰值')
+    expect(content).toContain('最新 40.0，-40.0')
+    expect(content).toContain('不改判定，不自动回退')
+  })
+
+  it('仍在上升 / 中间回到峰值 ⇒ 不打峰值后回落段', async () => {
+    h.readImprovements.mockReturnValue([
+      rec('a', '2026-12-16T00:00:00.000Z', [80]),
+      rec('b', '2026-12-16T00:01:00.000Z', [50]),
+      rec('c', '2026-12-16T00:02:00.000Z', [80]),
+      rec('d', '2026-12-16T00:03:00.000Z', [90]),
+    ])
+    expect(await runCrsiStats()).not.toContain('峰值后回落')
+  })
+
+  afterEach(() => {
+    h.readImprovements.mockReturnValue([])
+  })
+})

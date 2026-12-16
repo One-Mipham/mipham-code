@@ -47,6 +47,9 @@ import {
   detectOriginStall,
   categoryTransfer,
   formatCategoryTransferLine,
+  taskPredictionCalibration,
+  detectPostPeakRegressions,
+  POST_PEAK_MIN_STREAK,
   MIN_EFFECT_FLOOR,
   NOISE_K,
 } from '../../src/core/improvement-track'
@@ -1960,5 +1963,187 @@ describe('跨类别迁移读数（report-only）', () => {
 
   it('没有可计配对 → null', () => {
     expect(formatCategoryTransferLine(undefined, tasks)).toBeNull()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 逐题预测校准（S3Gym arXiv 2608.31100 §6.2，只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('taskPredictionCalibration —— 逐题 Self-Judging 可靠性', () => {
+  const rec = (
+    id: string,
+    predictedFixes: string[] | undefined,
+    fixedTasks: string[] | undefined,
+  ): ImprovementRecord => ({
+    id,
+    timestamp: '2026-12-16T00:00:00Z',
+    skillName: 's',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    ...(predictedFixes !== undefined ? { predictedFixes } : {}),
+    ...(fixedTasks !== undefined ? { fixedTasks } : {}),
+  })
+
+  it('空台账 ⇒ 全零、hitRate 为 null（不是 0）', () => {
+    expect(taskPredictionCalibration([])).toEqual({
+      paired: 0,
+      unpredicted: 0,
+      predictedOnly: 0,
+      noTaskReadings: 0,
+      predicted: 0,
+      fixed: 0,
+      hits: 0,
+      overConfident: 0,
+      underConfident: 0,
+      hitRate: null,
+    })
+  })
+
+  it('四类记录分开计数：配对 / 无预测 / 缺实测 / 无逐题读数', () => {
+    const c = taskPredictionCalibration([
+      rec('paired', ['a', 'b', 'c'], ['a', 'b']),
+      rec('empty', [], []),
+      rec('unpredicted', undefined, ['z']),
+      rec('predicted-only', ['q'], undefined),
+      rec('old', undefined, undefined),
+    ])
+    expect(c.paired).toBe(2)
+    expect(c.unpredicted).toBe(1)
+    expect(c.predictedOnly).toBe(1)
+    expect(c.noTaskReadings).toBe(1)
+  })
+
+  it('命中 / 过度自信 / 欠自信：预测集与修复集的事件计数', () => {
+    const c = taskPredictionCalibration([
+      rec('r1', ['a', 'b', 'c'], ['a', 'b']),
+      rec('r2', ['x'], ['x', 'y']),
+    ])
+    expect(c.predicted).toBe(4)
+    expect(c.fixed).toBe(4)
+    expect(c.hits).toBe(3)
+    expect(c.overConfident).toBe(1) // c 预测了但没修好
+    expect(c.underConfident).toBe(1) // y 没预测却修好
+    expect(c.hitRate).toBe(0.75)
+  })
+
+  it('题 id 去重：同一 id 在预测/修复集里重复只算一次', () => {
+    const c = taskPredictionCalibration([rec('dup', ['a', 'a'], ['a'])])
+    expect(c.predicted).toBe(1)
+    expect(c.fixed).toBe(1)
+    expect(c.hits).toBe(1)
+  })
+
+  it('预测 0 题 ⇒ hitRate null（0/0 不是 0%）；欠自信单独可见', () => {
+    const c = taskPredictionCalibration([rec('r', [], ['y'])])
+    expect(c.predicted).toBe(0)
+    expect(c.fixed).toBe(1)
+    expect(c.hits).toBe(0)
+    expect(c.hitRate).toBeNull()
+    expect(c.underConfident).toBe(1)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 峰值后回落（RSIBench-Data arXiv 2607.25886 §5.2 / HarnessDev arXiv 2609.01437 §4.3，只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('detectPostPeakRegressions —— 历史最佳检查点与停止提示', () => {
+  const rec = (
+    id: string,
+    skillName: string,
+    timestamp: string,
+    postScores: number[],
+    deltaMean = 0,
+  ): ImprovementRecord => ({
+    id,
+    timestamp,
+    skillName,
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores,
+    deltaMean,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'inconclusive',
+  })
+
+  it('默认阈值 = 2；单条 / 空台账 ⇒ 空', () => {
+    expect(POST_PEAK_MIN_STREAK).toBe(2)
+    expect(detectPostPeakRegressions([])).toEqual([])
+    expect(detectPostPeakRegressions([rec('a', 's', '2026-12-16T00:00:00Z', [80])])).toEqual([])
+  })
+
+  it('峰值后连续 2 次 postScores 均值低于峰值 ⇒ 报回落与降幅', () => {
+    const found = detectPostPeakRegressions([
+      rec('a', 's', '2026-12-16T00:00:00Z', [40]),
+      rec('b', 's', '2026-12-16T00:01:00Z', [80]),
+      rec('c', 's', '2026-12-16T00:02:00Z', [50]),
+      rec('d', 's', '2026-12-16T00:03:00Z', [45]),
+    ])
+    expect(found).toEqual([
+      {
+        skillName: 's',
+        bestId: 'b',
+        bestScore: 80,
+        bestTimestamp: '2026-12-16T00:01:00Z',
+        laterCount: 2,
+        belowStreak: 2,
+        latestScore: 45,
+        drop: 35,
+      },
+    ])
+  })
+
+  it('峰值用 postScores 均值（绝对检查点），不是 deltaMean', () => {
+    const found = detectPostPeakRegressions([
+      rec('a', 's', '2026-12-16T00:00:00Z', [50, 50], 99), // 绝对分 50，delta 更大
+      rec('b', 's', '2026-12-16T00:01:00Z', [80, 80], 1), // 绝对分 80 ⇒ 峰值
+      rec('c', 's', '2026-12-16T00:02:00Z', [70, 70], 1),
+      rec('d', 's', '2026-12-16T00:03:00Z', [60, 60], 1),
+    ])
+    expect(found[0]?.bestId).toBe('b')
+    expect(found[0]?.drop).toBe(20)
+  })
+
+  it('中间回到峰值会打断连续计数（相等不算低于）', () => {
+    expect(
+      detectPostPeakRegressions([
+        rec('a', 's', '2026-12-16T00:00:00Z', [80]),
+        rec('b', 's', '2026-12-16T00:01:00Z', [50]),
+        rec('c', 's', '2026-12-16T00:02:00Z', [80]),
+        rec('d', 's', '2026-12-16T00:03:00Z', [40]),
+      ]),
+    ).toEqual([])
+  })
+
+  it('多 skill 各自分组、互不影响；空 postScores 的旧记录跳过而非 NaN', () => {
+    const found = detectPostPeakRegressions([
+      rec('a', 's1', '2026-12-16T00:00:00Z', [90]),
+      rec('b', 's1', '2026-12-16T00:01:00Z', [60]),
+      rec('c', 's1', '2026-12-16T00:02:00Z', [50]),
+      rec('old', 's2', '2026-12-16T00:00:00Z', []),
+      rec('x', 's2', '2026-12-16T00:01:00Z', [10]),
+      rec('y', 's2', '2026-12-16T00:02:00Z', [20]),
+      rec('z', 's2', '2026-12-16T00:03:00Z', [30]),
+    ])
+    expect(found.map((f) => f.skillName)).toEqual(['s1'])
+  })
+
+  it('时间戳乱序输入仍按时间排序找历史最佳', () => {
+    const found = detectPostPeakRegressions([
+      rec('late2', 's', '2026-12-16T00:03:00Z', [40]),
+      rec('late1', 's', '2026-12-16T00:02:00Z', [50]),
+      rec('best', 's', '2026-12-16T00:01:00Z', [80]),
+    ])
+    expect(found[0]?.bestId).toBe('best')
+    expect(found[0]?.belowStreak).toBe(2)
   })
 })

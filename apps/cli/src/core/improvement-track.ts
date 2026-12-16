@@ -1057,6 +1057,81 @@ export function improvementSignalStrong(records: ImprovementRecord[]): boolean {
   return records.length > 0 && lo > FALSE_POSITIVE_BASELINE
 }
 
+/** 峰值后连续低于历史最佳的次数达到此阈值才提示（噪声下限）。 */
+export const POST_PEAK_MIN_STREAK = 2
+
+/**
+ * 峰值后回落（RSIBench-Data arXiv 2607.25886 §5.2 / HarnessDev arXiv 2609.01437 §4.3；
+ * 只读提示，不改判定、不自动回退）。
+ *
+ * 两篇论文的共同发现：改进过程非单调 —— RSIBench-Data 里在到达历史最佳后继续搜索的
+ * 78.26% 以更低的最终尝试收尾；HarnessDev 的 64 次官方切换只有 2 次有超出噪声带的
+ * 明确正证据。历史最佳检查点选择能保住早先发现，所以这里按 skill 分组、用 `postScores`
+ * 均值（同一任务电池上的**绝对检查点分**，不是相对上一次的 deltaMean）找历史最佳，
+ * 报出峰值后连续低于它的次数。只做提示，不拦截、不替人回滚。
+ */
+export interface PostPeakRegression {
+  skillName: string
+  bestId: string
+  bestScore: number
+  bestTimestamp: string
+  laterCount: number
+  belowStreak: number
+  latestScore: number
+  drop: number
+}
+
+export function detectPostPeakRegressions(
+  records: ImprovementRecord[],
+  minStreak: number = POST_PEAK_MIN_STREAK,
+): PostPeakRegression[] {
+  const bySkill = new Map<string, ImprovementRecord[]>()
+  for (const r of records) {
+    // 没有 skillName 或没有 postScores 读数的旧记录不能算检查点分（缺席 ≠ 0 分）。
+    if (!r.skillName) continue
+    if (!Array.isArray(r.postScores) || r.postScores.length === 0) continue
+    const group = bySkill.get(r.skillName) ?? []
+    group.push(r)
+    bySkill.set(r.skillName, group)
+  }
+  const out: PostPeakRegression[] = []
+  for (const [skillName, group] of bySkill) {
+    const recs = [...group].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    let bestIdx = 0
+    let bestScore = mean(recs[0]!.postScores)
+    for (let i = 1; i < recs.length; i++) {
+      const score = mean(recs[i]!.postScores)
+      if (score > bestScore) {
+        bestScore = score
+        bestIdx = i
+      }
+    }
+    let laterCount = 0
+    let belowStreak = 0
+    for (let i = bestIdx + 1; i < recs.length; i++) {
+      laterCount++
+      // 相等 = 回到同一峰值，不算低于，并打断连续计数。
+      if (mean(recs[i]!.postScores) < bestScore) belowStreak++
+      else belowStreak = 0
+    }
+    if (belowStreak < minStreak) continue
+    const best = recs[bestIdx]!
+    const latest = recs[recs.length - 1]!
+    const latestScore = mean(latest.postScores)
+    out.push({
+      skillName,
+      bestId: best.id,
+      bestScore,
+      bestTimestamp: best.timestamp,
+      laterCount,
+      belowStreak,
+      latestScore,
+      drop: bestScore - latestScore,
+    })
+  }
+  return out.sort((a, b) => b.belowStreak - a.belowStreak || a.skillName.localeCompare(b.skillName))
+}
+
 /**
  * 预测命中：事前写下的点数被实际达到。缺席预测（undefined）不计入。
  *
@@ -1083,6 +1158,76 @@ export function predictionHitRate(records: ImprovementRecord[]): {
   const hits = judged.filter((r) => r.predictionHit === true).length
   const { lo, hi } = wilsonInterval(hits, total)
   return { total, hits, rate: total === 0 ? 0 : hits / total, lo, hi }
+}
+
+/**
+ * 逐题预测校准（S3Gym，arXiv 2608.31100 §6.2；只读、不进任何判定）。
+ *
+ * 把模型事前写下的 `predictedFixes` 与环境判定出的 `fixedTasks` 分开记录后，
+ * 计算事件级命中 / **过度自信**（预测修好却没修好）/ **欠自信**（没预测却修好）。
+ * S3Gym 的结论是「识别成功动作 ≠ 能改进」：准确率与后续提升的耦合接近零，
+ * 所以这里只报校准读数，不把命中率当成绩，也不进入 verdict / 闸门。
+ *
+ * 四类记录分开计数：`paired` 才进校准分母；`unpredicted`（手工路径，有实测无预测）
+ * 与 `predictedOnly`（有预测缺实测）缺席就保持缺席，不许补 0 冒充「预测正确」。
+ * `hitRate` 在预测 0 题时是 `null`（0/0 不是 0%）。
+ */
+export interface TaskPredictionCalibration {
+  paired: number
+  unpredicted: number
+  predictedOnly: number
+  noTaskReadings: number
+  predicted: number
+  fixed: number
+  hits: number
+  overConfident: number
+  underConfident: number
+  hitRate: number | null
+}
+
+export function taskPredictionCalibration(records: ImprovementRecord[]): TaskPredictionCalibration {
+  let paired = 0
+  let unpredicted = 0
+  let predictedOnly = 0
+  let noTaskReadings = 0
+  let predicted = 0
+  let fixed = 0
+  let hits = 0
+  for (const r of records) {
+    const hasPred = r.predictedFixes !== undefined
+    const hasFixed = r.fixedTasks !== undefined
+    if (!hasPred && !hasFixed) {
+      noTaskReadings++
+      continue
+    }
+    if (hasPred && !hasFixed) {
+      predictedOnly++
+      continue
+    }
+    if (!hasPred && hasFixed) {
+      unpredicted++
+      continue
+    }
+    paired++
+    // 同一 id 在数组里重复只算一个事件，避免把一条记录里的重复 id 计成两次命中。
+    const predSet = new Set(r.predictedFixes!)
+    const fixedSet = new Set(r.fixedTasks!)
+    predicted += predSet.size
+    fixed += fixedSet.size
+    for (const id of predSet) if (fixedSet.has(id)) hits++
+  }
+  return {
+    paired,
+    unpredicted,
+    predictedOnly,
+    noTaskReadings,
+    predicted,
+    fixed,
+    hits,
+    overConfident: predicted - hits,
+    underConfident: fixed - hits,
+    hitRate: predicted > 0 ? hits / predicted : null,
+  }
 }
 
 /**
