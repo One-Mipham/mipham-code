@@ -1743,6 +1743,10 @@ async function measureModification(
         rationale: params.description,
         // 与试用期记录同一读数：一次测量只认一个模型 id。
         model,
+        // SIM 出处（arXiv 2611.18856 D.3 evaluation context）：记录这次测量的
+        // 任务电池与判题器版本，供读侧区分「同设置」与「跨 benchmark」。
+        batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
         origin: params.origin,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
@@ -1964,7 +1968,12 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     readImprovements(),
     normalizeProblemKey(description),
     SIM_MAX_ATTEMPTS,
-    { skill: resolveSkillName(filePath, newContent), model: measurementModel(ctx) },
+    {
+      skill: resolveSkillName(filePath, newContent),
+      model: measurementModel(ctx),
+      batteryDigest: performanceBatteryDigest(),
+      judge: JUDGE_VERSION,
+    },
   )
 
   const result = await runCrsiModification(
@@ -2241,6 +2250,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             {
               model: measurementModel(ctx),
               skill,
+              batteryDigest: performanceBatteryDigest(),
+              judge: JUDGE_VERSION,
             },
             readDecisions(),
           ),
@@ -2313,6 +2324,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
             rationale: proposal.description,
             model: measurementModel(ctx),
+            batteryDigest: performanceBatteryDigest(),
+            judge: JUDGE_VERSION,
             origin: 'prose',
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,

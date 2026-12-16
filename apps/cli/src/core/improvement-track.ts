@@ -67,6 +67,13 @@ export interface ImprovementReport {
    */
   model?: string
   /**
+   * SIM 出处（SIM arXiv 2611.18856 Appendix D.3：evaluation context）：
+   * 评测任务电池的 digest。缺席 = 旧记录 / 未测（缺席不参与 SIM 设置比较，不是「不同」）。
+   */
+  batteryDigest?: string
+  /** SIM 出处：判题器语义版本（`JUDGE_VERSION`）。缺席语义同 batteryDigest。 */
+  judge?: string
+  /**
    * 提案产出者（见 `CrsiProposalOrigin`）。缺席 = 旧记录或该调用点未标（不是「无来源类别」）。
    * 只记录、不进任何判定。
    */
@@ -183,6 +190,10 @@ export interface ImprovementContext {
    * 缺席 = 无法确定（挂载的自定义 Llm 不暴露模型）——**不许**拿注册表当前模型冒充。
    */
   model?: string
+  /** SIM 出处：评测任务电池 digest（调用方给 `performanceBatteryDigest()`）。 */
+  batteryDigest?: string
+  /** SIM 出处：判题器版本（调用方给 `JUDGE_VERSION`）。 */
+  judge?: string
   /** P4：提议者事前预测会被修好的题 id。 */
   expectedFixes?: string[]
   /** 本次尝试的单文件 diff（由调用方在 worktree 覆盖整树 diff 之前留下）。 */
@@ -250,6 +261,8 @@ export function buildImprovementReport(
     ...(context?.problemKey ? { problemKey: context.problemKey } : {}),
     ...(context?.rationale ? { rationale: context.rationale } : {}),
     ...(context?.model ? { model: context.model } : {}),
+    ...(context?.batteryDigest ? { batteryDigest: context.batteryDigest } : {}),
+    ...(context?.judge ? { judge: context.judge } : {}),
     ...(context?.origin ? { origin: context.origin } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
@@ -381,6 +394,10 @@ export interface SimSetting {
   skill?: string
   /** 当前实测模型 id。 */
   model?: string
+  /** 当前任务电池 digest（`performanceBatteryDigest()`）；缺席 = 该轴未知。 */
+  batteryDigest?: string
+  /** 当前判题器版本（`JUDGE_VERSION`）；缺席 = 该轴未知。 */
+  judge?: string
 }
 
 interface SimTier {
@@ -391,8 +408,10 @@ interface SimTier {
 }
 
 /**
- * 规则 8（D.2 第 8 条）的可机械化一半：同设置给高相关度、模型与电池**都变**给最低。
- * 只比**两边都已知**的轴：旧记录没有 `model` 时那条轴不可比，不许当成不同。
+ * 规则 8（SIM 论文 D.2 第 8 条）的可机械化一半：同设置给高相关度、模型与电池**都变**给最低。
+ * 只比**两边都已知**的轴：旧记录没有 `model`/`batteryDigest`/`judge` 时那条轴不可比，
+ * 不许当成不同。除 skill（电池名）与 model（策略）外，还比较评测上下文的两根仪器轴
+ * （batteryDigest / judge）—— 它们变了就是跨 benchmark，不是同设置。
  */
 function simTier(r: ImprovementRecord, setting?: SimSetting): SimTier {
   if (!setting) return { rank: 1, diff: [] }
@@ -406,6 +425,14 @@ function simTier(r: ImprovementRecord, setting?: SimSetting): SimTier {
   if (setting.skill) {
     comparable++
     if (r.skillName !== setting.skill) diff.push('skill')
+  }
+  if (setting.batteryDigest && r.batteryDigest) {
+    comparable++
+    if (r.batteryDigest !== setting.batteryDigest) diff.push('任务电池')
+  }
+  if (setting.judge && r.judge) {
+    comparable++
+    if (r.judge !== setting.judge) diff.push('判题器')
   }
   if (comparable === 0) return { rank: 1, diff }
   if (diff.length === 0) return { rank: 2, diff }

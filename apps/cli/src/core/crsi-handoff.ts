@@ -32,6 +32,8 @@ import {
   loadPerformanceTasks,
   measureSkillDeltaRepeated,
   resolveSkillName,
+  performanceBatteryDigest,
+  JUDGE_VERSION,
   type PerformanceTask,
   type SkillDeltaSample,
   type TaskEvidence,
@@ -466,6 +468,8 @@ export async function runHandoff(
     simBlock: renderSimBlock(readImprovements(), undefined, {
       model: opts.model,
       skill: prepared.skillName,
+      batteryDigest: performanceBatteryDigest(),
+      judge: JUDGE_VERSION,
     }),
     taskIds: prepared.tasks.map((t) => t.id),
   }
@@ -541,6 +545,8 @@ export async function runHandoff(
         problemKey: normalizeProblemKey(`handoff: ${signal.category}: ${signal.title}`),
         rationale: 'handoff arm',
         ...(opts.model ? { model: opts.model } : {}),
+        batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
       })
       armReadings.push({
         delta: report.deltaMean,

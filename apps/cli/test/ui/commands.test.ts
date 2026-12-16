@@ -1973,6 +1973,17 @@ describe('P3 出处：真实模型 id', () => {
     const rec = h.appendImprovement.mock.calls[0]![0] as { model?: string }
     expect(rec.model).toBe('deepseek-flash')
   })
+
+  it('测量记录带上任务电池 digest 与判题器版本（SIM arXiv 2611.18856 出处）', async () => {
+    await getCommand('/crsi modify')!(withRegistry(), ['d', PROSE_FILE, '新正文'])
+    const rec = h.appendImprovement.mock.calls[0]![0] as {
+      batteryDigest?: string
+      judge?: string
+    }
+    expect(typeof rec.batteryDigest).toBe('string')
+    expect(rec.batteryDigest!.length).toBeGreaterThan(0)
+    expect(rec.judge).toBe('judge/1')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

@@ -383,7 +383,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.5.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.6.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -418,6 +418,9 @@ describe('生成提示词内联常驻教训', () => {
     })
     expect(seen[0]).toContain('## SIM（Self-Improvement Memory）')
     expect(seen[0]).toContain('实测 -12.0')
+    // SIM arXiv 2611.18856 D.2：块在时给出使用原则（先看同设置、有新证据才重访、旧诊断不解释再开新方向）。
+    expect(seen[0]).toContain('SIM 使用原则')
+    expect(seen[0]).toContain('不重复无新证据的已试方向')
   })
 
   it('无 SIM（空串）→ 提示词里没有 SIM 段（纯增量，不留空行）', async () => {
@@ -431,6 +434,7 @@ describe('生成提示词内联常驻教训', () => {
       EMPTY_TARGET,
     )
     expect(seen[0]).not.toContain('Self-Improvement Memory')
+    expect(seen[0]).not.toContain('SIM 使用原则')
   })
 
   it('SIM 块在**选完目标之后**才取：provider 拿到的是选中的文件与其旧内容', async () => {

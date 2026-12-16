@@ -759,7 +759,7 @@ export async function selectTargetSkill(
   return extractFilePath(response, skillFiles)
 }
 
-const PROSE_GENERATE_PROMPT_VERSION = '1.5.0'
+const PROSE_GENERATE_PROMPT_VERSION = '1.6.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -777,6 +777,13 @@ function buildGenerateProsePrompt(
     // SIM 尝试史同样内联。两个通道**刻意分开**：教训是给策略的（根因），SIM 是给优化器的
     // （实测结果 + 预测命中）。合进一个文件会让「诊断」与「证据」再次分家。
     ...(simBlock ? ['', simBlock] : []),
+    // SIM arXiv 2611.18856 Appendix D.2：把记录当作先验经验、先看同设置证据、
+    // 有新证据才重访已试方向、旧诊断不解释当前失败时再开新方向。
+    ...(simBlock
+      ? [
+          'SIM 使用原则：先看与当前设置一致的证据；已有诊断能解释当前失败时沿用它并参考上次实测，不重复无新证据的已试方向；只有新证据才重访已试方向，必要时修订或替换；现有诊断都不解释当前失败时再开新方向。',
+        ]
+      : []),
     // P4：可预测的题清单。该 skill 没有可测任务时不占行 —— 提示词与加这条之前逐字相同。
     ...(taskIds.length > 0
       ? [

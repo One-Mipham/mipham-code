@@ -2147,3 +2147,96 @@ describe('detectPostPeakRegressions —— 历史最佳检查点与停止提示'
     expect(found[0]?.belowStreak).toBe(2)
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// SIM 出处补全（arXiv 2611.18856 D.3 evaluation context）
+// ═══════════════════════════════════════════════════════════════
+
+describe('SIM 出处：任务电池 digest / 判题器版本进记录与设置比较', () => {
+  it('buildImprovementReport 写入 batteryDigest / judge；缺席时两键不存在', () => {
+    const withCtx = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+      undefined,
+      { batteryDigest: 'dig-1', judge: 'judge/1' },
+    )
+    expect(withCtx.batteryDigest).toBe('dig-1')
+    expect(withCtx.judge).toBe('judge/1')
+    const noCtx = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+    )
+    expect('batteryDigest' in noCtx).toBe(false)
+    expect('judge' in noCtx).toBe(false)
+  })
+
+  const rec = (
+    id: string,
+    timestamp: string,
+    extra: Partial<ImprovementRecord> = {},
+  ): ImprovementRecord => ({
+    id,
+    timestamp,
+    skillName: 'research',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    problemKey: 'k',
+    model: 'deepseek-flash',
+    ...extra,
+  })
+
+  const SETTING = {
+    model: 'deepseek-flash',
+    skill: 'research',
+    batteryDigest: 'dig-1',
+    judge: 'judge/1',
+  }
+
+  it('任务电池变了 ⇒ 标注「任务电池」并排在同设置之后', () => {
+    const block = renderProblemHistory(
+      [
+        rec('same', '2026-12-01T00:00:00Z', { batteryDigest: 'dig-1', judge: 'judge/1' }),
+        rec('other-battery', '2026-12-02T00:00:00Z', {
+          batteryDigest: 'dig-2',
+          judge: 'judge/1',
+        }),
+      ],
+      'k',
+      3,
+      SETTING,
+    )
+    const lines = block.split('\n')
+    expect(lines[1]).toContain('2026-12-01')
+    expect(lines[2]).toContain('2026-12-02')
+    expect(lines[2]).toContain('⚠️ 异设置：任务电池')
+  })
+
+  it('判题器版本变了 ⇒ 标注「判题器」；旧记录缺字段不当作不同', () => {
+    const block = renderProblemHistory(
+      [
+        rec('same', '2026-12-01T00:00:00Z', { batteryDigest: 'dig-1', judge: 'judge/1' }),
+        rec('other-judge', '2026-12-02T00:00:00Z', {
+          batteryDigest: 'dig-1',
+          judge: 'judge/2',
+        }),
+        rec('old-no-fields', '2026-12-03T00:00:00Z'),
+      ],
+      'k',
+      3,
+      SETTING,
+    )
+    const lines = block.split('\n')
+    // 旧记录缺字段 ⇒ 不比那两轴，仍按同设置视为 rank 2；同 ranked 内最近在前。
+    expect(lines[1]).toContain('2026-12-03')
+    expect(lines[1]).not.toContain('异设置')
+    expect(lines[2]).toContain('2026-12-01')
+    expect(lines[3]).toContain('2026-12-02')
+    expect(lines[3]).toContain('⚠️ 异设置：判题器')
+  })
+})
