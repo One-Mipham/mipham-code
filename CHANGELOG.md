@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.80] — 2026-12-16
+
+### Added
+
+- **CRSI 只读校准与峰值后回落统计** —— `/crsi stats` 增加 Self-Judging 逐题预测校准与峰值后回落读数，只读展示、不进任何闸门。
+- **CRSI 评估上下文与使用指引** —— SIM 设置轴携带任务电池摘要与判题版本，散文生成提示词补充使用指引，避免跨配置比较失真。
+- **CRSI 归因读数与证据纪律** —— `/crsi stats` 增加只读两臂归因分类（helped / hurt / mixed / no-observed-effect，缺席视作未测量）；散文生成提示词要求只做有失败信号或测量对比支持的修改，并区分已核实事实与流程说明。
+
+### Fixed
+
+- **钩子失败在 `-p` 与引擎中发出警告** —— 非阻断钩子无法运行、超时或输出非法 JSON 时向 stderr 输出 warning；非法非 JSON stdout 仍为干净放行且不注入模型，MCP 工具钩子保留纯文本输出。
+- **只读工具并发支持环境变量上限** —— `MIPHAM_MAX_TOOL_USE_CONCURRENCY` 以正整数限制单次回复内并发执行的只读工具调用，非法值忽略，默认不限。
+- **Read 支持 UTF-16（有/无 BOM）** —— 正确检测并按 UTF-16 LE/BE 解码，按 16 位换行扫描 offset/limit、去除 BOM 并保留整文件读取完成追踪；含 NUL 的二进制文件仍拒绝。
+- **目录只读但文件可写时仍可原子保存** —— `atomicWriteFileSync` 在创建临时文件/重命名遇 EACCES/EPERM/EROFS 时回退直接写入目标文件，其他错误照旧抛出。
+- **记忆提醒明确为背景上下文** —— system reminder 不再把记忆呈现为必须遵守的指令，严格规则应写入 `CLAUDE.md`。
+
 ## [0.85.79] — 2026-12-15
 
 ### Fixed

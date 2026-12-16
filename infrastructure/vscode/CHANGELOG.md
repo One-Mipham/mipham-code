@@ -3,6 +3,18 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.80 (2026-12-16)
+
+- Version sync with Mipham Code CLI 0.85.80
+- Added: read-only CRSI Self-Judging calibration and post-peak regression stats in `/crsi stats`.
+- Added: SIM evaluation context (battery digest and judge version) and D.2 usage guidance in prose generation.
+- Added: read-only two-arm attribution readout and evidence discipline in the prose prompt.
+- Fixed: hook failures (couldn't run, timed out, invalid JSON) now warn in `-p` and engine runs; invalid non-JSON stdout stays a clean allow with no model injection.
+- Fixed: `MIPHAM_MAX_TOOL_USE_CONCURRENCY` caps concurrent read-only tool calls (positive integer, malformed ignored).
+- Fixed: Read decodes UTF-16 LE/BE with or without BOM, scans 16-bit newlines for offset/limit, strips BOM and preserves completion tracking.
+- Fixed: atomic writes fall back to direct write when the directory is read-only but the file itself is writable.
+- Fixed: memory system reminders frame memories as background context, not instructions, and point strict rules to `CLAUDE.md`.
+
 ## 0.85.79 (2026-12-15)
 
 - Version sync with Mipham Code CLI 0.85.79
