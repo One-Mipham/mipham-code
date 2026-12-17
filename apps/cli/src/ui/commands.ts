@@ -65,6 +65,7 @@ import {
   produceCrossoverProposal,
   selectCrsiSignal,
   collectSkillFiles,
+  PROSE_GENERATE_PROMPT_VERSION,
   proseProposalId,
   hasProposedProse,
   appendProseProposal,
@@ -2384,6 +2385,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
               skill,
               batteryDigest: performanceBatteryDigest(),
               judge: JUDGE_VERSION,
+              promptVersion: PROSE_GENERATE_PROMPT_VERSION,
             },
             readDecisions(),
           ),
@@ -2498,6 +2500,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             judge: JUDGE_VERSION,
             origin: 'prose',
             ...proseLineage,
+            promptVersion: PROSE_GENERATE_PROMPT_VERSION,
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,
             ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),

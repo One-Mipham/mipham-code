@@ -703,7 +703,7 @@ export function produceRuleProposal(
 // ── Producer 散文提议（块 1）：从失败信号生成「改 skill 散文」提议 ──
 // A1 边界首次实演：LLM 只作「生成」（候选），判定仍走确定性（guard 预筛 / 行为效果 / 人审）。
 
-const PROSE_SELECT_PROMPT_VERSION = '1.1.0'
+export const PROSE_SELECT_PROMPT_VERSION = '1.1.0'
 
 function buildSelectSkillPrompt(signal: CrsiSignal, skillFiles: string[]): string {
   return [
@@ -759,7 +759,7 @@ export async function selectTargetSkill(
   return extractFilePath(response, skillFiles)
 }
 
-const PROSE_GENERATE_PROMPT_VERSION = '1.9.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.9.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,

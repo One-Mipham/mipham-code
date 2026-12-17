@@ -139,6 +139,11 @@ export interface ImprovementReport {
   baseContentHash?: string
   /** 候选内容哈希（sha256 前 16 位）；缺席 = 旧记录 / 未标。 */
   candidateContentHash?: string
+  /**
+   * 产出这份候选的生成提示词版本（AIDE² / AlphaEvolve provenance）。
+   * 缺席 = 旧记录 / 非 prompt 产出路径（手工等）—— 不冒充任何版本。
+   */
+  promptVersion?: string
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -226,6 +231,7 @@ export interface ImprovementContext {
   parentId?: string | null
   baseContentHash?: string
   candidateContentHash?: string
+  promptVersion?: string
 }
 
 export function buildImprovementReport(
@@ -296,6 +302,7 @@ export function buildImprovementReport(
     ...(context?.candidateContentHash
       ? { candidateContentHash: context.candidateContentHash }
       : {}),
+    ...(context?.promptVersion ? { promptVersion: context.promptVersion } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
@@ -507,6 +514,8 @@ export interface SimSetting {
   batteryDigest?: string
   /** 当前判题器版本（`JUDGE_VERSION`）；缺席 = 该轴未知。 */
   judge?: string
+  /** 当前生成提示词版本（prose 路径）；缺席 = 该轴未知。 */
+  promptVersion?: string
 }
 
 interface SimTier {
@@ -543,6 +552,10 @@ function simTier(r: ImprovementRecord, setting?: SimSetting): SimTier {
     comparable++
     if (r.judge !== setting.judge) diff.push('判题器')
   }
+  if (setting.promptVersion && r.promptVersion) {
+    comparable++
+    if (r.promptVersion !== setting.promptVersion) diff.push('提示词')
+  }
   if (comparable === 0) return { rank: 1, diff }
   if (diff.length === 0) return { rank: 2, diff }
   if (diff.length === comparable) return { rank: 0, diff }
@@ -575,6 +588,7 @@ function formatAttempt(r: ImprovementRecord, setting?: SimSetting): string {
   const parts = [`  - [${r.verdict}] ${r.timestamp.slice(0, 10)}`]
   // 出处紧贴日期：读「什么时候、在哪一个模型上量的」。缺席整节不打。
   if (r.model) parts.push(`模型 ${r.model}`)
+  if (r.promptVersion) parts.push(`提示词 v${r.promptVersion}`)
   if (r.rationale) {
     const why =
       r.rationale.length > SIM_RATIONALE_MAX

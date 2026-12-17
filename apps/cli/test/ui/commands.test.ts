@@ -2062,6 +2062,26 @@ describe('SIM 读侧接线', () => {
     }
   })
 
+  it('prose 路径：测量记录带生成提示词版本 provenance；SIM 设置轴识别异提示词', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        ...SIM_RECORD,
+        promptVersion: '1.8.0',
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+        promptVersion?: string
+      }
+      expect(record.promptVersion).toBe('1.9.0')
+      const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
+      expect(block).toContain('⚠️ 异设置：提示词')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+
   it('prose 路径：没有轨迹时目标上下文不带 failureTracesBlock（提示词逐字不变）', async () => {
     h.readImprovements.mockReturnValue([
       { skillName: 'research', timestamp: '2026-12-17T00:00:00Z' },

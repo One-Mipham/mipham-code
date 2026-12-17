@@ -2248,6 +2248,85 @@ describe('SIM 出处：任务电池 digest / 判题器版本进记录与设置�
   })
 })
 
+// AIDE² / AlphaEvolve：提示词版本 provenance 进记录、渲染与 SIM 设置轴。
+describe('提示词版本 provenance（记录 + SIM 设置轴）', () => {
+  const rec = (
+    id: string,
+    timestamp: string,
+    extra: Partial<ImprovementRecord> = {},
+  ): ImprovementRecord => ({
+    id,
+    timestamp,
+    skillName: 'research',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    problemKey: 'k',
+    model: 'deepseek-flash',
+    ...extra,
+  })
+
+  it('buildImprovementReport 写入 promptVersion；缺席不写键', () => {
+    const withCtx = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+      undefined,
+      { promptVersion: '1.9.0' },
+    )
+    expect(withCtx.promptVersion).toBe('1.9.0')
+    const noCtx = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+    )
+    expect('promptVersion' in noCtx).toBe(false)
+  })
+
+  it('提示词版本不同 ⇒ 标注「异设置：提示词」；旧记录缺字段不当作不同', () => {
+    const setting = {
+      model: 'deepseek-flash',
+      skill: 'research',
+      batteryDigest: 'dig-1',
+      judge: 'judge/1',
+      promptVersion: '1.9.0',
+    }
+    const block = renderProblemHistory(
+      [
+        rec('same', '2026-12-01T00:00:00Z', {
+          batteryDigest: 'dig-1',
+          judge: 'judge/1',
+          promptVersion: '1.9.0',
+        }),
+        rec('other-prompt', '2026-12-02T00:00:00Z', {
+          batteryDigest: 'dig-1',
+          judge: 'judge/1',
+          promptVersion: '1.8.0',
+        }),
+        rec('old-no-fields', '2026-12-03T00:00:00Z', {
+          batteryDigest: 'dig-1',
+          judge: 'judge/1',
+        }),
+      ],
+      'k',
+      3,
+      setting,
+    )
+    const lines = block.split('\n')
+    // 旧记录缺 promptVersion ⇒ 该轴不比，仍 rank 2（最近在前），不标异设置。
+    expect(lines[1]).toContain('2026-12-03')
+    expect(lines[1]).not.toContain('异设置')
+    expect(lines[2]).toContain('2026-12-01')
+    expect(lines[2]).toContain('提示词 v1.9.0')
+    expect(lines[2]).not.toContain('异设置')
+    expect(lines[3]).toContain('2026-12-02')
+    expect(lines[3]).toContain('⚠️ 异设置：提示词')
+  })
+})
+
 // 改变证据归因（Harness² arXiv 2610.14224，只读）：按逐题两臂读数分类。
 describe('attributionVerdict / attributionSummary（Harness² 证据归因，只读）', () => {
   const rec = (
