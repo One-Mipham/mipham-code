@@ -1021,6 +1021,32 @@ describe('/code-review --max-findings', () => {
     const after = await getCommand('/code-review')!(mkCtx(), [])
     expect(after.forwardToAI).not.toContain('at most')
   })
+
+  it('an unknown flag is named and the valid flags are listed', async () => {
+    const result = await getCommand('/code-review')!(mkCtx(), ['--fixx'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('--fixx')
+    expect(result.content).toContain('--max-findings')
+    expect(result.content).toContain('Valid flags')
+  })
+
+  it('a typo next to a valid flag still reports the unknown one', async () => {
+    const result = await getCommand('/code-review')!(mkCtx(), ['--max-findings', '3', '--fixx'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('--fixx')
+  })
+
+  it('--max-findings without a value is reported, not silently reused', async () => {
+    const result = await getCommand('/code-review')!(mkCtx(), ['--max-findings'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('--max-findings')
+  })
+
+  it('the /review alias carries the same unknown-flag report', async () => {
+    const result = await getCommand('/review')!(mkCtx(), ['--fixx'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('--fixx')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

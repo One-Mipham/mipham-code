@@ -87,6 +87,15 @@ function base64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+/** Configured scopes plus any the server's challenge named, in that order. */
+function mergeScopes(configured: string[] | undefined, required: string[] | undefined): string[] {
+  const out: string[] = []
+  for (const s of [...(configured ?? []), ...(required ?? [])]) {
+    if (s && !out.includes(s)) out.push(s)
+  }
+  return out
+}
+
 export class OAuthClient {
   constructor(private store: TokenStore) {}
 
@@ -97,8 +106,12 @@ export class OAuthClient {
     return { codeVerifier, codeChallenge }
   }
 
-  async executePkceFlow(config: McpServerConfig): Promise<TokenResponse> {
+  async executePkceFlow(
+    config: McpServerConfig,
+    requiredScopes?: string[],
+  ): Promise<TokenResponse> {
     const auth = config.auth!
+    const scope = mergeScopes(auth.scopes, requiredScopes)
     const port = auth.redirectPort || 19876
     const { codeVerifier, codeChallenge } = this.generatePkcePair()
     const state = base64url(randomBytes(32))
@@ -151,8 +164,8 @@ export class OAuthClient {
         authUrl.searchParams.set('code_challenge_method', 'S256')
         authUrl.searchParams.set('redirect_uri', `http://${OAUTH_CALLBACK_HOST}:${port}/callback`)
         authUrl.searchParams.set('state', state)
-        if (auth.scopes?.length) {
-          authUrl.searchParams.set('scope', auth.scopes.join(' '))
+        if (scope.length) {
+          authUrl.searchParams.set('scope', scope.join(' '))
         }
         try {
           openUrlInBrowser(authUrl.toString())
@@ -236,19 +249,27 @@ export class OAuthClient {
     this.store.delete(serverName)
   }
 
-  async getValidAccessToken(serverName: string, config: McpServerConfig): Promise<string> {
+  async getValidAccessToken(
+    serverName: string,
+    config: McpServerConfig,
+    requiredScopes?: string[],
+  ): Promise<string> {
     const saved = this.loadBoundToken(serverName, config)
     if (saved && new Date(saved.expiresAt).getTime() > Date.now() + 60000) {
       return saved.accessToken
     }
     if (saved?.refreshToken) {
-      return this.refreshAccessToken(serverName, config)
+      return this.refreshAccessToken(serverName, config, requiredScopes)
     }
-    const fresh = await this.executePkceFlow(config)
+    const fresh = await this.executePkceFlow(config, requiredScopes)
     return fresh.accessToken
   }
 
-  async refreshAccessToken(serverName: string, config: McpServerConfig): Promise<string> {
+  async refreshAccessToken(
+    serverName: string,
+    config: McpServerConfig,
+    requiredScopes?: string[],
+  ): Promise<string> {
     const saved = this.loadBoundToken(serverName, config)
     if (!saved?.refreshToken) {
       throw new Error(
@@ -277,7 +298,7 @@ export class OAuthClient {
     )
     if (!response.ok) {
       this.store.delete(serverName)
-      const fresh = await this.executePkceFlow(config)
+      const fresh = await this.executePkceFlow(config, requiredScopes)
       return fresh.accessToken
     }
     let data: {
@@ -299,7 +320,7 @@ export class OAuthClient {
     // successful if it actually returned an access token.
     if (typeof data.access_token !== 'string' || data.access_token === '') {
       this.store.delete(serverName)
-      const fresh = await this.executePkceFlow(config)
+      const fresh = await this.executePkceFlow(config, requiredScopes)
       return fresh.accessToken
     }
     this.store.save(serverName, {

@@ -19,6 +19,8 @@ export class McpHttpError extends Error {
     readonly status: number,
     detail: string,
     readonly needsAuth: boolean,
+    /** Scopes the server named in the WWW-Authenticate challenge, when any. */
+    readonly requiredScopes: string[] = [],
   ) {
     super(`MCP HTTP error ${status}: ${detail}`)
     this.name = 'McpHttpError'
@@ -37,6 +39,25 @@ export function challengeNeedsAuth(status: number, challenge: string): boolean {
   if (status === 401) return /^bearer\b/i.test(challenge.trim())
   if (status === 403) return /insufficient_scope/i.test(challenge)
   return false
+}
+
+/**
+ * The scope(s) a WWW-Authenticate challenge names (`scope="a b"` or `scope=a`).
+ *
+ * A server asks for the exact scopes it needs; re-authenticating with only the
+ * statically configured ones can hand back a token the server still refuses
+ * (CC 2.1.349-029). Parsed from the challenge itself rather than guessed.
+ */
+export function challengeScopes(challenge: string): string[] {
+  if (!challenge) return []
+  const out: string[] = []
+  const re = /(?:^|[,\s])scope\s*=\s*(?:"([^"]*)"|([^\s,]+))/gi
+  for (const match of challenge.matchAll(re)) {
+    for (const scope of (match[1] ?? match[2] ?? '').split(/\s+/)) {
+      if (scope && !out.includes(scope)) out.push(scope)
+    }
+  }
+  return out
 }
 
 /**
@@ -250,7 +271,12 @@ export class HttpTransport implements Transport {
         const challenge = response.headers.get('www-authenticate') ?? ''
         const needsAuth = challengeNeedsAuth(response.status, challenge)
         if (challenge) detail += ` (WWW-Authenticate: ${challenge})`
-        throw new McpHttpError(response.status, detail, needsAuth)
+        throw new McpHttpError(
+          response.status,
+          detail,
+          needsAuth,
+          needsAuth ? challengeScopes(challenge) : [],
+        )
       }
 
       const contentType = response.headers.get('content-type') || ''

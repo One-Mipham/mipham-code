@@ -246,6 +246,57 @@ describe('validatePlugin — transport security', () => {
   })
 })
 
+describe('validatePlugin — hooks declarations the loader would drop', () => {
+  it('warns when a Mipham plugin declares hooks as a file path', () => {
+    const dir = makePlugin((d) => {
+      writeFileSync(
+        join(d, 'plugin.json'),
+        JSON.stringify({ name: 'hooks-path', version: '1.0.0', hooks: './hooks.json' }),
+        'utf-8',
+      )
+    })
+    const result = validatePlugin(dir)
+    const joined = result.warnings.join('\n')
+    expect(joined).toContain('hooks')
+    expect(joined).toContain('never loads')
+    expect(result.valid).toBe(true)
+  })
+
+  it('stays quiet when hooks is the inline array the loader reads', () => {
+    const dir = makePlugin((d) => {
+      writeFileSync(
+        join(d, 'plugin.json'),
+        JSON.stringify({
+          name: 'hooks-inline',
+          version: '1.0.0',
+          hooks: [{ event: 'PreToolUse', type: 'command', command: 'echo ok' }],
+        }),
+        'utf-8',
+      )
+    })
+    expect(validatePlugin(dir).warnings).toEqual([])
+  })
+
+  it('warns when a Claude-format plugin declares hooks', () => {
+    const dir = makeClaudePlugin((d) => {
+      writeFileSync(
+        join(d, '.claude-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'cc-hooks', hooks: { PreToolUse: [] } }),
+        'utf-8',
+      )
+    })
+    expect(validatePlugin(dir).warnings.join('\n')).toContain('hooks')
+  })
+
+  it('warns when a Claude-format plugin ships hooks/hooks.json', () => {
+    const dir = makeClaudePlugin((d) => {
+      mkdirSync(join(d, 'hooks'), { recursive: true })
+      writeFileSync(join(d, 'hooks', 'hooks.json'), '{}', 'utf-8')
+    })
+    expect(validatePlugin(dir).warnings.join('\n')).toContain('hooks')
+  })
+})
+
 describe('validatePlugin — warnings do not reject the plugin', () => {
   it('stays valid while reporting a dropped declaration', () => {
     const dir = makeClaudePlugin((d) => writeMcpJson(d, { broken: { type: 'stdio' } }))

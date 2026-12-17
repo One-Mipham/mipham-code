@@ -9,7 +9,7 @@ import type {
 import { StdioTransport, type Transport } from './transport'
 import { HttpTransport, McpHttpError } from './http-transport'
 import { McpProtocol } from './protocol'
-import { OAuthClient } from './oauth'
+import { OAuthClient, credentialBinding } from './oauth'
 import { TokenStore } from './token-store'
 import { planServerLaunch, warmNpxCache } from './npx-resolve'
 import { basename } from 'node:path'
@@ -279,6 +279,29 @@ export class McpClient {
    * a fresh plugin load still work.
    */
   private tornDown = new Set<string>()
+  /**
+   * Scopes a server named in a WWW-Authenticate challenge, per server name.
+   * Passed into the OAuth flow on re-auth so the new token asks for what the
+   * server actually refused to accept without — not only the static config
+   * scopes (CC 2.1.349-029).
+   */
+  private requiredScopes = new Map<string, { binding: string; scopes: string[] }>()
+
+  /** Remember the scopes a refused call's challenge named, if any. */
+  private rememberRequiredScopes(serverName: string, err: unknown, config: McpServerConfig): void {
+    if (err instanceof McpHttpError && err.needsAuth && err.requiredScopes.length > 0) {
+      this.requiredScopes.set(serverName, {
+        binding: credentialBinding(config),
+        scopes: [...err.requiredScopes],
+      })
+    }
+  }
+
+  /** Scopes captured for this exact server binding, never a stale config's. */
+  private scopesFor(config: McpServerConfig): string[] | undefined {
+    const entry = this.requiredScopes.get(config.name)
+    return entry && entry.binding === credentialBinding(config) ? entry.scopes : undefined
+  }
 
   private get tokenStore(): TokenStore {
     if (!this._tokenStore) this._tokenStore = new TokenStore()
@@ -338,7 +361,11 @@ export class McpClient {
    */
   private async envWithAuth(config: McpServerConfig): Promise<Record<string, string> | undefined> {
     if (config.auth?.type !== 'oauth') return config.env
-    const accessToken = await this.oauthClient.getValidAccessToken(config.name, config)
+    const accessToken = await this.oauthClient.getValidAccessToken(
+      config.name,
+      config,
+      this.scopesFor(config),
+    )
     return { ...config.env, MCP_ACCESS_TOKEN: accessToken }
   }
 
@@ -667,6 +694,7 @@ export class McpClient {
       }
     } catch (err) {
       connection.status = 'error'
+      this.rememberRequiredScopes(config.name, err, config)
       connection.error = describeMcpError(err, config.name)
       // The npx child was killed with the transport; resolving the package in
       // the background is what makes the *next* start skip npx entirely.
@@ -919,6 +947,7 @@ export class McpClient {
       // A scope refusal is actionable and nothing else is: the user has to go
       // through the OAuth flow again, and only the server can say so.
       if (err instanceof McpHttpError && err.needsAuth) {
+        this.rememberRequiredScopes(serverName, err, conn.config)
         return {
           content: [{ type: 'text', text: t('errors.mcp_auth_required', { server: serverName }) }],
           isError: true,

@@ -246,7 +246,19 @@ export function validatePlugin(dir: string): PluginValidation {
     }
 
     const warnings: string[] = []
-    // Every text read on the way to a declaration, so a `${user_config.*}` inside an
+    if (resolved.format === 'mipham') {
+      if (manifest.hooks !== undefined && !Array.isArray(manifest.hooks)) {
+        warnings.push(
+          '`hooks` is not an inline array — this loader only reads inline hook arrays, ' +
+            'so a file path or object here never loads',
+        )
+      }
+    } else if (manifest.hooks !== undefined || existsSync(join(dir, 'hooks', 'hooks.json'))) {
+      warnings.push(
+        'hooks declared in this Claude-format plugin are not loaded by this build ' +
+          '(matcher semantics differ)',
+      )
+    }
     // `args` array or a header value is caught wherever it appears.
     const texts: string[] = [raw]
     if (resolved.format === 'claude') {

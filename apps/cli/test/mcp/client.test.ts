@@ -508,6 +508,58 @@ describe('McpClient', () => {
         vi.unstubAllGlobals()
       }
     })
+
+    it('re-authenticate asks for the scopes the server named in the refusal', async () => {
+      seedToken(OAUTH_CONFIG, 'seed-access-token')
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          const body = JSON.parse(init!.body as string) as { id: number; method: string }
+          const base = { jsonrpc: '2.0', id: body.id }
+          if (body.method === 'tools/call') {
+            return new Response(JSON.stringify({ detail: 'scope' }), {
+              status: 403,
+              headers: {
+                'content-type': 'application/json',
+                'www-authenticate': 'Bearer error="insufficient_scope", scope="files:write"',
+              },
+            })
+          }
+          const result =
+            body.method === 'initialize'
+              ? {
+                  protocolVersion: '2024-11-05',
+                  capabilities: { tools: {} },
+                  serverInfo: { name: 'oauth-mock', version: '1.0.0' },
+                }
+              : { tools: [{ name: 'echo', description: 'Echo', inputSchema: {} }] }
+          return new Response(JSON.stringify({ ...base, result }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }),
+      )
+
+      try {
+        const client = McpClient.getInstance()
+        await client.connect(OAUTH_CONFIG)
+        await client.callTool('oauth-mock', 'echo', {})
+
+        const fakeOauth = {
+          forget: vi.fn(),
+          getValidAccessToken: vi.fn(async () => 'fresh-token'),
+        }
+        ;(client as unknown as { _oauthClient: typeof fakeOauth })._oauthClient = fakeOauth
+        await client.reauthenticate(OAUTH_CONFIG)
+
+        expect(fakeOauth.forget).toHaveBeenCalledWith('oauth-mock')
+        expect(fakeOauth.getValidAccessToken).toHaveBeenCalledWith('oauth-mock', OAUTH_CONFIG, [
+          'files:write',
+        ])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
   })
 
   describe('server instructions', () => {

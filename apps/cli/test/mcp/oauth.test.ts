@@ -265,6 +265,45 @@ describe('OAuthClient', () => {
     }
   }, 15000)
 
+  it('asks for the scope the server named, merged with configured scopes', async () => {
+    const client = new OAuthClient(new TokenStore(testDir))
+    const port = await freePort()
+    const config: McpServerConfig = {
+      name: 'pkce-scope',
+      command: 'echo',
+      args: [],
+      auth: {
+        type: 'oauth',
+        authorizationUrl: 'http://localhost/authorize',
+        tokenUrl: 'http://localhost/token',
+        clientId: 'test-client-id',
+        scopes: ['tools.read'],
+        redirectPort: port,
+      },
+    }
+    const fetchMock = vi.fn(async () => {
+      return new Response(JSON.stringify({ access_token: 'scope-token', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    resetExecCapture()
+
+    try {
+      const flowPromise = client.executePkceFlow(config, ['files:write', 'tools.read'])
+      const authUrl = new URL(await waitFor(capturedUrl))
+      expect(authUrl.searchParams.get('scope')).toBe('tools.read files:write')
+      const state = authUrl.searchParams.get('state')!
+      const redirectUri = authUrl.searchParams.get('redirect_uri')!
+      await httpGet(`${redirectUri}?code=scope-code&state=${state}`)
+      expect((await flowPromise).accessToken).toBe('scope-token')
+    } finally {
+      vi.unstubAllGlobals()
+      resetExecCapture()
+    }
+  }, 15000)
+
   it('把授权 URL 作为单个 argv 交给浏览器，而不是拼进 shell 字符串（H3）', async () => {
     const client = new OAuthClient(new TokenStore(testDir))
     const port = await freePort()

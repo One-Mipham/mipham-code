@@ -1,3 +1,4 @@
+import { totalmem } from 'node:os'
 import type { ToolDefinition } from '../../shared/index.ts'
 import { SubAgent } from '../../agent/sub-agent'
 import type { SubAgentType } from '../../agent/types'
@@ -26,6 +27,33 @@ const VALID_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
  */
 /** Deepest nesting of `Agent` calls (CC parity: 5). */
 export const MAX_AGENT_DEPTH = 5
+
+/** Upper bound on background sub-agents running at once (CC 2.1.349-055). */
+export const MAX_CONCURRENT_SUBAGENTS_ENV = 'MIPHAM_MAX_CONCURRENT_SUBAGENTS'
+export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 64
+export const LOW_MEMORY_MAX_CONCURRENT_SUBAGENTS = 32
+const LOW_MEMORY_THRESHOLD_BYTES = 4 * 1024 * 1024 * 1024
+
+/**
+ * How many background sub-agents may run at once.
+ *
+ * Defaults to 64, or 32 on a machine with 4 GB of memory or less; a positive
+ * integer in `MIPHAM_MAX_CONCURRENT_SUBAGENTS` overrides both (malformed values
+ * are ignored rather than coerced to 0/NaN).
+ */
+export function resolveMaxConcurrentSubagents(
+  env: NodeJS.ProcessEnv = process.env,
+  totalBytes: number = totalmem(),
+): number {
+  const raw = env[MAX_CONCURRENT_SUBAGENTS_ENV]
+  if (raw !== undefined && raw.trim() !== '') {
+    const parsed = Number(raw)
+    if (Number.isInteger(parsed) && parsed > 0) return parsed
+  }
+  return totalBytes <= LOW_MEMORY_THRESHOLD_BYTES
+    ? LOW_MEMORY_MAX_CONCURRENT_SUBAGENTS
+    : DEFAULT_MAX_CONCURRENT_SUBAGENTS
+}
 
 export function resolveRunInBackground(
   runInBackground: boolean | undefined,
@@ -155,6 +183,21 @@ export const agentTool: ToolDefinition = {
       agentDef,
       ctx.isSubAgent === true,
     )
+
+    if (runInBackground) {
+      const running = getBackgroundAgentRegistry().listRunning().length
+      const limit = resolveMaxConcurrentSubagents()
+      if (running >= limit) {
+        return {
+          success: false,
+          content: '',
+          error:
+            `Sub-agent concurrency limit reached (${running}/${limit} running). ` +
+            `Wait for a running agent (Task output) or stop one (Task stop), ` +
+            `or raise ${MAX_CONCURRENT_SUBAGENTS_ENV}.`,
+        }
+      }
+    }
 
     try {
       const sub = new SubAgent(

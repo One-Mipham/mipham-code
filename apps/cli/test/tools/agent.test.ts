@@ -15,7 +15,15 @@ vi.mock('node:os', async (importOriginal) => {
   }
 })
 import type { ToolContext } from '../../src/shared'
-import { agentTool, resolveRunInBackground } from '../../src/tools/agent/agent'
+import {
+  agentTool,
+  resolveRunInBackground,
+  resolveMaxConcurrentSubagents,
+  MAX_CONCURRENT_SUBAGENTS_ENV,
+  DEFAULT_MAX_CONCURRENT_SUBAGENTS,
+  LOW_MEMORY_MAX_CONCURRENT_SUBAGENTS,
+} from '../../src/tools/agent/agent'
+import { getBackgroundAgentRegistry } from '../../src/agent/background-registry'
 import { SubAgent } from '../../src/agent/sub-agent'
 import { PermissionSystem } from '../../src/core/permission'
 import { writeTool } from '../../src/tools/file/write'
@@ -112,6 +120,55 @@ describe('resolveRunInBackground', () => {
 
   it('嵌套调用压过 frontmatter 的 background: false（同向）', () => {
     expect(resolveRunInBackground(undefined, { background: false }, true)).toBe(false)
+  })
+})
+
+describe('子代理并发上限', () => {
+  const GB = 1024 * 1024 * 1024
+
+  it('默认 64，4 GB 及以下为 32', () => {
+    expect(resolveMaxConcurrentSubagents({}, 16 * GB)).toBe(DEFAULT_MAX_CONCURRENT_SUBAGENTS)
+    expect(resolveMaxConcurrentSubagents({}, 4 * GB)).toBe(LOW_MEMORY_MAX_CONCURRENT_SUBAGENTS)
+    expect(resolveMaxConcurrentSubagents({}, 2 * GB)).toBe(LOW_MEMORY_MAX_CONCURRENT_SUBAGENTS)
+  })
+
+  it('MIPHAM_MAX_CONCURRENT_SUBAGENTS 覆盖默认值，非法值忽略', () => {
+    expect(resolveMaxConcurrentSubagents({ [MAX_CONCURRENT_SUBAGENTS_ENV]: '8' }, 16 * GB)).toBe(8)
+    expect(resolveMaxConcurrentSubagents({ [MAX_CONCURRENT_SUBAGENTS_ENV]: '0' }, 16 * GB)).toBe(64)
+    expect(resolveMaxConcurrentSubagents({ [MAX_CONCURRENT_SUBAGENTS_ENV]: '-2' }, 16 * GB)).toBe(
+      64,
+    )
+    expect(resolveMaxConcurrentSubagents({ [MAX_CONCURRENT_SUBAGENTS_ENV]: 'abc' }, 16 * GB)).toBe(
+      64,
+    )
+  })
+
+  it('达到上限时拒绝再启动后台子代理并说明去处', async () => {
+    const registry = getBackgroundAgentRegistry()
+    let release: (() => void) | undefined
+    const id = registry.spawn(
+      'blocker',
+      'general',
+      () => new Promise<string>((resolve) => (release = () => resolve('done'))),
+    )
+    const saved = process.env[MAX_CONCURRENT_SUBAGENTS_ENV]
+    process.env[MAX_CONCURRENT_SUBAGENTS_ENV] = '1'
+    try {
+      const result = await agentTool.execute(
+        { description: 'child', prompt: 'go' },
+        { ...ctx, registry: {} as never, toolRegistry: new Map() as never },
+      )
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('concurrency limit')
+      expect(result.error).toContain('Task stop')
+      expect(result.error).toContain(MAX_CONCURRENT_SUBAGENTS_ENV)
+    } finally {
+      if (saved === undefined) delete process.env[MAX_CONCURRENT_SUBAGENTS_ENV]
+      else process.env[MAX_CONCURRENT_SUBAGENTS_ENV] = saved
+      release?.()
+      await new Promise((r) => setTimeout(r, 0))
+      registry.stop(id)
+    }
   })
 })
 

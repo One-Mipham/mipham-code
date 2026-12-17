@@ -6139,19 +6139,41 @@ function gitDiffBridgeCmd(opts: {
  * reported back rather than ignored: silently dropping it would leave the user
  * believing the cap took effect when it never left the command line.
  */
+const CODE_REVIEW_FLAGS = '--max-findings <n>|all|default'
+
 function resolveMaxFindings(
   args: string[],
 ): { ok: true; value: string } | { ok: false; error: string } {
   let token: string | undefined
+  const unknown: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (a === '--max-findings') {
-      token = args[i + 1]
-      break
+      const next = args[i + 1]
+      if (next === undefined || next.startsWith('-')) {
+        return {
+          ok: false,
+          error:
+            `--max-findings expects a positive integer, "all", or "default". ` +
+            `Valid flags: ${CODE_REVIEW_FLAGS}`,
+        }
+      }
+      token = next
+      i += 1
+      continue
     }
     if (a.startsWith('--max-findings=')) {
       token = a.slice('--max-findings='.length)
-      break
+      continue
+    }
+    if (a.startsWith('-')) unknown.push(a)
+  }
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      error:
+        `Unknown flag ${unknown.map((f) => `"${f}"`).join(', ')}. ` +
+        `Valid flags: ${CODE_REVIEW_FLAGS}`,
     }
   }
   if (token === undefined) {

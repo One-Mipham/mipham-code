@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { HttpTransport, McpHttpError, challengeNeedsAuth } from '../../src/mcp/http-transport'
+import {
+  HttpTransport,
+  McpHttpError,
+  challengeNeedsAuth,
+  challengeScopes,
+} from '../../src/mcp/http-transport'
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -229,6 +234,34 @@ describe('HttpTransport', () => {
       await transport.start('http://localhost:8004/mcp')
       const err = await transport.sendRequest('tools/list').catch((e: unknown) => e)
       expect((err as McpHttpError).needsAuth).toBe(true)
+    })
+
+    it('carries the scopes the challenge names on the auth error', async () => {
+      fetchImpl = async () =>
+        challengeResponse(403, 'Bearer error="insufficient_scope", scope="files:write files:read"')
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      const err = await transport.sendRequest('tools/list').catch((e: unknown) => e)
+      expect((err as McpHttpError).requiredScopes).toEqual(['files:write', 'files:read'])
+    })
+
+    it('leaves requiredScopes empty for a non-auth 403 challenge', async () => {
+      fetchImpl = async () => challengeResponse(403, 'Bearer realm="mcp", scope="files:write"')
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      const err = await transport.sendRequest('tools/list').catch((e: unknown) => e)
+      expect((err as McpHttpError).needsAuth).toBe(false)
+      expect((err as McpHttpError).requiredScopes).toEqual([])
+    })
+
+    it('challengeScopes: quoted, unquoted, and absent', () => {
+      expect(challengeScopes('Bearer error="insufficient_scope", scope="files:read"')).toEqual([
+        'files:read',
+      ])
+      expect(challengeScopes('Bearer error="insufficient_scope", scope="a b"')).toEqual(['a', 'b'])
+      expect(challengeScopes('Bearer scope=files:write')).toEqual(['files:write'])
+      expect(challengeScopes('Bearer realm="mcp"')).toEqual([])
+      expect(challengeScopes('')).toEqual([])
     })
 
     it('does NOT flag a 403 that merely forbids the tool', async () => {
