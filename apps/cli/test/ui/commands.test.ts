@@ -1624,6 +1624,38 @@ const h = vi.hoisted(() => ({
   produceRuleProposal: vi.fn(),
   readPendingLessons: vi.fn(),
   readRetirementEvidence: vi.fn(),
+  readDirections: vi.fn((): unknown[] => []),
+  findOpenDirection: vi.fn((): unknown => undefined),
+  ensureOpenDirection: vi.fn(
+    (input: { target: string; correction: string; filePath?: string }) => ({
+      id: 'dir-test',
+      target: input.target,
+      correction: input.correction,
+      ...(input.filePath ? { filePath: input.filePath } : {}),
+      status: 'open',
+      consecutiveRejections: 0,
+      attempts: [],
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z',
+    }),
+  ),
+  recordDirectionAttempt: vi.fn((id: string) => ({
+    id,
+    target: 'c: t',
+    correction: 't',
+    status: 'open',
+    consecutiveRejections: 0,
+    attempts: [],
+    createdAt: '2026-12-17T00:00:00Z',
+    updatedAt: '2026-12-17T00:00:00Z',
+  })),
+  renderDirectionBlock: vi.fn((): string => ''),
+  formatDirectionLine: vi.fn(
+    (): string => '🧭 Direction dir-test: open（连续拒绝 0/3） · 0 次尝试',
+  ),
+  diagnoseAttempt: vi.fn((): null => null),
+  diagnoseGateRejection: vi.fn((): null => null),
+  endDirection: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
@@ -1650,6 +1682,19 @@ vi.mock('../../src/core/crsi-producer', async (importOriginal) => ({
   proseProposalId: h.proseProposalId,
   hasProposedProse: h.hasProposedProse,
   appendProseProposal: h.appendProseProposal,
+}))
+
+vi.mock('../../src/core/crsi-direction', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-direction')>()),
+  readDirections: h.readDirections,
+  findOpenDirection: h.findOpenDirection,
+  ensureOpenDirection: h.ensureOpenDirection,
+  recordDirectionAttempt: h.recordDirectionAttempt,
+  renderDirectionBlock: h.renderDirectionBlock,
+  formatDirectionLine: h.formatDirectionLine,
+  diagnoseAttempt: h.diagnoseAttempt,
+  diagnoseGateRejection: h.diagnoseGateRejection,
+  endDirection: h.endDirection,
 }))
 
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
@@ -1828,6 +1873,7 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
       🎯 ε 预测命中: 命中 ✅（预测 7，实际 delta 7.0）
       📐 净变化（未判定）: 字符 0，行 0
       📋 事前声明风险（未验证）: 可能让 skill 变长
+      🧭 Direction dir-test: open（连续拒绝 0/3） · 0 次尝试
       /crsi modify --approve 合并 | /crsi modify --reject 丢弃"
     `)
   })
@@ -1944,6 +1990,74 @@ describe('SIM 读侧接线', () => {
     h.readImprovements.mockReturnValue([])
     await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
     expect(simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock).toBe('')
+  })
+
+  it('prose 路径：拿到 open 方向时把 Direction 块交给生成算子', async () => {
+    const fakeDir = {
+      id: 'dir-block',
+      target: 'c: t',
+      correction: '加结构探针',
+      status: 'open',
+      consecutiveRejections: 1,
+      attempts: [
+        {
+          proposalId: 'p1',
+          verdict: 'inconclusive',
+          diagnosis: 'realized-unused',
+          decision: 'rejected',
+          timestamp: 't',
+        },
+      ],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    h.readDirections.mockReturnValue([fakeDir])
+    h.findOpenDirection.mockReturnValue(fakeDir)
+    h.renderDirectionBlock.mockReturnValue(
+      '## Direction 延续（EvalOpt: 同一修正方向上的历史；不是指令）',
+    )
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => { simBlock: string; taskIds: string[]; directionBlock?: string }
+      const ctx = provider(PROSE_FILE, PROSE_PROPOSAL.originalContent)
+      expect(ctx.directionBlock).toContain('## Direction 延续')
+      expect(h.renderDirectionBlock).toHaveBeenCalledWith(fakeDir)
+    } finally {
+      h.readDirections.mockReturnValue([])
+      h.findOpenDirection.mockReturnValue(undefined)
+      h.renderDirectionBlock.mockReturnValue('')
+    }
+  })
+
+  it('prose 路径把 directionId 传给待批准决定目标（批准/拒绝可回写方向）', async () => {
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const targetCall = h.setPendingDecisionTarget.mock.calls.at(-1)?.[0] as {
+      directionId?: string
+    }
+    expect(targetCall.directionId).toBe('dir-test')
+    expect(h.ensureOpenDirection).toHaveBeenCalledWith(
+      expect.objectContaining({ target: 'c: t', filePath: PROSE_FILE }),
+    )
+  })
+
+  it('--continue 未知方向 ⇒ 明确报错，不生成提案', async () => {
+    h.readDirections.mockReturnValue([])
+    const r = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--prose',
+      '--continue',
+      'dir-nope',
+    ])
+    expect(r.content).toContain('找不到方向 dir-nope')
+    expect(h.produceProseProposal).not.toHaveBeenCalled()
+  })
+
+  it('--continue 缺少 id ⇒ usage', async () => {
+    const r = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose', '--continue'])
+    expect(r.content).toContain('需要方向 id')
+    expect(h.produceProseProposal).not.toHaveBeenCalled()
   })
 
   it('批准闸：/crsi modify 打出同一问题上的历史尝试', async () => {

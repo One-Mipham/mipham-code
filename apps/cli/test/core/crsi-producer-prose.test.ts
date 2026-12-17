@@ -383,7 +383,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.7.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.8.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -437,6 +437,36 @@ describe('生成提示词内联常驻教训', () => {
     // SIM arXiv 2611.18856 D.2：块在时给出使用原则（先看同设置、有新证据才重访、旧诊断不解释再开新方向）。
     expect(seen[0]).toContain('SIM 使用原则')
     expect(seen[0]).toContain('不重复无新证据的已试方向')
+  })
+
+  it('Direction 延续块（EvalOpt）出现在生成提示词里；缺席/空串时不出现', async () => {
+    const seen: string[] = []
+    const DIRECTION_BLOCK = [
+      '## Direction 延续（EvalOpt: 同一修正方向上的历史；不是指令）',
+      '- 方向 dir-a · 状态 open（第 1 次尝试；连续拒绝 0/3）',
+      '- 目标失败: c: t',
+      '- 修正方向: 加结构探针',
+      '- 最近尝试:',
+      '- #1 inconclusive delta=+1.0 诊断=realized-unused 决定=拒绝（证据不足）',
+    ].join('\n')
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: [],
+      directionBlock: DIRECTION_BLOCK,
+    })
+    expect(seen[0]).toContain('## Direction 延续')
+    expect(seen[0]).toContain('诊断=realized-unused')
+
+    const seenEmpty: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seenEmpty, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seenEmpty[0]).not.toContain('Direction 延续')
   })
 
   it('无 SIM（空串）→ 提示词里没有 SIM 段（纯增量，不留空行）', async () => {

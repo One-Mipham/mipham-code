@@ -35,6 +35,7 @@ import {
 import { mechanismSentinel, type RewardFn, type ScoreReport } from './reward-fn'
 import { openProbation, recordNoInstrument } from './probation'
 import { validateProposalContent, validateProposalOrigin } from './crsi-screener'
+import { recordDirectionDecision, type CrsiDirection } from './crsi-direction'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -109,6 +110,8 @@ export interface PendingDecisionTarget {
   problemKey?: string
   /** 提案产出者（与 source 的判定者轴正交）；缺席 = 该调用点未标。 */
   origin?: CrsiProposalOrigin
+  /** EvalOpt Direction：本次决定要回写到的方向 id；缺席 = 该调用点未接方向。 */
+  directionId?: string
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
@@ -397,6 +400,7 @@ export function approvePending(): {
   success: boolean
   message: string
   probationOpened?: boolean
+  direction?: CrsiDirection
 } {
   if (!pendingSandbox) {
     return { success: false, message: '没有待批准的修改。先运行 /crsi modify。' }
@@ -412,6 +416,7 @@ export function approvePending(): {
   const merged = sandbox.merge()
   sandbox.finalize()
   // 决定先于试用期登记：即使 merge 失败，人类「批准过」这个事实也要留下。
+  let direction: CrsiDirection | undefined
   if (target) {
     try {
       appendDecision({
@@ -428,22 +433,38 @@ export function approvePending(): {
     } catch {
       // 台账写入失败不改变合并结果
     }
+    if (target.directionId) {
+      try {
+        direction =
+          recordDirectionDecision(target.directionId, {
+            proposalId: target.id,
+            decision: 'approved',
+            outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
+          }) ?? undefined
+      } catch {
+        // 方向台账是旁证，写入失败不改变合并结果
+      }
+    }
   }
   if (merged.success && merged.commitHash) {
     if (probation) {
       openProbation({ ...probation, commitHash: merged.commitHash })
-      return { ...merged, probationOpened: true }
+      return { ...merged, probationOpened: true, ...(direction ? { direction } : {}) }
     }
     // 没有随机仪器也要**说出来**：静默跳过会让这次合并在 stats 里完全消失。
     if (filePath) {
       recordNoInstrument({ filePath, commitHash: merged.commitHash })
     }
   }
-  return merged
+  return { ...merged, ...(direction ? { direction } : {}) }
 }
 
 /** 人类拒绝：丢弃 worktree；`reason` 可选，落进决定台账供下一次提议参考。 */
-export function rejectPending(reason?: string): { success: boolean; message: string } {
+export function rejectPending(reason?: string): {
+  success: boolean
+  message: string
+  direction?: CrsiDirection
+} {
   if (!pendingSandbox) {
     return { success: false, message: '没有待批准的修改。先运行 /crsi modify。' }
   }
@@ -453,6 +474,7 @@ export function rejectPending(reason?: string): { success: boolean; message: str
   pendingProbation = null
   pendingFilePath = null
   pendingDecisionTarget = null
+  let direction: CrsiDirection | undefined
   if (target) {
     try {
       appendDecision({
@@ -469,6 +491,18 @@ export function rejectPending(reason?: string): { success: boolean; message: str
     } catch {
       // 台账写入失败不改变拒绝结果
     }
+    if (target.directionId) {
+      try {
+        direction =
+          recordDirectionDecision(target.directionId, {
+            proposalId: target.id,
+            decision: 'rejected',
+            ...(reason ? { reason } : {}),
+          }) ?? undefined
+      } catch {
+        // 方向台账是旁证，写入失败不改变拒绝结果
+      }
+    }
   }
-  return sandbox.rollback()
+  return { ...sandbox.rollback(), ...(direction ? { direction } : {}) }
 }

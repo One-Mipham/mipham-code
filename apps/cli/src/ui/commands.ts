@@ -40,6 +40,18 @@ import {
   proposalDecisionId,
 } from '../core/crsi-modify'
 import {
+  diagnoseAttempt,
+  diagnoseGateRejection,
+  endDirection,
+  ensureOpenDirection,
+  findOpenDirection,
+  formatDirectionLine,
+  readDirections,
+  recordDirectionAttempt,
+  renderDirectionBlock,
+  type CrsiDirection,
+} from '../core/crsi-direction'
+import {
   settleProbation,
   formatProbationLines,
   invalidationLabel,
@@ -1852,14 +1864,19 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       content:
         `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}` +
         (selectionReuse ? `\n${selectionReuse}` : '') +
-        (composition ? `\n${composition}` : ''),
+        (composition ? `\n${composition}` : '') +
+        (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
     }
   }
   if (args[0] === '--reject') {
     const reason = args.slice(1).join(' ').trim()
     const r = rejectPending(reason || undefined)
     setPendingVerdict(null)
-    return { content: r.success ? `✅ ${r.message}` : `⚠️ ${r.message}` }
+    return {
+      content: r.success
+        ? `✅ ${r.message}${r.direction ? `\n${formatDirectionLine(r.direction)}` : ''}`
+        : `⚠️ ${r.message}`,
+    }
   }
   if (args[0] === '--integrate') {
     // ELITE（2611.21056）：多提案 → 兼容子集 → 一个后代。
@@ -2033,6 +2050,54 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       improvementLine +
       '\n/crsi modify --approve  合并\n/crsi modify --reject   丢弃',
   }
+}
+
+const crsiDirectionCmd: CommandHandler = async (_ctx, args) => {
+  if (args[0] === '--end') {
+    const id = args[1] ?? ''
+    if (!id) {
+      return { content: 'Usage: /crsi direction --end <id> [reason...]' }
+    }
+    const note = args.slice(2).join(' ').trim()
+    const updated = endDirection(id, {
+      reason: 'explicit',
+      ...(note ? { note } : {}),
+    })
+    if (!updated) {
+      return { content: `❌ 找不到方向 ${id}。用 /crsi direction 查看。` }
+    }
+    return {
+      content: `✅ 已结束方向 ${updated.id}${note ? `（${note}）` : ''}
+${formatDirectionLine(updated)}`,
+    }
+  }
+  if (args.length > 0 && args[0] !== 'list') {
+    return {
+      content: 'Usage: /crsi direction [list]\n' + '       /crsi direction --end <id> [reason...]',
+    }
+  }
+  const directions = [...readDirections()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  if (directions.length === 0) {
+    return { content: '没有方向台账记录（~/.mipham/crsi/directions.jsonl）。' }
+  }
+  const lines = ['## 🧭 Direction 台账（EvalOpt: 方向延续 + 诊断保留；只读）', '']
+  for (const d of directions) {
+    lines.push(formatDirectionLine(d))
+    lines.push(`  目标: ${d.target}`)
+    lines.push(`  修正: ${d.correction}`)
+    if (d.filePath) lines.push(`  文件: ${d.filePath}`)
+    const last = d.attempts[d.attempts.length - 1]
+    if (last) {
+      const diag = last.diagnosis ? `诊断=${last.diagnosis}` : '诊断=未测'
+      lines.push(
+        `  最近尝试: #${d.attempts.length} ${last.verdict ?? '未测'} ${diag} 决定=${last.decision ?? '待定'}${
+          last.decisionReason ? `（${last.decisionReason.slice(0, 80)}）` : ''
+        }`,
+      )
+    }
+    lines.push('')
+  }
+  return { content: lines.join('\n').trimEnd() }
 }
 
 const crsiProposeCmd: CommandHandler = async (ctx, args) => {
@@ -2242,8 +2307,29 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '没有足够的失败信号来生成散文提议。' }
     }
 
+    const targetKey = normalizeProblemKey(`${signal.category}: ${signal.title}`)
+    const continueIdx = args.indexOf('--continue')
+    const continueId = continueIdx >= 0 ? (args[continueIdx + 1] ?? '').trim() : ''
+    if (continueIdx >= 0 && !continueId) {
+      return { content: '❌ `--continue` 需要方向 id：`/crsi propose --prose --continue <id>`。' }
+    }
+    let continuedDirection: CrsiDirection | undefined
+    if (continueId) {
+      continuedDirection = readDirections().find((d) => d.id === continueId)
+      if (!continuedDirection) {
+        return { content: `❌ 找不到方向 ${continueId}。用 /crsi direction 查看。` }
+      }
+      if (continuedDirection.status === 'ended') {
+        return {
+          content: `❌ 方向 ${continueId} 已结束（${continuedDirection.endReason ?? 'explicit'}）。新方向请直接执行 /crsi propose --prose。`,
+        }
+      }
+    }
+
     const id = proseProposalId(signal)
-    if (hasProposedProse(id)) {
+    // 幂等去重只在「同一信号 + 没有可延续的 open 方向」时生效 —— 否则 EvalOpt 的
+    // 方向延续（同一信号上的多次修订）会被去重 ledger 直接挡死。
+    if (hasProposedProse(id) && !continueId && !findOpenDirection(readDirections(), targetKey)) {
       return { content: '该失败信号已生成过散文提议（幂等去重，跳过）。' }
     }
 
@@ -2264,6 +2350,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       // （skill + model）都齐；提前渲染就只能比模型一个轴。
       (filePath, originalContent) => {
         const skill = resolveSkillName(filePath, originalContent)
+        const directionForBlock =
+          continuedDirection ?? findOpenDirection(readDirections(), targetKey, filePath)
         return {
           simBlock: renderSimBlock(
             readImprovements(),
@@ -2283,6 +2371,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
                 .filter((t) => t.skill === skill)
                 .map((t) => t.id)
             : [],
+          // EvalOpt：同一方向上的历史尝试与诊断；无方向历史时不传（提示词逐字不变）。
+          ...(directionForBlock ? { directionBlock: renderDirectionBlock(directionForBlock) } : {}),
         }
       },
     )
@@ -2301,6 +2391,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
     }
 
+    // EvalOpt Direction：找到/延续同一 target+filePath 的 open 方向，否则新建。
+    let currentDirection: CrsiDirection =
+      continuedDirection ??
+      ensureOpenDirection({
+        target: targetKey,
+        correction: proposal.description,
+        filePath: proposal.filePath,
+      })
+
     const result = await runCrsiModification(
       {
         description: proposal.description,
@@ -2313,7 +2412,22 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       { origin: 'prose' },
     )
     if (!result.applied || result.phase === 'failed') {
-      return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
+      // 闸门拒绝也算一次尝试：诊断保留，下一次提议看得到「上次卡在哪」。
+      try {
+        const gateDiagnosis = diagnoseGateRejection(result.error ?? '')
+        const updated = recordDirectionAttempt(currentDirection.id, {
+          proposalId: proposalDecisionId(proposal.filePath, proposal.newContent),
+          ...(gateDiagnosis ? { diagnosis: gateDiagnosis } : {}),
+        })
+        if (updated) currentDirection = updated
+      } catch {
+        // 方向台账是旁证，写入失败不改变失败回执
+      }
+      return {
+        content:
+          `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}\n` +
+          formatDirectionLine(currentDirection),
+      }
     }
 
     // 提议级 id 先登记：测量为 null / 抛错时，人类决定仍有归属。
@@ -2321,14 +2435,16 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       id: proposalDecisionId(proposal.filePath, proposal.newContent),
       filePath: proposal.filePath,
       description: proposal.description,
-      problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+      problemKey: targetKey,
       origin: 'prose',
+      directionId: currentDirection.id,
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
     // 调用点）⇒ ε 曾在 A 流程登记、判定侧在 B 流程，两端永不相遇。这里补上测量。
     // 成本：每次提案多 10 次 LLM 调用（k=5 × 前/后两臂，同手工路径 :867 的注释）。
     let predictionLine = ''
+    let attemptRecorded = false
     try {
       const sample = await measureSkillDeltaRepeated(llm, {
         filePath: proposal.filePath,
@@ -2357,12 +2473,22 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
         setPendingVerdict(report.verdict, pendingCounts(report))
         appendImprovement(record)
+        const diagnosis = diagnoseAttempt(record)
+        const updatedDirection = recordDirectionAttempt(currentDirection.id, {
+          proposalId: record.id,
+          verdict: report.verdict,
+          deltaMean: report.deltaMean,
+          ...(diagnosis ? { diagnosis } : {}),
+        })
+        if (updatedDirection) currentDirection = updatedDirection
+        attemptRecorded = true
         setPendingDecisionTarget({
           id: record.id,
           filePath: proposal.filePath,
           description: proposal.description,
-          problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
+          problemKey: targetKey,
           origin: 'prose',
+          directionId: currentDirection.id,
         })
         if (report.predictionHit !== undefined) {
           predictionLine =
@@ -2400,6 +2526,17 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     } catch {
       // 测量失败（LLM 不可用等）不阻断提案流程 —— 与手工路径 :889 的处置一致。
     }
+    if (!attemptRecorded) {
+      try {
+        const updated = recordDirectionAttempt(currentDirection.id, {
+          proposalId: proposalDecisionId(proposal.filePath, proposal.newContent),
+          diagnosis: 'instrument',
+        })
+        if (updated) currentDirection = updated
+      } catch {
+        // 方向台账是旁证
+      }
+    }
 
     appendProseProposal({ id, filePath: proposal.filePath, timestamp: new Date().toISOString() })
 
@@ -2423,6 +2560,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     // 前缀 `\n` 是为了自成一行：`predictionLine` 不以换行结尾（同下条注释记的那个坑）。
     const netChangeLine = `\n${formatNetChange(proposal.originalContent, proposal.newContent)}`
 
+    const directionLine = `\n${formatDirectionLine(currentDirection)}`
+
     return {
       content:
         `✅ 已生成散文提议并跑过测试。审阅 diff：\n` +
@@ -2431,6 +2570,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         predictionLine +
         netChangeLine +
         riskLine +
+        directionLine +
         // 操作提示必须**自成一行**：`predictionLine` / `netChangeLine` / `riskLine` 三条都自我
         // 负责换行、彼此不粘连，而提示串自身不以 `\n` 打头 ⇒ 直接拼接就会被粘在最后一条内容
         // 尾部。本条由探针实测确认（回执尾部为 `DIFF\n\n\n…`），而风险声明正是当年新增的落点，
@@ -9066,6 +9206,7 @@ registry.set('/crsi disable', crsiDisableCmd)
 registry.set('/crsi analyze', crsiAnalyzeCmd)
 registry.set('/crsi restore', crsiRestoreCmd)
 registry.set('/crsi stats', crsiStatsCmd)
+registry.set('/crsi direction', crsiDirectionCmd)
 registry.set('/crsi health', crsiHealthCmd)
 registry.set('/crsi inventory', crsiInventoryCmd)
 registry.set('/crsi modify', crsiModifyCmd)
@@ -9326,6 +9467,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi analyze': 'Manually trigger CRSI pattern analysis across all agents',
   '/crsi restore': 'Restore a disabled or degraded CRSI rule',
   '/crsi stats': 'Show CRSI overall effectiveness statistics',
+  '/crsi direction': 'List / end CRSI direction ledger entries (EvalOpt direction continuation)',
   '/crsi health': 'CRSI + SIS unified health dashboard with scoring',
   '/crsi inventory': 'Live capability self-report — CRSI/SIS/constitution state',
   '/crsi modify': 'Run a code self-modification through the sandbox (worktree → tests → approve)',

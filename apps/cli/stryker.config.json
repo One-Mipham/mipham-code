@@ -7,6 +7,7 @@
   "reporters": ["clear-text", "progress", "json"],
   "mutate": [
     "src/core/crsi-activation.ts",
+    "src/core/crsi-direction.ts",
     "src/core/crsi-handoff.ts",
     "src/core/crsi-inbox.ts",
     "src/core/crsi-lesson-key.ts",

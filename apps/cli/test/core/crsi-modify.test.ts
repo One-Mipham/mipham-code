@@ -19,6 +19,12 @@ import {
 } from '../../src/core/improvement-track'
 import type { CrsiProposal } from '../../src/core/crsi-modify'
 import { appendEvalScore, runEval } from '../../src/core/eval-harness'
+import {
+  startDirection,
+  recordDirectionAttempt,
+  readDirections,
+  directionsPath,
+} from '../../src/core/crsi-direction'
 
 // Isolate the sandbox report dir (matching crsi-sandbox.test.ts).
 vi.mock('node:os', async (importOriginal) => {
@@ -70,6 +76,7 @@ beforeEach(() => {
   // 清空 rewards 日志，避免跨运行残留的旧分数（如 gap 表上线前的 100）触发假退化。
   rmSync(join(homedir(), '.mipham', 'crsi', 'eval-scores.jsonl'), { force: true })
   rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
+  rmSync(directionsPath(), { force: true })
   setPendingVerdict(null)
 })
 
@@ -761,6 +768,50 @@ describe('决定台账的来源（origin）', () => {
     )
     expect(r.applied).toBe(false) // blastRadius 为空 ⇒ 闸门拒绝
     expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'prose' })
+  })
+
+  it('人批准/拒绝回写 directionId：批准 merged 结束方向，拒绝累计连续拒绝', async () => {
+    const openPending = async (tag: string) => {
+      const sandbox = new CrsiSandbox(sandboxRepo)
+      vi.spyOn(sandbox, 'runTests').mockReturnValue({
+        passed: true,
+        totalTests: 0,
+        failedTests: 0,
+        output: '',
+      })
+      await runCrsiModification(
+        {
+          description: tag,
+          filePath: WORKTREE_FILE,
+          newContent: `${tag}\n`,
+          blastRadius: [WORKTREE_FILE],
+        },
+        sandbox,
+      )
+      expect(hasPending()).toBe(true)
+    }
+
+    const dir = startDirection({ target: 't', correction: 'c', id: 'dir-test' })
+    recordDirectionAttempt(dir.id, { proposalId: 'p1', verdict: 'inconclusive' })
+    await openPending('dir-approve')
+    setPendingDecisionTarget({ id: 'p1', directionId: dir.id })
+    const approved = approvePending()
+    expect(approved.success).toBe(true)
+    expect(approved.direction?.status).toBe('ended')
+    expect(approved.direction?.endReason).toBe('merged')
+    expect(readDirections().find((d) => d.id === dir.id)?.status).toBe('ended')
+
+    const dir2 = startDirection({ target: 't2', correction: 'c2', id: 'dir-test-2' })
+    recordDirectionAttempt(dir2.id, { proposalId: 'p2', verdict: 'inconclusive' })
+    await openPending('dir-reject')
+    setPendingDecisionTarget({ id: 'p2', directionId: dir2.id })
+    const rejected = rejectPending('不合适')
+    expect(rejected.success).toBe(true)
+    expect(rejected.direction?.consecutiveRejections).toBe(1)
+    expect(rejected.direction?.status).toBe('open')
+    const stored = readDirections().find((d) => d.id === dir2.id)!
+    expect(stored.attempts[0]!.decision).toBe('rejected')
+    expect(stored.attempts[0]!.decisionReason).toBe('不合适')
   })
 
   it('人类批准/拒绝透传 PendingDecisionTarget.origin；缺席则不写该键', async () => {
