@@ -50,6 +50,7 @@ describe('assessCategoryCapture', () => {
       tasksTotal: used,
       noHeadroom: [],
       dropped: [],
+      allFail: [],
       numerator: 0,
       denominator: 0,
       ci: null,

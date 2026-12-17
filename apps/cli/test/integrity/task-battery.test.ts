@@ -4,6 +4,7 @@ import {
   judgeGeneratedCode,
   judgeTaskAnswer,
   taskOraclePasses,
+  countEmptySolutionPasses,
   type SelectTask,
 } from '../../src/core/task-performance'
 
@@ -61,10 +62,25 @@ describe('任务电池完整性', () => {
       } else {
         expect(typeof t.oracleCode, t.id).toBe('string')
         expect(t.oracleCode.length, t.id).toBeGreaterThan(0)
-        const verdict = judgeGeneratedCode(t.testCode, t.oracleCode)
-        expect(verdict.passed, `${t.id}: ${verdict.detail ?? ''}`).toBe(true)
+        // 连续 3 次独立重放（每次新建临时目录）—— 抓 flaky 题：一次通过可能是偶合。
+        // 来源：ArtRL 验收条件「参考解连续 3 次新鲜容器通过、空解失败」。
+        for (let replay = 0; replay < 3; replay++) {
+          const verdict = judgeGeneratedCode(t.testCode, t.oracleCode)
+          expect(verdict.passed, `${t.id} replay ${replay + 1}: ${verdict.detail ?? ''}`).toBe(true)
+        }
       }
     }
+  })
+
+  it('空程序闸：全部 generate 题空解均不通过（空解通过 = 题在测测试自己）', () => {
+    const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
+    expect(all.failures).toEqual([])
+    expect(all.passed).toBe(0)
+    expect(all.total).toBe(20) // 23 题 − 3 道 select
+    const gate = countEmptySolutionPasses(loadPerformanceTasks())
+    expect(gate.failures).toEqual([])
+    expect(gate.passed).toBe(0)
+    expect(gate.total).toBe(14) // 17 gate − 3 道 select
   })
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {

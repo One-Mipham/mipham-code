@@ -31,6 +31,11 @@ export interface CaptureResult {
   tasksTotal: number
   noHeadroom: string[]
   dropped: string[]
+  /**
+   * 无信号题：off 与 on 两臂都为 0 的题（题次对两侧都不可解 ⇒ 不提供区分信号）。
+   * 只读诊断，**仍计入分母**（排除它会虚增捕获率）；ArtRL 的「零优势」题与此同形。
+   */
+  allFail: string[]
   ci: { lo: number; hi: number } | null
 }
 
@@ -81,7 +86,8 @@ export function computeCapture(
   const onById = new Map(input.on.map((v) => [v.taskId, v.value]))
   const noHeadroom: string[] = []
   const dropped: string[] = []
-  const pairs: { off: number; on: number }[] = []
+  const allFail: string[] = []
+  const pairs: { off: number; on: number; taskId: string }[] = []
 
   for (const o of input.off) {
     const onValue = onById.get(o.taskId) ?? null
@@ -93,7 +99,8 @@ export function computeCapture(
       noHeadroom.push(o.taskId)
       continue
     }
-    pairs.push({ off: o.value, on: onValue })
+    pairs.push({ off: o.value, on: onValue, taskId: o.taskId })
+    if (o.value === 0 && onValue === 0) allFail.push(o.taskId)
   }
 
   let numerator = 0
@@ -112,6 +119,7 @@ export function computeCapture(
       tasksTotal: input.total,
       noHeadroom,
       dropped,
+      allFail,
       ci: null,
     }
   }
@@ -146,8 +154,21 @@ export function computeCapture(
     tasksTotal: input.total,
     noHeadroom,
     dropped,
+    allFail,
     ci,
   }
+}
+
+/**
+ * 可见 → 隐藏落差（RSI-Exam 1.0 的核心读数）：同一份 skill 在 gate（可见）
+ * 与 sealed（隐藏）上捕获率之差，单位百分点。
+ *
+ * 只读旁证：两侧都**有率**（`rate !== null`）才计算，否则 `null`（不是 0）。
+ * sealed 池每组仅 1 题，样本很小 —— 调用方须同时展示题数，且它不进任何裁定。
+ */
+export function visibleHiddenGapPp(gate: CaptureResult, sealed: CaptureResult): number | null {
+  if (gate.rate === null || sealed.rate === null) return null
+  return (gate.rate - sealed.rate) * 100
 }
 
 /** 一次采样的最小形状（与 `perTaskValue` 的入参一致）。 */

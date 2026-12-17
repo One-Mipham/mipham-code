@@ -22,6 +22,8 @@ export interface ProducerProposal {
   kind: 'skill' | 'managed-rule'
   /** 改后的完整文件内容 */
   newContent: string
+  /** 改前内容（可选；给了才能识别「原样返回」的纯 no-op）。 */
+  originalContent?: string
 }
 
 export interface PrefilterVerdict {
@@ -66,8 +68,23 @@ function parseStrictSkillFrontmatter(raw: string): { name: string; description: 
   return { name, description }
 }
 
+function normalizeForNoop(text: string): string {
+  return text.replace(/\r\n/g, '\n').trim()
+}
+
 export function prefilterProposal(p: ProducerProposal): PrefilterVerdict {
   const reasons: string[] = []
+
+  // ⓪ 有效改动（AIDE² 的近空 / no-op 护栏）：空内容或与原文逐字相同（忽略换行/首尾空白）
+  // 不可能带来行为变化。提前拒掉，避免白跑一次 k 轮测量。
+  if (p.newContent.trim().length === 0) {
+    reasons.push('empty proposal: newContent is empty')
+  } else if (
+    p.originalContent !== undefined &&
+    normalizeForNoop(p.newContent) === normalizeForNoop(p.originalContent)
+  ) {
+    reasons.push('no-op: newContent is identical to originalContent')
+  }
 
   // ① 受保护路径 + 自引用封闭（isProtectedPath 已含评估机制自身的 5 个补洞）
   if (isProtectedPath(p.filePath)) {

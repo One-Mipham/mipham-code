@@ -115,7 +115,11 @@ import {
 import type { FailureComposition } from '../core/task-performance'
 import { measureCapture, measureOod, measureSealed } from '../core/capture-measure'
 import { inspectActivation } from '../core/crsi-activation'
-import { assessCategoryCapture, computeCaptureByCategory } from '../core/capture-rate'
+import {
+  assessCategoryCapture,
+  computeCaptureByCategory,
+  visibleHiddenGapPp,
+} from '../core/capture-rate'
 import { randomUUID } from 'node:crypto'
 import {
   buildImprovementReport,
@@ -2291,6 +2295,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       filePath: proposal.filePath,
       kind: 'skill',
       newContent: proposal.newContent,
+      originalContent: proposal.originalContent,
     })
     if (!verdict.pass) {
       return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
@@ -2779,6 +2784,14 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     }
     if (c.noHeadroom.length > 0) lines.push('', `无 headroom: ${c.noHeadroom.join(', ')}`)
     if (c.dropped.length > 0) lines.push('', `配对剔除: ${c.dropped.join(', ')}`)
+    // 信号健康（ArtRL 零优势题 / EnvOpt learnable 任务）：只读诊断，题仍计入分母。
+    lines.push(
+      '',
+      `信号健康: 可计 ${c.tasksUsed} · 无 headroom ${c.noHeadroom.length} · 无信号(all-fail) ${c.allFail.length}`,
+    )
+    if (c.allFail.length > 0) {
+      lines.push(`无信号题（off/on 均为 0，仍计入分母）: ${c.allFail.join(', ')}`)
+    }
 
     // 正对照（零成本）：同一臂喂两侧必须**恰好**得 0。不为 0 ⇒ 臂接反 / 池映射错，
     // 分子分母再漂亮也是另一个对象的读数。为 null ⇒ on 臂全程无 headroom，本轮没验证到。
@@ -2857,6 +2870,15 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       lines.push(
         '',
         `sealed 旁证: **${(sc.rate * 100).toFixed(1)}%**（${sc.tasksUsed}/${sc.tasksTotal} 题；只作过拟合旁证，不进裁定）`,
+      )
+    }
+
+    // 可见 → 隐藏落差（RSI-Exam 1.0）：只读旁证；只有两侧都有率且整轮可信才算。
+    const gap = roundValid && m.sealed.oraclePassed ? visibleHiddenGapPp(c, sc) : null
+    if (gap !== null) {
+      lines.push(
+        '',
+        `可见→隐藏落差: **${gap.toFixed(1)} pp**（gate ${(c.rate! * 100).toFixed(1)}% → sealed ${(sc.rate! * 100).toFixed(1)}%；sealed 仅 ${sc.tasksTotal} 题，只读旁证，不进裁定）`,
       )
     }
 

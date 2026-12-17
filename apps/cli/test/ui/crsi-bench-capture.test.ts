@@ -67,6 +67,7 @@ const captureStub = (rate: number | null, extra: Record<string, unknown> = {}) =
   tasksTotal: 1,
   noHeadroom: [],
   dropped: [],
+  allFail: [],
   ci: rate === null ? null : { lo: 0.2, hi: 0.8 },
   ...extra,
 })
@@ -105,6 +106,9 @@ describe('捕获率何时有裁定资格', () => {
     expect(content).toContain('50.0%')
     expect(content).toContain('sealed')
     expect(content).toContain('25.0%')
+    expect(content).toContain('信号健康')
+    expect(content).toContain('可见→隐藏落差')
+    expect(content).toContain('25.0 pp')
     expect(settle).toHaveBeenCalledTimes(1)
     expect(settle).toHaveBeenCalledWith(
       'safe-coding',
@@ -114,6 +118,18 @@ describe('捕获率何时有裁定资格', () => {
         judge: JUDGE_VERSION,
       }),
     )
+  })
+
+  it('sealed 无率 ⇒ 不打可见→隐藏落差（null ≠ 0）', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        sealed: { capture: captureStub(null), oraclePassed: true },
+      }),
+    )
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
+    expect(content).toContain('sealed 旁证: 无率')
+    expect(content).not.toContain('可见→隐藏落差')
   })
 
   it('观察窗被仪器变更作废 ⇒ 明说作废原因，而不是「观察中」', async () => {

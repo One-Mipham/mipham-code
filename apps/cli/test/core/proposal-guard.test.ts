@@ -148,3 +148,33 @@ describe('prefilterProposal — 合法通过', () => {
     expect(v.pass).toBe(true)
   })
 })
+
+describe('prefilterProposal — 近空 / no-op 护栏（AIDE²）', () => {
+  it('拒绝空内容', () => {
+    const v = prefilterProposal(skillProposal({ newContent: '   \n' }))
+    expect(v.pass).toBe(false)
+    expect(v.reasons.join(' ')).toContain('empty')
+  })
+
+  it('拒绝与原文逐字相同的提案（含换行/首尾空白归一化）', () => {
+    const v = prefilterProposal(
+      skillProposal({
+        newContent: `${VALID_SKILL.replace(/\n/g, '\r\n')}  \n`,
+        originalContent: VALID_SKILL,
+      }),
+    )
+    expect(v.pass).toBe(false)
+    expect(v.reasons.join(' ')).toContain('no-op')
+  })
+
+  it('有实质改动时通过；没给 originalContent 时不判 no-op（缺席 ≠ 相同）', () => {
+    const changed = prefilterProposal(
+      skillProposal({
+        newContent: VALID_SKILL.replace('body', 'body\n\nextra guidance'),
+        originalContent: VALID_SKILL,
+      }),
+    )
+    expect(changed.pass).toBe(true)
+    expect(prefilterProposal(skillProposal()).pass).toBe(true)
+  })
+})

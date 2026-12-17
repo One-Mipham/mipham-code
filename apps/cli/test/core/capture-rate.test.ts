@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeCapture, perTaskValue } from '../../src/core/capture-rate'
+import { computeCapture, perTaskValue, visibleHiddenGapPp } from '../../src/core/capture-rate'
 
 describe('perTaskValue', () => {
   it('k 次都合格 ⇒ 通过率（0–100）', () => {
@@ -164,5 +164,75 @@ describe('computeCapture', () => {
       total: 3,
     }
     expect(computeCapture(input).ci).toEqual(computeCapture(input).ci)
+  })
+})
+
+describe('信号健康（all-fail）与可见→隐藏落差', () => {
+  it('两臂皆 0 的题记入 allFail，但仍计入分母（不剔除、不虚增捕获率）', () => {
+    const r = computeCapture({
+      off: [
+        { taskId: 'a', value: 50 },
+        { taskId: 'b', value: 0 },
+        { taskId: 'c', value: 0 },
+      ],
+      on: [
+        { taskId: 'a', value: 75 },
+        { taskId: 'b', value: 0 },
+        { taskId: 'c', value: 100 },
+      ],
+      total: 3,
+    })
+    expect(r.allFail).toEqual(['b'])
+    // a: 25/50, b: 0/100, c: 100/100 ⇒ 125/250 = 0.5
+    expect(r.tasksUsed).toBe(3)
+    expect(r.rate).toBeCloseTo(125 / 250, 6)
+  })
+
+  it('只单侧为 0（off=0 on=100）不记 allFail；no-headroom / dropped 都不混入', () => {
+    const r = computeCapture({
+      off: [
+        { taskId: 'a', value: 0 },
+        { taskId: 'b', value: 100 },
+        { taskId: 'c', value: null },
+      ],
+      on: [
+        { taskId: 'a', value: 100 },
+        { taskId: 'b', value: 100 },
+        { taskId: 'c', value: 0 },
+      ],
+      total: 3,
+    })
+    expect(r.allFail).toEqual([])
+    expect(r.noHeadroom).toEqual(['b'])
+    expect(r.dropped).toEqual(['c'])
+  })
+
+  it('allFail 同样出现在无率的返回路径（分母为 0 的退化情形）', () => {
+    const r = computeCapture({
+      off: [{ taskId: 'a', value: 0 }],
+      on: [{ taskId: 'a', value: 0 }],
+      total: 1,
+    })
+    // 分母 100 不是 0，此处是为了钉住 allFail 与 rate 互不影响
+    expect(r.allFail).toEqual(['a'])
+    expect(r.rate).toBe(0)
+  })
+
+  it('visibleHiddenGapPp：两侧有率才算，任一侧 null ⇒ null（不是 0）', () => {
+    const mk = (rate: number | null) => ({
+      numerator: 0,
+      denominator: 0,
+      rate,
+      tasksUsed: 1,
+      tasksTotal: 1,
+      noHeadroom: [],
+      dropped: [],
+      allFail: [],
+      ci: null,
+    })
+    expect(visibleHiddenGapPp(mk(0.5), mk(0.25))).toBeCloseTo(25, 6)
+    expect(visibleHiddenGapPp(mk(0.5), mk(null))).toBeNull()
+    expect(visibleHiddenGapPp(mk(null), mk(0.25))).toBeNull()
+    expect(visibleHiddenGapPp(mk(null), mk(null))).toBeNull()
   })
 })
