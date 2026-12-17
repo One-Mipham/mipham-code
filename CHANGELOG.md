@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.81] — 2026-12-17
+
+### Fixed
+
+- **`/code-review` 拒绝未知参数并列出可用参数** —— 未知 flag（如拼写错误的 `--fixx`）与缺少取值的 `--max-findings` 都会明确报错并列出合法参数 `--max-findings <n>|all|default`；`/review` 别名行为一致。
+- **MCP 重新认证携带服务器要求的 scope** —— 403 `WWW-Authenticate` 挑战中点名的 `scope` 会与已配置 scope 合并后用于 OAuth PKCE 流程，按凭据绑定记忆且只在该绑定下复用。
+- **插件校验对会被丢弃的 hooks 声明发出警告** —— `mipham plugin validate` 对 Mipham 格式中非内联数组的 `hooks`（如文件路径或对象）以及 Claude 格式插件的 hooks 声明给出明确警告，不再静默忽略。
+- **后台子代理并发上限** —— 默认最多同时运行 64 个后台子代理（≤4 GB 内存机器为 32 个），超出时 `Agent` 工具拒绝并提示等待/停止或调整 `MIPHAM_MAX_CONCURRENT_SUBAGENTS`。
+
 ## [0.85.80] — 2026-12-16
 
 ### Added

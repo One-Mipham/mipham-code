@@ -3,6 +3,14 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.81 (2026-12-17)
+
+- Version sync with Mipham Code CLI 0.85.81
+- Fixed: `/code-review` (and `/review`) reject unknown flags and a dangling `--max-findings` value, naming the flag and listing valid flags.
+- Fixed: MCP re-authentication carries the scope named in the server's `WWW-Authenticate` challenge, merged with configured scopes and remembered per credential binding.
+- Fixed: `mipham plugin validate` warns about hooks declarations the loader would drop (Mipham non-array hooks, Claude-format `hooks/hooks.json`).
+- Fixed: background sub-agents are capped at 64 concurrent (32 on ≤4 GB RAM), overridable with `MIPHAM_MAX_CONCURRENT_SUBAGENTS`.
+
 ## 0.85.80 (2026-12-16)
 
 - Version sync with Mipham Code CLI 0.85.80
