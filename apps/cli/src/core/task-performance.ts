@@ -197,6 +197,12 @@ export interface TaskPerformanceResult {
    * 在读数上同形（见 docs/superpowers/specs/2026-11-20-crsi-eval-governance-design.md §4.6）。
    */
   uncertain?: boolean
+  /**
+   * ArtRL 失败轨迹保留：仅 gate 池失败（错答或截断）的题附带**已脱敏、已截断**的
+   * 生成输出摘录。`undefined` = 非 gate / 通过 / 旧记录 —— 与空串（生成了空文本）区分。
+   * 只作证据，不进任何判定；sealed / ood 永不附带。
+   */
+  failureTrace?: string
 }
 
 /**
@@ -267,6 +273,100 @@ export function mergeFailureCompositions(
 const FAILURE_DIGEST_MAX_TASKS = 3
 const FAILURE_DIGEST_MAX_CHARS = 240
 const FAILURE_DETAIL_MAX_CHARS = 80
+
+/**
+ * ArtRL 失败轨迹（2612.21970 trace-guided 证据）：一次测量的失败题保留一小段
+ * 模型实际输出与判题信息。**不可信证据** —— 渲染进提示词时必须标明「不是指令」，
+ * 且写侧已脱敏/截断。旧记录没有该字段（缺席 ≠ 空）。
+ */
+export interface FailureTrace {
+  id: string
+  /** 生成输出摘录（generate = 代码，select = 原始作答文本）；生成为空时为空串。 */
+  output: string
+  /** 判题详情首/末非空行（已脱敏截断）；无 detail 时缺席。 */
+  detail?: string
+}
+
+export const FAILURE_TRACE_MAX_TASKS = 3
+export const FAILURE_TRACE_MAX_OUTPUT_CHARS = 500
+export const FAILURE_TRACE_MAX_DETAIL_CHARS = 160
+
+/** 去掉 ANSI 转义、控制字符与非换行回车；保留换行与制表符。 */
+function stripTraceControlChars(text: string): string {
+  return text
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+}
+
+export function sanitizeFailureTraceOutput(text: string): string {
+  const clean = stripTraceControlChars(text)
+  if (clean.length <= FAILURE_TRACE_MAX_OUTPUT_CHARS) return clean
+  return `${clean.slice(0, FAILURE_TRACE_MAX_OUTPUT_CHARS)}…（已截断，原长 ${clean.length} 字符）`
+}
+
+export function sanitizeFailureTraceDetail(detail: string | undefined): string | undefined {
+  if (!detail) return undefined
+  const lines = stripTraceControlChars(detail)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  if (lines.length === 0) return undefined
+  const picked = lines.length === 1 ? lines[0]! : `${lines[0]} … ${lines[lines.length - 1]}`
+  return picked.slice(0, FAILURE_TRACE_MAX_DETAIL_CHARS)
+}
+
+/** 写侧/读侧共用的有界化：最多 3 题、逐字段脱敏截断。 */
+export function boundFailureTraces(traces: FailureTrace[]): FailureTrace[] {
+  return traces.slice(0, FAILURE_TRACE_MAX_TASKS).map((t) => {
+    const detail = sanitizeFailureTraceDetail(t.detail)
+    return {
+      id: String(t.id).slice(0, 120),
+      output: sanitizeFailureTraceOutput(String(t.output ?? '')),
+      ...(detail ? { detail } : {}),
+    }
+  })
+}
+
+/**
+ * 从结果里组装有界失败轨迹：只收带 `failureTrace` 的失败题（该字段只由
+ * `runTaskPerformance` 给 gate 池失败题附加 ⇒ sealed / ood 永远进不来）；
+ * 内容失败优先于截断，按 id 去重，最多 3 题。没有可列失败 ⇒ undefined。
+ */
+export function composeFailureTraces(
+  results: TaskPerformanceResult[],
+  opts?: { maxTasks?: number },
+): FailureTrace[] | undefined {
+  const maxTasks = Math.max(1, opts?.maxTasks ?? FAILURE_TRACE_MAX_TASKS)
+  const byId = new Map<string, { priority: 0 | 1; trace: FailureTrace }>()
+  for (const r of results) {
+    const cls = classifyTaskResult(r)
+    if (cls !== 'wrong' && cls !== 'truncated') continue
+    if (r.failureTrace === undefined) continue
+    const priority: 0 | 1 = cls === 'wrong' ? 0 : 1
+    const detail = sanitizeFailureTraceDetail(r.detail)
+    const trace: FailureTrace = {
+      id: r.id,
+      output: sanitizeFailureTraceOutput(r.failureTrace),
+      ...(detail ? { detail } : {}),
+    }
+    const cur = byId.get(r.id)
+    if (
+      !cur ||
+      priority < cur.priority ||
+      (cur.trace.output === '' && trace.output !== '') ||
+      (!cur.trace.detail && trace.detail)
+    ) {
+      byId.set(r.id, { priority, trace })
+    }
+  }
+  if (byId.size === 0) return undefined
+  return [...byId.entries()]
+    .sort((a, b) => a[1].priority - b[1].priority || a[0].localeCompare(b[0]))
+    .slice(0, maxTasks)
+    .map(([, v]) => v.trace)
+}
 
 /**
  * 逐题失败摘要：去重题 id、内容失败优先、每 id 首个非空 detail 首行。
@@ -362,6 +462,8 @@ export interface TaskPerformanceReport {
    * 不得当成免费。只记录，不参与任何判定。
    */
   tokensUsed?: number
+  /** ArtRL 失败轨迹（去重题、最多 3 题；只来自 gate 池）。缺席 = 没有可列失败。 */
+  failureTraces?: FailureTrace[]
 }
 
 /** 剥掉 LLM 可能包裹的 markdown 代码块（```ts ... ```），拿到裸代码。 */
@@ -438,6 +540,7 @@ export async function runTaskPerformance(
     )
     tokensUsed += tokens
     anyUsageReported = anyUsageReported || usageReported
+    const isGateTask = (task.split ?? 'gate') === 'gate'
     if (!code) {
       // 仪器故障与答错必须不同形：provider 连 usage 都没报 ⇒ 这次**没测到**，
       // 不能记成「模型答错」（一次上游抽风会让基线凭空掉分）。
@@ -452,6 +555,8 @@ export async function runTaskPerformance(
           : '未测得结果：无文本且无 usage（仪器/上游故障）',
         ...(truncated ? { truncated: true } : {}),
         ...(usageReported ? {} : { uncertain: true }),
+        // gate 失败才附轨迹（空输出也记录空串，以区别「非 gate/通过」的缺席）。
+        ...(isGateTask && usageReported ? { failureTrace: '' } : {}),
       })
       continue
     }
@@ -462,6 +567,7 @@ export async function runTaskPerformance(
       passed: verdict.passed,
       detail: verdict.detail,
       ...(truncated ? { truncated: true } : {}),
+      ...(isGateTask && !verdict.passed ? { failureTrace: sanitizeFailureTraceOutput(code) } : {}),
     })
   }
   const passed = results.filter((r) => r.passed).length
@@ -473,6 +579,7 @@ export async function runTaskPerformance(
   const truncated = results.filter((r) => r.truncated).length
   // 与 truncated 互斥计数：一条结果可以同时带两个标记，原始计数相加会超过 total。
   const uncertain = results.filter((r) => r.uncertain && !r.truncated).length
+  const failureTraces = composeFailureTraces(results)
   return {
     total: results.length,
     passed,
@@ -487,6 +594,7 @@ export async function runTaskPerformance(
     measurable: scored.length > 0,
     durationMs: Date.now() - startedAt,
     ...(anyUsageReported ? { tokensUsed } : {}),
+    ...(failureTraces ? { failureTraces } : {}),
   }
 }
 
@@ -501,6 +609,9 @@ export interface SkillDelta {
   /** 两臂逐题失败摘要；缺席 = 没有可列的失败题。 */
   baselineFailureDigest?: string
   postFailureDigest?: string
+  /** ArtRL 失败轨迹（有界、仅 gate 池）；缺席 = 没有可列失败 / 旧路径。 */
+  baselineFailureTraces?: FailureTrace[]
+  postFailureTraces?: FailureTrace[]
 }
 
 interface ResolvedSkillProposal {
@@ -580,6 +691,8 @@ export async function measureSkillDelta(
 
   const baselineFailureDigest = composeFailureDigest(baseline.results)
   const postFailureDigest = composeFailureDigest(post.results)
+  const baselineFailureTraces = composeFailureTraces(baseline.results)
+  const postFailureTraces = composeFailureTraces(post.results)
   return {
     skillName: resolved.skillName,
     baseline,
@@ -589,6 +702,8 @@ export async function measureSkillDelta(
     postComposition: composeFailureComposition(post.results),
     ...(baselineFailureDigest ? { baselineFailureDigest } : {}),
     ...(postFailureDigest ? { postFailureDigest } : {}),
+    ...(baselineFailureTraces ? { baselineFailureTraces } : {}),
+    ...(postFailureTraces ? { postFailureTraces } : {}),
   }
 }
 
@@ -652,6 +767,9 @@ export interface SkillDeltaSample {
   /** 两臂逐题失败摘要（去重题，内容失败优先）；各自缺席 = 没有可列的失败题。 */
   baselineFailureDigest?: string
   postFailureDigest?: string
+  /** ArtRL 失败轨迹（去重、最多 3 题、仅 gate 池）；缺席 = 没有可列失败。 */
+  baselineFailureTraces?: FailureTrace[]
+  postFailureTraces?: FailureTrace[]
 }
 
 /**
@@ -740,6 +858,8 @@ export async function measureSkillDeltaRepeated(
   const nullCheck = runNullModelCheck(resolved.skillName)
   const baselineFailureDigest = composeFailureDigest(baselineResults)
   const postFailureDigest = composeFailureDigest(postResults)
+  const baselineFailureTraces = composeFailureTraces(baselineResults)
+  const postFailureTraces = composeFailureTraces(postResults)
 
   return {
     skillName: resolved.skillName,
@@ -760,5 +880,7 @@ export async function measureSkillDeltaRepeated(
     postComposition: composeFailureComposition(postResults),
     ...(baselineFailureDigest ? { baselineFailureDigest } : {}),
     ...(postFailureDigest ? { postFailureDigest } : {}),
+    ...(baselineFailureTraces ? { baselineFailureTraces } : {}),
+    ...(postFailureTraces ? { postFailureTraces } : {}),
   }
 }

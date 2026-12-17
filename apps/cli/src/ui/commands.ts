@@ -145,6 +145,8 @@ import {
   attributionSummary,
   renderSimBlock,
   renderProblemHistory,
+  latestFailureTraces,
+  renderFailureTracesBlock,
   SIM_MAX_ATTEMPTS,
   measurementTaxSummary,
   formatTaxPerImproved,
@@ -2352,9 +2354,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         const skill = resolveSkillName(filePath, originalContent)
         const directionForBlock =
           continuedDirection ?? findOpenDirection(readDirections(), targetKey, filePath)
+        const improvements = readImprovements()
+        // ArtRL：最近一次该 skill 测量保留的失败轨迹（有界摘录，不可信证据）。
+        // 没有轨迹时渲染成空串 ⇒ 提示词逐字不变。
+        const failureTracesBlock = skill
+          ? renderFailureTracesBlock(latestFailureTraces(improvements, skill))
+          : ''
         return {
           simBlock: renderSimBlock(
-            readImprovements(),
+            improvements,
             undefined,
             {
               model: measurementModel(ctx),
@@ -2373,6 +2381,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             : [],
           // EvalOpt：同一方向上的历史尝试与诊断；无方向历史时不传（提示词逐字不变）。
           ...(directionForBlock ? { directionBlock: renderDirectionBlock(directionForBlock) } : {}),
+          // ArtRL：失败轨迹块；缺席/空串都不占提示词行。
+          ...(failureTracesBlock ? { failureTracesBlock } : {}),
         }
       },
     )

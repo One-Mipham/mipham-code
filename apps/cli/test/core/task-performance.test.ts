@@ -13,6 +13,10 @@ import {
   classifyTaskResult,
   composeFailureComposition,
   composeFailureDigest,
+  composeFailureTraces,
+  sanitizeFailureTraceOutput,
+  sanitizeFailureTraceDetail,
+  FAILURE_TRACE_MAX_OUTPUT_CHARS,
   renderTaskPrompt,
 } from '../../src/core/task-performance'
 import type { PerformanceTask, TaskPerformanceResult } from '../../src/core/task-performance'
@@ -889,5 +893,105 @@ describe('失败构成（B）', () => {
   it('没有失败题 ⇒ 摘要缺席（undefined，不是空串）', () => {
     expect(composeFailureDigest([result({ id: 'a', passed: true })])).toBeUndefined()
     expect(composeFailureDigest([result({ id: 'a', uncertain: true })])).toBeUndefined()
+  })
+})
+
+describe('ArtRL 失败轨迹保留（有界、脱敏、仅 gate）', () => {
+  const result = (over: Partial<TaskPerformanceResult>): TaskPerformanceResult => ({
+    id: 't',
+    description: 'd',
+    passed: false,
+    ...over,
+  })
+
+  it('gate 失败题保留脱敏截断的输出摘录与 detail；sealed 不进轨迹', async () => {
+    const gateTask = loadPerformanceTasks().find((t) => t.id === 'perf-impl-quicksort')!
+    const sealedTask = loadPerformanceTasks({ pool: 'sealed' }).find(
+      (t) => t.id === 'perf-impl-max',
+    )!
+    const dirty = `const x = 1 // \u001b[31mred\u0007 ${'A'.repeat(800)}`
+    const llm: Llm = {
+      chat: async function* () {
+        yield { type: 'text', content: dirty }
+      },
+    }
+    const r = await runTaskPerformance(llm, { tasks: [gateTask, sealedTask] })
+    expect(r.failureTraces).toBeTruthy()
+    expect(r.failureTraces!.some((t) => t.id === gateTask.id)).toBe(true)
+    expect(r.failureTraces!.every((t) => t.id !== sealedTask.id)).toBe(true)
+    const trace = r.failureTraces!.find((t) => t.id === gateTask.id)!
+    expect(trace.output).not.toContain('\u001b')
+    expect(trace.output).not.toContain('\u0007')
+    expect(trace.output.length).toBeLessThanOrEqual(FAILURE_TRACE_MAX_OUTPUT_CHARS + 40)
+    expect(trace.output).toContain('已截断')
+    expect(trace.detail).toBeTruthy()
+    expect(r.results.find((x) => x.id === sealedTask.id)!.failureTrace).toBeUndefined()
+    expect(r.results.find((x) => x.id === gateTask.id)!.failureTrace).toBeTruthy()
+  })
+
+  it('通过题不附轨迹；全通过 ⇒ failureTraces 缺席', async () => {
+    const gateTask = loadPerformanceTasks().find((t) => t.id === 'perf-impl-quicksort')!
+    const llm: Llm = {
+      chat: async function* () {
+        yield {
+          type: 'text',
+          content: gateTask.kind === 'select' ? gateTask.correct : gateTask.oracleCode,
+        }
+      },
+    }
+    const r = await runTaskPerformance(llm, { tasks: [gateTask] })
+    expect(r.failureTraces).toBeUndefined()
+    expect(r.results[0]!.failureTrace).toBeUndefined()
+  })
+
+  it('composeFailureTraces：去重、内容失败优先、最多 3 题、detail 取首末非空行', () => {
+    const traces = composeFailureTraces([
+      result({ id: 'b', truncated: true, failureTrace: 'cut', detail: 'trunc' }),
+      result({ id: 'a', detail: 'first line\nstack\nlast line', failureTrace: 'code-a' }),
+      result({ id: 'a', detail: 'second', failureTrace: 'code-a2' }),
+      result({ id: 'c', detail: 'c-err', failureTrace: 'code-c' }),
+      result({ id: 'e', passed: true, failureTrace: 'ignore' }),
+      result({ id: 'f', uncertain: true, failureTrace: 'ignore' }),
+      result({ id: 'g', detail: 'no trace field' }),
+    ])!
+    expect(traces.map((t) => t.id)).toEqual(['a', 'c', 'b'])
+    expect(traces[0]!.detail).toBe('first line … last line')
+    expect(traces[0]!.output).toBe('code-a')
+    expect(traces[2]!.output).toBe('cut')
+  })
+
+  it('没有可列失败 ⇒ undefined（缺席，不是空数组）', () => {
+    expect(composeFailureTraces([result({ id: 'a', passed: true })])).toBeUndefined()
+    expect(composeFailureTraces([result({ id: 'a', detail: 'no trace' })])).toBeUndefined()
+  })
+
+  it('脱敏：ANSI/控制字符剥离、超长截断并标注原长；detail 截断', () => {
+    const out = sanitizeFailureTraceOutput('\u001b[32mok\u001b[0m\u0000\r\n' + 'x'.repeat(600))
+    expect(out.startsWith('ok\nx')).toBe(true)
+    expect(out).toContain('已截断')
+    expect(out.length).toBeLessThanOrEqual(FAILURE_TRACE_MAX_OUTPUT_CHARS + 40)
+    expect(sanitizeFailureTraceDetail('  first  \n\n last  ')).toBe('first … last')
+    expect(sanitizeFailureTraceDetail('   \n\u0000 ')).toBeUndefined()
+  })
+
+  it('measureSkillDeltaRepeated 保留两臂失败轨迹', async () => {
+    const llm: Llm = {
+      chat: async function* () {
+        yield { type: 'text', content: 'export function broken() { return 1 }' }
+      },
+    }
+    const s = await measureSkillDeltaRepeated(
+      llm,
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: '---\nname: safe-coding\ndescription: x\n---\nweak',
+        newContent: '---\nname: safe-coding\ndescription: x\n---\nstrong',
+      },
+      { k: 1 },
+    )
+    expect(s).not.toBeNull()
+    expect(s!.baselineFailureTraces?.length).toBeGreaterThan(0)
+    expect(s!.postFailureTraces?.length).toBeGreaterThan(0)
+    expect(s!.postFailureTraces![0]!.output).toContain('broken')
   })
 })

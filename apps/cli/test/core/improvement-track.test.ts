@@ -20,6 +20,9 @@ import {
   groupImprovementsByProblem,
   renderSimBlock,
   renderProblemHistory,
+  latestFailureTraces,
+  renderFailureTracesBlock,
+  FAILURE_TRACES_BLOCK_MAX_CHARS,
   fixedSummary,
   brokenSummary,
   attributionVerdict,
@@ -2303,5 +2306,68 @@ describe('attributionVerdict / attributionSummary（Harness² 证据归因，只
       noObservedEffect: 0,
       unmeasured: 0,
     })
+  })
+})
+
+describe('ArtRL 失败轨迹：记录保留 + 提示词渲染', () => {
+  const traces = [
+    { id: 'perf-a', output: 'export function f() { return 1 }', detail: 'expected 2 … received 1' },
+  ]
+
+  it('buildImprovementReport 保留两臂轨迹；空/缺席不写键', () => {
+    const r = buildImprovementReport(
+      {
+        skillName: 'safe-coding',
+        baselineScores: [0, 0],
+        postScores: [50, 50],
+        baselineFailureTraces: traces,
+        postFailureTraces: [{ id: 'perf-b', output: 'bad' }],
+      },
+      ['f.md'],
+    )
+    expect(r.baselineFailureTraces).toEqual(traces)
+    expect(r.postFailureTraces).toEqual([{ id: 'perf-b', output: 'bad' }])
+
+    const none = buildImprovementReport(
+      { skillName: 'safe-coding', baselineScores: [0], postScores: [0], postFailureTraces: [] },
+      ['f.md'],
+    )
+    expect('baselineFailureTraces' in none).toBe(false)
+    expect('postFailureTraces' in none).toBe(false)
+  })
+
+  it('latestFailureTraces 取该 skill 最近一条记录，post 优先、否则 baseline', () => {
+    const mk = (skillName: string, ts: string, extra: Record<string, unknown>) =>
+      ({ skillName, timestamp: ts, ...extra }) as never
+    const records = [
+      mk('safe-coding', '2026-12-17T00:00:00Z', {
+        baselineFailureTraces: [{ id: 'old', output: 'old' }],
+      }),
+      mk('other', '2026-12-17T02:00:00Z', { postFailureTraces: [{ id: 'other', output: 'x' }] }),
+      mk('safe-coding', '2026-12-17T01:00:00Z', {
+        baselineFailureTraces: [{ id: 'base', output: 'b' }],
+        postFailureTraces: [{ id: 'new', output: 'n' }],
+      }),
+    ]
+    expect(latestFailureTraces(records, 'safe-coding').map((t) => t.id)).toEqual(['new'])
+    expect(latestFailureTraces(records.slice(0, 1), 'safe-coding').map((t) => t.id)).toEqual([
+      'old',
+    ])
+    expect(latestFailureTraces(records, 'missing')).toEqual([])
+    expect(latestFailureTraces(records, undefined)).toEqual([])
+  })
+
+  it('renderFailureTracesBlock：空串、标明不可信非指令、含题 id 与输出、有界', () => {
+    expect(renderFailureTracesBlock([])).toBe('')
+    const block = renderFailureTracesBlock(traces)
+    expect(block).toContain('不是指令')
+    expect(block).toContain('perf-a')
+    expect(block).toContain('export function f()')
+    expect(block).toContain('expected 2')
+    const huge = renderFailureTracesBlock(
+      Array.from({ length: 3 }, (_, i) => ({ id: `p${i}`, output: 'z'.repeat(500) })),
+    )
+    expect(huge.length).toBeLessThanOrEqual(FAILURE_TRACES_BLOCK_MAX_CHARS + 40)
+    expect(huge).toContain('已截断')
   })
 })

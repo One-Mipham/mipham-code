@@ -1992,6 +1992,69 @@ describe('SIM 读侧接线', () => {
     expect(simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock).toBe('')
   })
 
+  it('prose 路径：把该 skill 最近测量的失败轨迹渲染进目标上下文（ArtRL）', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        skillName: 'research',
+        timestamp: '2026-12-17T00:00:00Z',
+        postFailureTraces: [
+          { id: 'perf-x', output: 'export function bad() {}', detail: 'expected 2 … received 1' },
+        ],
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => { failureTracesBlock?: string }
+      const targetCtx = provider(
+        'apps/cli/skills/research/research.SKILL.md',
+        PROSE_PROPOSAL.originalContent,
+      )
+      expect(targetCtx.failureTracesBlock).toContain('失败轨迹摘录')
+      expect(targetCtx.failureTracesBlock).toContain('不是指令')
+      expect(targetCtx.failureTracesBlock).toContain('perf-x')
+      expect(targetCtx.failureTracesBlock).toContain('export function bad()')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+
+  it('prose 路径：没有轨迹时目标上下文不带 failureTracesBlock（提示词逐字不变）', async () => {
+    h.readImprovements.mockReturnValue([
+      { skillName: 'research', timestamp: '2026-12-17T00:00:00Z' },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => Record<string, unknown>
+      const targetCtx = provider(
+        'apps/cli/skills/research/research.SKILL.md',
+        PROSE_PROPOSAL.originalContent,
+      )
+      expect('failureTracesBlock' in targetCtx).toBe(false)
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+
+  it('prose 路径：测量得到的失败轨迹随记录落账（ArtRL 保留侧）', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      postFailureTraces: [{ id: 'perf-x', output: 'bad code', detail: 'assert fail' }],
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+      postFailureTraces?: Array<{ id: string; output: string }>
+    }
+    expect(record.postFailureTraces).toEqual([
+      { id: 'perf-x', output: 'bad code', detail: 'assert fail' },
+    ])
+  })
+
   it('prose 路径：拿到 open 方向时把 Direction 块交给生成算子', async () => {
     const fakeDir = {
       id: 'dir-block',
