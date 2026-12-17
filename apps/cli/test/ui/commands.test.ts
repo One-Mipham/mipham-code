@@ -1992,6 +1992,47 @@ describe('SIM 读侧接线', () => {
     expect(simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock).toBe('')
   })
 
+  it('prose 路径：测量记录与待决定目标带谱系（parentId 取上一条已合并决定 + 内容哈希）', async () => {
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'prev-merged',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-16T00:00:00Z',
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+        parentId?: string | null
+        baseContentHash?: string
+        candidateContentHash?: string
+      }
+      expect(record.parentId).toBe('prev-merged')
+      expect(record.baseContentHash).toHaveLength(16)
+      expect(record.candidateContentHash).toHaveLength(16)
+      expect(record.baseContentHash).not.toBe(record.candidateContentHash)
+      const target = h.setPendingDecisionTarget.mock.calls.at(-1)?.[0] as {
+        parentId?: string | null
+      }
+      expect(target.parentId).toBe('prev-merged')
+    } finally {
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('prose 路径：无已合并决定 ⇒ parentId 显式 null（根），不是缺席', async () => {
+    h.readDecisions.mockReturnValue([])
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+      parentId?: string | null
+    }
+    expect(record.parentId).toBeNull()
+    expect('parentId' in record).toBe(true)
+  })
+
   it('prose 路径：把该 skill 最近测量的失败轨迹渲染进目标上下文（ArtRL）', async () => {
     h.readImprovements.mockReturnValue([
       {
@@ -3776,6 +3817,65 @@ describe('/crsi stats 的退休候选段', () => {
       expect(content).toContain('无有效性记录（未触发过 ≠ 无用）')
     } finally {
       h.readRetirementEvidence.mockReset()
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— Archive（只读 · DGM/AIDE² 谱系）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的 Archive 段', () => {
+  it('把谱系/accept- reject/最佳分支/踏脚石/权重接进报告', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-root',
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        parentId: null,
+      },
+      {
+        id: 'r-child',
+        timestamp: '2026-12-17T01:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [70],
+        postScores: [90],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        parentId: 'r-root',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'r-root',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-17T00:30:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### Archive（只读 · DGM/AIDE² 谱系）')
+      expect(content).toContain('记录谱系已标 2（显式根 1）')
+      expect(content).toContain('research: 测量 2')
+      expect(content).toContain('批准 1（merged 1）')
+      expect(content).toContain('谱系: r-child（post 90.0） ← r-root（post 70.0）')
+      expect(content).toContain('谱系权重建议')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
     }
   })
 })

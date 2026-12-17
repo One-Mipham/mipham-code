@@ -16,7 +16,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { CrsiSandbox, validateBlastRadius, validateMergeConvergence } from './crsi-sandbox'
 import {
   appendDecision,
+  contentHash,
   normalizeProblemKey,
+  readDecisions,
+  resolveParentDecisionId,
   setPendingVerdict,
   type CrsiDecision,
   type CrsiProposalOrigin,
@@ -112,6 +115,10 @@ export interface PendingDecisionTarget {
   origin?: CrsiProposalOrigin
   /** EvalOpt Direction：本次决定要回写到的方向 id；缺席 = 该调用点未接方向。 */
   directionId?: string
+  /** DGM/AIDE² 谱系：父决定 id（null = 显式根；缺席 = 未标）。 */
+  parentId?: string | null
+  baseContentHash?: string
+  candidateContentHash?: string
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
@@ -138,6 +145,12 @@ function recordGateDecision(
   reason: string,
   origin?: CrsiProposalOrigin,
 ): void {
+  let parentId: string | null | undefined
+  try {
+    parentId = resolveParentDecisionId(readDecisions(), proposal.filePath)
+  } catch {
+    parentId = undefined
+  }
   const decision: CrsiDecision = {
     id: gateDecisionId(proposal.filePath, proposal.newContent),
     source: 'gate',
@@ -147,6 +160,11 @@ function recordGateDecision(
     ...(proposal.description ? { problemKey: normalizeProblemKey(proposal.description) } : {}),
     filePath: proposal.filePath,
     description: proposal.description,
+    ...(parentId !== undefined ? { parentId } : {}),
+    ...(proposal.originalContent !== undefined
+      ? { baseContentHash: contentHash(proposal.originalContent) }
+      : {}),
+    candidateContentHash: contentHash(proposal.newContent),
     timestamp: new Date().toISOString(),
   }
   try {
@@ -428,6 +446,11 @@ export function approvePending(): {
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
         ...(target.description ? { description: target.description } : {}),
+        ...(target.parentId !== undefined ? { parentId: target.parentId } : {}),
+        ...(target.baseContentHash ? { baseContentHash: target.baseContentHash } : {}),
+        ...(target.candidateContentHash
+          ? { candidateContentHash: target.candidateContentHash }
+          : {}),
         timestamp: new Date().toISOString(),
       })
     } catch {
@@ -486,6 +509,11 @@ export function rejectPending(reason?: string): {
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
         ...(target.description ? { description: target.description } : {}),
+        ...(target.parentId !== undefined ? { parentId: target.parentId } : {}),
+        ...(target.baseContentHash ? { baseContentHash: target.baseContentHash } : {}),
+        ...(target.candidateContentHash
+          ? { candidateContentHash: target.candidateContentHash }
+          : {}),
         timestamp: new Date().toISOString(),
       })
     } catch {

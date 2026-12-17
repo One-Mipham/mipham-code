@@ -722,6 +722,9 @@ describe('决定台账接线', () => {
     expect(decisions[0]!.source).toBe('gate')
     expect(decisions[0]!.id).toMatch(/^gate:/)
     expect(decisions[0]!.reason).toContain('blast radius')
+    // 谱系：无已合并决定 ⇒ 显式根 null；候选内容哈希已记。
+    expect(decisions[0]!.parentId).toBeNull()
+    expect(decisions[0]!.candidateContentHash).toHaveLength(16)
   })
 
   it('人类拒绝理由落 human 决定', async () => {
@@ -747,6 +750,9 @@ describe('决定台账接线', () => {
       id: 'r1',
       filePath: WORKTREE_FILE,
       description: 'pending-reason',
+      parentId: null,
+      baseContentHash: 'base-hash',
+      candidateContentHash: 'cand-hash',
     })
     const r = rejectPending('方向不对')
     expect(r.success).toBe(true)
@@ -754,6 +760,9 @@ describe('决定台账接线', () => {
     expect(d.source).toBe('human')
     expect(d.decision).toBe('rejected')
     expect(d.reason).toBe('方向不对')
+    expect(d.parentId).toBeNull()
+    expect(d.baseContentHash).toBe('base-hash')
+    expect(d.candidateContentHash).toBe('cand-hash')
   })
 })
 

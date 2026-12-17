@@ -103,6 +103,7 @@ import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
 import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-review'
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
+import { renderArchiveReport } from '../core/crsi-archive'
 import { prefilterProposal } from '../core/proposal-guard'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
 import {
@@ -147,6 +148,8 @@ import {
   renderProblemHistory,
   latestFailureTraces,
   renderFailureTracesBlock,
+  contentHash,
+  resolveParentDecisionId,
   SIM_MAX_ATTEMPTS,
   measurementTaxSummary,
   formatTaxPerImproved,
@@ -1582,6 +1585,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   }))
   lines.push('', buildRetirementReport({ ...retirement, rules: retirementRules, records }))
 
+  // ── Archive（只读 · DGM/AIDE² 谱系）：接受/拒绝、探索目标、最佳分支、踏脚石、权重建议 ──
+  lines.push(renderArchiveReport(records, decisions))
+
   return { content: lines.join('\n') }
 }
 
@@ -1744,6 +1750,12 @@ async function measureModification(
   },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）。
+  const lineage = {
+    parentId: resolveParentDecisionId(readDecisions(), params.filePath),
+    baseContentHash: contentHash(params.originalContent),
+    candidateContentHash: contentHash(params.newContent),
+  }
   // 先登记提议级 id：非 skill / 没量到的情况也有一条决定归属；测到后覆盖为记录 id。
   setPendingDecisionTarget({
     id: proposalDecisionId(params.filePath, params.newContent),
@@ -1751,6 +1763,7 @@ async function measureModification(
     description: params.description,
     problemKey: normalizeProblemKey(params.description),
     origin: params.origin,
+    ...lineage,
   })
   let improvementLine = ''
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
@@ -1783,6 +1796,7 @@ async function measureModification(
         batteryDigest: performanceBatteryDigest(),
         judge: JUDGE_VERSION,
         origin: params.origin,
+        ...lineage,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -1795,6 +1809,7 @@ async function measureModification(
         description: params.description,
         problemKey: normalizeProblemKey(params.description),
         origin: params.origin,
+        ...lineage,
       })
       const rate = improvementRate(readImprovements())
       const label =
@@ -2440,6 +2455,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     }
 
+    // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）。
+    const proseLineage = {
+      parentId: resolveParentDecisionId(readDecisions(), proposal.filePath),
+      baseContentHash: contentHash(proposal.originalContent),
+      candidateContentHash: contentHash(proposal.newContent),
+    }
     // 提议级 id 先登记：测量为 null / 抛错时，人类决定仍有归属。
     setPendingDecisionTarget({
       id: proposalDecisionId(proposal.filePath, proposal.newContent),
@@ -2448,6 +2469,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: targetKey,
       origin: 'prose',
       directionId: currentDirection.id,
+      ...proseLineage,
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
@@ -2475,6 +2497,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             batteryDigest: performanceBatteryDigest(),
             judge: JUDGE_VERSION,
             origin: 'prose',
+            ...proseLineage,
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,
             ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
@@ -2499,6 +2522,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           problemKey: targetKey,
           origin: 'prose',
           directionId: currentDirection.id,
+          ...proseLineage,
         })
         if (report.predictionHit !== undefined) {
           predictionLine =

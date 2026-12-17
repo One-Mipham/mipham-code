@@ -1,6 +1,7 @@
 // CRSI 改进轨：噪声自适应改进判定 + 台账 + pending verdict 闸。
 // A1 不破：verdict / minEffect / 改进率全是确定性算术（均值/标准差/阈值/Wilson），无 LLM 裁判。
 import { chmodSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { atomicWriteFileSync } from '../shared/atomic-write'
 import type {
   FailureComposition,
@@ -128,6 +129,16 @@ export interface ImprovementReport {
   /** ArtRL 失败轨迹（有界、仅 gate 池）；缺席 = 没有可列失败 / 旧记录。 */
   baselineFailureTraces?: FailureTrace[]
   postFailureTraces?: FailureTrace[]
+  /**
+   * DGM/AIDE² 谱系：候选的父节点 id（同一文件/ skill 的上一条已合并决定）。
+   * `null` = 显式根（该文件此前无合并决定）；**缺席** = 旧记录 / 未标，不当作根。
+   * 只记录、不进任何判定。
+   */
+  parentId?: string | null
+  /** 父版本内容哈希（sha256 前 16 位）；缺席 = 旧记录 / 未标。 */
+  baseContentHash?: string
+  /** 候选内容哈希（sha256 前 16 位）；缺席 = 旧记录 / 未标。 */
+  candidateContentHash?: string
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -155,6 +166,12 @@ export interface CrsiDecision {
   description?: string
   /** 提案产出者（与 `source` 的判定者轴正交）；缺席 = 旧记录。 */
   origin?: CrsiProposalOrigin
+  /** DGM/AIDE² 谱系：父决定 id（null = 显式根；缺席 = 旧记录 / 未标）。 */
+  parentId?: string | null
+  /** 父版本内容哈希；缺席 = 旧记录 / 未标。 */
+  baseContentHash?: string
+  /** 候选内容哈希；缺席 = 旧记录 / 未标。 */
+  candidateContentHash?: string
   timestamp: string
 }
 
@@ -205,6 +222,10 @@ export interface ImprovementContext {
   attemptDiff?: string
   /** 提案产出者；缺席 = 该调用点未标（不是「无来源类别」）。 */
   origin?: CrsiProposalOrigin
+  /** DGM/AIDE² 谱系：父决定 id（null = 显式根；absent = 未标/旧记录）。 */
+  parentId?: string | null
+  baseContentHash?: string
+  candidateContentHash?: string
 }
 
 export function buildImprovementReport(
@@ -269,6 +290,12 @@ export function buildImprovementReport(
     ...(context?.batteryDigest ? { batteryDigest: context.batteryDigest } : {}),
     ...(context?.judge ? { judge: context.judge } : {}),
     ...(context?.origin ? { origin: context.origin } : {}),
+    // DGM/AIDE² 谱系：parentId 显式 null（根）必须保留；undefined 不写键。
+    ...(context && context.parentId !== undefined ? { parentId: context.parentId } : {}),
+    ...(context?.baseContentHash ? { baseContentHash: context.baseContentHash } : {}),
+    ...(context?.candidateContentHash
+      ? { candidateContentHash: context.candidateContentHash }
+      : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
@@ -383,6 +410,31 @@ export function renderFailureTracesBlock(traces: FailureTrace[]): string {
   const out = lines.join('\n')
   if (out.length <= FAILURE_TRACES_BLOCK_MAX_CHARS) return out
   return `${out.slice(0, FAILURE_TRACES_BLOCK_MAX_CHARS)}…（失败轨迹块已截断，原长 ${out.length} 字符）`
+}
+
+/** 内容哈希（sha256 前 16 位）：谱系节点用来认「同一版本 / 同一候选」。 */
+export function contentHash(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 16)
+}
+
+/**
+ * 同一文件/ skill 的上一条**已合并**决定 id；没有则返回 `null`（显式根）。
+ * `parentId` 缺席是旧记录的「未标」，与这里的 null 不同。
+ */
+export function resolveParentDecisionId(
+  decisions: CrsiDecision[],
+  filePath: string,
+): string | null {
+  const merged = decisions
+    .filter(
+      (d) =>
+        d.decision === 'approved' &&
+        d.outcome === 'merged' &&
+        d.filePath === filePath &&
+        typeof d.id === 'string',
+    )
+    .sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? ''))
+  return merged.length > 0 ? merged[merged.length - 1]!.id : null
 }
 
 /** 问题分组键的规范化：去空白/大小写差异，截断到 120 字符（防止把整段散文当键）。 */

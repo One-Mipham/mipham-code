@@ -23,6 +23,8 @@ import {
   latestFailureTraces,
   renderFailureTracesBlock,
   FAILURE_TRACES_BLOCK_MAX_CHARS,
+  contentHash,
+  resolveParentDecisionId,
   fixedSummary,
   brokenSummary,
   attributionVerdict,
@@ -2369,5 +2371,60 @@ describe('ArtRL 失败轨迹：记录保留 + 提示词渲染', () => {
     )
     expect(huge.length).toBeLessThanOrEqual(FAILURE_TRACES_BLOCK_MAX_CHARS + 40)
     expect(huge).toContain('已截断')
+  })
+})
+
+describe('DGM/AIDE² 谱系字段', () => {
+  it('contentHash 确定性、16 位、不同内容不同哈希', () => {
+    expect(contentHash('same')).toBe(contentHash('same'))
+    expect(contentHash('same')).toHaveLength(16)
+    expect(contentHash('a')).not.toBe(contentHash('b'))
+  })
+
+  it('resolveParentDecisionId：同文件最新 approved+merged；无则 null；忽略其它文件/未合并/拒绝', () => {
+    const base = {
+      source: 'human' as const,
+      decision: 'approved' as const,
+      outcome: 'merged' as const,
+      filePath: 'f.md',
+    }
+    expect(
+      resolveParentDecisionId(
+        [
+          { ...base, id: 'd1', timestamp: '2026-12-17T00:00:00Z' },
+          { ...base, id: 'd2', timestamp: '2026-12-17T01:00:00Z' },
+          { ...base, id: 'old', timestamp: '2026-12-16T00:00:00Z' },
+          { ...base, id: 'failed', outcome: 'merge-failed', timestamp: '2026-12-17T02:00:00Z' },
+          {
+            ...base,
+            id: 'rej',
+            decision: 'rejected',
+            outcome: undefined,
+            timestamp: '2026-12-17T03:00:00Z',
+          } as never,
+          { ...base, id: 'other', filePath: 'g.md', timestamp: '2026-12-17T04:00:00Z' },
+        ],
+        'f.md',
+      ),
+    ).toBe('d2')
+    expect(resolveParentDecisionId([], 'f.md')).toBeNull()
+  })
+
+  it('buildImprovementReport 保留 parentId（含显式 null）/内容哈希；缺席不写键', () => {
+    const sample = { skillName: 'safe-coding', baselineScores: [0], postScores: [50] }
+    const root = buildImprovementReport(sample, ['f.md'], undefined, {
+      parentId: null,
+      baseContentHash: 'aaa',
+      candidateContentHash: 'bbb',
+    })
+    expect(root.parentId).toBeNull()
+    expect(root.baseContentHash).toBe('aaa')
+    expect(root.candidateContentHash).toBe('bbb')
+    expect('parentId' in root).toBe(true)
+
+    const unmarked = buildImprovementReport(sample, ['f.md'])
+    expect('parentId' in unmarked).toBe(false)
+    expect('baseContentHash' in unmarked).toBe(false)
+    expect('candidateContentHash' in unmarked).toBe(false)
   })
 })
