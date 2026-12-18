@@ -5284,6 +5284,70 @@ describe('/crsi stats 的负结果登记与自适应停止提示', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// 技能散文激活 / 如实用法（S3-3）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的技能散文激活 / 如实用法段', () => {
+  it('分开报 activated 与 benefit，并显示条款摘要与失败签名变化', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'ce-1',
+        timestamp: '2026-12-18T06:01:00.000Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+        causal: true,
+        baselineScores: [40, 40, 40],
+        postScores: [60, 60, 60],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        clauseEffect: {
+          clauseLines: 1,
+          clauseChars: 12,
+          clauseHash: '0123456789abcdef',
+          activated: true,
+          baselineWrongSeen: 0.25,
+          postWrongSeen: 0.05,
+          wrongSeenDelta: -0.2,
+          benefit: 'benefited',
+        },
+      },
+      {
+        id: 'ce-old',
+        timestamp: '2026-12-18T06:00:00.000Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+        causal: true,
+        baselineScores: [40, 40, 40],
+        postScores: [40, 40, 40],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 技能散文激活 / 如实用法（只读）')
+      expect(content).toContain('激活: activated 1 / not-activated 0')
+      expect(content).toContain('另有 1 条缺字段 —— 未测得')
+      expect(content).toContain('benefited 1 · worsened 0 · unchanged 0 · unmeasured 0')
+      expect(content).toContain('activated 但未 benefited: 0 条')
+      expect(content).toContain('clause 1 行 / 12 字符（#0123456789abcdef）')
+      expect(content).toContain('wrong/seen 25.0% → 5.0%（Δ -20.0pp）· benefited')
+      expect(content).toContain('不判定、不进闸门')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi inventory —— B0–L5 递归证据表（RSI-Exam S1-9）
 // ═══════════════════════════════════════════════════════════════
 
@@ -5315,5 +5379,38 @@ describe('/crsi inventory 的 B0–L5 递归证据表', () => {
     } finally {
       h.readImprovements.mockReturnValue([])
     }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi propose --prose —— 测量记录写入 clauseEffect（S3-3）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi propose --prose 记录 clauseEffect', () => {
+  it('把新增条款与两臂失败签名变化写进改进记录（只读字段）', async () => {
+    h.appendImprovement.mockClear()
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineComposition: { passed: 8, wrong: 2, truncated: 0, uncertain: 0, seen: 10 },
+      postComposition: { passed: 9, wrong: 1, truncated: 0, uncertain: 0, seen: 10 },
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+      clauseEffect?: {
+        clauseLines: number
+        activated: boolean
+        baselineWrongSeen: number | null
+        postWrongSeen: number | null
+        wrongSeenDelta: number | null
+        benefit: string
+      }
+    }
+    expect(record.clauseEffect).toBeDefined()
+    expect(record.clauseEffect!.clauseLines).toBe(1)
+    expect(record.clauseEffect!.activated).toBe(true)
+    expect(record.clauseEffect!.baselineWrongSeen).toBeCloseTo(0.2)
+    expect(record.clauseEffect!.postWrongSeen).toBeCloseTo(0.1)
+    expect(record.clauseEffect!.wrongSeenDelta).toBeCloseTo(-0.1)
+    expect(record.clauseEffect!.benefit).toBe('benefited')
   })
 })

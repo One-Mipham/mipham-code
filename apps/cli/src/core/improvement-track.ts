@@ -28,6 +28,32 @@ export const MIN_EFFECT_FLOOR = 20
 export const NOISE_K = 2
 export const FALSE_POSITIVE_BASELINE = 0.05
 
+/**
+ * 技能散文激活 / 如实用法读数（survey §6 / S3-3，只读）—— 两件事分开：
+ *   - `activated`：改动条款是否出现在 on 臂提示词里（skill 正文整份注入 ⇒ 构造上为 true；
+ *     仍按条款文本实际核对后写入）；
+ *   - `benefit`：失败签名（`wrong/seen`）是否随改动变化（benefited / worsened /
+ *     unchanged / unmeasured）。不含任何 LLM 判断，不进任何闸门。
+ * 缺席（字段不存在）= 旧记录 / 非正文改动 / 无新增条款 —— **不是**「未激活」。
+ */
+export interface ClauseEffect {
+  /** 新增/变更的非空行数（确定性行对比，originalContent → newContent）。 */
+  clauseLines: number
+  /** 这些条款行的总字符数（trim 后）。 */
+  clauseChars: number
+  /** 条款文本的 sha256 前 16 位（可追溯同一条款）。 */
+  clauseHash: string
+  /** 条款是否出现在 on 臂提示词里（true = 已激活；false = 未激活）。 */
+  activated: boolean
+  /** 基线臂 / 改动后臂的失败签名 `wrong / seen`（0..1）；缺席/零观测 = null（未测得，不是 0）。 */
+  baselineWrongSeen: number | null
+  postWrongSeen: number | null
+  /** `postWrongSeen − baselineWrongSeen`（负 = 失败签名下降）；任一臂未测得 = null。 */
+  wrongSeenDelta: number | null
+  /** 失败签名变化分类（只读代理读数；activated 与 benefited 分开报告）。 */
+  benefit: 'benefited' | 'worsened' | 'unchanged' | 'unmeasured'
+}
+
 export interface ImprovementReport {
   skillName: string
   changeSet: string[]
@@ -182,6 +208,11 @@ export interface ImprovementReport {
    * 新记录记 0（确定性本地测试不调 LLM）；缺席 = 旧记录（未测得）。
    */
   judgeTokens?: number
+  /**
+   * 技能散文激活 / 如实用法读数（survey §6 / S3-3，只读）。
+   * 缺席 = 旧记录 / 非正文改动 / 无新增条款（未测得，不当作未激活）。只记录、不进判定。
+   */
+  clauseEffect?: ClauseEffect
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -299,6 +330,8 @@ export interface ImprovementContext {
   proposalTokens?: number
   /** 判题侧 token（S1-4）：确定性本地判题记 0。 */
   judgeTokens?: number
+  /** 技能散文激活 / 如实用法读数（S3-3）；缺席 = 非正文改动 / 无新增条款。 */
+  clauseEffect?: ClauseEffect
 }
 
 export function buildImprovementReport(
@@ -386,6 +419,7 @@ export function buildImprovementReport(
     // 端到端成本（S1-4）：提案侧与判题侧 token；缺席 = 未测得（不补 0）。
     ...(context?.proposalTokens !== undefined ? { proposalTokens: context.proposalTokens } : {}),
     ...(context?.judgeTokens !== undefined ? { judgeTokens: context.judgeTokens } : {}),
+    ...(context?.clauseEffect !== undefined ? { clauseEffect: context.clauseEffect } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),

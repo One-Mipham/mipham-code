@@ -143,6 +143,11 @@ import {
   renderNegativeResultsReport,
 } from '../core/crsi-negative-results'
 import {
+  computeClauseEffect,
+  renderClauseEffectReport,
+  summarizeClauseEffects,
+} from '../core/crsi-clause-effect'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -1671,6 +1676,10 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     )
   }
 
+  // ── 技能散文激活 / 如实用法（S3-3）：激活与受益分开，只读 ──
+  const clauseSummary = summarizeClauseEffects(records)
+  lines.push('', renderClauseEffectReport(clauseSummary))
+
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──
   const tax = measurementTaxSummary(records)
   lines.push('')
@@ -2045,6 +2054,12 @@ async function measureModification(
         batteryDigest: performanceBatteryDigest(),
         judge: JUDGE_VERSION,
       })
+      const clauseEffect = computeClauseEffect({
+        originalContent: params.originalContent,
+        newContent: params.newContent,
+        ...(sample.baselineComposition ? { baselineComposition: sample.baselineComposition } : {}),
+        ...(sample.postComposition ? { postComposition: sample.postComposition } : {}),
+      })
       const report = buildImprovementReport(sample, [params.filePath], undefined, {
         // 手工路径没有失败信号，问题键就取「这次想修什么」的规范化描述：
         // 同一句话被反复修时，它们才聚得起来。
@@ -2067,6 +2082,8 @@ async function measureModification(
         // 端到端成本（S1-4）：提案侧 + 判题侧（本地确定性测试 = 0 token）。
         ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
         judgeTokens: 0,
+        // 技能散文激活 / 如实用法读数（S3-3）：无新增条款时不写键。
+        ...(clauseEffect ? { clauseEffect } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
       setPendingVerdict(report.verdict, pendingCounts(report))
@@ -2796,6 +2813,14 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
       if (outcome.kind === 'measured') {
         const { sample, screen } = outcome
+        const clauseEffect = computeClauseEffect({
+          originalContent: proposal.originalContent,
+          newContent: proposal.newContent,
+          ...(sample.baselineComposition
+            ? { baselineComposition: sample.baselineComposition }
+            : {}),
+          ...(sample.postComposition ? { postComposition: sample.postComposition } : {}),
+        })
         const report = buildImprovementReport(
           sample,
           [proposal.filePath],
@@ -2827,6 +2852,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
               ? { proposalTokens: proposal.proposalTokens }
               : {}),
             judgeTokens: 0,
+            ...(clauseEffect ? { clauseEffect } : {}),
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
