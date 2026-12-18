@@ -26,6 +26,7 @@ import { MANAGED_RULES } from './crsi-managed-rules'
 import { findLessonsFile } from './crsi-inbox'
 import { readHandoffs } from './crsi-handoff'
 import { readRegularFileSync } from '../shared/regular-file'
+import { findSteppingStones } from './crsi-archive'
 
 /** 块级 handoff 的最小读数 —— 只取报表要印的三格。 */
 export interface RetirementHandoff {
@@ -64,6 +65,12 @@ export interface StaleEdit {
   attempts: number
   lastVerdict: ImprovementVerdict
   lastTimestamp: string
+  /**
+   * DGM 踏脚石旁证（只读、仅提示）：该文件上无收益的尝试，其后续 improved
+   * 共享谱系（parentId 链）或 problemKey。缺席 = 未发现后续改进证据（不是「肯定不是」）。
+   */
+  steppingStone?: 'lineage' | 'problemKey'
+  laterImprovedIds?: string[]
 }
 
 /**
@@ -100,14 +107,29 @@ export function recentEditsWithoutGain(
       groups.set(filePath, g)
     }
   }
+  const stones = findSteppingStones(records)
   return [...groups.entries()]
     .filter(([, g]) => g.attempts >= minAttempts && g.improved === 0)
-    .map(([filePath, g]) => ({
-      filePath,
-      attempts: g.attempts,
-      lastVerdict: g.lastVerdict,
-      lastTimestamp: g.lastTimestamp,
-    }))
+    .map(([filePath, g]) => {
+      const fileRecordIds = new Set(
+        records.filter((r) => r.changeSet.includes(filePath)).map((r) => r.id),
+      )
+      const matched = stones.filter((st) => fileRecordIds.has(st.recordId))
+      const improved = [...new Set(matched.flatMap((st) => st.laterImprovedIds))].sort()
+      const reason = matched.some((st) => st.reason === 'lineage')
+        ? ('lineage' as const)
+        : matched.length > 0
+          ? ('problemKey' as const)
+          : undefined
+      return {
+        filePath,
+        attempts: g.attempts,
+        lastVerdict: g.lastVerdict,
+        lastTimestamp: g.lastTimestamp,
+        ...(reason ? { steppingStone: reason } : {}),
+        ...(improved.length > 0 ? { laterImprovedIds: improved } : {}),
+      }
+    })
     .sort((a, b) => b.attempts - a.attempts || a.filePath.localeCompare(b.filePath))
 }
 
@@ -279,8 +301,12 @@ export function buildRetirementReport(input: RetirementReportInput): string {
         `最近 ${PRUNE_WINDOW} 次测量里，以下文件被编辑 ≥${PRUNE_MIN_ATTEMPTS} 次且没有一次 improved：`,
       )
       for (const s of stale) {
+        const stone =
+          s.steppingStone !== undefined
+            ? ` · 可能为踏脚石，仅提示（后续 improved 共享 ${s.steppingStone === 'lineage' ? '谱系' : 'problemKey'}: ${s.laterImprovedIds?.join(', ') ?? ''}）`
+            : ''
         lines.push(
-          `- ${s.filePath} — ${s.attempts} 次测量，0 improved（最近 ${s.lastVerdict} @ ${s.lastTimestamp.slice(0, 10)}）`,
+          `- ${s.filePath} — ${s.attempts} 次测量，0 improved（最近 ${s.lastVerdict} @ ${s.lastTimestamp.slice(0, 10)}）${stone}`,
         )
       }
       lines.push('未测量 ≠ 无用；这里只把候选摆出来，删除仍由人决定。')

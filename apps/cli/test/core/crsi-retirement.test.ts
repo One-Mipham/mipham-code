@@ -206,6 +206,54 @@ describe('pruner：近期编辑无正收益（只列不删）', () => {
     expect(out).not.toContain('b.ts —')
   })
 
+  it('踏脚石旁证（实谱系）：后续 improved 经 parentId 链源于无收益尝试 ⇒ 仍列候选但标注仅提示', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        { ...rec('r1', 'a.ts', 'inconclusive', '2026-12-01T00:00:00Z'), parentId: null },
+        { ...rec('r2', 'a.ts', 'inconclusive', '2026-12-02T00:00:00Z'), parentId: 'r1' },
+        { ...rec('r3', 'b.ts', 'improved', '2026-12-03T00:00:00Z'), parentId: 'r2' },
+      ],
+    })
+    expect(out).toContain('a.ts — 2 次测量，0 improved')
+    expect(out).toContain('可能为踏脚石，仅提示（后续 improved 共享 谱系: r3）')
+    expect(out).toContain('删除仍由人决定')
+  })
+
+  it('踏脚石旁证（problemKey 回退，无谱系）：后续改进共享问题键 ⇒ 标注 problemKey', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        { ...rec('r1', 'a.ts', 'regressed', '2026-12-01T00:00:00Z'), problemKey: 'same-problem' },
+        { ...rec('r2', 'a.ts', 'inconclusive', '2026-12-02T00:00:00Z'), problemKey: 'other' },
+        { ...rec('r3', 'b.ts', 'improved', '2026-12-03T00:00:00Z'), problemKey: 'same-problem' },
+      ],
+    })
+    expect(out).toContain('a.ts — 2 次测量，0 improved')
+    expect(out).toContain('可能为踏脚石，仅提示（后续 improved 共享 problemKey: r3）')
+  })
+
+  it('无后续改进证据时不标踏脚石（缺席不是「肯定不是」）', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        rec('r1', 'a.ts', 'inconclusive', '2026-12-01T00:00:00Z'),
+        rec('r2', 'a.ts', 'regressed', '2026-12-02T00:00:00Z'),
+      ],
+    })
+    expect(out).toContain('a.ts — 2 次测量，0 improved')
+    expect(out).not.toContain('踏脚石')
+  })
+
   it('只有一次尝试不算（一次观测不足以退休）', () => {
     const out = buildRetirementReport({
       lessons: '',
