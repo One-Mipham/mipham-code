@@ -11,6 +11,7 @@ import {
   rejectPending,
   hasPending,
   setPendingDecisionTarget,
+  setPendingProbation,
 } from '../../src/core/crsi-modify'
 import {
   getPendingVerdict,
@@ -30,6 +31,7 @@ import {
   createExposureRecord,
   exposureLedgerPath,
 } from '../../src/core/crsi-exposure'
+import { probationPath, readProbations } from '../../src/core/probation'
 
 // Isolate the sandbox report dir (matching crsi-sandbox.test.ts).
 vi.mock('node:os', async (importOriginal) => {
@@ -83,6 +85,7 @@ beforeEach(() => {
   rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
   rmSync(directionsPath(), { force: true })
   rmSync(exposureLedgerPath(), { force: true })
+  rmSync(probationPath(), { force: true })
   setPendingVerdict(null)
 })
 
@@ -950,5 +953,74 @@ describe('决定台账的来源（origin）', () => {
     expect(byId.get('p1')!.origin).toBe('crossover')
     expect(byId.get('p2')!.origin).toBe('rule')
     expect('origin' in byId.get('p3')!).toBe(false)
+  })
+
+  it('批准合并记录 commitHash，并在试用期登记同一 proposalId（机制审计精确 join 键）', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: 'audit join',
+        filePath: WORKTREE_FILE,
+        newContent: 'audit-join\n',
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(hasPending()).toBe(true)
+    setPendingDecisionTarget({
+      id: 'proposal:audit-join',
+      filePath: WORKTREE_FILE,
+    })
+    const approved = approvePending()
+    expect(approved.success).toBe(true)
+
+    const dec = readDecisions().find((d) => d.id === 'proposal:audit-join')!
+    expect(dec.outcome).toBe('merged')
+    expect(dec.commitHash).toMatch(/^[0-9a-f]{7,40}$/)
+
+    const prob = readProbations().find((p) => p.proposalId === 'proposal:audit-join')!
+    expect(prob.commitHash).toBe(dec.commitHash)
+    expect(prob.noInstrument).toBe(true)
+    expect(prob.filePath).toBe(WORKTREE_FILE)
+  })
+
+  it('有随机仪器的合并开试用期窗口时同样写入 proposalId', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: 'audit join probation',
+        filePath: WORKTREE_FILE,
+        newContent: 'audit-join-probation\n',
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    setPendingDecisionTarget({ id: 'proposal:audit-probation', filePath: WORKTREE_FILE })
+    setPendingProbation({
+      filePath: WORKTREE_FILE,
+      skillName: 'safe-coding',
+      baselineScores: [60, 60, 60],
+      poolSize: 17,
+    })
+    const approved = approvePending()
+    expect(approved.success).toBe(true)
+    expect(approved.probationOpened).toBe(true)
+
+    const dec = readDecisions().find((d) => d.id === 'proposal:audit-probation')!
+    const prob = readProbations().find((p) => p.proposalId === 'proposal:audit-probation')!
+    expect(prob.commitHash).toBe(dec.commitHash)
+    expect(prob.skillName).toBe('safe-coding')
   })
 })

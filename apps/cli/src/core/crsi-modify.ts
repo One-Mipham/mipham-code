@@ -473,6 +473,7 @@ export function approvePending(): {
         source: 'human',
         decision: 'approved',
         outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
+        ...(merged.success && merged.commitHash ? { commitHash: merged.commitHash } : {}),
         ...(target.origin ? { origin: target.origin } : {}),
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
@@ -504,12 +505,20 @@ export function approvePending(): {
   }
   if (merged.success && merged.commitHash) {
     if (probation) {
-      openProbation({ ...probation, commitHash: merged.commitHash })
+      openProbation({
+        ...probation,
+        commitHash: merged.commitHash,
+        ...(target ? { proposalId: target.id } : {}),
+      })
       return { ...merged, probationOpened: true, ...(direction ? { direction } : {}) }
     }
     // 没有随机仪器也要**说出来**：静默跳过会让这次合并在 stats 里完全消失。
     if (filePath) {
-      recordNoInstrument({ filePath, commitHash: merged.commitHash })
+      recordNoInstrument({
+        filePath,
+        commitHash: merged.commitHash,
+        ...(target ? { proposalId: target.id } : {}),
+      })
     }
   }
   return { ...merged, ...(direction ? { direction } : {}) }

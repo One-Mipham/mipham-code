@@ -44,6 +44,11 @@ export interface ProbationRecord {
   filePath: string
   skillName: string
   commitHash: string
+  /**
+   * 机制审计 join 键（RSI-Exam S3-2）：触发这次合并的决定 / 测量记录 id。
+   * 缺席 = 旧记录 / 未标（不推断）。只记录、不进任何判定。
+   */
+  proposalId?: string
   /** 合并时的 k 个 post 臂采样（不是标量：噪声要用它估）。 */
   baselineScores: number[]
   /** 观察窗内每次同口径重测。 */
@@ -132,13 +137,18 @@ export function openProbation(
  * 登记一次「没有随机仪器」的合并。它没有基线、永远不会结算 —— 存在的唯一目的
  * 是让 `/crsi stats` 说得出这句话，而不是让这次合并从台账里消失。
  */
-export function recordNoInstrument(rec: { filePath: string; commitHash: string }): void {
+export function recordNoInstrument(rec: {
+  filePath: string
+  commitHash: string
+  proposalId?: string
+}): void {
   const records = readProbations()
   records.push({
     id: randomUUID(),
     filePath: rec.filePath,
     skillName: rec.filePath,
     commitHash: rec.commitHash,
+    ...(rec.proposalId !== undefined ? { proposalId: rec.proposalId } : {}),
     baselineScores: [],
     checks: [],
     poolSize: 0,

@@ -215,6 +215,12 @@ export interface CrsiDecision {
   baseContentHash?: string
   /** 候选内容哈希；缺席 = 旧记录 / 未标。 */
   candidateContentHash?: string
+  /**
+   * 机制审计 join 键（survey §6 / RSI-Exam S3-2）：批准并合并产出的 commit SHA。
+   * 与试用期记录（commitHash / proposalId）和 handoff（sinceCommit）按精确键 join；
+   * 缺席 = 未批准 / 旧记录（不推断）。只记录、不进任何判定。
+   */
+  commitHash?: string
   /** 提案侧生成 token（S1-4）；缺席 = 旧记录 / 未报 usage（未测得 ≠ 0）。 */
   proposalTokens?: number
   /**

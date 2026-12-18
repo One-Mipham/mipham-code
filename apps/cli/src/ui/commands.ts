@@ -134,6 +134,7 @@ import {
   readExposures,
   renderExposureReport,
 } from '../core/crsi-exposure'
+import { renderAuditReport } from '../core/crsi-audit'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -1525,6 +1526,17 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── sealed/ood 暴露与查询记账（RSI-Exam S1-3，只读）：留出集被揭示了几次 ──
   lines.push(`\n${renderExposureReport(readExposures(), decisions)}`)
+
+  // ── 机制审计链（survey §6 / RSI-Exam S3-2，只读）：signal → diff → 测量 → 决定 → 试用期 → handoff ──
+  lines.push(
+    `\n${renderAuditReport({
+      decisions,
+      records,
+      probations: readProbations(),
+      handoffs: readHandoffs(),
+      directions: readDirections(),
+    })}`,
+  )
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(

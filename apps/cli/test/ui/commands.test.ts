@@ -1663,6 +1663,8 @@ const h = vi.hoisted(() => ({
   readGeneralization: vi.fn((): unknown[] => []),
   readExposures: vi.fn((): unknown[] => []),
   countExposures: vi.fn(() => 0),
+  readProbations: vi.fn((): unknown[] => []),
+  readHandoffs: vi.fn((): unknown[] => []),
   appendGeneralization: vi.fn(),
 }))
 
@@ -1717,6 +1719,16 @@ vi.mock('../../src/core/crsi-exposure', async (importOriginal) => ({
   readExposures: h.readExposures,
   countExposures: h.countExposures,
   appendExposure: vi.fn(),
+}))
+
+vi.mock('../../src/core/probation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/probation')>()),
+  readProbations: h.readProbations,
+}))
+
+vi.mock('../../src/core/crsi-handoff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-handoff')>()),
+  readHandoffs: h.readHandoffs,
 }))
 
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
@@ -1818,6 +1830,8 @@ beforeEach(() => {
   h.appendCascadeSkip.mockReturnValue(undefined)
   h.readCascadeSkips.mockReturnValue([])
   h.readExposures.mockReturnValue([])
+  h.readProbations.mockReturnValue([])
+  h.readHandoffs.mockReturnValue([])
   h.measure.mockResolvedValue(SAMPLE)
   h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
   h.produceProseProposal.mockResolvedValue(PROSE_PROPOSAL)
@@ -5065,6 +5079,118 @@ describe('/crsi stats 的 sealed/ood 暴露记账段', () => {
     } finally {
       h.readExposures.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 机制审计链（survey §6 / RSI-Exam S3-2）—— /crsi stats 只读 join
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的机制审计链段', () => {
+  it('把决定 / 测量 / 试用期 / handoff 按精确键 join，缺席写 missing', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'm1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        commitHash: 'abc1234',
+        origin: 'prose',
+        filePath: 'apps/cli/skills/standard/safe-coding/SKILL.md',
+        timestamp: '2026-12-18T00:02:00Z',
+      },
+      {
+        id: 'proposal:orphan',
+        source: 'gate',
+        decision: 'rejected',
+        reason: 'blast radius',
+        timestamp: '2026-12-18T00:01:00Z',
+      },
+    ])
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'm1',
+        timestamp: '2026-12-18T00:01:30Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+        causal: true,
+        baselineScores: [40, 40, 40],
+        postScores: [60, 60, 60],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        attemptDiff: 'x'.repeat(30),
+        origin: 'prose',
+      },
+    ])
+    h.readProbations.mockReturnValue([
+      {
+        id: 'p1',
+        filePath: 'apps/cli/skills/standard/safe-coding/SKILL.md',
+        skillName: 'safe-coding',
+        commitHash: 'abc1234',
+        proposalId: 'm1',
+        baselineScores: [60, 60, 60],
+        checks: [60, 60, 60],
+        poolSize: 17,
+        verdict: 'improved',
+        timestamp: '2026-12-18T00:03:00Z',
+      },
+    ])
+    h.readHandoffs.mockReturnValue([
+      {
+        id: 'h1',
+        timestamp: '2026-12-18T00:04:00Z',
+        skillName: 'safe-coding',
+        sinceCommit: 'abc1234',
+        oldLessons: { count: 1, chars: 10 },
+        newLessons: { count: 2, chars: 20, dirty: false },
+        requested: 2,
+        eligible: 2,
+        measured: 4,
+        k: 1,
+        budgetExhausted: false,
+        headroom: 'ok',
+        pairs: [],
+        aggregate: {
+          meanDiff: 5,
+          noise: 5,
+          noiseUnestimated: false,
+          minEffect: 20,
+          verdict: 'not-better',
+          tokensOld: 1,
+          tokensNew: 2,
+          tokenAccounting: 'full',
+          damageOld: 0,
+          damageNew: 0,
+          damageDiff: 0,
+        },
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 机制审计链（只读')
+      expect(content).toContain('总 2 链')
+      expect(content).toContain('diff 1/2')
+      expect(content).toContain('测量 1/2')
+      expect(content).toContain('决定 2/2')
+      expect(content).toContain('试用期 1/2')
+      expect(content).toContain('handoff 1/2')
+      expect(content).toContain('试用期: improved（3 次检查）')
+      expect(content).toContain('handoff: not-better（skill safe-coding，k=1）')
+      expect(content).toContain('决定: gate rejected：blast radius')
+      expect(content).toContain('试用期: missing → handoff: missing')
+    } finally {
+      h.readDecisions.mockReturnValue([])
+      h.readImprovements.mockReturnValue([])
+      h.readProbations.mockReturnValue([])
+      h.readHandoffs.mockReturnValue([])
     }
   })
 })
