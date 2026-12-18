@@ -3951,6 +3951,41 @@ describe('/crsi stats 的策略臂 UCB 诊断段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 电池健康审计（只读 · RSI-Exam / EnvOpt）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的电池健康审计段', () => {
+  it('读取台账逐题读数并渲染分类与 learnable 读数', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-bh',
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        taskEvidence: [
+          { id: 'perf-impl-quicksort', basePass: 2, baseSeen: 2, postPass: 2, postSeen: 2 },
+        ],
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 电池健康审计（只读 · RSI-Exam / EnvOpt）')
+      expect(content).toContain('| perf-impl-quicksort |')
+      expect(content).toContain('饱和(always-pass)')
+      expect(content).toContain('记录覆盖: 带逐题读数 1/1 条')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi stats —— 多指标 Pareto 只读视图（AlphaEvolve）
 // ═══════════════════════════════════════════════════════════════
 

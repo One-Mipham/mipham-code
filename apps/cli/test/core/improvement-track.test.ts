@@ -2567,3 +2567,20 @@ describe('DGM/AIDE² 谱系字段', () => {
     expect('candidateContentHash' in unmarked).toBe(false)
   })
 })
+
+// 电池健康审计：逐题读数随记录持久化（缺席不写键 —— 旧记录不补 0）。
+describe('taskEvidence 持久化', () => {
+  it('样本带 taskEvidence ⇒ 写进报告；缺席 ⇒ 键不存在', () => {
+    const evidence = [{ id: 't1', basePass: 1, baseSeen: 2, postPass: 2, postSeen: 2 }]
+    const withEv = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60], taskEvidence: evidence },
+      ['f.md'],
+    )
+    expect(withEv.taskEvidence).toEqual(evidence)
+    const noEv = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60] },
+      ['f.md'],
+    )
+    expect('taskEvidence' in noEv).toBe(false)
+  })
+})

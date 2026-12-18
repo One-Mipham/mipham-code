@@ -119,6 +119,11 @@ export interface ImprovementReport {
    */
   missedFixes?: string[]
   /**
+   * 逐题两臂读数（battery health / EnvOpt learnable 分类）：每题的 base/post 通过次数。
+   * 缺席 = 旧记录 / 该路径未带逐题读数（**不补 0**）。只记录、不进任何判定。
+   */
+  taskEvidence?: TaskEvidence[]
+  /**
    * RSI Tax：与分数数组逐项对齐的前/后测量 token。**只记录，不进任何门禁**
    * （与耗时维同一条纪律）。两个数组同生同灭；缺席 = 未测，不是免费。
    */
@@ -332,6 +337,7 @@ export function buildImprovementReport(
       : {}),
     // P1：和 fixed 同一套区间语义，方向相反 —— 原本过、现在全败。
     ...(sample.brokenTasks !== undefined ? { brokenTasks: sample.brokenTasks } : {}),
+    ...(sample.taskEvidence !== undefined ? { taskEvidence: sample.taskEvidence } : {}),
     ...(sample.brokenTasks !== undefined && sample.taskEvidence !== undefined
       ? {
           brokenSeparated: sample.brokenTasks.filter((id) => {

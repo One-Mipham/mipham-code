@@ -108,6 +108,7 @@ import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-reti
 import { renderArchiveReport } from '../core/crsi-archive'
 import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
 import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
+import { auditBatteryHealth, renderBatteryHealthReport } from '../core/crsi-battery-health'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -1480,6 +1481,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 多指标 Pareto 视图（AlphaEvolve，只读）：Δ / token / 耗时 / 弄坏题的非支配前沿 ──
   lines.push(renderParetoReport(computeParetoFrontier(records)))
+
+  // ── 电池健康审计（RSI-Exam / EnvOpt，只读）：饱和 / 恒败 / 可变 / 零观察迭代 ──
+  lines.push(renderBatteryHealthReport(auditBatteryHealth(loadPerformanceTasks(), records)))
 
   // ── 停滞提示（origin 轴）：只读，不改判定，也不替人选方向 ──
   const stall = detectOriginStall(decisions, records)
