@@ -254,6 +254,47 @@ describe('prepareHandoff', () => {
     if (got.ok) expect(got.prepared.identical).toBe(true)
   })
 
+  it('--ablate-lessons：旧臂为空教训块、record 与块长度都反映消融', () => {
+    const critical = '## security-rule: 只拦危险内容\n- 严重度: critical\n- 建议: 必须验证\n'
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot(critical),
+      ablateLessons: true,
+      deps: {
+        readLessonsAt: () => ({ content: critical }),
+        readSignals: () => [],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) {
+      expect(got.prepared.ablation).toBe('lessons-on-vs-off')
+      expect(got.prepared.oldBlock).toBe('')
+      expect(got.prepared.oldLessons).toEqual({ count: 0, chars: 0 })
+      expect(got.prepared.newBlock.length).toBeGreaterThan(0)
+      expect(got.prepared.identical).toBe(false)
+    }
+  })
+
+  it('--ablate-lessons 且当前无常驻教训 ⇒ identical:true（无事可消融）', () => {
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot('## warning: b\n- 严重度: warning\n- 建议: y\n'),
+      ablateLessons: true,
+      deps: {
+        readLessonsAt: () => ({ content: null }),
+        readSignals: () => [],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) {
+      expect(got.prepared.ablation).toBe('lessons-on-vs-off')
+      expect(got.prepared.newBlock).toBe('')
+      expect(got.prepared.identical).toBe(true)
+    }
+  })
+
   it('该 skill 没有绑定 gate 题 ⇒ ok:false，并列出可测 skill', () => {
     const got = prepareHandoff({
       ...base,
@@ -625,6 +666,54 @@ const record = (): HandoffRecord => ({
     damageNew: 2,
     damageDiff: -1,
   },
+})
+
+describe('handoff 消融模式', () => {
+  it('runHandoff 把 ablation 写进记录，且两臂实际使用空块 vs 当前块', async () => {
+    const blocks: string[] = []
+    const produce = vi.fn(async (_s, _l, _f, _r, block: string) => {
+      blocks.push(block)
+      return { filePath: 'f', originalContent: 'o', newContent: 'n', description: 'd' }
+    })
+    let call = 0
+    const measure = vi.fn().mockImplementation(async () => {
+      call++
+      return call % 2 === 0
+        ? sample([0, 0], [100, 100], ev([0, 0], [1, 1]))
+        : sample([0, 0], [0, 0], ev([0, 0], [0, 0]))
+    })
+    const rec = await runHandoff(
+      prepared({
+        ablation: 'lessons-on-vs-off',
+        oldBlock: '',
+        newBlock: 'CURRENT',
+        oldLessons: { count: 0, chars: 0 },
+        eligible: [
+          { category: 'p', title: 'c', suggestion: 's', evidence: [] },
+          { category: 'p', title: 'd', suggestion: 's', evidence: [] },
+        ],
+        requested: 2,
+      }),
+      {} as Llm,
+      {
+        k: 4,
+        now: '2026-01-01T00:00:00.000Z',
+        deps: { produce: produce as never, measure: measure as never },
+      },
+    )
+    expect(rec.ablation).toBe('lessons-on-vs-off')
+    expect(blocks).toEqual(['', 'CURRENT', '', 'CURRENT'])
+    expect(rec.aggregate.verdict).toBe('better')
+  })
+
+  it('报告与预览都标出消融模式与 diff 方向', () => {
+    const rec = { ...record(), ablation: 'lessons-on-vs-off' as const }
+    const report = renderHandoffReport(rec)
+    expect(report).toContain('消融（lessons-on-vs-off）')
+    expect(report).toContain('有教训 − 无教训')
+    const preview = renderHandoffPreview(prepared({ ablation: 'lessons-on-vs-off' }), 5)
+    expect(preview).toContain('消融（lessons-on-vs-off）')
+  })
 })
 
 describe('renderHandoffReport', () => {

@@ -1,0 +1,315 @@
+/**
+ * Freehand 预设负担审计（只读 · 未判定）。
+ *
+ * Freehand 论文（arXiv 2612.02442）的核心发现：预设散文（A1 指导）在弱模型上是拐杖、
+ * 在强模型上可能变成笼子；CRSI 的可编辑面恰恰是 prose skill 与常驻教训，却从未
+ * 统计过自己往里面堆了多少祈使/禁止措辞，也没有按模型档位看效果。
+ *
+ * 本模块只读：纯算术，无 LLM，不改任何 verdict / 闸门 / 合并流程。
+ * 缺席的档位记为「未知」，不冒充 `standard`。
+ */
+import type { ModelTier } from '../shared/types'
+import type { ImprovementRecord } from './improvement-track'
+
+export interface DuplicateGroup {
+  normalized: string
+  count: number
+  lineNumbers: number[]
+}
+
+export interface NearDuplicatePair {
+  a: string
+  b: string
+  /** 字符二元组 Jaccard 相似度（0–1）。 */
+  similarity: number
+}
+
+export interface TextPrescriptionAudit {
+  chars: number
+  /** 字符数 ÷ 4 的粗估（不是 tokenizer 计数）。 */
+  approxTokens: number
+  /** 非代码围栏内的列表行（指令候选）。 */
+  instructionLines: number
+  /** 命中祈使/必然标记的行数（must / always / 必须 / 务必 …）。 */
+  imperativeLines: number
+  /** 命中禁止/限定标记的行数（never / do not / only / 禁止 / 不要 …）。 */
+  prohibitiveLines: number
+  duplicates: DuplicateGroup[]
+  nearDuplicates: NearDuplicatePair[]
+}
+
+export interface PrescriptiveLoadAudit {
+  skill: TextPrescriptionAudit
+  lessons: TextPrescriptionAudit
+  combined: TextPrescriptionAudit
+}
+
+export interface TierOutcome {
+  tier: ModelTier | 'unknown'
+  records: number
+  improved: number
+  regressed: number
+  inconclusive: number
+  meanDelta: number | null
+}
+
+export const PRESCRIPTION_TIER_ORDER: ReadonlyArray<ModelTier | 'unknown'> = [
+  'frontier',
+  'standard',
+  'small',
+  'unknown',
+]
+
+const IMPERATIVE_PATTERNS: readonly RegExp[] = [
+  /\bmust\b/i,
+  /\balways\b/i,
+  /\brequired?\b/i,
+  /必须/,
+  /务必/,
+  /始终/,
+  /总是/,
+  /一定/,
+]
+
+const PROHIBITIVE_PATTERNS: readonly RegExp[] = [
+  /\bnever\b/i,
+  /\bdo\s+not\b/i,
+  /\bdon't\b/i,
+  /\bavoid\b/i,
+  /\bonly\b/i,
+  /禁止/,
+  /绝不/,
+  /严禁/,
+  /请勿/,
+  /不要/,
+  /不可/,
+  /不得/,
+  /不能/,
+  /只能/,
+  /只用/,
+  /仅用/,
+  /仅限/,
+]
+
+const LIST_LINE = /^(?:[-*+]|\d+[.)])\s+(.+)$/
+
+function normalizeInstruction(line: string): string {
+  return line
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function bigrams(s: string): Set<string> {
+  const out = new Set<string>()
+  for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2))
+  return out
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 1
+  let inter = 0
+  for (const x of a) if (b.has(x)) inter++
+  const union = a.size + b.size - inter
+  return union === 0 ? 0 : inter / union
+}
+
+/** 逐行抽取：跳过 frontmatter 与 fenced code block。 */
+function contentLines(text: string): Array<{ lineNumber: number; raw: string }> {
+  const rawLines = text.split(/\r?\n/)
+  const out: Array<{ lineNumber: number; raw: string }> = []
+  let i = 0
+  if (rawLines[0]?.trim() === '---') {
+    i = 1
+    while (i < rawLines.length && rawLines[i]!.trim() !== '---') i++
+    if (i < rawLines.length) i++
+  }
+  let inFence = false
+  let fenceMarker = ''
+  for (; i < rawLines.length; i++) {
+    const raw = rawLines[i]!
+    const trimmed = raw.trim()
+    const fence = /^(```+|~~~+)/.exec(trimmed)
+    if (fence) {
+      const marker = fence[1]![0]!
+      if (!inFence) {
+        inFence = true
+        fenceMarker = marker
+      } else if (marker === fenceMarker) {
+        inFence = false
+        fenceMarker = ''
+      }
+      continue
+    }
+    if (inFence) continue
+    out.push({ lineNumber: i + 1, raw })
+  }
+  return out
+}
+
+export function auditTextPrescription(text: string): TextPrescriptionAudit {
+  const lines = contentLines(text)
+  const instructionByNorm = new Map<string, number[]>()
+  let instructionLines = 0
+  let imperativeLines = 0
+  let prohibitiveLines = 0
+
+  for (const { lineNumber, raw } of lines) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    if (IMPERATIVE_PATTERNS.some((re) => re.test(trimmed))) imperativeLines++
+    if (PROHIBITIVE_PATTERNS.some((re) => re.test(trimmed))) prohibitiveLines++
+    const m = LIST_LINE.exec(trimmed)
+    if (!m) continue
+    instructionLines++
+    const normalized = normalizeInstruction(m[1]!)
+    if (!normalized) continue
+    const bucket = instructionByNorm.get(normalized) ?? []
+    bucket.push(lineNumber)
+    instructionByNorm.set(normalized, bucket)
+  }
+
+  const duplicates: DuplicateGroup[] = []
+  for (const [normalized, lineNumbers] of instructionByNorm) {
+    if (lineNumbers.length >= 2) {
+      duplicates.push({ normalized, count: lineNumbers.length, lineNumbers })
+    }
+  }
+  duplicates.sort((a, b) => b.count - a.count || a.normalized.localeCompare(b.normalized))
+
+  // 先为每条指令预计算一次二元组；近重复比较前按长度比剪枝 —— 逐对重建集合
+  // 在几百条指令上是平方级的（实测全量 skill 文本约 0.9s/次）。
+  const distinct = [...instructionByNorm.keys()]
+    .filter((s) => s.length >= 12)
+    .map((s) => ({ s, grams: bigrams(s) }))
+  const nearDuplicates: NearDuplicatePair[] = []
+  for (let i = 0; i < distinct.length; i++) {
+    const ai = distinct[i]!
+    for (let j = i + 1; j < distinct.length; j++) {
+      const bj = distinct[j]!
+      const maxLen = Math.max(ai.s.length, bj.s.length)
+      if (Math.abs(ai.s.length - bj.s.length) / maxLen > 0.5) continue
+      const sim = jaccard(ai.grams, bj.grams)
+      if (sim >= 0.8) nearDuplicates.push({ a: ai.s, b: bj.s, similarity: sim })
+    }
+  }
+  nearDuplicates.sort(
+    (x, y) => y.similarity - x.similarity || x.a.localeCompare(y.a) || x.b.localeCompare(y.b),
+  )
+
+  return {
+    chars: text.length,
+    approxTokens: Math.ceil(text.length / 4),
+    instructionLines,
+    imperativeLines,
+    prohibitiveLines,
+    duplicates,
+    nearDuplicates,
+  }
+}
+
+export function assessPrescriptiveLoad(
+  skillText: string,
+  lessonsText: string,
+): PrescriptiveLoadAudit {
+  const skill = auditTextPrescription(skillText)
+  const lessons = auditTextPrescription(lessonsText)
+  const combined = auditTextPrescription(`${skillText}\n${lessonsText}`)
+  return { skill, lessons, combined }
+}
+
+/** 按模型档位汇总改进台账；缺席档位归入 `unknown`（不是 `standard`）。 */
+export function summarizeTierOutcomes(
+  records: ReadonlyArray<Pick<ImprovementRecord, 'verdict' | 'deltaMean' | 'modelTier'>>,
+): TierOutcome[] {
+  if (records.length === 0) return []
+  const buckets = new Map<ModelTier | 'unknown', TierOutcome>()
+  for (const r of records) {
+    const tier: ModelTier | 'unknown' = r.modelTier ?? 'unknown'
+    let bucket = buckets.get(tier)
+    if (!bucket) {
+      bucket = {
+        tier,
+        records: 0,
+        improved: 0,
+        regressed: 0,
+        inconclusive: 0,
+        meanDelta: null,
+      }
+      buckets.set(tier, bucket)
+    }
+    bucket.records++
+    if (r.verdict === 'improved') bucket.improved++
+    else if (r.verdict === 'regressed') bucket.regressed++
+    else bucket.inconclusive++
+    const prev = bucket.meanDelta ?? 0
+    bucket.meanDelta = prev + r.deltaMean
+  }
+  const out: TierOutcome[] = []
+  for (const tier of PRESCRIPTION_TIER_ORDER) {
+    const bucket = buckets.get(tier)
+    if (!bucket) continue
+    bucket.meanDelta = bucket.records > 0 ? bucket.meanDelta! / bucket.records : null
+    out.push(bucket)
+  }
+  return out
+}
+
+function short(s: string, max = 48): string {
+  return s.length > max ? `${s.slice(0, max)}…` : s
+}
+
+function formatTextAudit(label: string, a: TextPrescriptionAudit): string {
+  return `| ${label} | ${a.chars} | ≈${a.approxTokens} | ${a.instructionLines} | ${a.imperativeLines} | ${a.prohibitiveLines} |`
+}
+
+export function renderPrescriptiveLoadReport(
+  audit: PrescriptiveLoadAudit,
+  outcomes: TierOutcome[] = [],
+): string {
+  const lines: string[] = [
+    '### 预设负担审计（只读 · 未判定）',
+    '',
+    '说明: 统计 skill 与常驻教训文本里的祈使/禁止措辞、重复指令与按档位产出；只读，不影响任何判定、闸门或合并（缺席档位记为未知，不冒充 standard）。',
+    '',
+    '| 文本 | 字符 | ≈tokens | 指令行 | 祈使行 | 禁止行 |',
+    '|------|------|---------|--------|--------|--------|',
+    formatTextAudit('skill', audit.skill),
+    formatTextAudit('教训', audit.lessons),
+    formatTextAudit('合计', audit.combined),
+  ]
+
+  const dup = audit.combined.duplicates
+  lines.push(
+    dup.length === 0
+      ? '重复指令: 无'
+      : `重复指令: ${dup.length} 组 — ${dup
+          .slice(0, 3)
+          .map((d) => `「${short(d.normalized)}」×${d.count}`)
+          .join('；')}${dup.length > 3 ? ` … 另 ${dup.length - 3} 组` : ''}`,
+  )
+  const near = audit.combined.nearDuplicates
+  lines.push(
+    near.length === 0
+      ? '近重复指令: 无'
+      : `近重复指令: ${near.length} 对 — ${near
+          .slice(0, 2)
+          .map((p) => `「${short(p.a, 24)}」≈「${short(p.b, 24)}」(${p.similarity.toFixed(2)})`)
+          .join('；')}${near.length > 2 ? ` … 另 ${near.length - 2} 对` : ''}`,
+  )
+
+  lines.push('按模型档位产出（来自改进台账）:')
+  if (outcomes.length === 0) {
+    lines.push('  - 尚无改进记录（未测得）')
+  } else {
+    for (const o of outcomes) {
+      const mean =
+        o.meanDelta === null ? '未测得' : `${o.meanDelta >= 0 ? '+' : ''}${o.meanDelta.toFixed(1)}`
+      lines.push(
+        `  - ${o.tier}: ${o.records} 条 · improved ${o.improved} / regressed ${o.regressed} / inconclusive ${o.inconclusive} · 均值 Δ ${mean}`,
+      )
+    }
+  }
+  return lines.join('\n')
+}

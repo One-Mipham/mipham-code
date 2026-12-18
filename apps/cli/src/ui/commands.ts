@@ -13,7 +13,7 @@ import { truncateSkillDescription, type SkillsLoader } from '../skills/loader'
 import { loadSkillUsage } from '../skills/usage'
 import type { PluginManager } from '../plugin/plugin-manager'
 import { renderReviewCard } from '../plugin/plugin-review'
-import type { Message, PermissionMode } from '../shared/types.js'
+import type { Message, ModelTier, PermissionMode } from '../shared/types.js'
 import type { CopyPickerItem } from './copy-picker'
 import type { InstallState, UpdateStatus } from '../shared/update'
 import { McpClient } from '../mcp/client'
@@ -29,7 +29,7 @@ import { fixDoctor, fixConfig, fixCache, selectRepoClaudeFiles } from '../core/f
 import { fixCodeTarget } from '../core/fix-code'
 import { homedir } from 'node:os'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   runCrsiModification,
   approvePending,
@@ -105,6 +105,12 @@ import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-revie
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
+import {
+  assessPrescriptiveLoad,
+  renderPrescriptiveLoadReport,
+  summarizeTierOutcomes,
+  type PrescriptiveLoadAudit,
+} from '../core/crsi-prescription'
 import {
   appendGeneralization,
   createGeneralizationRecord,
@@ -1604,6 +1610,11 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   }
   lines.push(renderGeneralizationReport(readGeneralization(), selectionUseBySkill))
 
+  // ── Freehand 预设负担审计（只读 · 未判定）：祈使/禁止措辞、重复指令、按档位产出 ──
+  lines.push(
+    renderPrescriptiveLoadReport(readPrescriptiveLoadAudit(), summarizeTierOutcomes(records)),
+  )
+
   return { content: lines.join('\n') }
 }
 
@@ -1691,6 +1702,44 @@ function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefine
   // 单测里注册表可能是桩 ⇒ 按能力探测，不按类型假设。
   const registry = ctx.engine.getRegistry() as { getActiveModel?: () => string } | undefined
   return typeof registry?.getActiveModel === 'function' ? registry.getActiveModel() : undefined
+}
+
+/**
+ * Freehand 档位出处：只有 provider 配置**显式声明**了 `tier` 才有值。
+ * 未声明 ⇒ undefined（未知），不按模型 id 猜，也不冒充 `standard`。
+ */
+function measurementModelTier(
+  ctx: Parameters<CommandHandler>[0],
+  model = measurementModel(ctx),
+): ModelTier | undefined {
+  if (!model || ctx.engine.getLlm()) return undefined
+  const registry = ctx.engine.getRegistry() as
+    { findModel?: (id: string) => { tier?: ModelTier } | undefined } | undefined
+  if (typeof registry?.findModel !== 'function') return undefined
+  return registry.findModel(model)?.tier
+}
+
+/** 只读预设负担审计素材：当前常驻教训文件 + 全部内置 skill 文本（找不到就空串）。 */
+function readPrescriptiveLoadAudit(): PrescriptiveLoadAudit {
+  const lessonsPath = findLessonsFile(process.cwd())
+  let lessonsText = ''
+  let skillText = ''
+  if (lessonsPath) {
+    try {
+      lessonsText = readFileSync(lessonsPath, 'utf-8')
+    } catch {
+      lessonsText = ''
+    }
+    const root = dirname(dirname(dirname(lessonsPath)))
+    for (const rel of collectSkillFiles(root)) {
+      try {
+        skillText += (skillText ? '\n' : '') + readFileSync(join(root, rel), 'utf-8')
+      } catch {
+        // 单个 skill 读不到不影响其余统计
+      }
+    }
+  }
+  return assessPrescriptiveLoad(skillText, lessonsText)
 }
 
 /**
@@ -1807,6 +1856,7 @@ async function measureModification(
         rationale: params.description,
         // 与试用期记录同一读数：一次测量只认一个模型 id。
         model,
+        modelTier: measurementModelTier(ctx, model),
         // SIM 出处（arXiv 2611.18856 D.3 evaluation context）：记录这次测量的
         // 任务电池与判题器版本，供读侧区分「同设置」与「跨 benchmark」。
         batteryDigest: performanceBatteryDigest(),
@@ -2042,6 +2092,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     {
       skill: resolveSkillName(filePath, newContent),
       model: measurementModel(ctx),
+      modelTier: measurementModelTier(ctx),
       batteryDigest: performanceBatteryDigest(),
       judge: JUDGE_VERSION,
     },
@@ -2397,6 +2448,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             undefined,
             {
               model: measurementModel(ctx),
+              modelTier: measurementModelTier(ctx),
               skill,
               batteryDigest: performanceBatteryDigest(),
               judge: JUDGE_VERSION,
@@ -2511,6 +2563,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
             rationale: proposal.description,
             model: measurementModel(ctx),
+            modelTier: measurementModelTier(ctx),
             batteryDigest: performanceBatteryDigest(),
             judge: JUDGE_VERSION,
             origin: 'prose',
@@ -3194,7 +3247,7 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
   if (!skillName) {
     return {
       content:
-        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--dry-run]',
+        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--ablate-lessons] [--dry-run]',
     }
   }
 
@@ -3231,6 +3284,7 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
     targetFile: target.filePath,
     sinceCommit: since,
     requested,
+    ablateLessons: args.includes('--ablate-lessons'),
   })
   if (!preparedResult.ok) return { content: `❌ ${preparedResult.error}` }
 
@@ -3415,6 +3469,15 @@ const crsiHealthCmd: CommandHandler = async (ctx) => {
   } else {
     lines.push('SIS 自免疫系统未初始化')
   }
+
+  // ── Freehand 预设负担审计（只读 · 未判定） ──
+  lines.push(
+    '',
+    renderPrescriptiveLoadReport(
+      readPrescriptiveLoadAudit(),
+      summarizeTierOutcomes(readImprovements()),
+    ),
+  )
 
   // ── Overall Health Score ──
   //

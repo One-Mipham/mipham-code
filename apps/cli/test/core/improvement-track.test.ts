@@ -2327,6 +2327,66 @@ describe('提示词版本 provenance（记录 + SIM 设置轴）', () => {
   })
 })
 
+// Freehand：模型档位 provenance 进记录与 SIM 设置轴；缺席 = 未知，不冒充 standard。
+describe('模型档位 provenance（记录 + SIM 设置轴）', () => {
+  const rec = (
+    id: string,
+    timestamp: string,
+    extra: Partial<ImprovementRecord> = {},
+  ): ImprovementRecord => ({
+    id,
+    timestamp,
+    skillName: 'research',
+    changeSet: ['f.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [10],
+    deltaMean: 10,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    problemKey: 'k',
+    model: 'm',
+    ...extra,
+  })
+
+  it('buildImprovementReport 写入 modelTier；缺席不写键', () => {
+    const withTier = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+      undefined,
+      { modelTier: 'small' },
+    )
+    expect(withTier.modelTier).toBe('small')
+    const noTier = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [10] },
+      ['f.md'],
+    )
+    expect('modelTier' in noTier).toBe(false)
+  })
+
+  it('档位不同 ⇒ 标注「异设置：档位」；缺档位不当作不同', () => {
+    const setting = { model: 'm', skill: 'research', modelTier: 'frontier' as const }
+    const block = renderProblemHistory(
+      [
+        rec('same', '2026-12-01T00:00:00Z', { modelTier: 'frontier' }),
+        rec('other', '2026-12-02T00:00:00Z', { modelTier: 'small' }),
+        rec('old', '2026-12-03T00:00:00Z'),
+      ],
+      'k',
+      3,
+      setting,
+    )
+    const lines = block.split('\n')
+    expect(lines[1]).toContain('2026-12-03')
+    expect(lines[1]).not.toContain('异设置')
+    expect(lines[2]).toContain('档位 frontier')
+    expect(lines[2]).not.toContain('异设置')
+    expect(lines[3]).toContain('档位 small')
+    expect(lines[3]).toContain('⚠️ 异设置：档位')
+  })
+})
+
 // 改变证据归因（Harness² arXiv 2610.14224，只读）：按逐题两臂读数分类。
 describe('attributionVerdict / attributionSummary（Harness² 证据归因，只读）', () => {
   const rec = (

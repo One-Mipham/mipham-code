@@ -44,6 +44,8 @@ export type HandoffVerdict = 'better' | 'not-better' | 'inconclusive' | 'unmeasu
 
 export type Headroom = 'ok' | 'none' | 'unknown'
 
+export type HandoffAblation = 'lessons-on-vs-off'
+
 export type HandoffUnmeasurableReason =
   | 'identical-scaffold'
   | 'no-eligible-signals'
@@ -72,6 +74,8 @@ export interface HandoffRecord {
   timestamp: string
   skillName: string
   sinceCommit: string
+  /** 消融模式：`lessons-on-vs-off` = 旧臂为空教训块、新臂为当前常驻块。缺席 = 常规新旧对比。 */
+  ablation?: HandoffAblation
   oldLessons: { count: number; chars: number }
   newLessons: { count: number; chars: number; dirty: boolean }
   requested: number
@@ -253,6 +257,7 @@ export interface PreparedHandoff {
   eligible: CrsiSignal[]
   requested: number
   tasks: PerformanceTask[]
+  ablation?: HandoffAblation
 }
 
 export type PrepareResult = { ok: true; prepared: PreparedHandoff } | { ok: false; error: string }
@@ -338,6 +343,8 @@ export function prepareHandoff(input: {
   targetFile: string
   sinceCommit: string
   requested: number
+  /** Freehand 消融：旧臂改用空常驻教训块（新臂仍为当前块）。 */
+  ablateLessons?: boolean
   deps?: {
     readLessonsAt?: typeof readLessonsAt
     readSignals?: typeof readSignals
@@ -358,7 +365,11 @@ export function prepareHandoff(input: {
     return { ok: false, error: `读不了 ${LESSONS_FILE}：${input.root} 不是 mipham-code 仓库？` }
   }
 
-  const oldBlock = renderLessonsBlock(old.content ?? '')
+  const ablation: HandoffAblation | undefined = input.ablateLessons
+    ? 'lessons-on-vs-off'
+    : undefined
+  // 消融下旧臂是「同一提交 + 空常驻块」，不是旧版教材；新臂仍是当前常驻块。
+  const oldBlock = ablation ? '' : renderLessonsBlock(old.content ?? '')
   const newBlock = renderLessonsBlock(newContent)
 
   const all = loadPerformanceTasks()
@@ -383,11 +394,12 @@ export function prepareHandoff(input: {
       oldBlock,
       newBlock,
       identical: oldBlock === newBlock,
-      oldLessons: lessonsStats(old.content ?? ''),
+      oldLessons: ablation ? { count: 0, chars: 0 } : lessonsStats(old.content ?? ''),
       newLessons: { ...lessonsStats(newContent), dirty: isDirty(input.root, LESSONS_FILE) },
       eligible: selectEligibleSignals(readSig(), old.content ?? '', newContent, input.requested),
       requested: input.requested,
       tasks,
+      ...(ablation ? { ablation } : {}),
     },
   }
 }
@@ -431,6 +443,7 @@ export async function runHandoff(
     timestamp: opts.now,
     skillName: prepared.skillName,
     sinceCommit: prepared.sinceCommit,
+    ...(prepared.ablation ? { ablation: prepared.ablation } : {}),
     oldLessons: prepared.oldLessons,
     newLessons: prepared.newLessons,
     requested: prepared.requested,
@@ -667,6 +680,9 @@ function signed(n: number | null): string {
 export function renderHandoffReport(record: HandoffRecord): string {
   const lines: string[] = [
     `## 🔥 handoff 点火测试（skill: ${record.skillName}, since: ${record.sinceCommit.slice(0, 7)}, k=${record.k}）`,
+    ...(record.ablation
+      ? [`模式: 消融（${record.ablation}）— 旧臂为空常驻教训块，新臂为当前常驻教训块`]
+      : []),
     `旧脚手架: ${record.oldLessons.count} 条常驻 / ${record.oldLessons.chars} 字符 · 新脚手架: ${record.newLessons.count} 条常驻 / ${record.newLessons.chars} 字符${record.newLessons.dirty ? '（工作树已修改）' : ''}`,
     `配对: requested ${record.requested} · eligible ${record.eligible} · measured ${record.measured}${record.budgetExhausted ? ' · 预算用尽' : ''}`,
   ]
@@ -722,7 +738,7 @@ export function renderHandoffReport(record: HandoffRecord): string {
 
   lines.push(
     '',
-    '说明: better 才构成点火证据；inconclusive 是读数，不是失败；伤害差不是点火证据；防泄漏按规范化标题覆盖旧或新教训，教训被完全重写且标题词全不剩属残留风险（不假装覆盖）；本读数不拦合并。',
+    `说明: better 才构成点火证据；inconclusive 是读数，不是失败；伤害差不是点火证据；防泄漏按规范化标题覆盖旧或新教训，教训被完全重写且标题词全不剩属残留风险（不假装覆盖）；本读数不拦合并。${record.ablation ? ' 消融模式下 diff = 有教训 − 无教训：正 diff 表示常驻块在帮忙，负 diff 表示它是负担。' : ''}`,
   )
   return lines.join('\n')
 }
@@ -734,6 +750,9 @@ export function renderHandoffPreview(prepared: PreparedHandoff, k: number): stri
   const eligible = prepared.eligible.map(signalKeyOf).join(', ') || '（无）'
   return [
     `## 🔎 handoff 预览（dry-run，skill: ${prepared.skillName}）`,
+    ...(prepared.ablation
+      ? [`模式: 消融（${prepared.ablation}）— 旧臂为空常驻教训块，新臂为当前常驻教训块`]
+      : []),
     `旧常驻块: ${prepared.oldBlock.length} 字符 · 新常驻块: ${prepared.newBlock.length} 字符${prepared.identical ? '（相同 ⇒ 会短路，不跑）' : ''}`,
     `eligible 信号（${prepared.eligible.length}/${prepared.requested}）: ${eligible}`,
     `gate 题数: ${tasks} · k=${k} · 估算 ≈ ${estimated} 次 LLM 调用`,

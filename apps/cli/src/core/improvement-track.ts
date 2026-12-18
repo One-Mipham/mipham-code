@@ -13,6 +13,7 @@ import type {
 import { boundFailureTraces } from './task-performance'
 import { miphamHome } from './paths.ts'
 import { routeFailure, formatFailureRouting } from './failure-routing'
+import type { ModelTier } from '../shared/types'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
 
@@ -69,6 +70,11 @@ export interface ImprovementReport {
    * 只记录、不进任何判定 —— 与 RSI Tax / 耗时维同一条纪律。
    */
   model?: string
+  /**
+   * Freehand 档位出处：实测模型在 provider 配置里**显式声明**的档位。
+   * 缺席 = 未声明（是未知，不冒充 `standard`）。只记录、不进任何判定。
+   */
+  modelTier?: ModelTier
   /**
    * SIM 出处（SIM arXiv 2611.18856 Appendix D.3：evaluation context）：
    * 评测任务电池的 digest。缺席 = 旧记录 / 未测（缺席不参与 SIM 设置比较，不是「不同」）。
@@ -217,6 +223,8 @@ export interface ImprovementContext {
    * 缺席 = 无法确定（挂载的自定义 Llm 不暴露模型）——**不许**拿注册表当前模型冒充。
    */
   model?: string
+  /** Freehand 档位出处：实测模型的显式声明档位；缺席 = 未知。 */
+  modelTier?: ModelTier
   /** SIM 出处：评测任务电池 digest（调用方给 `performanceBatteryDigest()`）。 */
   batteryDigest?: string
   /** SIM 出处：判题器版本（调用方给 `JUDGE_VERSION`）。 */
@@ -293,6 +301,7 @@ export function buildImprovementReport(
     ...(context?.problemKey ? { problemKey: context.problemKey } : {}),
     ...(context?.rationale ? { rationale: context.rationale } : {}),
     ...(context?.model ? { model: context.model } : {}),
+    ...(context?.modelTier ? { modelTier: context.modelTier } : {}),
     ...(context?.batteryDigest ? { batteryDigest: context.batteryDigest } : {}),
     ...(context?.judge ? { judge: context.judge } : {}),
     ...(context?.origin ? { origin: context.origin } : {}),
@@ -510,6 +519,8 @@ export interface SimSetting {
   skill?: string
   /** 当前实测模型 id。 */
   model?: string
+  /** 当前实测模型档位；缺席 = 该轴未知（不冒充 standard）。 */
+  modelTier?: ModelTier
   /** 当前任务电池 digest（`performanceBatteryDigest()`）；缺席 = 该轴未知。 */
   batteryDigest?: string
   /** 当前判题器版本（`JUDGE_VERSION`）；缺席 = 该轴未知。 */
@@ -538,6 +549,10 @@ function simTier(r: ImprovementRecord, setting?: SimSetting): SimTier {
   if (setting.model && r.model) {
     comparable++
     if (r.model !== setting.model) diff.push('模型')
+  }
+  if (setting.modelTier && r.modelTier) {
+    comparable++
+    if (r.modelTier !== setting.modelTier) diff.push('档位')
   }
   // 记录一定有 skillName ⇒ 只要当前 skill 已知，这条轴就可比。
   if (setting.skill) {
@@ -588,6 +603,7 @@ function formatAttempt(r: ImprovementRecord, setting?: SimSetting): string {
   const parts = [`  - [${r.verdict}] ${r.timestamp.slice(0, 10)}`]
   // 出处紧贴日期：读「什么时候、在哪一个模型上量的」。缺席整节不打。
   if (r.model) parts.push(`模型 ${r.model}`)
+  if (r.modelTier) parts.push(`档位 ${r.modelTier}`)
   if (r.promptVersion) parts.push(`提示词 v${r.promptVersion}`)
   if (r.rationale) {
     const why =

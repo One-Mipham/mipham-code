@@ -103,6 +103,14 @@ describe('/crsi handoff', () => {
     expect(content).toContain('台账')
   })
 
+  it('--ablate-lessons ⇒ 传给 prepareHandoff；缺省为 false', async () => {
+    await handoff()(mkCtx(), ['--skill', 'safe-coding', '--ablate-lessons'])
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ ablateLessons: true }))
+    prepare.mockClear()
+    await handoff()(mkCtx(), ['--skill', 'safe-coding'])
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ ablateLessons: false }))
+  })
+
   it('台账路径不是普通文件 ⇒ 明说未写入，不印「台账: 路径」', async () => {
     append.mockReturnValue(false)
     const { content } = await handoff()(mkCtx(), ['--skill', 'safe-coding'])
