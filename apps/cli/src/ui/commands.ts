@@ -1709,9 +1709,23 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
   }
 
   const probations = readProbations()
+  let probationLedger:
+    { count: number; verdicts: Record<string, number>; latestTimestamp: string } | undefined
   if (probations.length > 0) {
+    const verdicts: Record<string, number> = {}
+    for (const record of probations) {
+      const key =
+        record.verdict ??
+        (record.invalidated ? 'invalidated' : record.noInstrument ? 'noInstrument' : 'open')
+      verdicts[key] = (verdicts[key] ?? 0) + 1
+    }
     const latest = probations.reduce((a, b) => (a.timestamp >= b.timestamp ? a : b))
     ledgers.probation = { count: probations.length, latestTimestamp: latest.timestamp }
+    probationLedger = {
+      count: probations.length,
+      verdicts,
+      latestTimestamp: latest.timestamp,
+    }
   }
 
   // RSI 档位自评：结构档位由保护域机械判定，效果档位只读 handoff 台账。
@@ -1731,10 +1745,61 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
       latestTimestamp: latest.timestamp,
     }
   }
+
+  // B0–L5 递归证据表（RSI-Exam S1-9）：结构列按接线/保护域/激活样本，有效列只读 handoff/试用期。
+  const directions = readDirections()
+  const directionsLedger =
+    directions.length > 0
+      ? {
+          count: directions.length,
+          latestTimestamp: directions.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b))
+            .updatedAt,
+        }
+      : undefined
+  const inboxSignals = readSignals()
+  const inboxReady = readySignals(inboxSignals)
+  const originSet = new Set<string>()
+  for (const r of improvements) if (r.origin) originSet.add(r.origin)
+  for (const d of readDecisions()) if (d.origin) originSet.add(d.origin)
+  const activationReport = inspectActivation()
+  const activation = {
+    firing: activationReport.firing.length,
+    dormant: activationReport.dormant.length,
+    missing: activationReport.missing.length,
+    unknown: activationReport.unknown.length,
+    total:
+      activationReport.firing.length +
+      activationReport.dormant.length +
+      activationReport.missing.length,
+  }
   ledgers.rsiPositioning = buildRsiPositioning({
     protectedPaths: PROTECTED_PATHS,
     improvements: ledgers.improvements,
     handoffs: handoffLedger,
+    recursion: {
+      wiring: {
+        execution: typeof runCrsiModification === 'function' && typeof hasPending === 'function',
+        strategy:
+          typeof produceProseProposal === 'function' &&
+          typeof produceCrossoverProposal === 'function' &&
+          typeof produceRuleProposal === 'function',
+        experience: typeof readSignals === 'function' && typeof readySignals === 'function',
+        retention:
+          typeof settleProbation === 'function' &&
+          typeof readProbations === 'function' &&
+          typeof buildRetirementReport === 'function',
+        mechanismRevision: typeof inspectActivation === 'function',
+      },
+      ...(probationLedger ? { probation: probationLedger } : {}),
+      ...(directionsLedger ? { directions: directionsLedger } : {}),
+      inbox: {
+        signals: inboxSignals.length,
+        ready: inboxReady.length,
+        belowThreshold: inboxSignals.length - inboxReady.length,
+      },
+      activation,
+      originsSeen: [...originSet],
+    },
   })
 
   return { content: buildCapabilityReport(ctx.engine, ledgers) }

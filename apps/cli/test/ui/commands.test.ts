@@ -5068,3 +5068,38 @@ describe('/crsi stats 的 sealed/ood 暴露记账段', () => {
     }
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi inventory —— B0–L5 递归证据表（RSI-Exam S1-9）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi inventory 的 B0–L5 递归证据表', () => {
+  it('渲染结构 vs 有效两列，并把已见机制族 origin 写进策略行依据', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-recursion',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+        causal: true,
+        baselineScores: [50],
+        postScores: [100],
+        deltaMean: 50,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        origin: 'prose',
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi inventory')!(mkCtx(), [])).content
+      expect(content).toContain('#### 🪜 B0–L5 递归证据表（结构 vs 有效，只读）')
+      expect(content).toContain('| L1 执行（sandbox / modify） | structural | effective |')
+      expect(content).toContain('已见机制族 origin: prose')
+      expect(content).toContain('| L3 经验选择（收件箱过滤） | partial | unmeasured |')
+      expect(content).toContain('更高层级 ≠ 更好的改进过程')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})

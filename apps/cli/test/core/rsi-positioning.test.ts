@@ -104,3 +104,127 @@ describe('buildRsiPositioning：四把尺子互不换算', () => {
     expect(s).toContain('自评不是认证')
   })
 })
+
+import { buildRecursionEvidenceTable } from '../../src/core/rsi-positioning'
+
+describe('B0–L5 递归证据表（结构 vs 有效）', () => {
+  const wiringAll = {
+    execution: true,
+    strategy: true,
+    experience: true,
+    retention: true,
+    mechanismRevision: true,
+  }
+
+  it('全证据：L1/L2/L4/L5 结构成立，有效列只认 handoff/试用期读数', () => {
+    const s = buildRsiPositioning(
+      input({
+        improvements: {
+          count: 3,
+          verdicts: { improved: 2, regressed: 1 },
+          latestTimestamp: '2026-12-18T00:00:00.000Z',
+        },
+        handoffs: {
+          count: 2,
+          verdicts: { better: 1, inconclusive: 1 },
+          latestTimestamp: '2026-12-18T01:00:00.000Z',
+        },
+        recursion: {
+          wiring: wiringAll,
+          probation: {
+            count: 1,
+            verdicts: { improved: 1 },
+            latestTimestamp: '2026-12-18T02:00:00.000Z',
+          },
+          directions: { count: 2, latestTimestamp: '2026-12-18T03:00:00.000Z' },
+          inbox: { signals: 5, ready: 2, belowThreshold: 3 },
+          activation: { firing: 4, dormant: 0, missing: 0, unknown: 0, total: 4 },
+          originsSeen: ['prose', 'rule', 'manual'],
+        },
+      }),
+    )
+    expect(s).toContain('#### 🪜 B0–L5 递归证据表（结构 vs 有效，只读）')
+    expect(s).toContain(
+      '| L1 执行（sandbox / modify） | structural | effective | sandbox/modify 已接线；改进台账 3 条（improved 2）',
+    )
+    expect(s).toContain('| L2 策略（producer / explore / crossover） | structural | effective |')
+    expect(s).toContain('已见机制族 origin: prose、rule；方向台账 2 条')
+    expect(s).toContain(
+      '| L3 经验选择（收件箱过滤） | partial | unmeasured | 仅收件箱复现过滤（信号 5 条：ready 2 / 低于门槛 3）',
+    )
+    expect(s).toContain('| L4 部署保留（probation / retirement） | structural | effective |')
+    expect(s).toContain('试用期 1 条（improved 1）')
+    expect(s).toContain('| L5 机制修订（经验层 / 激活） | structural | effective |')
+    expect(s).toContain('受管理规则激活 4/4（dormant 0 · missing 0）')
+    expect(s).toContain('更高层级 ≠ 更好的改进过程；结构递归 ≠ 有效递归')
+    expect(s).toContain('匹配预算 / 独立评估下读到后继增益读数')
+    expect(s).toContain('Duan L3 行是声明式档位，两者并列、互不换算')
+  })
+
+  it('无接线无台账 ⇒ 结构 absent / 有效 unmeasured，不把缺席写成失败或正读数', () => {
+    const s = buildRsiPositioning(
+      input({
+        recursion: {
+          wiring: {
+            execution: false,
+            strategy: false,
+            experience: false,
+            retention: false,
+            mechanismRevision: false,
+          },
+        },
+      }),
+    )
+    expect(s).toContain('| L1 执行（sandbox / modify） | absent | unmeasured |')
+    expect(s).toContain('| L2 策略（producer / explore / crossover） | absent | unmeasured |')
+    expect(s).toContain('| L3 经验选择（收件箱过滤） | absent | unmeasured |')
+    expect(s).toContain('| L4 部署保留（probation / retirement） | absent | unmeasured |')
+    expect(s).toContain('| L5 机制修订（经验层 / 激活） | absent | unmeasured |')
+    expect(s).toContain('| B0 任务内精修（基线） | —（基线） | 不适用 |')
+  })
+
+  it('接线在位但无调用锚点 ⇒ partial；有读数无正读数 ⇒ inconclusive', () => {
+    const s = buildRsiPositioning(
+      input({
+        handoffs: {
+          count: 1,
+          verdicts: { inconclusive: 1 },
+          latestTimestamp: '2026-12-18T01:00:00.000Z',
+        },
+        recursion: { wiring: wiringAll },
+      }),
+    )
+    expect(s).toContain('| L1 执行（sandbox / modify） | partial | unmeasured |')
+    expect(s).toContain('| L2 策略（producer / explore / crossover） | partial | inconclusive |')
+    expect(s).toContain('| L4 部署保留（probation / retirement） | structural | unmeasured |')
+    expect(s).toContain('| L5 机制修订（经验层 / 激活） | partial | inconclusive |')
+  })
+
+  it('L5 有效列在 handoff 无正读数时回退试用期 improved；激活有缺口 ⇒ partial', () => {
+    const s = buildRsiPositioning(
+      input({
+        recursion: {
+          wiring: wiringAll,
+          probation: {
+            count: 2,
+            verdicts: { improved: 1, regressed: 1 },
+            latestTimestamp: '2026-12-18T02:00:00.000Z',
+          },
+          activation: { firing: 3, dormant: 1, missing: 1, unknown: 2, total: 5 },
+          originsSeen: ['rule'],
+        },
+      }),
+    )
+    expect(s).toContain(
+      '| L5 机制修订（经验层 / 激活） | partial | effective | 受管理规则激活 3/5（dormant 1 · missing 1 · unknown 2）',
+    )
+    expect(s).toContain('| L4 部署保留（probation / retirement） | structural | effective |')
+    expect(s).toContain('| L2 策略（producer / explore / crossover） | structural | effective |')
+  })
+
+  it('buildRecursionEvidenceTable 可单独调用（纯函数）', () => {
+    const lines = buildRecursionEvidenceTable(input())
+    expect(lines[0]).toBe('#### 🪜 B0–L5 递归证据表（结构 vs 有效，只读）')
+    expect(lines).toHaveLength(13)
+  })
+})
