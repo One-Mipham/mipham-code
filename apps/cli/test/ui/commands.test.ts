@@ -3894,6 +3894,63 @@ describe('/crsi stats 的退休候选段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 策略臂 UCB 诊断（只读 · AIDE² 多臂）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的策略臂 UCB 诊断段', () => {
+  it('把各 origin 臂的尝试/奖励与 Wilson/UCB 读数接进报告', async () => {
+    h.readImprovements.mockReturnValue([
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `l${i}`,
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [80],
+        deltaMean: 30,
+        noise: 0,
+        minEffect: 20,
+        verdict: i < 4 ? 'improved' : 'regressed',
+        origin: 'lessons',
+      })),
+      {
+        id: 'p0',
+        timestamp: '2026-12-17T01:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [80],
+        deltaMean: 30,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        origin: 'prose',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'd-gate',
+        source: 'gate',
+        decision: 'rejected',
+        origin: 'prose',
+        timestamp: '2026-12-17T01:00:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 策略臂 UCB 诊断（只读 · 不进闸）')
+      expect(content).toContain('| lessons | 6')
+      expect(content).toContain('| prose | 1 ⚠️低样本 | 1 | 0 | 0 |')
+      expect(content).toContain('保守读数最高（Wilson 下界）: lessons')
+      expect(content).toContain('不改判定、闸门或 --explore 路由')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi stats —— Archive（只读 · DGM/AIDE² 谱系）
 // ═══════════════════════════════════════════════════════════════
 
@@ -4377,7 +4434,11 @@ describe('/crsi stats 的按来源段', () => {
     h.readImprovements.mockReturnValue([mkMeasured({ id: 'oldm' })])
     const content = await runCrsiStats()
     expect(content).toContain('无来源记录：决定 1 条、测量 1 条')
-    expect(content).not.toMatch(/\| (lessons|rule|prose|crossover|pending|manual|integrate) \|/)
+    // 只看「按来源（产出者）」段本身 —— 后面的策略臂 UCB 段会显式列出未试臂（缺席 ≠ 0）。
+    const originSection = content.split('### 按来源（产出者）')[1]!.split('### 策略臂 UCB 诊断')[0]!
+    expect(originSection).not.toMatch(
+      /\| (lessons|rule|prose|crossover|pending|manual|integrate) \|/,
+    )
   })
 })
 
