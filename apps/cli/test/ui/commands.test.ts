@@ -2319,7 +2319,7 @@ describe('P3 出处：真实模型 id', () => {
     }
     expect(typeof rec.batteryDigest).toBe('string')
     expect(rec.batteryDigest!.length).toBeGreaterThan(0)
-    expect(rec.judge).toBe('judge/1')
+    expect(rec.judge).toBe('judge/2')
   })
 })
 

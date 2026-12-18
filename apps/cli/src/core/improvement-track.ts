@@ -1584,7 +1584,11 @@ export function formatCostLine(report: ImprovementReport): string | null {
 }
 
 function compositionPart(c: FailureComposition): string {
-  return `通过 ${c.passed} / 答错 ${c.wrong} / 截断 ${c.truncated} / 未测 ${c.uncertain}`
+  const base = `通过 ${c.passed} / 答错 ${c.wrong} / 截断 ${c.truncated} / 未测 ${c.uncertain}`
+  const extras: string[] = []
+  if ((c.judgeErrors ?? 0) > 0) extras.push(`判题故障 ${c.judgeErrors}`)
+  if ((c.judgeTimeouts ?? 0) > 0) extras.push(`判题超时 ${c.judgeTimeouts}`)
+  return extras.length > 0 ? `${base}（${extras.join(' / ')}）` : base
 }
 
 /** 两臂失败构成的一行展示；缺席（旧记录/未测）返回 null，整行不打。 */
@@ -1734,8 +1738,16 @@ export function setPendingVerdict(
 function isFailureComposition(value: unknown): value is FailureComposition {
   if (typeof value !== 'object' || value === null) return false
   const c = value as Record<string, unknown>
-  return ['passed', 'wrong', 'truncated', 'uncertain', 'seen'].every(
-    (key) => typeof c[key] === 'number',
+  if (
+    !['passed', 'wrong', 'truncated', 'uncertain', 'seen'].every(
+      (key) => typeof c[key] === 'number',
+    )
+  ) {
+    return false
+  }
+  return (
+    (c.judgeErrors === undefined || typeof c.judgeErrors === 'number') &&
+    (c.judgeTimeouts === undefined || typeof c.judgeTimeouts === 'number')
   )
 }
 

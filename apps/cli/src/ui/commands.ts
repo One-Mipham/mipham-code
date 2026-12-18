@@ -184,7 +184,7 @@ import {
   JUDGE_VERSION,
   resolveSkillName,
 } from '../core/task-performance'
-import type { FailureComposition } from '../core/task-performance'
+import type { FailureComposition, TaskPerformanceReport } from '../core/task-performance'
 import { measureCapture, measureOod, measureSealed } from '../core/capture-measure'
 import { inspectActivation } from '../core/crsi-activation'
 import {
@@ -3219,6 +3219,14 @@ const crsiEvalCmd: CommandHandler = async (ctx, args) => {
   return { content: lines.join('\n') }
 }
 
+/** 判题器故障/超时读数行（A4 / K2）；全 0 返回 null（旧读数形状不变）。 */
+function formatJudgeReadout(runs: TaskPerformanceReport[]): string | null {
+  const judgeErrors = runs.reduce((a, r) => a + (r.judgeErrors ?? 0), 0)
+  const judgeTimeouts = runs.reduce((a, r) => a + (r.judgeTimeouts ?? 0), 0)
+  if (judgeErrors <= 0 && judgeTimeouts <= 0) return null
+  return `判题器读数: 故障（记未测，不进分母）${judgeErrors} · 超时（仍计答错）${judgeTimeouts}`
+}
+
 const crsiBenchCmd: CommandHandler = async (ctx, args) => {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
 
@@ -3263,6 +3271,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       '',
       `off 均分: **${avg.toFixed(1)}/100** · on 均分: **${avgOn.toFixed(1)}/100**`,
     ]
+    const oodJudge = formatJudgeReadout([...o.off, ...o.on])
+    if (oodJudge) lines.push(oodJudge)
     const oodArmIssue = formatArmIdentityIssue(o.armIdentity)
     if (oodArmIssue) lines.push('', oodArmIssue)
     if (!o.oraclePassed) {
@@ -3318,6 +3328,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       '',
       `off 均分: **${avg.toFixed(1)}/100** · on 均分: **${avgOn.toFixed(1)}/100**`,
     ]
+    const sealedJudge = formatJudgeReadout([...s.off, ...s.on])
+    if (sealedJudge) lines.push(sealedJudge)
     const sealedArmIssue = formatArmIdentityIssue(s.armIdentity)
     if (sealedArmIssue) lines.push('', sealedArmIssue)
     if (!s.oraclePassed) {
@@ -3422,6 +3434,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     if (unmeasurable > 0) {
       lines.push('', `⚠️ ${unmeasurable} 次运行不可测（仪器故障或截断）⇒ 本轮不是一次合格重测`)
     }
+    const captureJudge = formatJudgeReadout(all)
+    if (captureJudge) lines.push('', captureJudge)
     // 各臂仪器身份（RSI-Exam App. A）：两臂模型不同或臂内多变 ⇒ 不是同一台仪器上的率。
     const armIssue = formatArmIdentityIssue(m.armIdentity)
     const armIdentityInvalid = m.armIdentity?.consistent === false
@@ -3591,6 +3605,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       : `得分: **未测得**（0 道题可评分；${report.total} 题全是仪器故障或截断）`,
     '',
   )
+  const judgeReadout = formatJudgeReadout([report])
+  if (judgeReadout) lines.push(judgeReadout, '')
   lines.push('| 任务 | 结果 |')
   lines.push('|------|------|')
   for (const r of report.results) {

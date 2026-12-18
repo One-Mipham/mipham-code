@@ -34,6 +34,11 @@ vi.mock('../../src/core/crsi-generalization', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-generalization')>()),
   appendGeneralization: (...a: unknown[]) => appendGeneralization(...a),
 }))
+const runPerf = vi.fn()
+vi.mock('../../src/core/task-performance', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../src/core/task-performance')>()
+  return { ...orig, runTaskPerformance: (...a: unknown[]) => runPerf(...a) }
+})
 const appendExposure = vi.fn()
 vi.mock('../../src/core/crsi-exposure', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-exposure')>()),
@@ -106,6 +111,7 @@ beforeEach(() => {
   measureOodOnly.mockReset()
   appendGeneralization.mockReset()
   appendExposure.mockReset()
+  runPerf.mockReset()
 })
 
 const bench = () => getCommand('/crsi bench')!
@@ -475,5 +481,45 @@ describe('捕获率的两臂仪器身份', () => {
       50,
       expect.objectContaining({ model: 'm-x', judge: JUDGE_VERSION }),
     )
+  })
+})
+
+describe('/crsi bench 判题器故障/超时读数（A4 / K2）', () => {
+  it('judgeErrors / judgeTimeouts > 0 时打出判题器读数列（故障不进分母、超时仍计答错）', async () => {
+    runPerf.mockResolvedValue({
+      ...runStub(0),
+      total: 2,
+      passed: 0,
+      measurable: true,
+      uncertain: 1,
+      judgeErrors: 1,
+      judgeTimeouts: 1,
+      results: [
+        { id: 'a', description: 'a', passed: false, judgeError: true },
+        { id: 'b', description: 'b', passed: false, judgeTimeout: true },
+      ],
+    })
+    const { content } = await bench()(mkCtx(), [])
+    expect(content).toContain('判题器读数: 故障（记未测，不进分母）1 · 超时（仍计答错）1')
+  })
+
+  it('无判题器故障/超时 ⇒ 不打该行（旧读数形状不变）', async () => {
+    runPerf.mockResolvedValue({
+      ...runStub(100),
+      results: [{ id: 'a', description: 'a', passed: true }],
+    })
+    const { content } = await bench()(mkCtx(), [])
+    expect(content).not.toContain('判题器读数')
+  })
+
+  it('--sealed 两臂汇总判题器故障/超时', async () => {
+    measureSealedOnly.mockResolvedValue({
+      off: [runStub(0, { judgeErrors: 1 })],
+      on: [runStub(100, { judgeTimeouts: 2 })],
+      capture: captureStub(1),
+      oraclePassed: true,
+    })
+    const { content } = await bench()(mkCtx(), ['--sealed', '--skill', 'safe-coding'])
+    expect(content).toContain('判题器读数: 故障（记未测，不进分母）1 · 超时（仍计答错）2')
   })
 })

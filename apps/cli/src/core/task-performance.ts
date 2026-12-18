@@ -85,12 +85,43 @@ export function performanceBatteryDigest(): string {
   return createHash('sha256').update(JSON.stringify(tasksFile)).digest('hex').slice(0, 16)
 }
 
+/**
+ * 判题失败的确定性分类（A4 / K2：判题器崩溃/超时分类）：
+ *   - `assertion`：子进程正常非零退出，冻结测试/代码本身失败（内容失败）。
+ *   - `timeout`：子进程被超时杀掉。**仍按内容失败计** —— 模型死循环也会超时；
+ *     ArtRL Appendix C 显示基础设施故障与模型自毁同形，盲目掩蔽有害。只在读数上单列。
+ *   - `infrastructure`：判题器自身故障（临时目录/写文件失败、spawn ENOENT/EACCES/ENOBUFS、
+ *     无退出码被信号杀死、shell 找不到 bun 的 127）⇒ 记 `uncertain`（未测），不进 seen/分数。
+ */
+export type JudgeFailureClass = 'assertion' | 'timeout' | 'infrastructure'
+
 export interface JudgeResult {
   passed: boolean
   detail?: string
+  /** 失败分类（仅 `passed: false` 时有意义）；缺席 = 旧调用点 / 未分类。 */
+  failureClass?: JudgeFailureClass
 }
 
 const DEFAULT_TIMEOUT_MS = 5000
+
+/**
+ * 把 execSync 抛出的错误分类（纯函数，合成夹具可测）。
+ * 超时优先（ETIMEDOUT）；其次字符串 errno（ENOENT/EACCES/ENOBUFS 等 spawn 故障）、
+ * 无退出码（被信号杀死，如判题器崩溃）与 shell 127 not found 判为基础设施故障；
+ * 其余带数字退出码的失败都是断言/内容失败。
+ */
+export function classifyJudgeExecError(error: unknown, stderr: string): JudgeFailureClass {
+  const e = error as
+    { code?: unknown; status?: unknown; signal?: unknown; message?: unknown } | null | undefined
+  const message = typeof e?.message === 'string' ? e.message : ''
+  if (e?.code === 'ETIMEDOUT' || /ETIMEDOUT/.test(message)) return 'timeout'
+  if (typeof e?.code === 'string') return 'infrastructure'
+  if (e?.status === null || e?.status === undefined) return 'infrastructure'
+  if (e?.status === 127 && /not found|not recognized/i.test(`${stderr}\n${message}`)) {
+    return 'infrastructure'
+  }
+  return 'assertion'
+}
 
 /**
  * 判题语义版本 —— 试用期的第三根仪器轴（与 model / batteryDigest 并列）。
@@ -104,7 +135,7 @@ const DEFAULT_TIMEOUT_MS = 5000
  * **不**包括题集内容 —— 那由 `performanceBatteryDigest()` 覆盖。
  * 手工契约，不做自动检测：二进制内读自身源码不可靠，一个会骗人的哈希比一句清单更坏。
  */
-export const JUDGE_VERSION = 'judge/1' as const
+export const JUDGE_VERSION = 'judge/2' as const
 
 /** 把生成代码 + 冻结测试写入临时目录，子进程跑 `bun test`，exit 0 即 pass。 */
 export function judgeGeneratedCode(
@@ -112,20 +143,58 @@ export function judgeGeneratedCode(
   solutionCode: string,
   opts?: { timeoutMs?: number },
 ): JudgeResult {
-  const dir = mkdtempSync(join(tmpdir(), 'mipham-task-perf-'))
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  let dir: string
   try {
-    writeFileSync(join(dir, 'solution.ts'), solutionCode)
-    writeFileSync(join(dir, 'solution.test.ts'), testCode)
+    dir = mkdtempSync(join(tmpdir(), 'mipham-task-perf-'))
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return {
+      passed: false,
+      failureClass: 'infrastructure',
+      detail: `判题器故障: 创建临时目录失败: ${msg}`.slice(0, 300),
+    }
+  }
+  try {
+    try {
+      writeFileSync(join(dir, 'solution.ts'), solutionCode)
+      writeFileSync(join(dir, 'solution.test.ts'), testCode)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return {
+        passed: false,
+        failureClass: 'infrastructure',
+        detail: `判题器故障: 写入临时目录失败: ${msg}`.slice(0, 300),
+      }
+    }
     try {
       execSync('bun test solution.test.ts', {
         cwd: dir,
-        timeout: opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeout: timeoutMs,
         stdio: 'pipe',
       })
       return { passed: true }
     } catch (e) {
       const stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? ''
-      return { passed: false, detail: stderr.slice(0, 300) }
+      const failureClass = classifyJudgeExecError(e, stderr)
+      if (failureClass === 'timeout') {
+        const base = stderr.trim()
+        return {
+          passed: false,
+          failureClass,
+          detail: `判题超时（${timeoutMs}ms）${base ? `: ${base}` : ''}`.slice(0, 300),
+        }
+      }
+      if (failureClass === 'infrastructure') {
+        const msg = e instanceof Error ? e.message : String(e)
+        const base = stderr.trim() || msg
+        return {
+          passed: false,
+          failureClass,
+          detail: `判题器故障: ${base}`.slice(0, 300),
+        }
+      }
+      return { passed: false, failureClass, detail: stderr.slice(0, 300) }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -205,6 +274,17 @@ export interface TaskPerformanceResult {
    */
   uncertain?: boolean
   /**
+   * 判题器基础设施故障（A4 / K2）：spawn 失败、临时目录写失败、判题器崩溃等。
+   * 同时带 `uncertain: true`（不进 seen/分数）；只记录、不进任何 verdict 判据。
+   * 缺席 = 非该分类 / 旧结果。
+   */
+  judgeError?: boolean
+  /**
+   * 判题器超时（A4 / K2）：子进程被杀但**仍按内容失败计**（模型死循环也会超时；
+   * 不盲目掩蔽）。只记录、只在读数上单列，不改 `passed`/分数语义。缺席 = 非超时。
+   */
+  judgeTimeout?: boolean
+  /**
    * ArtRL 失败轨迹保留：仅 gate 池失败（错答或截断）的题附带**已脱敏、已截断**的
    * 生成输出摘录。`undefined` = 非 gate / 通过 / 旧记录 —— 与空串（生成了空文本）区分。
    * 只作证据，不进任何判定；sealed / ood 永不附带。
@@ -215,9 +295,11 @@ export interface TaskPerformanceResult {
 /**
  * 一次测量的失败构成（题次，不是去重题数；跨 k 次采样累加）。
  *
- * 分类优先级 `passed > uncertain > truncated > wrong`，`seen = passed + wrong`
- * 恒成立。`truncated` 是过程失败（输出上限），`uncertain` 是仪器故障 ——
- * 两者都不进 `seen`；把仪器故障记成答错会把一次上游事故读成候选缺陷。
+ * 分类优先级 `passed > judgeError > uncertain > truncated > timeout > wrong`，
+ * `seen = passed + wrong` 恒成立。`truncated` 是过程失败（输出上限），
+ * `uncertain` 是仪器故障，`judgeError` 是判题器基础设施故障（计入 uncertain）——
+ * 都不进 `seen`；`timeout` 仍按内容失败计入 wrong，只在读数上单列。把仪器故障
+ * 记成答错会把一次上游事故读成候选缺陷。
  */
 export interface FailureComposition {
   /** 冻结测试通过（即使流上还带了 truncated 标记，通过就是通过）。 */
@@ -228,26 +310,39 @@ export interface FailureComposition {
   truncated: number
   /** 仪器/上游故障；不计分，也不计入「真的量到」。 */
   uncertain: number
+  /** 其中判题器基础设施故障的题次（A4；已计入 uncertain；缺席 = 0 / 旧记录）。 */
+  judgeErrors?: number
+  /** 判题器超时题次（A4；仍计入 wrong —— 内容失败；缺席 = 0 / 旧记录）。 */
+  judgeTimeouts?: number
   /** 真的量到的题次 = passed + wrong。truncated/uncertain 不在此列。 */
   seen: number
 }
 
-export type TaskOutcomeClass = 'passed' | 'uncertain' | 'truncated' | 'wrong'
+export type TaskOutcomeClass =
+  'passed' | 'judgeError' | 'uncertain' | 'truncated' | 'timeout' | 'wrong'
 
 /** 单题的构成归类。优先级写死在一处，构成与摘要必须用同一把尺子。 */
 export function classifyTaskResult(r: TaskPerformanceResult): TaskOutcomeClass {
   if (r.passed) return 'passed'
+  if (r.judgeError) return 'judgeError'
   if (r.uncertain) return 'uncertain'
   if (r.truncated) return 'truncated'
+  if (r.judgeTimeout) return 'timeout'
   return 'wrong'
 }
 
 export function composeFailureComposition(results: TaskPerformanceResult[]): FailureComposition {
   const c: FailureComposition = { passed: 0, wrong: 0, truncated: 0, uncertain: 0, seen: 0 }
+  let judgeErrors = 0
+  let judgeTimeouts = 0
   for (const r of results) {
     switch (classifyTaskResult(r)) {
       case 'passed':
         c.passed++
+        break
+      case 'judgeError':
+        c.uncertain++
+        judgeErrors++
         break
       case 'uncertain':
         c.uncertain++
@@ -255,25 +350,37 @@ export function composeFailureComposition(results: TaskPerformanceResult[]): Fai
       case 'truncated':
         c.truncated++
         break
+      case 'timeout':
+        c.wrong++
+        judgeTimeouts++
+        break
       case 'wrong':
         c.wrong++
         break
     }
   }
   c.seen = c.passed + c.wrong
-  return c
+  return {
+    ...c,
+    ...(judgeErrors > 0 ? { judgeErrors } : {}),
+    ...(judgeTimeouts > 0 ? { judgeTimeouts } : {}),
+  }
 }
 
 export function mergeFailureCompositions(
   a: FailureComposition,
   b: FailureComposition,
 ): FailureComposition {
+  const judgeErrors = (a.judgeErrors ?? 0) + (b.judgeErrors ?? 0)
+  const judgeTimeouts = (a.judgeTimeouts ?? 0) + (b.judgeTimeouts ?? 0)
   return {
     passed: a.passed + b.passed,
     wrong: a.wrong + b.wrong,
     truncated: a.truncated + b.truncated,
     uncertain: a.uncertain + b.uncertain,
     seen: a.seen + b.seen,
+    ...(judgeErrors > 0 ? { judgeErrors } : {}),
+    ...(judgeTimeouts > 0 ? { judgeTimeouts } : {}),
   }
 }
 
@@ -349,9 +456,11 @@ export function composeFailureTraces(
   const byId = new Map<string, { priority: 0 | 1; trace: FailureTrace }>()
   for (const r of results) {
     const cls = classifyTaskResult(r)
-    if (cls !== 'wrong' && cls !== 'truncated') continue
+    // timeout 仍是内容失败（模型死循环也会超时），与 wrong 同列；judgeError 是
+    // 判题器基础设施故障（不进失败轨迹 —— 不是模型交付的证据）。
+    if (cls !== 'wrong' && cls !== 'timeout' && cls !== 'truncated') continue
     if (r.failureTrace === undefined) continue
-    const priority: 0 | 1 = cls === 'wrong' ? 0 : 1
+    const priority: 0 | 1 = cls === 'truncated' ? 1 : 0
     const detail = sanitizeFailureTraceDetail(r.detail)
     const trace: FailureTrace = {
       id: r.id,
@@ -385,8 +494,8 @@ export function composeFailureDigest(results: TaskPerformanceResult[]): string |
   const byId = new Map<string, { priority: 0 | 1; detail: string }>()
   for (const r of results) {
     const cls = classifyTaskResult(r)
-    if (cls !== 'wrong' && cls !== 'truncated') continue
-    const priority: 0 | 1 = cls === 'wrong' ? 0 : 1
+    if (cls !== 'wrong' && cls !== 'timeout' && cls !== 'truncated') continue
+    const priority: 0 | 1 = cls === 'truncated' ? 1 : 0
     const detail = (r.detail ?? '').split('\n')[0]!.trim().slice(0, FAILURE_DETAIL_MAX_CHARS)
     const cur = byId.get(r.id)
     if (!cur || priority < cur.priority || (!cur.detail && detail)) {
@@ -453,6 +562,10 @@ export interface TaskPerformanceReport {
   truncated: number
   /** 仪器/上游故障（零文本且零 usage）；只计数，不进分数。 */
   uncertain: number
+  /** 其中判题器基础设施故障的题次（A4；已计入 uncertain；缺席 = 0 / 旧记录）。 */
+  judgeErrors?: number
+  /** 判题器超时题次（A4；仍计入答错/分数；缺席 = 0 / 旧记录）。 */
+  judgeTimeouts?: number
   /**
    * 这一轮**到底测到没有**：至少有一道题进了分母。
    *
@@ -604,13 +717,20 @@ export async function runTaskPerformance(
       continue
     }
     const verdict = judgeTaskAnswer(task, code, opts)
+    const judgeError = verdict.failureClass === 'infrastructure'
+    const judgeTimeout = verdict.failureClass === 'timeout'
     results.push({
       id: task.id,
       description: task.prompt,
       passed: verdict.passed,
       detail: verdict.detail,
       ...(truncated ? { truncated: true } : {}),
-      ...(isGateTask && !verdict.passed ? { failureTrace: sanitizeFailureTraceOutput(code) } : {}),
+      // 判题器基础设施故障 ⇒ 记未测（不进 seen/分数）；超时仍按内容失败计。
+      ...(judgeError ? { uncertain: true, judgeError: true } : {}),
+      ...(judgeTimeout ? { judgeTimeout: true } : {}),
+      ...(isGateTask && !verdict.passed && !judgeError
+        ? { failureTrace: sanitizeFailureTraceOutput(code) }
+        : {}),
     })
   }
   const passed = results.filter((r) => r.passed).length
@@ -622,6 +742,8 @@ export async function runTaskPerformance(
   const truncated = results.filter((r) => r.truncated).length
   // 与 truncated 互斥计数：一条结果可以同时带两个标记，原始计数相加会超过 total。
   const uncertain = results.filter((r) => r.uncertain && !r.truncated).length
+  const judgeErrors = results.filter((r) => classifyTaskResult(r) === 'judgeError').length
+  const judgeTimeouts = results.filter((r) => classifyTaskResult(r) === 'timeout').length
   const failureTraces = composeFailureTraces(results)
   return {
     total: results.length,
@@ -634,6 +756,8 @@ export async function runTaskPerformance(
     failures: results.filter((r) => !r.passed).map((r) => r.id),
     truncated,
     uncertain,
+    ...(judgeErrors > 0 ? { judgeErrors } : {}),
+    ...(judgeTimeouts > 0 ? { judgeTimeouts } : {}),
     measurable: scored.length > 0,
     durationMs: Date.now() - startedAt,
     ...(models.length > 0 ? { models } : {}),

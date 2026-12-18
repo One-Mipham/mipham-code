@@ -1767,6 +1767,25 @@ describe('失败构成与尝试记忆（A+B）', () => {
     expect(formatCompositionLine(same)).toBe(
       '构成: 基线 通过 0 / 答错 1 / 截断 1 / 未测 0 → 改动后 通过 1 / 答错 0 / 截断 1 / 未测 0',
     )
+    const judged = buildImprovementReport(
+      {
+        ...BASE,
+        baselineComposition: {
+          passed: 0,
+          wrong: 1,
+          truncated: 0,
+          uncertain: 1,
+          seen: 1,
+          judgeErrors: 1,
+          judgeTimeouts: 1,
+        },
+        postComposition: { passed: 1, wrong: 0, truncated: 0, uncertain: 0, seen: 1 },
+      },
+      ['f'],
+    )
+    expect(formatCompositionLine(judged)).toBe(
+      '构成: 基线 通过 0 / 答错 1 / 截断 0 / 未测 1（判题故障 1 / 判题超时 1） → 改动后 通过 1 / 答错 0 / 截断 0 / 未测 0',
+    )
     expect(formatCompositionHint(same)).toContain('截断未减少')
 
     const fewer = buildImprovementReport(

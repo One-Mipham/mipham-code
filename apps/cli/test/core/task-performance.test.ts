@@ -12,8 +12,10 @@ import {
   runNullModelCheck,
   classifyTaskResult,
   composeFailureComposition,
+  mergeFailureCompositions,
   composeFailureDigest,
   composeFailureTraces,
+  classifyJudgeExecError,
   sanitizeFailureTraceOutput,
   sanitizeFailureTraceDetail,
   FAILURE_TRACE_MAX_OUTPUT_CHARS,
@@ -84,14 +86,126 @@ describe('judgeGeneratedCode', () => {
       "import { test, expect } from 'bun:test'\nimport { double } from './solution'\ntest('double', () => { expect(double(2)).toBe(4) })"
     const verdict = judgeGeneratedCode(test, solution)
     expect(verdict.passed).toBe(false)
+    expect(verdict.failureClass).toBe('assertion')
   })
 
-  it('超时：死循环被 timeout 杀掉', () => {
+  it('超时：死循环被 timeout 杀掉，仍归为 timeout（内容失败读数单列）', () => {
     const solution = 'export function hang(): number { while (true) {} return 1 }'
     const test =
       "import { test, expect } from 'bun:test'\nimport { hang } from './solution'\ntest('hang', () => { expect(hang()).toBe(1) })"
     const verdict = judgeGeneratedCode(test, solution, { timeoutMs: 1000 })
     expect(verdict.passed).toBe(false)
+    expect(verdict.failureClass).toBe('timeout')
+    expect(verdict.detail).toContain('判题超时')
+  })
+})
+
+describe('判题器崩溃/超时分类（A4 / K2）', () => {
+  const task = (): PerformanceTask => ({
+    id: 't-judge',
+    category: 'test-driven',
+    prompt: 'write f',
+    testCode:
+      "import { test, expect } from 'bun:test'\nimport { f } from './solution'\ntest('f', () => { expect(f()).toBe(1) })",
+    oracleCode: 'export function f(): number { return 1 }',
+  })
+
+  it('classifyJudgeExecError：超时优先于其他分类', () => {
+    expect(
+      classifyJudgeExecError(
+        {
+          code: 'ETIMEDOUT',
+          status: null,
+          signal: 'SIGTERM',
+          message: 'spawnSync /bin/sh ETIMEDOUT',
+        },
+        '',
+      ),
+    ).toBe('timeout')
+    expect(classifyJudgeExecError({ status: null, message: 'x ETIMEDOUT' }, '')).toBe('timeout')
+  })
+
+  it('classifyJudgeExecError：spawn/基础设施故障（ENOENT/EACCES/ENOBUFS、无退出码、127 not found）', () => {
+    expect(classifyJudgeExecError({ code: 'ENOENT', status: null }, '')).toBe('infrastructure')
+    expect(classifyJudgeExecError({ code: 'EACCES' }, '')).toBe('infrastructure')
+    expect(classifyJudgeExecError({ code: 'ENOBUFS' }, '')).toBe('infrastructure')
+    expect(classifyJudgeExecError({ status: null, signal: 'SIGSEGV' }, '')).toBe('infrastructure')
+    expect(classifyJudgeExecError({ status: undefined }, '')).toBe('infrastructure')
+    expect(classifyJudgeExecError({ status: 127 }, '/bin/sh: 1: bun: not found')).toBe(
+      'infrastructure',
+    )
+    expect(classifyJudgeExecError({ status: 127 }, "'bun' is not recognized as a command")).toBe(
+      'infrastructure',
+    )
+  })
+
+  it('classifyJudgeExecError：普通非零退出 / 无信息默认算断言失败（不掩蔽模型自毁）', () => {
+    expect(classifyJudgeExecError({ status: 1, signal: null }, 'Expected 4, received 2')).toBe(
+      'assertion',
+    )
+    expect(classifyJudgeExecError({ status: 127 }, 'custom exit')).toBe('assertion')
+    // 没有任何退出码信息的错误未知 ⇒ 归基础设施故障（不确定 ≠ 模型答错）
+    expect(classifyJudgeExecError(null, '')).toBe('infrastructure')
+  })
+
+  it('judgeGeneratedCode：找不到判题命令 ⇒ infrastructure（不是答错）', () => {
+    const code = 'export function f(): number { return 1 }'
+    const test =
+      "import { test, expect } from 'bun:test'\nimport { f } from './solution'\ntest('f', () => { expect(f()).toBe(1) })"
+    const savedPath = process.env.PATH
+    process.env.PATH = '/nonexistent-mipham-judge-path'
+    try {
+      const verdict = judgeGeneratedCode(test, code)
+      expect(verdict.passed).toBe(false)
+      expect(verdict.failureClass).toBe('infrastructure')
+      expect(verdict.detail).toContain('判题器故障')
+    } finally {
+      process.env.PATH = savedPath
+    }
+  })
+
+  it('runTaskPerformance：判题超时仍计答错（scored），带 judgeTimeout 与计数', async () => {
+    const llm: Llm = {
+      chat: async function* () {
+        yield { type: 'text', content: 'export function f(): number { while (true) {} }' }
+      },
+    }
+    const r = await runTaskPerformance(llm, { tasks: [task()], timeoutMs: 1000 })
+    expect(r.results[0]!.passed).toBe(false)
+    expect(r.results[0]!.judgeTimeout).toBe(true)
+    expect(r.results[0]!.judgeError).toBeUndefined()
+    expect(r.results[0]!.uncertain).toBeUndefined()
+    expect(r.judgeTimeouts).toBe(1)
+    expect(r.judgeErrors).toBeUndefined()
+    expect(r.score).toBe(0)
+    expect(r.measurable).toBe(true)
+    // gate 失败仍保留失败轨迹（超时是内容失败，可作为模型输出的证据）
+    expect(r.results[0]!.failureTrace).toContain('while (true)')
+  })
+
+  it('runTaskPerformance：判题器故障 ⇒ 记未测（uncertain + judgeError），不进分母/无轨迹', async () => {
+    const llm: Llm = {
+      chat: async function* () {
+        yield { type: 'text', content: 'export function f(): number { return 1 }' }
+      },
+    }
+    const savedPath = process.env.PATH
+    process.env.PATH = '/nonexistent-mipham-judge-path'
+    try {
+      const r = await runTaskPerformance(llm, { tasks: [task()] })
+      expect(r.results[0]!.passed).toBe(false)
+      expect(r.results[0]!.judgeError).toBe(true)
+      expect(r.results[0]!.uncertain).toBe(true)
+      expect(r.results[0]!.judgeTimeout).toBeUndefined()
+      expect(r.judgeErrors).toBe(1)
+      expect(r.judgeTimeouts).toBeUndefined()
+      expect(r.uncertain).toBe(1)
+      expect(r.score).toBe(100) // 无可评分题 ⇒ 不是 0，但 measurable=false
+      expect(r.measurable).toBe(false)
+      expect(r.results[0]!.failureTrace).toBeUndefined()
+    } finally {
+      process.env.PATH = savedPath
+    }
   })
 })
 
@@ -876,6 +990,68 @@ describe('失败构成（B）', () => {
       result({ id: 'd', detail: 'assert failed' }),
     ])
     expect(c).toEqual({ passed: 1, wrong: 1, truncated: 1, uncertain: 1, seen: 2 })
+  })
+
+  it('判题器分类：judgeError 进 uncertain 但不进 seen；timeout 进 wrong 且单列', () => {
+    expect(classifyTaskResult(result({ judgeError: true, uncertain: true }))).toBe('judgeError')
+    expect(classifyTaskResult(result({ judgeError: true, uncertain: true, truncated: true }))).toBe(
+      'judgeError',
+    )
+    expect(classifyTaskResult(result({ judgeTimeout: true, truncated: true }))).toBe('truncated')
+    expect(classifyTaskResult(result({ judgeTimeout: true }))).toBe('timeout')
+    const c = composeFailureComposition([
+      result({ id: 'a', judgeError: true, uncertain: true }),
+      result({ id: 'b', judgeTimeout: true }),
+      result({ id: 'c', detail: 'assert failed' }),
+    ])
+    expect(c).toEqual({
+      passed: 0,
+      wrong: 2,
+      truncated: 0,
+      uncertain: 1,
+      seen: 2,
+      judgeErrors: 1,
+      judgeTimeouts: 1,
+    })
+    const merged = mergeFailureCompositions(c, {
+      passed: 1,
+      wrong: 0,
+      truncated: 0,
+      uncertain: 0,
+      seen: 1,
+      judgeErrors: 2,
+    })
+    expect(merged).toEqual({
+      passed: 1,
+      wrong: 2,
+      truncated: 0,
+      uncertain: 1,
+      seen: 3,
+      judgeErrors: 3,
+      judgeTimeouts: 1,
+    })
+    // 零计数不写可选字段（旧记录的形状不变）
+    expect(
+      mergeFailureCompositions(
+        { passed: 0, wrong: 1, truncated: 0, uncertain: 0, seen: 1 },
+        { passed: 1, wrong: 0, truncated: 0, uncertain: 0, seen: 1 },
+      ),
+    ).toEqual({ passed: 1, wrong: 1, truncated: 0, uncertain: 0, seen: 2 })
+    // 判题器故障不是模型失败证据：摘要/轨迹都不收 judgeError；timeout 与 wrong 同列
+    expect(
+      composeFailureDigest([result({ id: 'a', judgeError: true, detail: 'judge down' })]),
+    ).toBeUndefined()
+    expect(
+      composeFailureTraces([result({ id: 'a', judgeError: true, failureTrace: 'x' })]),
+    ).toBeUndefined()
+    expect(
+      composeFailureDigest([result({ id: 't', judgeTimeout: true, detail: '判题超时（1000ms）' })]),
+    ).toBe('t: 判题超时（1000ms）')
+    expect(
+      composeFailureTraces([
+        result({ id: 't', judgeTimeout: true, detail: '判题超时', failureTrace: 'while(true){}' }),
+      ])![0]!.output,
+    ).toBe('while(true){}')
   })
 
   it('摘要：去重题 id、内容失败优先、最多 3 题、首行 detail', () => {
