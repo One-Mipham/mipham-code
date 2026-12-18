@@ -1604,6 +1604,9 @@ describe('/upgrade when the registry cannot be reached', () => {
  */
 const h = vi.hoisted(() => ({
   measure: vi.fn(),
+  cascadeResult: null as unknown,
+  appendCascadeSkip: vi.fn(),
+  readCascadeSkips: vi.fn((): unknown[] => []),
   appendImprovement: vi.fn(),
   setPendingVerdict: vi.fn(),
   getPendingMeasurement: vi.fn(),
@@ -1717,6 +1720,32 @@ vi.mock('../../src/core/task-performance', async (importOriginal) => ({
   measureSkillDeltaRepeated: h.measure,
 }))
 
+// 评估级联：默认把 h.measure 包成「预筛通过 → 全量测量」；需要测预筛跳过时用 h.cascadeResult。
+vi.mock('../../src/core/crsi-cascade', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-cascade')>()
+  return {
+    ...actual,
+    measureSkillDeltaCascaded: async (
+      llm: unknown,
+      proposal: { filePath: string; originalContent?: string; newContent: string },
+    ) => {
+      if (h.cascadeResult !== null) return h.cascadeResult
+      const sample = await h.measure(llm, proposal)
+      const screen = {
+        skillName: 'test-skill',
+        seed: 0,
+        taskIds: ['perf-screen-a', 'perf-screen-b'],
+        passed: true,
+        taskOutcomes: [],
+        durationMs: 0,
+      }
+      return sample ? { kind: 'measured', screen, sample } : { kind: 'unmeasured', screen }
+    },
+    appendCascadeSkip: h.appendCascadeSkip,
+    readCascadeSkips: h.readCascadeSkips,
+  }
+})
+
 vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/improvement-track')>()),
   appendImprovement: h.appendImprovement,
@@ -1776,6 +1805,9 @@ const mkProseCtx = () => {
 }
 
 beforeEach(() => {
+  h.cascadeResult = null
+  h.appendCascadeSkip.mockReturnValue(undefined)
+  h.readCascadeSkips.mockReturnValue([])
   h.measure.mockResolvedValue(SAMPLE)
   h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
   h.produceProseProposal.mockResolvedValue(PROSE_PROPOSAL)
@@ -4659,5 +4691,131 @@ describe('/crsi stats 的改变证据归因段', () => {
     expect(content).toContain('helped 1 · hurt 1 · mixed 1 · no-observed-effect 1')
     expect(content).toContain('另有 1 条缺逐题两臂读数，未归因')
     expect(content).toContain('不冒充 confounded')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 评估级联 / 预筛（AlphaEvolve / DGM）—— 跳过无 verdict、不进闸、回执落点
+// ═══════════════════════════════════════════════════════════════
+
+describe('评估级联预筛跳过', () => {
+  const SCREENED = {
+    kind: 'screened' as const,
+    screen: {
+      skillName: 'safe-coding',
+      seed: 0,
+      taskIds: ['perf-safe-parse-positive', 'perf-safe-parse-int'],
+      passed: false,
+      reason: 'all-no-output' as const,
+      taskOutcomes: [
+        { id: 'perf-safe-parse-positive', outcome: 'no-output' as const },
+        { id: 'perf-safe-parse-int', outcome: 'no-output' as const },
+      ],
+      tokensUsed: 20,
+      durationMs: 5,
+    },
+  }
+
+  it('手工 /crsi modify：预筛未通过 ⇒ 不跑全量、不写改进记录、记 skipped 台账并打回执行', async () => {
+    h.cascadeResult = SCREENED
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
+    expect(h.measure).not.toHaveBeenCalled()
+    expect(h.appendImprovement).not.toHaveBeenCalled()
+    expect(h.appendCascadeSkip).toHaveBeenCalledTimes(1)
+    expect(h.appendCascadeSkip).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipped: true,
+        reason: 'all-no-output',
+        outcome: 'failed',
+        filePath: PROSE_FILE,
+        origin: 'manual',
+        tokensUsed: 20,
+      }),
+    )
+    expect(result.content).toContain('⏭️ 评估级联：预筛未通过')
+    expect(result.content).toContain('跳过全量测量（无 verdict；不进闸）')
+  })
+
+  it('prose /crsi propose --prose：预筛未通过 ⇒ 记 skipped 台账、方向诊断 screened、无 verdict', async () => {
+    h.cascadeResult = SCREENED
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(h.measure).not.toHaveBeenCalled()
+    expect(h.appendImprovement).not.toHaveBeenCalled()
+    expect(h.setPendingVerdict).not.toHaveBeenCalled()
+    expect(h.appendCascadeSkip).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipped: true,
+        reason: 'all-no-output',
+        filePath: PROSE_PROPOSAL.filePath,
+        origin: 'prose',
+      }),
+    )
+    expect(h.recordDirectionAttempt).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ diagnosis: 'screened' }),
+    )
+    expect(result.content).toContain('⏭️ 评估级联：预筛未通过')
+  })
+
+  it('通过预筛的测量记录带预筛出处（screenSeed / screenTaskIds / screenTokens）', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineTokens: [100, 100, 100],
+      postTokens: [100, 100, 100],
+    })
+    await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
+    const record = h.appendImprovement.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(record.screenSeed).toBe(0)
+    expect(record.screenTaskIds).toEqual(['perf-screen-a', 'perf-screen-b'])
+  })
+})
+
+describe('/crsi stats 的评估级联段', () => {
+  it('展示经预筛/未走级联记录与跳过台账计数、预筛 token（未报 usage 不冒充 0）', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-cas',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        causal: true,
+        baselineScores: [50],
+        postScores: [50],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        screenSeed: 0,
+        screenTaskIds: ['perf-safe-parse-positive', 'perf-safe-parse-int'],
+        screenTokens: 20,
+      },
+    ])
+    h.readCascadeSkips.mockReturnValue([
+      {
+        id: 's-cas',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        filePath: PROSE_FILE,
+        reason: 'all-no-output',
+        outcome: 'failed',
+        screenSeed: 0,
+        screenTaskIds: ['perf-safe-parse-positive', 'perf-safe-parse-int'],
+        taskOutcomes: [],
+        skipped: true,
+        durationMs: 5,
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 评估级联（AlphaEvolve / DGM，只读）')
+      expect(content).toContain('全量测量: 1 条（经预筛 1 · 未走级联/旧记录 0）')
+      expect(content).toContain('预筛跳过全量: 1 次（failed 1 · unmeasured 0）')
+      expect(content).toContain('all-no-output 1')
+      expect(content).toContain('记录侧 20（1 条报 usage）')
+      expect(content).toContain('跳过台账侧 未测得（0 条报 usage，1 条未报）')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readCascadeSkips.mockReturnValue([])
+    }
   })
 })

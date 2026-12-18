@@ -190,6 +190,12 @@ export interface TaskPerformanceResult {
    */
   truncated?: boolean
   /**
+   * 模型有上报 usage 但交付了空文本（generate 没有代码 / select 没有作答）。
+   * 供评估级联的确定性预筛区分「空输出」与「答错」；不影响 `passed` 判定，
+   * 也不改变任何 verdict 判据。缺席 = 非空输出 / 旧结果。
+   */
+  noOutput?: boolean
+  /**
    * 没测到，而不是没答对：零文本且 provider 连 usage 都没报。
    *
    * 与 `truncated` 同族但**不同名** —— 前者是「仪器/上游故障」，后者是「输出被截断」。
@@ -548,6 +554,7 @@ export async function runTaskPerformance(
         id: task.id,
         description: task.prompt,
         passed: false,
+        ...(usageReported ? { noOutput: true } : {}),
         detail: usageReported
           ? task.kind === 'select'
             ? '未选中正确候选'
@@ -614,7 +621,7 @@ export interface SkillDelta {
   postFailureTraces?: FailureTrace[]
 }
 
-interface ResolvedSkillProposal {
+export interface ResolvedSkillProposal {
   skillName: string
   baselineText: string
   postText: string
@@ -640,7 +647,7 @@ export function resolveSkillName(filePath: string, content: string): string | un
 }
 
 /** 解析改 skill 的 proposal → 名字 + 旧/新 body；非 skill / 无任务集 / 旧不可读 → null。 */
-function resolveSkillProposal(proposal: {
+export function resolveSkillProposal(proposal: {
   filePath: string
   originalContent?: string
   newContent: string

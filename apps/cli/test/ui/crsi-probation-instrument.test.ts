@@ -29,6 +29,25 @@ vi.mock('../../src/core/task-performance', async (importOriginal) => ({
   measureSkillDeltaRepeated: h.measure,
 }))
 
+vi.mock('../../src/core/crsi-cascade', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-cascade')>()
+  return {
+    ...actual,
+    measureSkillDeltaCascaded: async (llm: unknown, proposal: unknown) => {
+      const sample = await h.measure(llm, proposal)
+      const screen = {
+        skillName: 'safe-coding',
+        seed: 0,
+        taskIds: ['perf-safe-parse-positive', 'perf-safe-parse-int'],
+        passed: true,
+        taskOutcomes: [],
+        durationMs: 0,
+      }
+      return sample ? { kind: 'measured', screen, sample } : { kind: 'unmeasured', screen }
+    },
+  }
+})
+
 vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/improvement-track')>()),
   appendImprovement: vi.fn(),

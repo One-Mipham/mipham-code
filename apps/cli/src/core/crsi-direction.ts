@@ -38,8 +38,10 @@ export type DirectionEndReason = 'explicit' | 'rejection-limit' | 'attempt-limit
  * - `realized-unused`：改动落地并测量了，但没有带来可分辨的逐题收益
  * - `realized-harmful`：改动落地且造成伤害（regressed / 弄坏题 / 方向闸）
  * - `instrument`：量具故障（不可测 / 不确定 / 截断未减 / 空模型闸失败）
+ * - `screened`：评估级联预筛未通过（全部预筛题无可判分输出）⇒ 全量测量跳过、无 verdict
  */
-export type AttemptDiagnosis = 'unrealized' | 'realized-unused' | 'realized-harmful' | 'instrument'
+export type AttemptDiagnosis =
+  'unrealized' | 'realized-unused' | 'realized-harmful' | 'instrument' | 'screened'
 
 export interface DirectionAttempt {
   /** 关联的测量记录 id 或提议级 id（`proposal:<sha1>`）。 */

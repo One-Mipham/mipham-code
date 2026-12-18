@@ -2584,3 +2584,32 @@ describe('taskEvidence 持久化', () => {
     expect('taskEvidence' in noEv).toBe(false)
   })
 })
+
+describe('评估级联出处持久化', () => {
+  it('带预筛元数据 ⇒ 写进报告；缺席 ⇒ 三个键都不存在（不补 0）', () => {
+    const withScreen = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60] },
+      ['f.md'],
+      undefined,
+      { screenSeed: 0, screenTaskIds: ['t1', 't2'], screenTokens: 20 },
+    )
+    expect(withScreen.screenSeed).toBe(0)
+    expect(withScreen.screenTaskIds).toEqual(['t1', 't2'])
+    expect(withScreen.screenTokens).toBe(20)
+    const noTokens = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60] },
+      ['f.md'],
+      undefined,
+      { screenSeed: 0, screenTaskIds: ['t1', 't2'] },
+    )
+    expect(noTokens.screenTaskIds).toEqual(['t1', 't2'])
+    expect('screenTokens' in noTokens).toBe(false)
+    const noScreen = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60] },
+      ['f.md'],
+    )
+    expect('screenSeed' in noScreen).toBe(false)
+    expect('screenTaskIds' in noScreen).toBe(false)
+    expect('screenTokens' in noScreen).toBe(false)
+  })
+})

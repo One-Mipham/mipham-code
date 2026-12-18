@@ -110,6 +110,14 @@ import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
 import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
 import { auditBatteryHealth, renderBatteryHealthReport } from '../core/crsi-battery-health'
 import {
+  appendCascadeSkip,
+  createCascadeSkipRecord,
+  formatCascadeSkipLine,
+  measureSkillDeltaCascaded,
+  readCascadeSkips,
+  renderCascadeReport,
+} from '../core/crsi-cascade'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -137,7 +145,6 @@ import {
 import { listRewardFns } from '../core/reward-fn'
 import {
   runTaskPerformance,
-  measureSkillDeltaRepeated,
   stripCodeFences,
   loadPerformanceTasks,
   performanceBatteryDigest,
@@ -1485,6 +1492,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 电池健康审计（RSI-Exam / EnvOpt，只读）：饱和 / 恒败 / 可变 / 零观察迭代 ──
   lines.push(renderBatteryHealthReport(auditBatteryHealth(loadPerformanceTasks(), records)))
 
+  // ── 评估级联（AlphaEvolve / DGM，只读）：预筛通过/跳过与预筛 token ──
+  lines.push(renderCascadeReport(records, readCascadeSkips()))
+
   // ── 停滞提示（origin 轴）：只读，不改判定，也不替人选方向 ──
   const stall = detectOriginStall(decisions, records)
   if (stall) {
@@ -1848,8 +1858,20 @@ async function measureModification(
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
   setPendingProbation(null)
   try {
-    const sample = await measureSkillDeltaRepeated(llm, params)
-    if (sample) {
+    const outcome = await measureSkillDeltaCascaded(llm, params)
+    if (outcome.kind === 'screened') {
+      // 预筛未通过：全量测量跳过，无 verdict（measure-only）—— 记跳过台账 + 回执明说。
+      const skip = createCascadeSkipRecord({
+        screen: outcome.screen,
+        filePath: params.filePath,
+        description: params.description,
+        origin: params.origin,
+      })
+      if (skip) appendCascadeSkip(skip)
+      improvementLine = `\n${formatCascadeSkipLine(outcome.screen) ?? ''}`
+    }
+    if (outcome.kind === 'measured') {
+      const { sample, screen } = outcome
       // 试用期基线 = 合并后的那一臂（postScores）。窗口问的是「合并后会不会回落」，
       // 不是「这次改动涨了多少」。没有测量就不开窗（不让旧基线挂到新合并上）。
       const model = measurementModel(ctx)
@@ -1878,6 +1900,10 @@ async function measureModification(
         origin: params.origin,
         ...lineage,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
+        // 评估级联出处：预筛已通过才跑到这里；预筛样本不复用，token 单独记。
+        screenSeed: screen.seed,
+        screenTaskIds: screen.taskIds,
+        ...(screen.tokensUsed !== undefined ? { screenTokens: screen.tokensUsed } : {}),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
       setPendingVerdict(report.verdict, pendingCounts(report))
@@ -2569,13 +2595,27 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     // 成本：每次提案多 10 次 LLM 调用（k=5 × 前/后两臂，同手工路径 :867 的注释）。
     let predictionLine = ''
     let attemptRecorded = false
+    let screenSkipped = false
     try {
-      const sample = await measureSkillDeltaRepeated(llm, {
+      const outcome = await measureSkillDeltaCascaded(llm, {
         filePath: proposal.filePath,
         originalContent: proposal.originalContent,
         newContent: proposal.newContent,
       })
-      if (sample) {
+      if (outcome.kind === 'screened') {
+        // 预筛未通过：全量测量跳过，无 verdict；落跳过台账（skipped=true），方向诊断记 screened。
+        const skip = createCascadeSkipRecord({
+          screen: outcome.screen,
+          filePath: proposal.filePath,
+          description: proposal.description,
+          origin: 'prose',
+        })
+        if (skip) appendCascadeSkip(skip)
+        predictionLine = `\n${formatCascadeSkipLine(outcome.screen) ?? ''}`
+        screenSkipped = true
+      }
+      if (outcome.kind === 'measured') {
+        const { sample, screen } = outcome
         const report = buildImprovementReport(
           sample,
           [proposal.filePath],
@@ -2595,6 +2635,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
             expectedFixes: proposal.expectedFixes,
             ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
+            // 评估级联出处：预筛已通过才跑到这里；预筛样本不复用，token 单独记。
+            screenSeed: screen.seed,
+            screenTaskIds: screen.taskIds,
+            ...(screen.tokensUsed !== undefined ? { screenTokens: screen.tokensUsed } : {}),
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -2658,7 +2702,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       try {
         const updated = recordDirectionAttempt(currentDirection.id, {
           proposalId: proposalDecisionId(proposal.filePath, proposal.newContent),
-          diagnosis: 'instrument',
+          diagnosis: screenSkipped ? 'screened' : 'instrument',
         })
         if (updated) currentDirection = updated
       } catch {

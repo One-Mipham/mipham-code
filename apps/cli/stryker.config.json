@@ -9,6 +9,7 @@
     "src/core/crsi-activation.ts",
     "src/core/crsi-arms.ts",
     "src/core/crsi-battery-health.ts",
+    "src/core/crsi-cascade.ts",
     "src/core/crsi-archive.ts",
     "src/core/crsi-direction.ts",
     "src/core/crsi-generalization.ts",

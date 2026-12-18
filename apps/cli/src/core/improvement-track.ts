@@ -155,6 +155,15 @@ export interface ImprovementReport {
    * 缺席 = 旧记录 / 非 prompt 产出路径（手工等）—— 不冒充任何版本。
    */
   promptVersion?: string
+  /**
+   * 评估级联（AlphaEvolve / DGM）：全量测量前预筛的采样序号（固定 0）。
+   * 缺席 = 未走级联 / 旧记录（不当作预筛通过）。只记录、不进任何判定。
+   */
+  screenSeed?: number
+  /** 评估级联：预筛用到的 gate 题 id（固定子集）。缺席语义同 screenSeed。 */
+  screenTaskIds?: string[]
+  /** 评估级联：预筛消耗的 token；缺席 = provider 未报 usage / 未走级联（不补 0）。只记录。 */
+  screenTokens?: number
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -245,6 +254,12 @@ export interface ImprovementContext {
   baseContentHash?: string
   candidateContentHash?: string
   promptVersion?: string
+  /** 评估级联：预筛采样序号（固定 0）。 */
+  screenSeed?: number
+  /** 评估级联：预筛用到的 gate 题 id。 */
+  screenTaskIds?: string[]
+  /** 评估级联：预筛消耗的 token（provider 报了才有）。 */
+  screenTokens?: number
 }
 
 export function buildImprovementReport(
@@ -317,6 +332,10 @@ export function buildImprovementReport(
       ? { candidateContentHash: context.candidateContentHash }
       : {}),
     ...(context?.promptVersion ? { promptVersion: context.promptVersion } : {}),
+    // 评估级联出处：各自独立；缺席 = 未走级联 / 旧记录，不补 0、不当作预筛通过。
+    ...(context?.screenSeed !== undefined ? { screenSeed: context.screenSeed } : {}),
+    ...(context?.screenTaskIds !== undefined ? { screenTaskIds: context.screenTaskIds } : {}),
+    ...(context?.screenTokens !== undefined ? { screenTokens: context.screenTokens } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
