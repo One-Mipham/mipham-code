@@ -16,6 +16,8 @@ import {
   selectResidentLessons,
   loadAlwaysOnLessonsBlock,
   formatNetChange,
+  boundGeneralizationPlan,
+  GENERALIZATION_PLAN_MAX_CHARS,
   type CrsiSignal,
 } from '../../src/core/crsi-producer'
 
@@ -383,7 +385,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.9.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.10.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -739,5 +741,117 @@ describe('proposal-side token capture (S1-4)', () => {
     const llm = usageStageLlm(['# Body\n'], [{ input: 1, output: 1 }])
     const pred = await generateProseContent(SIGNAL, llm, 'f.md', 'old', '', EMPTY_TARGET)
     expect(pred).toEqual({ body: '# Body' })
+  })
+})
+
+describe('S1-7 泛化声明（generalizationPlan）', () => {
+  const CONTEXT = { simBlock: '', taskIds: ['perf-a'] }
+
+  it('提示词 v1.10.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      CONTEXT,
+    )
+    expect(seen[0]).toContain('producer-prose-generate v1.10.0')
+    expect(seen[0]).toContain('"generalizationPlan"')
+    expect(seen[0]).toContain('泛化声明')
+    expect(seen[0]).toContain('留出/重复检查计划')
+    expect(seen[0]).toContain('与 expectedFixes 一致')
+    expect(seen[0]).toContain('拒绝或回退的规则')
+  })
+
+  it('没有任务清单时也要求泛化声明，且不出现 expectedFixes 字样', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).toContain('"generalizationPlan"')
+    expect(seen[0]).toContain('预期改善的行为')
+    expect(seen[0]).not.toContain('expectedFixes')
+  })
+
+  it('解析：接受字符串并 trim；空串 / 非字符串 / 缺失 ⇒ 不写键', () => {
+    const r = parseProsePrediction(
+      '{"expectedDelta": 5, "generalizationPlan": "  先留出复验，再决定是否拒绝  "}\n\n# Body\n',
+    )
+    expect(r.generalizationPlan).toBe('先留出复验，再决定是否拒绝')
+    expect(
+      'generalizationPlan' in
+        parseProsePrediction('{"expectedDelta": 5, "generalizationPlan": "   "}\n# B\n'),
+    ).toBe(false)
+    expect(
+      'generalizationPlan' in
+        parseProsePrediction('{"expectedDelta": 5, "generalizationPlan": 7}\n# B\n'),
+    ).toBe(false)
+    expect('generalizationPlan' in parseProsePrediction('{"expectedDelta": 5}\n# B\n')).toBe(false)
+  })
+
+  it('解析：超长泛化声明有界截断并标出原长', () => {
+    const long = 'x'.repeat(GENERALIZATION_PLAN_MAX_CHARS + 25)
+    const r = parseProsePrediction(`{"expectedDelta": 5, "generalizationPlan": "${long}"}\n# B\n`)
+    expect(r.generalizationPlan).toBe(boundGeneralizationPlan(long))
+    expect(r.generalizationPlan).toContain('截断，原长')
+    expect(r.generalizationPlan!.length).toBeLessThan(long.length)
+  })
+
+  it('没有任务清单时 generalizationPlan 仍保留（与 expectedFixes 过滤互不影响）', async () => {
+    const seen: string[] = []
+    const r = await generateProseContent(
+      SIGNAL,
+      capturingLlm(
+        seen,
+        '{"expectedDelta": 5, "generalizationPlan": "留出计划", "expectedFixes": ["perf-a"]}\n# Body\n',
+      ),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(r!.generalizationPlan).toBe('留出计划')
+    expect('expectedFixes' in r!).toBe(false)
+  })
+
+  it('过滤 expectedFixes 时 generalizationPlan 不丢', async () => {
+    const seen: string[] = []
+    const r = await generateProseContent(
+      SIGNAL,
+      capturingLlm(
+        seen,
+        '{"expectedDelta": 5, "generalizationPlan": "留出计划", "expectedFixes": ["perf-a", "perf-幻觉"]}\n# Body\n',
+      ),
+      'f.md',
+      'old',
+      '',
+      CONTEXT,
+    )
+    expect(r!.expectedFixes).toEqual(['perf-a'])
+    expect(r!.generalizationPlan).toBe('留出计划')
+  })
+
+  it('produceProseProposal 把泛化声明带到提议结果', async () => {
+    const llm = twoStageLlm(
+      SKILL_FILES[0]!,
+      '{"expectedDelta": 5, "generalizationPlan": "只认留出复验后的增益"}\n---\nname: memory\n---\n\n# New body\n',
+    )
+    const result = await produceProseProposal(
+      SIGNAL,
+      llm,
+      SKILL_FILES,
+      (p) => (p === SKILL_FILES[0] ? 'OLD-CONTENT' : ''),
+      '',
+      () => EMPTY_TARGET,
+    )
+    expect(result!.generalizationPlan).toBe('只认留出复验后的增益')
+    expect(result!.newContent).not.toContain('generalizationPlan')
   })
 })

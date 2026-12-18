@@ -788,7 +788,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.9.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.10.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -849,10 +849,11 @@ function buildGenerateProsePrompt(
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',
     taskIds.length > 0
-      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "expectedFixes": ["<题 id>"]}'
-      : '{"expectedDelta": <number 或 null>, "risk": "<字符串>"}',
+      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "expectedFixes": ["<题 id>"]}'
+      : '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>"}',
     '- expectedDelta 是预期该 skill 的任务表现提升**点数**（可正可负；无法预测写 null）。',
     '- risk 是这次改动可能在哪方面变差（一句话）。',
+    `- generalizationPlan 是必写的泛化声明（只记录、不进任何判定）：(i) 留出/重复检查计划（如何确认改进不只在当前选材池上成立）；(ii) ${taskIds.length > 0 ? '预期修好的题（与 expectedFixes 一致）' : '预期改善的行为'}；(iii) 若增益只在可见/选择池出现、留出未复现就拒绝或回退的规则。`,
     ...(taskIds.length > 0
       ? ['- expectedFixes 是你预测这次改动会**修好**的题 id 列表（从上面清单里选；没把握写 []）。']
       : []),
@@ -886,12 +887,23 @@ export type ProseTargetContextProvider = (
   originalContent: string,
 ) => ProseTargetContext
 
+/** 泛化声明写侧上限：超出显式截断，不静默丢（S1-7）。 */
+export const GENERALIZATION_PLAN_MAX_CHARS = 500
+
+export function boundGeneralizationPlan(plan: string): string {
+  const trimmed = plan.trim()
+  if (trimmed.length <= GENERALIZATION_PLAN_MAX_CHARS) return trimmed
+  return `${trimmed.slice(0, GENERALIZATION_PLAN_MAX_CHARS)}…（截断，原长 ${trimmed.length} 字符）`
+}
+
 export interface ProsePrediction {
   body: string
   /** ε：事前写下的预期提升点数。缺席 = 模型没预测（含显式写 null）。 */
   expectedEffect?: number
   /** R：风险声明。缺席 = 未声明。 */
   risk?: string
+  /** S1-7 泛化声明（留出/重复检查计划 + 预期修好 + 仅可见增益拒绝规则）；缺席 = 模型没写。 */
+  generalizationPlan?: string
   /**
    * P4：事前预测会被修好的题 id。缺席 = 没预测；空数组 = 预测「一题都不会修好」。
    * 已按目标 skill 的已知 id **fail-closed 过滤**（编造的 id 进不来）。
@@ -970,11 +982,21 @@ export function parseProsePrediction(raw: string): ProsePrediction {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return { body: stripped }
   }
-  const rec = parsed as { expectedDelta?: unknown; risk?: unknown; expectedFixes?: unknown }
+  const rec = parsed as {
+    expectedDelta?: unknown
+    risk?: unknown
+    generalizationPlan?: unknown
+    expectedFixes?: unknown
+  }
   if (!('expectedDelta' in rec)) return { body: stripped } // 不带 ε 的 JSON 不吃
 
   const expectedEffect = typeof rec.expectedDelta === 'number' ? rec.expectedDelta : undefined
   const risk = typeof rec.risk === 'string' ? rec.risk : undefined
+  const rawPlan =
+    typeof rec.generalizationPlan === 'string'
+      ? boundGeneralizationPlan(rec.generalizationPlan)
+      : ''
+  const generalizationPlan = rawPlan.length > 0 ? rawPlan : undefined
   // P4：只收字符串项。**不在这里校验 id 是否存在** —— 那是 generateProseContent 的事，
   // 因为它才知道目标 skill 的题清单（解析器不该依赖调用方数据）。
   const expectedFixes = Array.isArray(rec.expectedFixes)
@@ -990,6 +1012,7 @@ export function parseProsePrediction(raw: string): ProsePrediction {
     body,
     ...(expectedEffect !== undefined ? { expectedEffect } : {}),
     ...(risk !== undefined ? { risk } : {}),
+    ...(generalizationPlan !== undefined ? { generalizationPlan } : {}),
     ...(expectedFixes !== undefined ? { expectedFixes } : {}),
   }
 }
@@ -1015,6 +1038,9 @@ async function generateProseContentResult(
     const answer: ProsePrediction = { body: parsed.body }
     if (parsed.expectedEffect !== undefined) answer.expectedEffect = parsed.expectedEffect
     if (parsed.risk !== undefined) answer.risk = parsed.risk
+    if (parsed.generalizationPlan !== undefined) {
+      answer.generalizationPlan = parsed.generalizationPlan
+    }
     return wrap(answer)
   }
   if (parsed.expectedFixes === undefined) return wrap(parsed)
@@ -1055,6 +1081,8 @@ export interface ProseProposalResult {
   expectedEffect?: number
   /** R：风险声明。 */
   risk?: string
+  /** S1-7 泛化声明（有界文本）；缺席 = 模型没写。只记录、不进闸门。 */
+  generalizationPlan?: string
   /** P4：事前预测会被修好的题 id（已按目标 skill 的题清单过滤）。 */
   expectedFixes?: string[]
   /**
@@ -1119,6 +1147,9 @@ export async function produceProseProposal(
       ? { expectedEffect: prediction.expectedEffect }
       : {}),
     ...(prediction.risk !== undefined ? { risk: prediction.risk } : {}),
+    ...(prediction.generalizationPlan !== undefined
+      ? { generalizationPlan: prediction.generalizationPlan }
+      : {}),
     ...(prediction.expectedFixes !== undefined ? { expectedFixes: prediction.expectedFixes } : {}),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
   }

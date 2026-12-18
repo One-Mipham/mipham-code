@@ -66,6 +66,8 @@ export interface CrsiProposal {
   expectedEffect?: number
   /** R：风险声明（这次改动可能在哪方面变差）。缺席 = 未声明。 */
   risk?: string
+  /** 泛化声明（S1-7，有界文本）；缺席 = 未提供。只记录、不进闸门。 */
+  generalizationPlan?: string
   /**
    * 声明这是一次**合并型**提案（整合已有内容，而非新增）。
    * 只有它为 true 时 `validateMergeConvergence` 才开火 —— 学习本身就是增长，
@@ -122,12 +124,19 @@ export interface PendingDecisionTarget {
   candidateContentHash?: string
   /** 提案侧生成 token（S1-4）；缺席 = 未测得，0 = 无 LLM 调用的模板/手工路径。 */
   proposalTokens?: number
+  /** 泛化声明（S1-7，有界文本）；缺席 = 非 prose / 模型没写。只记录、不进闸门。 */
+  generalizationPlan?: string
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
 
 export function setPendingDecisionTarget(target: PendingDecisionTarget | null): void {
   pendingDecisionTarget = target
+}
+
+/** 当前待批准/拒绝的决定目标（批准回执读泛化声明用）；无 ⇒ null。 */
+export function getPendingDecisionTarget(): PendingDecisionTarget | null {
+  return pendingDecisionTarget
 }
 
 /** 当前待批准修改的内容（批准回执做只读启发式用）；无待批准修改 ⇒ null。 */
@@ -188,6 +197,7 @@ function recordGateDecision(
       : {}),
     candidateContentHash: contentHash(proposal.newContent),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
+    ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
     ...(evalQueries !== undefined ? { evalQueries } : {}),
     timestamp: new Date().toISOString(),
   }
@@ -484,6 +494,7 @@ export function approvePending(): {
           ? { candidateContentHash: target.candidateContentHash }
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+        ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })
@@ -558,6 +569,7 @@ export function rejectPending(reason?: string): {
           ? { candidateContentHash: target.candidateContentHash }
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+        ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })

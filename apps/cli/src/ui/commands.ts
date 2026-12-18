@@ -39,6 +39,7 @@ import {
   setPendingDecisionTarget,
   proposalDecisionId,
   getPendingModification,
+  getPendingDecisionTarget,
 } from '../core/crsi-modify'
 import {
   diagnoseAttempt,
@@ -2148,6 +2149,12 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const prescriptionLine = pendingMod
       ? formatPrescriptionDeltaHeuristic(pendingMod.originalContent, pendingMod.newContent)
       : null
+    // S1-7 泛化声明：prose 产出时要求写下的留出/拒绝计划，在人类真正做决定时呈现。
+    // 只展示、不进闸门；必须在 approvePending() 清空 pending target 之前读取。
+    const generalizationPlan = getPendingDecisionTarget()?.generalizationPlan
+    const generalizationLine = generalizationPlan
+      ? `\n📋 泛化声明（未验证，只记录）: ${generalizationPlan}`
+      : ''
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -2176,6 +2183,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (selectionReuse ? `\n${selectionReuse}` : '') +
         (composition ? `\n${composition}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
+        (generalizationLine ?? '') +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
     }
   }
@@ -2741,6 +2749,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         newContent: proposal.newContent,
         originalContent: proposal.originalContent,
         blastRadius: [proposal.filePath],
+        ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
       },
       undefined,
       {
@@ -2785,6 +2794,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       directionId: currentDirection.id,
       ...proseLineage,
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
+      ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
@@ -2877,6 +2887,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...proseLineage,
           ...(proposal.proposalTokens !== undefined
             ? { proposalTokens: proposal.proposalTokens }
+            : {}),
+          ...(proposal.generalizationPlan
+            ? { generalizationPlan: proposal.generalizationPlan }
             : {}),
         })
         if (report.predictionHit !== undefined) {

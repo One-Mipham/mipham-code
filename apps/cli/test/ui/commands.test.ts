@@ -1623,6 +1623,7 @@ const h = vi.hoisted(() => ({
   prefilterProposal: vi.fn(() => ({ pass: true, reasons: [] })),
   setPendingDecisionTarget: vi.fn(),
   getPendingModification: vi.fn((): unknown => null),
+  getPendingDecisionTarget: vi.fn((): unknown => null),
   produceCrsiProposal: vi.fn(),
   produceCrossoverProposal: vi.fn(),
   produceRuleProposal: vi.fn(),
@@ -1675,6 +1676,7 @@ vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
     runCrsiModification: h.runCrsiModification,
     setPendingDecisionTarget: h.setPendingDecisionTarget,
     getPendingModification: h.getPendingModification,
+    getPendingDecisionTarget: h.getPendingDecisionTarget,
     // 默认走真身（既有 --approve 用例靠「没有待批准沙箱」的真空回执驱动）；
     // 只有显式安排了返回值的用例才被代理，好让成功分支的附注可测。
     approvePending: () =>
@@ -1850,6 +1852,7 @@ beforeEach(() => {
   h.setPendingVerdict.mockReturnValue(undefined)
   h.getPendingMeasurement.mockReturnValue(null)
   h.getPendingModification.mockReturnValue(null)
+  h.getPendingDecisionTarget.mockReturnValue(null)
 })
 
 describe('/crsi propose --prose 把 ε 送进判定侧', () => {
@@ -2141,7 +2144,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.9.0')
+      expect(record.promptVersion).toBe('1.10.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -3833,6 +3836,31 @@ describe('/crsi modify --approve 的方向性闸', () => {
     expect(result.content).not.toContain('成本-收益')
   })
 
+  it('批准回执展示泛化声明（只记录、不进闸门）', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.getPendingDecisionTarget.mockReturnValue({
+      id: 'proposal:gen',
+      generalizationPlan: '先留出复验；仅可见增益即拒绝',
+    })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    try {
+      const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+      expect(result.content).toContain(
+        '📋 泛化声明（未验证，只记录）: 先留出复验；仅可见增益即拒绝',
+      )
+      expect(result.content).not.toContain('禁止固化')
+    } finally {
+      h.getPendingDecisionTarget.mockReturnValue(null)
+    }
+  })
+
+  it('没有泛化声明时批准回执不打该行（缺席 ≠ 空声明）', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('泛化声明')
+  })
+
   it('批准回执带算力归因（只展示，不参与放行判断）', async () => {
     h.getPendingMeasurement.mockReturnValue({
       verdict: 'improved',
@@ -5412,5 +5440,37 @@ describe('/crsi propose --prose 记录 clauseEffect', () => {
     expect(record.clauseEffect!.postWrongSeen).toBeCloseTo(0.1)
     expect(record.clauseEffect!.wrongSeenDelta).toBeCloseTo(-0.1)
     expect(record.clauseEffect!.benefit).toBe('benefited')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi propose --prose —— 泛化声明带到待决定目标（S1-7）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi propose --prose 的泛化声明', () => {
+  it('proposal.generalizationPlan 进入 setPendingDecisionTarget（测量后覆盖的目标也带）', async () => {
+    h.setPendingDecisionTarget.mockClear()
+    h.produceProseProposal.mockResolvedValue({
+      ...PROSE_PROPOSAL,
+      generalizationPlan: '留出复验；仅可见增益即拒绝',
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const calls = h.setPendingDecisionTarget.mock.calls.map((c) => c[0]) as Array<{
+      id: string
+      generalizationPlan?: string
+    }>
+    expect(calls.length).toBeGreaterThanOrEqual(2)
+    expect(calls[0]!.generalizationPlan).toBe('留出复验；仅可见增益即拒绝')
+    expect(calls.at(-1)!.generalizationPlan).toBe('留出复验；仅可见增益即拒绝')
+    expect(calls.at(-1)!.id).not.toBe(calls[0]!.id)
+  })
+
+  it('proposal 没有泛化声明时目标不写该键', async () => {
+    h.setPendingDecisionTarget.mockClear()
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const calls = h.setPendingDecisionTarget.mock.calls.map((c) => c[0]) as Array<
+      Record<string, unknown>
+    >
+    for (const c of calls) expect('generalizationPlan' in c).toBe(false)
   })
 })

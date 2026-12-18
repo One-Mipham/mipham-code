@@ -12,6 +12,7 @@ import {
   hasPending,
   setPendingDecisionTarget,
   setPendingProbation,
+  getPendingDecisionTarget,
 } from '../../src/core/crsi-modify'
 import {
   getPendingVerdict,
@@ -1022,5 +1023,80 @@ describe('决定台账的来源（origin）', () => {
     const prob = readProbations().find((p) => p.proposalId === 'proposal:audit-probation')!
     expect(prob.commitHash).toBe(dec.commitHash)
     expect(prob.skillName).toBe('safe-coding')
+  })
+})
+
+describe('S1-7 泛化声明进决定记录', () => {
+  async function openPending(tag: string) {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: tag,
+        filePath: WORKTREE_FILE,
+        newContent: `${tag}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(hasPending()).toBe(true)
+  }
+
+  it('批准与拒绝都把泛化声明写入决定记录（只记录、不进闸门）', async () => {
+    await openPending('gen-approve')
+    setPendingDecisionTarget({
+      id: 'proposal:gen-approve',
+      filePath: WORKTREE_FILE,
+      generalizationPlan: '留出复验后再决定；仅可见增益即拒绝',
+    })
+    expect(getPendingDecisionTarget()?.generalizationPlan).toBe(
+      '留出复验后再决定；仅可见增益即拒绝',
+    )
+    expect(approvePending().success).toBe(true)
+    expect(getPendingDecisionTarget()).toBeNull()
+
+    const approved = readDecisions().find((d) => d.id === 'proposal:gen-approve')!
+    expect(approved.generalizationPlan).toBe('留出复验后再决定；仅可见增益即拒绝')
+
+    await openPending('gen-reject')
+    setPendingDecisionTarget({
+      id: 'proposal:gen-reject',
+      filePath: WORKTREE_FILE,
+      generalizationPlan: '重复检查计划',
+    })
+    expect(rejectPending('不需要').success).toBe(true)
+    const rejected = readDecisions().find((d) => d.id === 'proposal:gen-reject')!
+    expect(rejected.generalizationPlan).toBe('重复检查计划')
+  })
+
+  it('闸门拒绝的决定同样记录提案携带的泛化声明', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      {
+        description: 'gate-gen',
+        filePath: WORKTREE_FILE,
+        newContent: 'gate-gen\n',
+        blastRadius: [],
+        generalizationPlan: '只有留出复验才算数',
+      },
+      sandbox,
+    )
+    expect(result.phase).toBe('failed')
+    const dec = readDecisions().at(-1)!
+    expect(dec.source).toBe('gate')
+    expect(dec.generalizationPlan).toBe('只有留出复验才算数')
+  })
+
+  it('目标没有泛化声明时不写该键（缺席 ≠ 空串）', async () => {
+    await openPending('gen-absent')
+    setPendingDecisionTarget({ id: 'proposal:gen-absent', filePath: WORKTREE_FILE })
+    expect(approvePending().success).toBe(true)
+    const dec = readDecisions().find((d) => d.id === 'proposal:gen-absent')!
+    expect('generalizationPlan' in dec).toBe(false)
   })
 })

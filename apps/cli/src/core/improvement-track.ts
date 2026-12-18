@@ -260,6 +260,12 @@ export interface CrsiDecision {
    * 只记录、不进任何判定。
    */
   evalQueries?: number
+  /**
+   * 泛化声明（S1-7）：prose 产出时要求模型写下的留出/重复检查计划、预期修好与
+   * 「仅可见增益即拒绝」规则（有界文本）。缺席 = 非 prose / 模型没写 / 旧记录
+   * （未测得，不当作没有泛化计划）。只记录、不进任何判定或闸门。
+   */
+  generalizationPlan?: string
   timestamp: string
 }
 
