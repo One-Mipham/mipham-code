@@ -3,6 +3,16 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.82 (2026-12-18)
+
+- Version sync with Mipham Code CLI 0.85.82
+- Added: read-only CRSI stats views (proposal funnel, exposure accounting, audit chain, negative results, clause effect, target ledger, failure map, simplicity, UCB arms, Pareto, evidence freshness, battery health, recursion evidence, generalization gap).
+- Added: prose proposer context and declarations (failure traces, direction block, failure mechanism map, peer memory, generalization plan, contrast tasks / mechanism checks), prompt v1.13.0.
+- Added: prose direction ledger and archive lineage (parentId / content hashes, stepping-stone hints, weights); one-shot `/crsi modify --fresh` confirmation; token efficiency readout.
+- Added: evaluation cascade pre-screen, per-arm instrument identity guard, judge crash/timeout taxonomy (judge/2), lesson ablation handoff, prescriptive-load audit and model tier metadata.
+- Added: inbox distinct-incident evidence and retirement stepping-stone hints.
+- Fixed: judge infrastructure failures are recorded as unmeasured instead of wrong; timeouts remain content failures with a separate count; telemetry rate-limit tests are timing independent.
+
 ## 0.85.81 (2026-12-17)
 
 - Version sync with Mipham Code CLI 0.85.81

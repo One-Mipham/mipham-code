@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.82] — 2026-12-18
+
+### Added
+
+- **CRSI 只读诊断视图** — `/crsi stats` 新增提案漏斗与端到端成本、sealed/ood 暴露与查询记账、机制审计链、负结果登记与自适应停止提示、技能散文激活/如实用法、目标条件台账（planned → accepted → measured）、失败机制地图、简化读数、策略臂 UCB、多指标 Pareto 前沿、证据新鲜度、电池健康审计、B0–L5 递归证据表与泛化落差台账；均只展示、不进判定或闸门。
+- **prose 提议上下文与声明** — 注入失败轨迹摘录、有界方向块、失败机制地图、同伴记忆基线摘要与证据纪律；首行 JSON 必写 `generalizationPlan`，可选声明 `contrastTaskIds` / `mechanismChecks` 并按逐题读数只读评估；生成提示词升至 v1.13.0。
+- **prose 方向、谱系与只读档案** — 方向台账保留失败诊断与尝试；`/crsi propose --continue` 与 `/crsi direction` 管理方向；记录带 `parentId` / 内容哈希，`/crsi stats` 增只读 Archive（最佳分支、踏脚石提示、权重建议）。
+- **一次性新鲜确认** — `/crsi modify --fresh` 对正向但落在噪声内的 inconclusive 初始测量重测一批，两批同时保留并展示；初始 verdict 仍是待批准闸门依据。
+- **token 效率读数** — 按两臂 tokens ÷ 已解决题次展示；缺数据按未测得/null；共同输出 token 上限分数明说未测得，并报截断题次。
+- **评估级联与仪器守卫** — 全量测量前先跑廉价预筛（跳过无裁定、单独落账）；各臂模型身份不一致时测量作废；判题器崩溃/超时分类（`JUDGE_VERSION` judge/2）。
+- **Freehand 消融与审计** — `/crsi handoff --ablate-lessons` 做 lessons-on-vs-off 配对消融；预设负担只读审计与批准回执启发式；模型档位进 SIM 设置轴。
+- **收件箱独立事故与泛化** — 信号记录独立事故数 `distinctTasks`；prose 泛化声明透传到决定台账；泛化落差台账只读记录可见与留出增益差。
+- **退休踏脚石旁证** — 近期无收益候选若被后续 improved 沿 parentId 链或 problemKey 继承，附「可能为踏脚石，仅提示」，仍只列不删。
+
+### Fixed
+
+- **判题器基础设施故障不再计为答错** — 临时目录/写文件失败、spawn 错误、无退出码被信号杀与 shell 127 not found 记未测并带 `judgeError`；超时仍按内容失败计为 `wrong` 并单列 `judgeTimeout`。
+- **遥测测试时序抖动** — 限流测试固定未来锚点，避免慢速 CI 上令牌桶补充导致偶发失败。
+
+### Tests
+
+- 套件 6,819 → 7,230（7,225 passed + 5 skipped / 538 文件）；新增确定性仪器攻击契约测试与收件箱/声明/台账/回执等覆盖。
+
 ## [0.85.81] — 2026-12-17
 
 ### Fixed
