@@ -351,7 +351,10 @@ describe('the live collector', () => {
 
     it('sheds with 503 when the bucket is empty, and counts it', async () => {
       const ip = '203.0.113.99'
-      const now = Date.now()
+      // Anchor the drained bucket's `last` in the future so the 20/sec refill
+      // (1 token per 50ms) cannot admit a request if the test stalls on CI
+      // between draining and asserting. This tests bucket keying, not timing.
+      const now = Date.now() + 60_000
       for (let i = 0; i < 500; i++) collector.limiter.take(ip, now)
 
       const result = await post(port, JSON.stringify(sessionEvent()), { 'x-real-ip': ip })
@@ -386,7 +389,9 @@ describe('the live collector', () => {
 
     it('keys the bucket on X-Real-IP and ignores a client-supplied X-Forwarded-For', async () => {
       const drained = '203.0.113.101'
-      const now = Date.now()
+      // Same future anchor as the previous test: without it, >50ms between the
+      // drain and the forged-header request refills one token and yields 204.
+      const now = Date.now() + 60_000
       for (let i = 0; i < 500; i++) collector.limiter.take(drained, now)
 
       // `rawRequest`, not `post`: a shed response is sent without reading the
