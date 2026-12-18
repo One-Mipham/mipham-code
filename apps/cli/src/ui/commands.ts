@@ -157,6 +157,7 @@ import {
   renderFailureMapReport,
 } from '../core/crsi-failure-map'
 import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
+import { computePeerMemory, renderPeerMemoryBlock } from '../core/crsi-peer-memory'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -2755,6 +2756,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             lessons: lessonsForMap,
           }),
         )
+        const peerMemoryBlock = skill
+          ? renderPeerMemoryBlock(
+              computePeerMemory(
+                improvements,
+                skill,
+                loadPerformanceTasks().filter((t) => t.skill === skill),
+              ),
+            )
+          : ''
         return {
           simBlock: renderSimBlock(
             improvements,
@@ -2782,6 +2792,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...(failureTracesBlock ? { failureTracesBlock } : {}),
           // N1：失败机制地图块；缺席/空串都不占提示词行。
           ...(failureMapBlock ? { failureMapBlock } : {}),
+          // A5：同伴记忆块；无逐题读数时不占提示词行。
+          ...(peerMemoryBlock ? { peerMemoryBlock } : {}),
         }
       },
     )

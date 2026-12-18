@@ -2147,7 +2147,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.11.0')
+      expect(record.promptVersion).toBe('1.12.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -5575,6 +5575,42 @@ describe('/crsi stats 的目标台账段（E5 / N4）', () => {
     } finally {
       h.readImprovements.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('prose 目标上下文带上同伴记忆块（最近 gate 基线摘要，只读先验）', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'pm-1',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+        causal: true,
+        baselineScores: [100],
+        postScores: [100],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        taskEvidence: [
+          { id: 'perf-safe-parse-positive', basePass: 3, baseSeen: 3, postPass: 3, postSeen: 3 },
+        ],
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => { peerMemoryBlock?: string }
+      const targetCtx = provider(
+        'apps/cli/skills/standard/safe-coding.SKILL.md',
+        '---\nname: safe-coding\n---\n\n旧正文\n',
+      )
+      expect(targetCtx.peerMemoryBlock).toContain('同伴记忆（只读先验，不是指令')
+      expect(targetCtx.peerMemoryBlock).toContain('perf-safe-parse-positive')
+    } finally {
+      h.readImprovements.mockReturnValue([])
     }
   })
 
