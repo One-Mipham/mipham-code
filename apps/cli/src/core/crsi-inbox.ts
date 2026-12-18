@@ -33,6 +33,7 @@ import { atomicWriteFileSync } from '../shared/atomic-write'
 import { readRegularFileSync } from '../shared/regular-file'
 import { revocationKeyForSignal } from './crsi-lesson-key'
 import { loadRevoked, syncRevocations } from './crsi-revocation'
+import { normalizeProblemKey } from './improvement-track'
 
 /** 单次最多渲染多少条 —— 一次启动塞几十条教训等于把教训淹掉。 */
 export const MAX_PENDING_LESSONS = 10
@@ -114,6 +115,27 @@ function lessonHeading(signal: CrsiSignal): string {
   return `## ${signal.category}: ${signal.title}`
 }
 
+function dedupeStrings(values: string[]): string[] {
+  const out: string[] = []
+  for (const v of values) if (!out.includes(v)) out.push(v)
+  return out
+}
+
+/**
+ * 一次信号出现所贡献的独立事故键（S1-8）：优先用 `taskIds`（每个题 id 是一个独立
+ * 事故键）；没有 taskIds 时用 `problemKey`；都没有时退回 `category: title` 的
+ * 规范化问题键（同一信号的不同出现若都没有更细的键，distinct 数留在 1 ——
+ * 如实说明「多次出现并不等于多个独立事故」）。
+ */
+export function signalIncidentKeys(signal: CrsiSignal): string[] {
+  const tasks = dedupeStrings((signal.taskIds ?? []).map((t) => t.trim()).filter(Boolean))
+  if (tasks.length > 0) return tasks
+  const pk = signal.problemKey?.trim()
+  if (pk) return [pk]
+  const fallback = normalizeProblemKey(`${signal.category}: ${signal.title}`)
+  return fallback ? [fallback] : []
+}
+
 /** 读收件箱；坏行跳过（一行损坏不应拖垮整个收件箱）。 */
 export function readSignals(path = signalInboxPath()): CrsiSignal[] {
   const raw = readRegularFileSync(path)
@@ -132,6 +154,15 @@ export function readSignals(path = signalInboxPath()): CrsiSignal[] {
         parsed.occurrences > 0
           ? Math.floor(parsed.occurrences)
           : undefined
+      const readStringList = (v: unknown): string[] | undefined =>
+        Array.isArray(v)
+          ? v
+              .filter((x): x is string => typeof x === 'string')
+              .map((x) => x.trim())
+              .filter((x) => x.length > 0)
+          : undefined
+      const taskIds = readStringList(parsed.taskIds)
+      const distinctTasks = readStringList(parsed.distinctTasks)
       out.push({
         category: parsed.category,
         title: parsed.title,
@@ -141,6 +172,11 @@ export function readSignals(path = signalInboxPath()): CrsiSignal[] {
           ? parsed.evidence.filter((e): e is string => typeof e === 'string')
           : [],
         component: parsed.component,
+        ...(typeof parsed.problemKey === 'string' && parsed.problemKey.trim()
+          ? { problemKey: parsed.problemKey.trim() }
+          : {}),
+        ...(taskIds !== undefined ? { taskIds } : {}),
+        ...(distinctTasks !== undefined ? { distinctTasks: dedupeStrings(distinctTasks) } : {}),
         ...(occurrences !== undefined ? { occurrences } : {}),
       })
     } catch {
@@ -170,14 +206,25 @@ export function appendSignals(signals: CrsiSignal[], path = signalInboxPath()): 
   for (const signal of signals) {
     const key = signalKey(signal)
     const index = indexByKey.get(key)
+    const occurrenceKeys = [...signalIncidentKeys(signal), ...(signal.distinctTasks ?? [])]
     if (index !== undefined) {
       const prev = existing[index]!
-      existing[index] = { ...prev, occurrences: signalOccurrences(prev) + 1 }
+      const mergedKeys = dedupeStrings([...(prev.distinctTasks ?? []), ...occurrenceKeys])
+      existing[index] = {
+        ...prev,
+        occurrences: signalOccurrences(prev) + 1,
+        ...(mergedKeys.length > 0 ? { distinctTasks: mergedKeys } : {}),
+      }
       continue
     }
     indexByKey.set(key, existing.length)
     // 每次调用 = 观察到一次；传入的 occurrences 不叠加（避免把旧计数再加一遍）。
-    existing.push({ ...signal, occurrences: 1 })
+    const mergedKeys = dedupeStrings(occurrenceKeys)
+    existing.push({
+      ...signal,
+      occurrences: 1,
+      ...(mergedKeys.length > 0 ? { distinctTasks: mergedKeys } : {}),
+    })
     added++
   }
 
@@ -323,6 +370,8 @@ export function insightsToSignals(insights: CrsiInsight[]): CrsiSignal[] {
     severity: insight.severity,
     suggestion: insight.suggestion,
     evidence: insight.evidence,
+    ...(insight.problemKey ? { problemKey: insight.problemKey } : {}),
+    ...(insight.taskIds !== undefined ? { taskIds: insight.taskIds } : {}),
   }))
 }
 
@@ -356,5 +405,45 @@ export function pendingToInsights(signals: CrsiSignal[]): CrsiInsight[] {
     suggestion: signal.suggestion,
     evidence: signal.evidence,
     autoApplicable: true,
+    ...(signal.problemKey ? { problemKey: signal.problemKey } : {}),
+    ...(signal.taskIds !== undefined ? { taskIds: signal.taskIds } : {}),
   }))
+}
+
+export const MAX_INBOX_STATS_ROWS = 10
+
+/** `/crsi stats` 的信号收件箱只读段：重复数与独立事故证据（S1-8）。 */
+export function renderInboxReport(signals: CrsiSignal[]): string {
+  const lines: string[] = ['### 信号收件箱（只读 · 独立事故证据）']
+  if (signals.length === 0) {
+    lines.push('暂无收件箱信号（信号收件箱为空）。')
+    lines.push(
+      '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',
+    )
+    return lines.join('\n')
+  }
+  const ready = readySignals(signals).length
+  const withDistinct = signals.filter((s) => s.distinctTasks !== undefined).length
+  const withoutDistinct = signals.length - withDistinct
+  lines.push(
+    `信号 ${signals.length} 条：ready ${ready} · belowThreshold ${signals.length - ready} · ` +
+      `带 distinctTasks ${withDistinct} · 缺 distinctTasks ${withoutDistinct}（未测得，不当作 0）`,
+  )
+  for (const s of signals.slice(0, MAX_INBOX_STATS_ROWS)) {
+    const d = s.distinctTasks
+    const distinctText =
+      d === undefined
+        ? '未测得'
+        : `${d.length}${d.length > 0 ? `（${d.slice(0, 3).join(', ')}${d.length > 3 ? ' …' : ''}）` : ''}`
+    lines.push(
+      `- [${s.category}] ${s.title}: occurrences ${signalOccurrences(s)} · distinctTasks ${distinctText} · ${meetsSignalThreshold(s) ? 'ready' : 'belowThreshold'}`,
+    )
+  }
+  if (signals.length > MAX_INBOX_STATS_ROWS) {
+    lines.push(`… 另有 ${signals.length - MAX_INBOX_STATS_ROWS} 条信号未列出`)
+  }
+  lines.push(
+    '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',
+  )
+  return lines.join('\n')
 }

@@ -54,6 +54,15 @@ export interface CrsiSignal {
    * 入库门槛读它：单次观测只留在收件箱，达到门槛才渲染成 pending 教训。
    */
   occurrences?: number
+  /** 独立事故证据（S1-8）：上游可提供的问题分组键；缺席 = 上游未提供。 */
+  problemKey?: string
+  /** 独立事故证据（S1-8）：上游可提供的题 id；缺席 = 上游未提供。 */
+  taskIds?: string[]
+  /**
+   * 独立事故证据（S1-8）：收件箱累计的去重事故键（每次出现贡献 taskIds 或 problemKey，
+   * 都缺时退回 category|title 的规范化问题键）。缺席 = 旧记录（未测得，不当作 0）。
+   */
+  distinctTasks?: string[]
 }
 
 const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 }
@@ -77,6 +86,8 @@ export function selectCrsiSignal(
       severity: best.severity,
       suggestion: best.suggestion,
       evidence: best.evidence,
+      ...(best.problemKey ? { problemKey: best.problemKey } : {}),
+      ...(best.taskIds !== undefined ? { taskIds: best.taskIds } : {}),
     }
   }
 
@@ -115,6 +126,15 @@ export function buildLessonContent(
     `- 组件: ${signal.component ?? 'experiential'}`,
     `- 严重度: ${severity}`,
   ]
+  // 独立事故证据（S1-8）：只在新信号（有本字段）时多一行 —— 旧信号/合并教训逐字不变。
+  if (signal.distinctTasks !== undefined) {
+    const shown = signal.distinctTasks.slice(0, 5)
+    const more = signal.distinctTasks.length > shown.length ? ' …' : ''
+    lines.push(
+      `- 独立事故 (distinctTasks): ${signal.distinctTasks.length}` +
+        (shown.length > 0 ? `（${shown.join(', ')}${more}）` : ''),
+    )
+  }
   lines.push(`- 生成时间: ${timestamp}`, `- 来源: ${source}`, '', '### 证据')
   for (const e of signal.evidence) lines.push(`- ${e}`)
   lines.push('')

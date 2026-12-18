@@ -89,6 +89,7 @@ import {
   splitLessonBlocks,
   pendingToInsights,
   pendingLessonsMarkdown,
+  renderInboxReport,
 } from '../core/crsi-inbox'
 import {
   appendHandoffRecord,
@@ -1550,6 +1551,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       directions: readDirections(),
     })}`,
   )
+
+  // ── 信号收件箱（S1-8，只读）：重复信号与独立事故证据 ──
+  lines.push(`\n${renderInboxReport(readSignals())}`)
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(

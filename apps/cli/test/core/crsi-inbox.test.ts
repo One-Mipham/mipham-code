@@ -17,6 +17,9 @@ import {
   signalOccurrences,
   MIN_SIGNAL_OCCURRENCES,
   MAX_PENDING_LESSONS,
+  MAX_INBOX_STATS_ROWS,
+  signalIncidentKeys,
+  renderInboxReport,
 } from '../../src/core/crsi-inbox'
 import type { CrsiSignal } from '../../src/core/crsi-producer'
 import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
@@ -388,5 +391,176 @@ describe('pendingToInsights', () => {
         autoApplicable: true,
       },
     ])
+  })
+})
+
+describe('S1-8 独立事故证据（distinctTasks）', () => {
+  it('appendSignals 记录 distinctTasks：无更细键时退回 category|title 规范化键，重复出现仍只算 1', () => {
+    expect(appendSignals([signal('timeout', 'A')], inbox())).toBe(1)
+    expect(appendSignals([signal('timeout', 'A')], inbox())).toBe(0)
+    const s = readSignals(inbox())[0]!
+    expect(s.occurrences).toBe(2)
+    expect(s.distinctTasks).toEqual(['timeout: a'])
+  })
+
+  it('不同 taskIds 跨出现累计去重；相同 taskId 不重复计数', () => {
+    const withTasks = (title: string, taskIds: string[]): CrsiSignal => ({
+      ...signal('timeout', title),
+      taskIds,
+    })
+    appendSignals([withTasks('A', ['task-1'])], inbox())
+    appendSignals([withTasks('A', ['task-1'])], inbox())
+    appendSignals([withTasks('A', ['task-2', 'task-3'])], inbox())
+    const s = readSignals(inbox())[0]!
+    expect(s.occurrences).toBe(3)
+    expect(s.distinctTasks).toEqual(['task-1', 'task-2', 'task-3'])
+  })
+
+  it('有 problemKey 且无 taskIds 时用 problemKey；taskIds 优先于 problemKey', () => {
+    const withPk: CrsiSignal = { ...signal('timeout', 'A'), problemKey: 'timeout: npm' }
+    appendSignals([withPk], inbox())
+    appendSignals([withPk], inbox())
+    expect(readSignals(inbox())[0]!.distinctTasks).toEqual(['timeout: npm'])
+
+    const second = join(dir, 'second.jsonl')
+    appendSignals(
+      [{ ...signal('timeout', 'B'), problemKey: 'timeout: npm', taskIds: ['perf-a'] }],
+      second,
+    )
+    expect(readSignals(second)[0]!.distinctTasks).toEqual(['perf-a'])
+  })
+
+  it('旧记录没有 distinctTasks ⇒ 读出缺席；再次出现时开始累计（不回填旧出现）', () => {
+    writeFileSync(
+      inbox(),
+      JSON.stringify({
+        category: 'timeout',
+        title: 'old',
+        severity: 'warning',
+        suggestion: 's',
+        evidence: [],
+        occurrences: 4,
+      }) + '\n',
+      { mode: 0o600 },
+    )
+    expect('distinctTasks' in readSignals(inbox())[0]!).toBe(false)
+    appendSignals([signal('timeout', 'old')], inbox())
+    const s = readSignals(inbox())[0]!
+    expect(s.occurrences).toBe(5)
+    expect(s.distinctTasks).toEqual(['timeout: old'])
+  })
+
+  it('门槛与逐字 critical 豁免不变：distinctTasks 不参与入库判断', () => {
+    const oneKey = (title: string, occurrences: number, critical = false): CrsiSignal => ({
+      ...signal('timeout', title, critical ? 'critical' : 'warning', occurrences),
+      distinctTasks: ['only-one'],
+    })
+    expect(readySignals([oneKey('two', 2)])).toHaveLength(1)
+    expect(readySignals([oneKey('one', 1)])).toHaveLength(0)
+    expect(readySignals([oneKey('crit', 1, true)])).toHaveLength(1)
+  })
+
+  it('signalIncidentKeys 的优先级与空值处理', () => {
+    expect(signalIncidentKeys({ ...signal('timeout', 'A'), taskIds: [' t1 ', 't1', ''] })).toEqual([
+      't1',
+    ])
+    expect(
+      signalIncidentKeys({ ...signal('timeout', 'A'), problemKey: '  timeout: pk  ' }),
+    ).toEqual(['timeout: pk'])
+    expect(signalIncidentKeys(signal('timeout', 'A'))).toEqual(['timeout: a'])
+  })
+
+  it('readSignals 解析 taskIds / problemKey / distinctTasks 并过滤非法项', () => {
+    writeFileSync(
+      inbox(),
+      JSON.stringify({
+        category: 'timeout',
+        title: 'A',
+        suggestion: 's',
+        evidence: [],
+        problemKey: ' timeout: a ',
+        taskIds: ['t1', 3, '  ', 't2'],
+        distinctTasks: ['t1', 't1', '', 't2'],
+      }) + '\n',
+      { mode: 0o600 },
+    )
+    const s = readSignals(inbox())[0]!
+    expect(s.problemKey).toBe('timeout: a')
+    expect(s.taskIds).toEqual(['t1', 't2'])
+    expect(s.distinctTasks).toEqual(['t1', 't2'])
+  })
+
+  it('insightsToSignals / pendingToInsights 透传 problemKey 与 taskIds（缺席不写键）', () => {
+    const sig = insightsToSignals([
+      {
+        category: 'timeout',
+        description: 'D',
+        severity: 'warning',
+        suggestion: 'S',
+        evidence: ['e'],
+        autoApplicable: true,
+        problemKey: 'pk',
+        taskIds: ['t1'],
+      },
+    ])[0]!
+    expect(sig.problemKey).toBe('pk')
+    expect(sig.taskIds).toEqual(['t1'])
+    const ins = pendingToInsights([sig])[0]!
+    expect(ins.problemKey).toBe('pk')
+    expect(ins.taskIds).toEqual(['t1'])
+  })
+
+  it('pendingLessonsMarkdown 渲染 distinctTasks 行；缺席的旧信号不出现该行', () => {
+    const withDistinct: CrsiSignal = {
+      ...signal('timeout', 'A', 'warning', 2),
+      distinctTasks: ['task-1', 'task-2'],
+    }
+    const without: CrsiSignal = signal('search', 'B', 'warning', 2)
+    const md = pendingLessonsMarkdown([withDistinct, without], '', '2026-12-18T00:00:00.000Z')
+    expect(md).toContain('- 独立事故 (distinctTasks): 2（task-1, task-2）')
+    const withoutLines = md.split('## search: B')[1]!
+    expect(withoutLines).not.toContain('distinctTasks')
+  })
+
+  it('pendingLessonsMarkdown 对超过 5 个去重键显示前 5 个与省略号', () => {
+    const many: CrsiSignal = {
+      ...signal('timeout', 'A', 'warning', 2),
+      distinctTasks: ['k1', 'k2', 'k3', 'k4', 'k5', 'k6'],
+    }
+    const md = pendingLessonsMarkdown([many], '', 'ts')
+    expect(md).toContain('- 独立事故 (distinctTasks): 6（k1, k2, k3, k4, k5 …）')
+  })
+})
+
+describe('renderInboxReport（/crsi stats 只读段）', () => {
+  it('空收件箱渲染空态与只读脚注', () => {
+    const out = renderInboxReport([])
+    expect(out).toContain('### 信号收件箱（只读 · 独立事故证据）')
+    expect(out).toContain('暂无收件箱信号')
+    expect(out).toContain('门槛（≥2 次复现）与逐字 critical 豁免不变')
+  })
+
+  it('汇总结论、逐信号 occurrences/distinctTasks 与状态', () => {
+    const signals: CrsiSignal[] = [
+      { ...signal('timeout', 'A', 'warning', 3), distinctTasks: ['task-a', 'task-b'] },
+      { ...signal('search', 'B', 'critical', 1) },
+    ]
+    const out = renderInboxReport(signals)
+    expect(out).toContain(
+      '信号 2 条：ready 2 · belowThreshold 0 · 带 distinctTasks 1 · 缺 distinctTasks 1（未测得，不当作 0）',
+    )
+    expect(out).toContain('[timeout] A: occurrences 3 · distinctTasks 2（task-a, task-b） · ready')
+    expect(out).toContain('[search] B: occurrences 1 · distinctTasks 未测得 · ready')
+  })
+
+  it('distinctTasks 超过 3 个键时截断显示并省略，超过 10 条信号时报告余量', () => {
+    const many = Array.from({ length: MAX_INBOX_STATS_ROWS + 2 }, (_, i) => ({
+      ...signal('timeout', `S${i}`, 'warning', 2),
+      distinctTasks: ['k1', 'k2', 'k3', 'k4'],
+    }))
+    const out = renderInboxReport(many)
+    expect(out).toContain('distinctTasks 4（k1, k2, k3 …）')
+    expect(out).toContain(`另有 2 条信号未列出`)
+    expect(out.match(/^- \[/gm)).toHaveLength(MAX_INBOX_STATS_ROWS)
   })
 })

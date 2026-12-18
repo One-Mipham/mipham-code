@@ -182,6 +182,27 @@ describe('buildLessonContent', () => {
     )
     expect(content).toContain('- 严重度: warning')
   })
+
+  it('带 distinctTasks 时多渲染独立事故行；缺席时逐字不变（不出现该行）', () => {
+    const withDistinct = buildLessonContent(
+      {
+        category: 'c',
+        title: 't',
+        suggestion: 's',
+        evidence: ['e'],
+        distinctTasks: ['k1', 'k2'],
+      },
+      '2026-08-17T00:00:00Z',
+      'warning',
+    )
+    expect(withDistinct).toContain('- 独立事故 (distinctTasks): 2（k1, k2）')
+    const without = buildLessonContent(
+      { category: 'c', title: 't', suggestion: 's', evidence: ['e'] },
+      '2026-08-17T00:00:00Z',
+      'warning',
+    )
+    expect(without).not.toContain('distinctTasks')
+  })
 })
 
 describe('normalizeLessonSeverity', () => {

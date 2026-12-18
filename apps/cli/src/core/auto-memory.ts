@@ -49,6 +49,10 @@ export interface CrsiInsight {
   evidence: string[]
   /** Whether this insight can be auto-applied as a CRSI rule */
   autoApplicable: boolean
+  /** 独立事故证据（S1-8）：上游可提供的问题分组键；缺席 = 未提供。 */
+  problemKey?: string
+  /** 独立事故证据（S1-8）：上游可提供的题 id；缺席 = 未提供。 */
+  taskIds?: string[]
 }
 
 export interface TurnReflection {

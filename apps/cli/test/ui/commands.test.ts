@@ -1666,6 +1666,7 @@ const h = vi.hoisted(() => ({
   countExposures: vi.fn(() => 0),
   readProbations: vi.fn((): unknown[] => []),
   readHandoffs: vi.fn((): unknown[] => []),
+  readSignals: vi.fn(),
   appendGeneralization: vi.fn(),
 }))
 
@@ -1787,6 +1788,8 @@ vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
       h.readPendingLessons.getMockImplementation()
         ? h.readPendingLessons(...a)
         : actual.readPendingLessons(...a),
+    readSignals: (...a: Parameters<typeof actual.readSignals>) =>
+      h.readSignals.getMockImplementation() ? h.readSignals(...a) : actual.readSignals(...a),
   }
 })
 
@@ -5371,6 +5374,52 @@ describe('/crsi stats 的技能散文激活 / 如实用法段', () => {
       expect(content).toContain('不判定、不进闸门')
     } finally {
       h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 信号收件箱独立事故证据（S1-8）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的信号收件箱段', () => {
+  it('展示 occurrences 与 distinctTasks（缺席写未测得）', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readSignals.mockReturnValue([
+      {
+        category: 'timeout',
+        title: 'Bash 超时',
+        severity: 'warning',
+        suggestion: 's',
+        evidence: ['e'],
+        occurrences: 3,
+        distinctTasks: ['task-a', 'task-b'],
+      },
+      {
+        category: 'search',
+        title: '旧信号',
+        severity: 'critical',
+        suggestion: 's',
+        evidence: ['e'],
+        occurrences: 1,
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 信号收件箱（只读 · 独立事故证据）')
+      expect(content).toContain(
+        '信号 2 条：ready 2 · belowThreshold 0 · 带 distinctTasks 1 · 缺 distinctTasks 1',
+      )
+      expect(content).toContain(
+        '[timeout] Bash 超时: occurrences 3 · distinctTasks 2（task-a, task-b） · ready',
+      )
+      expect(content).toContain('[search] 旧信号: occurrences 1 · distinctTasks 未测得 · ready')
+      expect(content).toContain('门槛（≥2 次复现）与逐字 critical 豁免不变')
+    } finally {
+      h.readSignals.mockReset()
     }
   })
 })
