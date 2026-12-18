@@ -25,6 +25,7 @@ import {
   type CrsiProposalOrigin,
 } from './improvement-track'
 import type { CrsiModification, CrsiModificationResult } from './crsi-sandbox'
+import { countExposures } from './crsi-exposure'
 import {
   appendEvalScore,
   getContractHistory,
@@ -144,6 +145,18 @@ function gateDecisionId(filePath: string, newContent: string): string {
 }
 
 /**
+ * 截至此刻的留出集暴露查询累计数（S1-3）。读盘失败 → undefined：省略字段，
+ * 不把「没读到」写成 0（缺席 ≠ 0）。
+ */
+function currentEvalQueries(): number | undefined {
+  try {
+    return countExposures()
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * 闸门拒绝落账。只用于**候选质量问题** —— 量具不可用 / 仪器故障不是候选的负证据，
  * 不在这里记（否则会把一次基础设施事故喂成「这个方向被拒过」）。
  */
@@ -159,6 +172,7 @@ function recordGateDecision(
   } catch {
     parentId = undefined
   }
+  const evalQueries = currentEvalQueries()
   const decision: CrsiDecision = {
     id: gateDecisionId(proposal.filePath, proposal.newContent),
     source: 'gate',
@@ -174,6 +188,7 @@ function recordGateDecision(
       : {}),
     candidateContentHash: contentHash(proposal.newContent),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
+    ...(evalQueries !== undefined ? { evalQueries } : {}),
     timestamp: new Date().toISOString(),
   }
   try {
@@ -451,6 +466,7 @@ export function approvePending(): {
   // 决定先于试用期登记：即使 merge 失败，人类「批准过」这个事实也要留下。
   let direction: CrsiDirection | undefined
   if (target) {
+    const evalQueries = currentEvalQueries()
     try {
       appendDecision({
         id: target.id,
@@ -467,6 +483,7 @@ export function approvePending(): {
           ? { candidateContentHash: target.candidateContentHash }
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+        ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })
     } catch {
@@ -515,6 +532,7 @@ export function rejectPending(reason?: string): {
   pendingDecisionTarget = null
   let direction: CrsiDirection | undefined
   if (target) {
+    const evalQueries = currentEvalQueries()
     try {
       appendDecision({
         id: target.id,
@@ -531,6 +549,7 @@ export function rejectPending(reason?: string): {
           ? { candidateContentHash: target.candidateContentHash }
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+        ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })
     } catch {

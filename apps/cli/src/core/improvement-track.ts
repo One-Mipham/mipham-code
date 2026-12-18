@@ -217,6 +217,12 @@ export interface CrsiDecision {
   candidateContentHash?: string
   /** 提案侧生成 token（S1-4）；缺席 = 旧记录 / 未报 usage（未测得 ≠ 0）。 */
   proposalTokens?: number
+  /**
+   * sealed/ood 暴露查询累计数（S1-3）：截至这条决定落账时，`exposure.jsonl` 里已记录的
+   * 留出集读数次数（0 = 记账启用后确无暴露）。缺席 = 旧记录 / 未记账（未测得 ≠ 0）。
+   * 只记录、不进任何判定。
+   */
+  evalQueries?: number
   timestamp: string
 }
 

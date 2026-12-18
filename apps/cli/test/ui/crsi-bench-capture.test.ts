@@ -34,6 +34,11 @@ vi.mock('../../src/core/crsi-generalization', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-generalization')>()),
   appendGeneralization: (...a: unknown[]) => appendGeneralization(...a),
 }))
+const appendExposure = vi.fn()
+vi.mock('../../src/core/crsi-exposure', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-exposure')>()),
+  appendExposure: (...a: unknown[]) => appendExposure(...a),
+}))
 
 import { JUDGE_VERSION, loadPerformanceTasks } from '../../src/core/task-performance'
 
@@ -100,6 +105,7 @@ beforeEach(() => {
   measureSealedOnly.mockReset()
   measureOodOnly.mockReset()
   appendGeneralization.mockReset()
+  appendExposure.mockReset()
 })
 
 const bench = () => getCommand('/crsi bench')!
@@ -349,6 +355,70 @@ describe('/crsi bench --ood 是跨任务族探针', () => {
     })
     const { content } = await bench()(mkCtx(), ['--ood', '--skill', 'safe-coding'])
     expect(content).toContain('参考解未过')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// sealed/ood 暴露记账（RSI-Exam S1-3）—— 每次揭示留出读数都记一条
+// ═══════════════════════════════════════════════════════════════
+
+describe('sealed/ood 暴露记账', () => {
+  const sealedResult = {
+    off: [runStub(0)],
+    on: [runStub(100)],
+    capture: captureStub(1),
+    oraclePassed: true,
+  }
+
+  it('--sealed 记录 sealed 暴露（skill、池、该 skill 的 sealed 题 id、k）', async () => {
+    measureSealedOnly.mockResolvedValue(sealedResult)
+    await bench()(mkCtx(), ['--sealed', '--skill', 'safe-coding', '--k', '2'])
+    expect(appendExposure).toHaveBeenCalledTimes(1)
+    expect(appendExposure.mock.calls[0]?.[0]).toMatchObject({
+      skillName: 'safe-coding',
+      pool: 'sealed',
+      source: 'bench-sealed',
+      taskIds: ['perf-safe-divide'],
+      k: 2,
+      disclosed: true,
+      returnedToProposer: false,
+    })
+  })
+
+  it('--ood 记录 ood 暴露（跨族探针不按 skill 绑定过滤题 id）', async () => {
+    measureOodOnly.mockResolvedValue(sealedResult)
+    await bench()(mkCtx(), ['--ood', '--skill', 'safe-coding'])
+    expect(appendExposure).toHaveBeenCalledTimes(1)
+    expect(appendExposure.mock.calls[0]?.[0]).toMatchObject({
+      skillName: 'safe-coding',
+      pool: 'ood',
+      source: 'bench-ood',
+      taskIds: [
+        'ood-bugfix-range-end-exclusive',
+        'ood-bugfix-max-empty',
+        'ood-bugfix-tag-not-trimmed',
+      ],
+      k: 1,
+    })
+  })
+
+  it('--capture 也会揭示 sealed 旁证 ⇒ 记一条 bench-capture 暴露', async () => {
+    measure.mockResolvedValue(measurement())
+    await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+    expect(appendExposure).toHaveBeenCalledTimes(1)
+    expect(appendExposure.mock.calls[0]?.[0]).toMatchObject({
+      skillName: 'safe-coding',
+      pool: 'sealed',
+      source: 'bench-capture',
+      taskIds: ['perf-safe-divide'],
+      k: 3,
+    })
+  })
+
+  it('参数不合法被拒时不记账（没有揭示任何留出读数）', async () => {
+    await bench()(mkCtx(), ['--sealed'])
+    await bench()(mkCtx(), ['--ood'])
+    expect(appendExposure).not.toHaveBeenCalled()
   })
 })
 

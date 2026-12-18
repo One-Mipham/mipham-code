@@ -25,6 +25,11 @@ import {
   readDirections,
   directionsPath,
 } from '../../src/core/crsi-direction'
+import {
+  appendExposure,
+  createExposureRecord,
+  exposureLedgerPath,
+} from '../../src/core/crsi-exposure'
 
 // Isolate the sandbox report dir (matching crsi-sandbox.test.ts).
 vi.mock('node:os', async (importOriginal) => {
@@ -77,6 +82,7 @@ beforeEach(() => {
   rmSync(join(homedir(), '.mipham', 'crsi', 'eval-scores.jsonl'), { force: true })
   rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
   rmSync(directionsPath(), { force: true })
+  rmSync(exposureLedgerPath(), { force: true })
   setPendingVerdict(null)
 })
 
@@ -793,6 +799,60 @@ describe('决定台账接线', () => {
     expect(d.baseContentHash).toBe('base-hash')
     expect(d.candidateContentHash).toBe('cand-hash')
     expect(d.proposalTokens).toBe(33)
+  })
+
+  it('决定带 evalQueries：截至落账时已记录的 sealed/ood 暴露累计数（无暴露则记 0）', async () => {
+    // 无暴露时闸门拒绝记 0（记账启用后的真实读数，不是缺席）。
+    await runCrsiModification(
+      { description: 'no blast', filePath: WORKTREE_FILE, newContent: 'no-blast-2\n' },
+      new CrsiSandbox(sandboxRepo),
+    )
+    expect(readDecisions().at(-1)!.evalQueries).toBe(0)
+
+    appendExposure(
+      createExposureRecord({
+        skillName: 'safe-coding',
+        pool: 'sealed',
+        source: 'bench-sealed',
+        taskIds: ['sealed-a'],
+        k: 1,
+      }),
+    )
+    appendExposure(
+      createExposureRecord({
+        skillName: 'safe-coding',
+        pool: 'ood',
+        source: 'bench-ood',
+        taskIds: ['ood-a'],
+        k: 1,
+      }),
+    )
+    await runCrsiModification(
+      { description: 'no blast', filePath: WORKTREE_FILE, newContent: 'no-blast-3\n' },
+      new CrsiSandbox(sandboxRepo),
+    )
+    expect(readDecisions().at(-1)!.evalQueries).toBe(2)
+
+    // 人类拒绝路径同样读当前暴露累计数。
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: 'pending-exposure',
+        filePath: WORKTREE_FILE,
+        newContent: 'exposure-reject\n',
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    setPendingDecisionTarget({ id: 'r-exp', filePath: WORKTREE_FILE })
+    rejectPending('no')
+    expect(readDecisions().at(-1)!.evalQueries).toBe(2)
   })
 })
 

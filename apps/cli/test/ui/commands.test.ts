@@ -1661,6 +1661,8 @@ const h = vi.hoisted(() => ({
   diagnoseGateRejection: vi.fn((): null => null),
   endDirection: vi.fn(),
   readGeneralization: vi.fn((): unknown[] => []),
+  readExposures: vi.fn((): unknown[] => []),
+  countExposures: vi.fn(() => 0),
   appendGeneralization: vi.fn(),
 }))
 
@@ -1708,6 +1710,13 @@ vi.mock('../../src/core/crsi-generalization', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-generalization')>()),
   readGeneralization: h.readGeneralization,
   appendGeneralization: h.appendGeneralization,
+}))
+
+vi.mock('../../src/core/crsi-exposure', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-exposure')>()),
+  readExposures: h.readExposures,
+  countExposures: h.countExposures,
+  appendExposure: vi.fn(),
 }))
 
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
@@ -1808,6 +1817,7 @@ beforeEach(() => {
   h.cascadeResult = null
   h.appendCascadeSkip.mockReturnValue(undefined)
   h.readCascadeSkips.mockReturnValue([])
+  h.readExposures.mockReturnValue([])
   h.measure.mockResolvedValue(SAMPLE)
   h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
   h.produceProseProposal.mockResolvedValue(PROSE_PROPOSAL)
@@ -4986,6 +4996,75 @@ describe('提案侧/判题侧 token 落账与 /crsi stats 漏斗段', () => {
       h.readCascadeSkips.mockReturnValue([])
       h.readDirections.mockReturnValue([])
       h.readGeneralization.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// sealed/ood 暴露与查询记账（RSI-Exam S1-3）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的 sealed/ood 暴露记账段', () => {
+  it('展示 sealed/ood 查询数、来源、按 skill 与决定 evalQueries 统计', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readExposures.mockReturnValue([
+      {
+        id: 'e1',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        pool: 'sealed',
+        source: 'bench-sealed',
+        taskIds: ['perf-safe-divide'],
+        k: 1,
+        disclosed: true,
+        returnedToProposer: false,
+      },
+      {
+        id: 'e2',
+        timestamp: '2026-12-18T00:01:00Z',
+        skillName: 'safe-coding',
+        pool: 'ood',
+        source: 'bench-ood',
+        taskIds: ['ood-a', 'ood-b'],
+        k: 1,
+        disclosed: true,
+        returnedToProposer: false,
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'd1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        evalQueries: 2,
+        timestamp: '2026-12-18T00:02:00Z',
+      },
+      {
+        id: 'd-old',
+        source: 'human',
+        decision: 'rejected',
+        timestamp: '2026-12-18T00:03:00Z',
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### sealed/ood 暴露与查询记账（只读）')
+      expect(content).toContain(
+        'sealed queries: 1（n=1 tasks；读数一旦用于指导编辑就变成优化面的一部分）',
+      )
+      expect(content).toContain('ood queries: 1（n=2 tasks）')
+      expect(content).toContain('来源: --sealed 1 · --ood 1 · --capture 的 sealed 旁证 0')
+      expect(content).toContain('按 skill: safe-coding(sealed 1 · ood 1)')
+      expect(content).toContain('交给提议者上下文: 0 条')
+      expect(content).toContain('决定记录带 evalQueries: 1/2 条（1 条旧记录缺字段 —— 缺席 ≠ 0）')
+      expect(content).toContain('其中 1 条在已有暴露之后做出（最高累计 2）')
+    } finally {
+      h.readExposures.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
     }
   })
 })

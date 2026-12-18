@@ -129,6 +129,12 @@ import {
   summarizeProposalFunnel,
 } from '../core/crsi-funnel'
 import {
+  appendExposure,
+  createExposureRecord,
+  readExposures,
+  renderExposureReport,
+} from '../core/crsi-exposure'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -1516,6 +1522,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 提案漏斗 + 失败模式（RSI-Exam，只读）：阶段 / 闸门分类 / 端到端成本 ──
   lines.push(`\n${renderProposalFunnelReport(funnelSummary)}`)
+
+  // ── sealed/ood 暴露与查询记账（RSI-Exam S1-3，只读）：留出集被揭示了几次 ──
+  lines.push(`\n${renderExposureReport(readExposures(), decisions)}`)
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(
@@ -3075,6 +3084,19 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     // 与 sealed 同缺省：探针出的是旁证数，不是裁定数。
     const k = kIdx >= 0 ? Math.max(1, Number(args[kIdx + 1]) || 1) : 1
     const o = await measureOod(llm, { skillName: skill.name, skillText: skill.text, k })
+    try {
+      appendExposure(
+        createExposureRecord({
+          skillName: skill.name,
+          pool: 'ood',
+          source: 'bench-ood',
+          taskIds: loadPerformanceTasks({ pool: 'ood' }).map((t) => t.id),
+          k,
+        }),
+      )
+    } catch {
+      // 披露账是只读旁证，写入失败不改变本轮读数
+    }
     const avg = o.off.length > 0 ? o.off.reduce((a, r) => a + r.score, 0) / o.off.length : 0
     const avgOn = o.on.length > 0 ? o.on.reduce((a, r) => a + r.score, 0) / o.on.length : 0
     const lines = [
@@ -3115,6 +3137,21 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     // 缺省 1：sealed 出的是旁证数，不是裁定数，没必要一上手就烧 k 轮。
     const k = kIdx >= 0 ? Math.max(1, Number(args[kIdx + 1]) || 1) : 1
     const s = await measureSealed(llm, { skillName: skill.name, skillText: skill.text, k })
+    try {
+      appendExposure(
+        createExposureRecord({
+          skillName: skill.name,
+          pool: 'sealed',
+          source: 'bench-sealed',
+          taskIds: loadPerformanceTasks({ pool: 'sealed' })
+            .filter((t) => t.skill === skill.name)
+            .map((t) => t.id),
+          k,
+        }),
+      )
+    } catch {
+      // 披露账是只读旁证，写入失败不改变本轮读数
+    }
     const avg = s.off.length > 0 ? s.off.reduce((a, r) => a + r.score, 0) / s.off.length : 0
     const avgOn = s.on.length > 0 ? s.on.reduce((a, r) => a + r.score, 0) / s.on.length : 0
     const lines = [
@@ -3154,6 +3191,22 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     const kIdx = args.indexOf('--k')
     const k = kIdx >= 0 ? Math.max(1, Number(args[kIdx + 1]) || 3) : 3
     const m = await measureCapture(llm, { skillName: skill.name, skillText: skill.text, k })
+    try {
+      // --capture 也会打印 sealed 旁证（并据此算泛化落差）—— 那同样是一次留出读数的暴露。
+      appendExposure(
+        createExposureRecord({
+          skillName: skill.name,
+          pool: 'sealed',
+          source: 'bench-capture',
+          taskIds: loadPerformanceTasks({ pool: 'sealed' })
+            .filter((t) => t.skill === skill.name)
+            .map((t) => t.id),
+          k,
+        }),
+      )
+    } catch {
+      // 披露账是只读旁证，写入失败不改变本轮读数
+    }
     const c = m.capture
     const average = (runs: typeof m.off) =>
       runs.length > 0 ? runs.reduce((a, r) => a + r.score, 0) / runs.length : 0
