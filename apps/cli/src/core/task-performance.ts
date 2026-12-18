@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import tasksFile from './task-performance-tasks.json' with { type: 'json' }
 import type { Llm } from '../providers/llm'
 import { parseFrontmatter } from '../skills/loader'
+import { evaluateArmModels } from './crsi-instrument'
 
 export type PerformanceTaskCategory = 'test-driven' | 'bug-fix' | 'judgment'
 
@@ -463,6 +464,11 @@ export interface TaskPerformanceReport {
   /** B2 代价维：整轮（LLM 生成 + 冻结测试判定）的墙钟耗时。只记录，不参与任何判定。 */
   durationMs: number
   /**
+   * 本轮每次请求前观测到的解析模型（去重、按出现顺序）。缺席 = llm 不暴露模型
+   * （未知，不当作一致或不同）。只记录，不进任何判定。
+   */
+  models?: string[]
+  /**
    * RSI Tax：本轮测量烧掉的 token（provider 报的 usage 之和）。
    * 缺席 = provider 一次 usage 都没报（与「报了 0」区分）—— 缺席按「未测」处理，
    * 不得当成免费。只记录，不参与任何判定。
@@ -470,6 +476,32 @@ export interface TaskPerformanceReport {
   tokensUsed?: number
   /** ArtRL 失败轨迹（去重题、最多 3 题；只来自 gate 池）。缺席 = 没有可列失败。 */
   failureTraces?: FailureTrace[]
+}
+
+/**
+ * 解析某个 Llm 当前会服务的模型 id（按能力探测，不按类型假设）。
+ * 只有注册表一类暴露 `getActiveModel()` 的 llm 才有；自定义 llm → undefined（未知）。
+ */
+export function resolveLlmModel(llm: Llm): string | undefined {
+  const getter = (llm as { getActiveModel?: () => unknown }).getActiveModel
+  if (typeof getter !== 'function') return undefined
+  try {
+    const model = getter.call(llm)
+    return typeof model === 'string' && model.length > 0 ? model : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 合并多份报告观测到的模型（去重、按出现顺序）。 */
+export function collectReportModels(reports: Array<{ models?: string[] }>): string[] {
+  const out: string[] = []
+  for (const r of reports) {
+    for (const m of r.models ?? []) {
+      if (!out.includes(m)) out.push(m)
+    }
+  }
+  return out
 }
 
 /** 剥掉 LLM 可能包裹的 markdown 代码块（```ts ... ```），拿到裸代码。 */
@@ -538,7 +570,11 @@ export async function runTaskPerformance(
   const startedAt = Date.now()
   let tokensUsed = 0
   let anyUsageReported = false
+  const models: string[] = []
   for (const task of tasks) {
+    // 每次请求前观测解析模型：臂内若换模型（多值）或两臂不同 ⇒ 测量仪器不一致。
+    const beforeModel = resolveLlmModel(llm)
+    if (beforeModel && !models.includes(beforeModel)) models.push(beforeModel)
     const { code, truncated, tokens, usageReported } = await collectGeneratedCode(
       llm,
       renderTaskPrompt(task),
@@ -600,6 +636,7 @@ export async function runTaskPerformance(
     uncertain,
     measurable: scored.length > 0,
     durationMs: Date.now() - startedAt,
+    ...(models.length > 0 ? { models } : {}),
     ...(anyUsageReported ? { tokensUsed } : {}),
     ...(failureTraces ? { failureTraces } : {}),
   }
@@ -619,6 +656,11 @@ export interface SkillDelta {
   /** ArtRL 失败轨迹（有界、仅 gate 池）；缺席 = 没有可列失败 / 旧路径。 */
   baselineFailureTraces?: FailureTrace[]
   postFailureTraces?: FailureTrace[]
+  /** 两臂请求观测到的解析模型（各仅当恰好一个时给出；缺席 = llm 不暴露模型）。 */
+  baselineModel?: string
+  postModel?: string
+  /** 判题器语义版本。 */
+  judge?: string
 }
 
 export interface ResolvedSkillProposal {
@@ -696,6 +738,10 @@ export async function measureSkillDelta(
   // 任一侧没测到 ⇒ 没有可比的 delta（不是 0，也不是「持平」）。
   if (!baseline.measurable || !post.measurable) return null
 
+  // 各臂仪器身份：两臂模型不同或臂内多变 ⇒ 测量无效（不产出 delta）。
+  const identity = evaluateArmModels(baseline.models ?? [], post.models ?? [])
+  if (identity.consistent === false) return null
+
   const baselineFailureDigest = composeFailureDigest(baseline.results)
   const postFailureDigest = composeFailureDigest(post.results)
   const baselineFailureTraces = composeFailureTraces(baseline.results)
@@ -711,6 +757,9 @@ export async function measureSkillDelta(
     ...(postFailureDigest ? { postFailureDigest } : {}),
     ...(baselineFailureTraces ? { baselineFailureTraces } : {}),
     ...(postFailureTraces ? { postFailureTraces } : {}),
+    ...(identity.baselineModel ? { baselineModel: identity.baselineModel } : {}),
+    ...(identity.postModel ? { postModel: identity.postModel } : {}),
+    judge: JUDGE_VERSION,
   }
 }
 
@@ -727,6 +776,12 @@ export interface SkillDeltaSample {
   skillName: string
   baselineScores: number[]
   postScores: number[]
+  /** 基线臂请求观测到的解析模型；缺席 = llm 不暴露模型（未知，不当成一致/不同）。 */
+  baselineModel?: string
+  /** 改动后臂请求观测到的解析模型；缺席语义同 baselineModel。 */
+  postModel?: string
+  /** 判题器语义版本（本样本由哪个 JUDGE_VERSION 判定）。 */
+  judge?: string
   /**
    * 空模型闸：把**空程序**喂给同一组冻结测试，通过的题数。
    * 通过 > 0 ⇒ 这些题空程序也能过，测的不是模型能力 ⇒ 改进判定不可归因。
@@ -803,6 +858,8 @@ export async function measureSkillDeltaRepeated(
   // 不能拿来算构成（会把 truncated / uncertain 静默丢掉）。
   const baselineResults: TaskPerformanceResult[] = []
   const postResults: TaskPerformanceResult[] = []
+  const baselineModels: string[] = []
+  const postModels: string[] = []
   // 逐题累计：只累计**真的量到**的采样（截断 / 仪器故障不是答错）。
   const perTask = new Map<
     string,
@@ -834,6 +891,7 @@ export async function measureSkillDeltaRepeated(
     baselineScores.push(r.score)
     baselineDurations.push(r.durationMs)
     if (r.tokensUsed !== undefined) baselineTokens.push(r.tokensUsed)
+    for (const m of r.models ?? []) baselineModels.push(m)
   }
   for (let i = 0; i < k; i++) {
     const r = await runTaskPerformance(llm, {
@@ -845,7 +903,12 @@ export async function measureSkillDeltaRepeated(
     postScores.push(r.score)
     postDurations.push(r.durationMs)
     if (r.tokensUsed !== undefined) postTokens.push(r.tokensUsed)
+    for (const m of r.models ?? []) postModels.push(m)
   }
+  // 各臂仪器身份（RSI-Exam App. A）：两臂模型不同或臂内多变 ⇒ 测量无效，不产出 delta。
+  // 未知（llm 不暴露模型）不当作一致也不当作不同；两侧都已知且不同才拦。
+  const armIdentity = evaluateArmModels(baselineModels, postModels)
+  if (armIdentity.consistent === false) return null
   const fixedTasks = [...perTask.entries()]
     .filter(([, s]) => s.baseSeen > 0 && s.postSeen > 0 && s.basePass === 0 && s.postPass > 0)
     .map(([id]) => id)
@@ -883,6 +946,9 @@ export async function measureSkillDeltaRepeated(
     fixedTasks,
     brokenTasks,
     taskEvidence,
+    ...(armIdentity.baselineModel ? { baselineModel: armIdentity.baselineModel } : {}),
+    ...(armIdentity.postModel ? { postModel: armIdentity.postModel } : {}),
+    judge: JUDGE_VERSION,
     baselineComposition: composeFailureComposition(baselineResults),
     postComposition: composeFailureComposition(postResults),
     ...(baselineFailureDigest ? { baselineFailureDigest } : {}),

@@ -2613,3 +2613,29 @@ describe('评估级联出处持久化', () => {
     expect('screenTokens' in noScreen).toBe(false)
   })
 })
+
+describe('各臂仪器身份持久化', () => {
+  it('样本带 baselineModel/postModel/judge ⇒ 写进报告；judge 调用方优先；缺席不补', () => {
+    const sample = {
+      skillName: 's',
+      baselineScores: [50],
+      postScores: [60],
+      baselineModel: 'm-arm',
+      postModel: 'm-arm',
+      judge: 'judge/9',
+    }
+    const report = buildImprovementReport(sample, ['f.md'])
+    expect(report.baselineModel).toBe('m-arm')
+    expect(report.postModel).toBe('m-arm')
+    expect(report.judge).toBe('judge/9')
+    const withCtx = buildImprovementReport(sample, ['f.md'], undefined, { judge: 'judge/1' })
+    expect(withCtx.judge).toBe('judge/1')
+    const noArm = buildImprovementReport(
+      { skillName: 's', baselineScores: [50], postScores: [60] },
+      ['f.md'],
+    )
+    expect('baselineModel' in noArm).toBe(false)
+    expect('postModel' in noArm).toBe(false)
+    expect('judge' in noArm).toBe(false)
+  })
+})

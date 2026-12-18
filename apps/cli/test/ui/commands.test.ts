@@ -4819,3 +4819,67 @@ describe('/crsi stats 的评估级联段', () => {
     }
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// 证据新鲜度（RSI-Exam App. A）—— /crsi stats 只读段 + 各臂模型落账
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的证据新鲜度段', () => {
+  it('已合并决定的测量仪器与当前仪器不同 ⇒ 列为复验候选（只列不重验）', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-new' })
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'r-stale-freshness',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-18T00:00:00Z',
+      },
+    ])
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-stale-freshness',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        causal: true,
+        baselineScores: [50],
+        postScores: [50],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        model: 'model-old',
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 证据新鲜度（只读 · 复验候选）')
+      expect(content).toContain('当前仪器: model model-new')
+      expect(content).toContain('已合并决定: 1 条（有测量记录 1 · 无测量记录 0')
+      expect(content).toContain('陈旧（复验候选） 1')
+      expect(content).toContain('model model-old → 当前 model-new')
+      expect(content).toContain('不自动重验、不改判定、不删除任何产物')
+    } finally {
+      h.readDecisions.mockReturnValue([])
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+
+  it('测量记录用各臂观测到的模型（优先于注册表当前模型）', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineModel: 'arm-model',
+      postModel: 'arm-model',
+    })
+    await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
+    const record = h.appendImprovement.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(record.model).toBe('arm-model')
+    expect(record.baselineModel).toBe('arm-model')
+    expect(record.postModel).toBe('arm-model')
+  })
+})

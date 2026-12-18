@@ -291,6 +291,27 @@ describe('/crsi bench --sealed 是独立读面（设计 §4.3）', () => {
     expect(settle).not.toHaveBeenCalled()
   })
 
+  it('两臂模型不同 ⇒ 打出仪器身份警告（只读，读数仍不进裁定）', async () => {
+    measureSealedOnly.mockResolvedValue({
+      off: [runStub(0)],
+      on: [runStub(100)],
+      capture: captureStub(1),
+      oraclePassed: true,
+      armIdentity: {
+        baselineModels: ['m-off'],
+        postModels: ['m-on'],
+        baselineModel: 'm-off',
+        postModel: 'm-on',
+        consistent: false,
+        mismatch: 'arm-models-differ',
+      },
+    })
+    const { content } = await bench()(mkCtx(), ['--sealed', '--skill', 'safe-coding'])
+    expect(content).toContain('仪器身份不一致')
+    expect(content).toContain('不进裁定')
+    expect(settle).not.toHaveBeenCalled()
+  })
+
   it('没有 --skill ⇒ 拒绝（sealed 是「某份 skill」的留出集）', async () => {
     const { content } = await bench()(mkCtx(), ['--sealed'])
     expect(content).toContain('--skill')
@@ -328,5 +349,61 @@ describe('/crsi bench --ood 是跨任务族探针', () => {
     })
     const { content } = await bench()(mkCtx(), ['--ood', '--skill', 'safe-coding'])
     expect(content).toContain('参考解未过')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 各臂仪器身份（RSI-Exam App. A）—— 捕获率只认同一台仪器上的两臂
+// ═══════════════════════════════════════════════════════════════
+
+describe('捕获率的两臂仪器身份', () => {
+  const same = {
+    baselineModels: ['m-x'],
+    postModels: ['m-x'],
+    baselineModel: 'm-x',
+    postModel: 'm-x',
+    consistent: true as const,
+  }
+  const differ = {
+    baselineModels: ['m-off'],
+    postModels: ['m-on'],
+    baselineModel: 'm-off',
+    postModel: 'm-on',
+    consistent: false as const,
+    mismatch: 'arm-models-differ' as const,
+  }
+
+  it('两臂模型不同 ⇒ 本轮作废（不推进观察窗、不落泛化台账、打仪器身份行）', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        armIdentity: differ,
+        generalization: {
+          visibleGain: 100,
+          holdoutGain: 10,
+          gap: 0.9,
+          reason: null,
+          visibleTasks: 2,
+          holdoutTasks: 1,
+        },
+      }),
+    )
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+    expect(content).toContain('仪器身份不一致')
+    expect(content).toContain('两臂模型不一致')
+    expect(content).toContain('基线模型 [m-off]')
+    expect(content).toContain('改动后模型 [m-on]')
+    expect(settle).not.toHaveBeenCalled()
+    expect(appendGeneralization).not.toHaveBeenCalled()
+    expect(content).toContain('类别表随整轮作废')
+  })
+
+  it('两臂同一模型 ⇒ 开窗用观测到的模型（不回退注册表）', async () => {
+    measure.mockResolvedValue(measurement({ armIdentity: same }))
+    await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+    expect(settle).toHaveBeenCalledWith(
+      'safe-coding',
+      50,
+      expect.objectContaining({ model: 'm-x', judge: JUDGE_VERSION }),
+    )
   })
 })

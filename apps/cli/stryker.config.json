@@ -15,6 +15,7 @@
     "src/core/crsi-generalization.ts",
     "src/core/crsi-handoff.ts",
     "src/core/crsi-inbox.ts",
+    "src/core/crsi-instrument.ts",
     "src/core/crsi-lesson-key.ts",
     "src/core/crsi-managed-rules.ts",
     "src/core/crsi-modify.ts",

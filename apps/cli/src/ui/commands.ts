@@ -110,6 +110,12 @@ import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
 import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
 import { auditBatteryHealth, renderBatteryHealthReport } from '../core/crsi-battery-health'
 import {
+  commonArmModel,
+  computeEvidenceFreshness,
+  formatArmIdentityIssue,
+  renderFreshnessReport,
+} from '../core/crsi-instrument'
+import {
   appendCascadeSkip,
   createCascadeSkipRecord,
   formatCascadeSkipLine,
@@ -145,6 +151,7 @@ import {
 import { listRewardFns } from '../core/reward-fn'
 import {
   runTaskPerformance,
+  resolveLlmModel,
   stripCodeFences,
   loadPerformanceTasks,
   performanceBatteryDigest,
@@ -1495,6 +1502,17 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 评估级联（AlphaEvolve / DGM，只读）：预筛通过/跳过与预筛 token ──
   lines.push(renderCascadeReport(records, readCascadeSkips()))
 
+  // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
+  lines.push(
+    renderFreshnessReport(
+      computeEvidenceFreshness(decisions, records, {
+        ...(measurementModel(ctx) ? { model: measurementModel(ctx)! } : {}),
+        batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
+      }),
+    ),
+  )
+
   // ── 停滞提示（origin 轴）：只读，不改判定，也不替人选方向 ──
   const stall = detectOriginStall(decisions, records)
   if (stall) {
@@ -1722,9 +1740,12 @@ function renderGateNote(result: { rewardNote?: string; regretNote?: string }): s
  * 只记录、不进任何判定（与 RSI Tax / 耗时维同一条纪律）。
  */
 function measurementModel(ctx: Parameters<CommandHandler>[0]): string | undefined {
-  if (ctx.engine.getLlm()) return undefined
+  // 挂载的 llm 自己暴露模型（生产把注册表本身挂进缝）⇒ 用它的 getActiveModel；
+  // 不暴露模型的自定义 llm ⇒ 未知（缺席，不拿注册表冒充）。
+  const llm = ctx.engine.getLlm?.()
+  if (llm) return resolveLlmModel(llm)
   // 单测里注册表可能是桩 ⇒ 按能力探测，不按类型假设。
-  const registry = ctx.engine.getRegistry() as { getActiveModel?: () => string } | undefined
+  const registry = ctx.engine.getRegistry?.() as { getActiveModel?: () => string } | undefined
   return typeof registry?.getActiveModel === 'function' ? registry.getActiveModel() : undefined
 }
 
@@ -1736,8 +1757,8 @@ function measurementModelTier(
   ctx: Parameters<CommandHandler>[0],
   model = measurementModel(ctx),
 ): ModelTier | undefined {
-  if (!model || ctx.engine.getLlm()) return undefined
-  const registry = ctx.engine.getRegistry() as
+  if (!model) return undefined
+  const registry = ctx.engine.getRegistry?.() as
     { findModel?: (id: string) => { tier?: ModelTier } | undefined } | undefined
   if (typeof registry?.findModel !== 'function') return undefined
   return registry.findModel(model)?.tier
@@ -1874,7 +1895,8 @@ async function measureModification(
       const { sample, screen } = outcome
       // 试用期基线 = 合并后的那一臂（postScores）。窗口问的是「合并后会不会回落」，
       // 不是「这次改动涨了多少」。没有测量就不开窗（不让旧基线挂到新合并上）。
-      const model = measurementModel(ctx)
+      // 优先用测量各臂观测到的模型（仪器身份），其次才回退注册表当前模型。
+      const model = commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx)
       setPendingProbation({
         filePath: params.filePath,
         skillName: sample.skillName,
@@ -2625,8 +2647,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             // 反复出现时才能看出这个环到底在修同一件事还是到处救火。
             problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
             rationale: proposal.description,
-            model: measurementModel(ctx),
-            modelTier: measurementModelTier(ctx),
+            model: commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx),
+            modelTier: measurementModelTier(
+              ctx,
+              commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx),
+            ),
             batteryDigest: performanceBatteryDigest(),
             judge: JUDGE_VERSION,
             origin: 'prose',
@@ -3004,6 +3029,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       '',
       `off 均分: **${avg.toFixed(1)}/100** · on 均分: **${avgOn.toFixed(1)}/100**`,
     ]
+    const oodArmIssue = formatArmIdentityIssue(o.armIdentity)
+    if (oodArmIssue) lines.push('', oodArmIssue)
     if (!o.oraclePassed) {
       lines.push('', '❌ 参考解未过自己的冻结测试 ⇒ 该读数不可信（先修题或参考解）。')
     } else if (o.capture.rate === null) {
@@ -3042,6 +3069,8 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       '',
       `off 均分: **${avg.toFixed(1)}/100** · on 均分: **${avgOn.toFixed(1)}/100**`,
     ]
+    const sealedArmIssue = formatArmIdentityIssue(s.armIdentity)
+    if (sealedArmIssue) lines.push('', sealedArmIssue)
     if (!s.oraclePassed) {
       lines.push('', '❌ 参考解未过自己的冻结测试 ⇒ 该读数不可信（先修题或参考解）。')
     } else if (s.capture.rate === null) {
@@ -3128,10 +3157,14 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     if (unmeasurable > 0) {
       lines.push('', `⚠️ ${unmeasurable} 次运行不可测（仪器故障或截断）⇒ 本轮不是一次合格重测`)
     }
+    // 各臂仪器身份（RSI-Exam App. A）：两臂模型不同或臂内多变 ⇒ 不是同一台仪器上的率。
+    const armIssue = formatArmIdentityIssue(m.armIdentity)
+    const armIdentityInvalid = m.armIdentity?.consistent === false
+    if (armIssue) lines.push('', armIssue)
 
-    // 按类别读数：与整轮同命运 —— 参考解不可信 / 臂映射错 / 有不可测运行 ⇒ 不出表。
+    // 按类别读数：与整轮同命运 —— 参考解不可信 / 臂映射错 / 有不可测运行 / 仪器不一致 ⇒ 不出表。
     // 表永不进裁决：它只回答「哪一类最低」，不改变 verdict / 闸门 / 试用期。
-    const roundValid = m.oraclePassed && !controlBroken && unmeasurable === 0
+    const roundValid = m.oraclePassed && !controlBroken && unmeasurable === 0 && !armIdentityInvalid
     if (!roundValid) {
       if (m.tasks.length > 0) lines.push('', '类别表随整轮作废（原因同上）')
     } else {
@@ -3219,7 +3252,9 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
         )
       }
       try {
-        const model = measurementModel(ctx)
+        const model =
+          commonArmModel(m.armIdentity?.baselineModel, m.armIdentity?.postModel) ??
+          measurementModel(ctx)
         appendGeneralization(
           createGeneralizationRecord({
             skillName: skill.name,
@@ -3245,9 +3280,17 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     // 且必须**三项前提同时成立**：参考解可信 · 正对照为 0 · 每轮都可测。否则这一轮
     // 读数是真的、但描述的不是被测 skill —— 拿它推进观察窗，等于往窗口里掺沙子。
     const canSettle =
-      k >= 3 && m.oraclePassed && !controlBroken && unmeasurable === 0 && c.rate !== null
+      k >= 3 &&
+      m.oraclePassed &&
+      !controlBroken &&
+      unmeasurable === 0 &&
+      c.rate !== null &&
+      !armIdentityInvalid
     if (canSettle) {
-      const model = measurementModel(ctx)
+      // 仪器身份取实测两臂观测到的模型，其次回退注册表当前模型。
+      const model =
+        commonArmModel(m.armIdentity?.baselineModel, m.armIdentity?.postModel) ??
+        measurementModel(ctx)
       const rec = settleProbation(skill.name, average(m.on), {
         // 仪器钉住：与合并时不同的模型 / 电池 ⇒ 窗口作废，不出 verdict。
         ...(model ? { model } : {}),

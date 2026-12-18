@@ -8,12 +8,14 @@
 
 import type { Llm } from '../providers/llm'
 import {
+  collectReportModels,
   loadPerformanceTasks,
   runTaskPerformance,
   taskOraclePasses,
   type PerformanceTask,
   type TaskPerformanceReport,
 } from './task-performance'
+import { evaluateArmModels, type ArmModelIdentity } from './crsi-instrument'
 import { computeCapture, perTaskValue, type CaptureResult } from './capture-rate'
 import { computeGeneralizationGap, type GeneralizationGap } from './crsi-generalization'
 
@@ -36,12 +38,15 @@ export interface CaptureMeasurement {
   sealed: { capture: CaptureResult; oraclePassed: boolean }
   /** RSI-Exam 泛化落差（只读旁证）：gate 与 sealed 的 on−off 配对增益差。 */
   generalization: GeneralizationGap
+  /** 各臂仪器身份（gate off/on 臂请求观测到的解析模型）；不一致 ⇒ 本轮不是同一台仪器。 */
+  armIdentity: ArmModelIdentity
 }
 
 interface Arms {
   off: TaskPerformanceReport[]
   on: TaskPerformanceReport[]
   capture: CaptureResult
+  armIdentity: ArmModelIdentity
 }
 
 async function runArms(
@@ -77,7 +82,8 @@ async function runArms(
     ),
     total: tasks.length,
   })
-  return { off, on, capture }
+  const armIdentity = evaluateArmModels(collectReportModels(off), collectReportModels(on))
+  return { off, on, capture, armIdentity }
 }
 
 export async function measureCapture(
@@ -132,6 +138,7 @@ export async function measureCapture(
     controlRate: control.rate,
     sealed: { capture: sealed.capture, oraclePassed: sealedOraclePassed },
     generalization,
+    armIdentity: gate.armIdentity,
   }
 }
 
@@ -141,6 +148,8 @@ export interface SealedMeasurement {
   capture: CaptureResult
   /** 参考解是否全过自己的冻结测试。false ⇒ 读数不可信。 */
   oraclePassed: boolean
+  /** 各臂仪器身份（只读；sealed/ood 不进裁定，故不用于作废）。 */
+  armIdentity: ArmModelIdentity
 }
 
 /**
@@ -157,7 +166,13 @@ export async function measureSealed(
   const tasks = loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === opts.skillName)
   const arms = await runArms(llm, tasks, opts.skillText, k, opts.timeoutMs)
   const oraclePassed = tasks.every(taskOraclePasses)
-  return { off: arms.off, on: arms.on, capture: arms.capture, oraclePassed }
+  return {
+    off: arms.off,
+    on: arms.on,
+    capture: arms.capture,
+    oraclePassed,
+    armIdentity: arms.armIdentity,
+  }
 }
 
 /**
@@ -175,5 +190,11 @@ export async function measureOod(
   const tasks = loadPerformanceTasks({ pool: 'ood' })
   const arms = await runArms(llm, tasks, opts.skillText, k, opts.timeoutMs)
   const oraclePassed = tasks.every(taskOraclePasses)
-  return { off: arms.off, on: arms.on, capture: arms.capture, oraclePassed }
+  return {
+    off: arms.off,
+    on: arms.on,
+    capture: arms.capture,
+    oraclePassed,
+    armIdentity: arms.armIdentity,
+  }
 }

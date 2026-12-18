@@ -96,6 +96,18 @@ describe('手工 modify 的开窗仪器', () => {
     )
   })
 
+  it('测量样本带各臂模型 ⇒ 开窗钉的是该模型（优先于注册表当前模型）', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineModel: 'arm-pinned',
+      postModel: 'arm-pinned',
+    })
+    await getCommand('/crsi modify')!(mkCtx(), ['改动说明', 'a.ts', 'x'])
+    expect(h.setPendingProbation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: 'arm-pinned' }),
+    )
+  })
+
   it('挂载自定义 llm ⇒ 模型记为缺席，不拿注册表当前模型冒充', async () => {
     await getCommand('/crsi modify')!(mkCtx({ chat: async () => '' }), ['改动说明', 'a.ts', 'x'])
 

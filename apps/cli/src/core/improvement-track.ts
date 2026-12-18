@@ -164,6 +164,13 @@ export interface ImprovementReport {
   screenTaskIds?: string[]
   /** 评估级联：预筛消耗的 token；缺席 = provider 未报 usage / 未走级联（不补 0）。只记录。 */
   screenTokens?: number
+  /**
+   * 各臂仪器身份（RSI-Exam App. A）：基线臂 / 改动后臂请求观测到的解析模型。
+   * 两臂均已观测且不同（或臂内多变）的测量已被量具判为无效、不产出记录；
+   * 缺席 = llm 不暴露模型 / 旧记录（未知，不当作一致或不同）。只记录、不进判定。
+   */
+  baselineModel?: string
+  postModel?: string
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -260,6 +267,9 @@ export interface ImprovementContext {
   screenTaskIds?: string[]
   /** 评估级联：预筛消耗的 token（provider 报了才有）。 */
   screenTokens?: number
+  /** 各臂仪器身份（记录用）：基线臂 / 改动后臂解析模型。 */
+  baselineModel?: string
+  postModel?: string
 }
 
 export function buildImprovementReport(
@@ -323,7 +333,8 @@ export function buildImprovementReport(
     ...(context?.model ? { model: context.model } : {}),
     ...(context?.modelTier ? { modelTier: context.modelTier } : {}),
     ...(context?.batteryDigest ? { batteryDigest: context.batteryDigest } : {}),
-    ...(context?.judge ? { judge: context.judge } : {}),
+    // 判题器版本优先取调用方，其次取样本自带的（measureSkillDeltaRepeated 写入 JUDGE_VERSION）。
+    ...((context?.judge ?? sample.judge) ? { judge: context?.judge ?? sample.judge } : {}),
     ...(context?.origin ? { origin: context.origin } : {}),
     // DGM/AIDE² 谱系：parentId 显式 null（根）必须保留；undefined 不写键。
     ...(context && context.parentId !== undefined ? { parentId: context.parentId } : {}),
@@ -336,6 +347,13 @@ export function buildImprovementReport(
     ...(context?.screenSeed !== undefined ? { screenSeed: context.screenSeed } : {}),
     ...(context?.screenTaskIds !== undefined ? { screenTaskIds: context.screenTaskIds } : {}),
     ...(context?.screenTokens !== undefined ? { screenTokens: context.screenTokens } : {}),
+    // 各臂仪器身份：各自独立记录；缺席 = llm 不暴露模型 / 旧记录（不补默认值）。
+    ...((context?.baselineModel ?? sample.baselineModel) !== undefined
+      ? { baselineModel: context?.baselineModel ?? sample.baselineModel }
+      : {}),
+    ...((context?.postModel ?? sample.postModel) !== undefined
+      ? { postModel: context?.postModel ?? sample.postModel }
+      : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
