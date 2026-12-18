@@ -51,6 +51,8 @@ import {
   formatCompositionHint,
   classifySimplicity,
   formatSimplicityReadout,
+  computeTokenEfficiency,
+  formatTokenEfficiencyLine,
   appendDecision,
   readDecisions,
   latestDecision,
@@ -2776,6 +2778,115 @@ describe('E4 提案声明检查（只读，不进判定）', () => {
     raw.proposalChecks = [{ kind: 'bogus' }]
     writeFileSync(file, JSON.stringify(raw))
     expect('proposalChecks' in getPendingMeasurement()!).toBe(false)
+    setPendingVerdict(null)
+  })
+})
+
+describe('K4 token 效率读数（只读，不进判定）', () => {
+  it('computeTokenEfficiency：两臂 token + 逐题读数 ⇒ tokens/已解决题次', () => {
+    const eff = computeTokenEfficiency({
+      baselineTokens: [100, 200, 300],
+      postTokens: [50, 50, 50],
+      taskEvidence: [
+        { id: 'a', basePass: 1, baseSeen: 3, postPass: 3, postSeen: 3 },
+        { id: 'b', basePass: 1, baseSeen: 3, postPass: 2, postSeen: 3 },
+      ],
+      baselineComposition: { passed: 2, wrong: 4, truncated: 1, uncertain: 0, seen: 6 },
+      postComposition: { passed: 5, wrong: 1, truncated: 0, uncertain: 0, seen: 6 },
+    })!
+    expect(eff.baselineTokens).toBe(600)
+    expect(eff.postTokens).toBe(150)
+    expect(eff.baselineSolved).toBe(2)
+    expect(eff.postSolved).toBe(5)
+    expect(eff.baselineTokensPerSolved).toBe(300)
+    expect(eff.postTokensPerSolved).toBe(30)
+    expect(eff.baselineTruncated).toBe(1)
+    expect(eff.postTruncated).toBe(0)
+  })
+
+  it('缺 token ⇒ null；无逐题读数或缺解决题次 ⇒ perSolved 为 null（不补 0）', () => {
+    const noEvidence = computeTokenEfficiency({ baselineTokens: [1], postTokens: [2] })!
+    expect('baselineSolved' in noEvidence).toBe(false)
+    expect('postSolved' in noEvidence).toBe(false)
+    expect(noEvidence.baselineTokensPerSolved).toBeNull()
+    expect(noEvidence.postTokensPerSolved).toBeNull()
+    expect(
+      computeTokenEfficiency({
+        baselineTokens: [10],
+        postTokens: [20],
+        taskEvidence: [{ id: 'a', basePass: 0, baseSeen: 1, postPass: 0, postSeen: 1 }],
+      })!.baselineTokensPerSolved,
+    ).toBeNull()
+    expect(computeTokenEfficiency({ baselineTokens: [1] })).toBeNull()
+    expect(computeTokenEfficiency({})).toBeNull()
+  })
+
+  it('formatTokenEfficiencyLine 恒标只读/未判定并明说共同输出上限分数未测得', () => {
+    const line = formatTokenEfficiencyLine({
+      baselineTokens: 600,
+      postTokens: 150,
+      baselineSolved: 2,
+      postSolved: 5,
+      baselineTokensPerSolved: 300,
+      postTokensPerSolved: 30,
+      baselineTruncated: 1,
+      postTruncated: 0,
+    })
+    expect(line).toContain('⛽ token 效率（只读 · 未判定）')
+    expect(line).toContain('基线 600 tokens / 2 解决题次 = 300.0 tokens/解决题次')
+    expect(line).toContain('改动后 150 tokens / 5 解决题次 = 30.0 tokens/解决题次')
+    expect(line).toContain('共同输出 token 上限分数：未测得')
+    expect(line).toContain('截断题次 基线 1 / 改动后 0')
+
+    const partial = formatTokenEfficiencyLine({
+      baselineTokens: 600,
+      postTokens: 150,
+      baselineTokensPerSolved: null,
+      postTokensPerSolved: null,
+    })
+    expect(partial).toContain('解决题次未测得')
+    expect(partial).toContain('截断题次 基线 未测得 / 改动后 未测得')
+  })
+
+  it('buildImprovementReport 写入 tokenEfficiency；缺席不写键', () => {
+    const withEff = buildImprovementReport(
+      {
+        skillName: 's',
+        baselineScores: [0, 0],
+        postScores: [100, 100],
+        baselineTokens: [10, 10],
+        postTokens: [20, 20],
+        taskEvidence: [{ id: 'a', basePass: 0, baseSeen: 2, postPass: 2, postSeen: 2 }],
+      },
+      ['f'],
+    )
+    expect(withEff.tokenEfficiency).toMatchObject({
+      baselineTokens: 20,
+      postTokens: 40,
+      baselineTokensPerSolved: null,
+      postTokensPerSolved: 20,
+    })
+    const legacy = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [0] },
+      ['f'],
+    )
+    expect('tokenEfficiency' in legacy).toBe(false)
+  })
+
+  it('pending manifest 读回 tokenEfficiency；畸形整键省略', () => {
+    const eff = {
+      baselineTokens: 10,
+      postTokens: 20,
+      baselineTokensPerSolved: null,
+      postTokensPerSolved: 10,
+    }
+    setPendingVerdict('improved', { tokenEfficiency: eff })
+    expect(getPendingMeasurement()!.tokenEfficiency).toEqual(eff)
+    const file = pendingVerdictPath()
+    const raw = JSON.parse(readFileSync(file, 'utf-8'))
+    raw.tokenEfficiency = { baselineTokens: 'bad' }
+    writeFileSync(file, JSON.stringify(raw))
+    expect('tokenEfficiency' in getPendingMeasurement()!).toBe(false)
     setPendingVerdict(null)
   })
 })

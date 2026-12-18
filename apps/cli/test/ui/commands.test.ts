@@ -5825,3 +5825,62 @@ describe('/crsi propose --prose 的泛化声明', () => {
     for (const c of calls) expect('generalizationPlan' in c).toBe(false)
   })
 })
+
+// K4 token 效率：批准回执与两侧测量回执（手工 / prose）都展示 tokens/已解决题次。
+describe('token 效率读数的回执接线（K4）', () => {
+  const EFF = {
+    baselineTokens: 600,
+    postTokens: 150,
+    baselineSolved: 2,
+    postSolved: 5,
+    baselineTokensPerSolved: 300,
+    postTokensPerSolved: 30,
+    baselineTruncated: 1,
+    postTruncated: 0,
+  }
+
+  it('批准回执：pending manifest 带 tokenEfficiency ⇒ 打出只读读数', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved', tokenEfficiency: EFF })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('⛽ token 效率（只读 · 未判定）')
+    expect(result.content).toContain('基线 600 tokens / 2 解决题次 = 300.0 tokens/解决题次')
+    expect(result.content).toContain('共同输出 token 上限分数：未测得')
+  })
+
+  it('批准回执：无 tokenEfficiency ⇒ 整行不打', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('token 效率')
+  })
+
+  it('prose 测量回执打出 token 效率读数', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineTokens: [100, 100, 100],
+      postTokens: [50, 50, 50],
+      taskEvidence: [{ id: 'perf-a', basePass: 1, baseSeen: 3, postPass: 3, postSeen: 3 }],
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('⛽ token 效率（只读 · 未判定）')
+    expect(result.content).toContain('基线 300 tokens / 1 解决题次 = 300.0 tokens/解决题次')
+    expect(result.content).toContain('改动后 150 tokens / 3 解决题次 = 50.0 tokens/解决题次')
+  })
+
+  it('手工 modify 测量回执同样打出 token 效率读数（两条路径都接）', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineTokens: [100, 100, 100],
+      postTokens: [50, 50, 50],
+      taskEvidence: [{ id: 'perf-a', basePass: 1, baseSeen: 3, postPass: 3, postSeen: 3 }],
+    })
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), [
+      'd',
+      PROSE_FILE,
+      '- never modify any file',
+    ])
+    expect(result.content).toContain('⛽ token 效率（只读 · 未判定）')
+    expect(result.content).toContain('改动后 150 tokens / 3 解决题次 = 50.0 tokens/解决题次')
+  })
+})

@@ -233,6 +233,26 @@ export interface ImprovementReport {
   contrastTaskIds?: string[]
   mechanismChecks?: MechanismCheck[]
   proposalChecks?: ProposalCheckOutcome[]
+  /**
+   * K4（autoresearch fixed-budget 类比，只读）：token 效率读数 —— 两臂 tokens /
+   * 已解决题次。两臂 token 都没报或逐题读数缺席时为 null/缺席；不进任何判定。
+   */
+  tokenEfficiency?: TokenEfficiency
+}
+
+export interface TokenEfficiency {
+  /** 两臂总 token（已报 usage 的 k 次采样之和）。 */
+  baselineTokens: number
+  postTokens: number
+  /** 已解决题次（pass 累计）；缺席 = 旧记录无逐题读数（未测得，不补 0）。 */
+  baselineSolved?: number
+  postSolved?: number
+  /** tokens / 已解决题次；无逐题读数或 0 解决题次 ⇒ null（未测得，不是 0 或无穷）。 */
+  baselineTokensPerSolved: number | null
+  postTokensPerSolved: number | null
+  /** 截断题次（构成里的 truncated；缺席 = 无构成读数）。 */
+  baselineTruncated?: number
+  postTruncated?: number
 }
 
 export type SimplicityClass = 'simplification-win' | 'complexity-cost' | 'neutral'
@@ -266,6 +286,83 @@ export function formatSimplicityReadout(input: {
     return `📈 简化读数（未判定）: 净增 ${input.netLines} 行${chars} + ${input.verdict} ⇒ 复杂度成本提示（只读，不改判定）`
   }
   return `📐 简化读数（未判定）: 行 ${signed(input.netLines)}${chars} · 判定 ${input.verdict}（只读，不改判定）`
+}
+
+/**
+ * 计算 K4 token 效率读数（只读、确定性）。两臂 tokens 不同生同灭（任一缺席 ⇒ null）；
+ * 逐题读数缺席时 solved 留缺席且 perSolved 为 null（不补 0）；0 解决题次 ⇒ null（不是无穷）。
+ */
+export function computeTokenEfficiency(report: {
+  baselineTokens?: number[]
+  postTokens?: number[]
+  taskEvidence?: TaskEvidence[]
+  baselineComposition?: FailureComposition
+  postComposition?: FailureComposition
+}): TokenEfficiency | null {
+  if (!report.baselineTokens || !report.postTokens) return null
+  const baselineTokens = report.baselineTokens.reduce((a, b) => a + b, 0)
+  const postTokens = report.postTokens.reduce((a, b) => a + b, 0)
+  const ev = report.taskEvidence
+  const baselineSolved = ev ? ev.reduce((a, e) => a + e.basePass, 0) : undefined
+  const postSolved = ev ? ev.reduce((a, e) => a + e.postPass, 0) : undefined
+  const rate = (tokens: number, solved: number | undefined): number | null =>
+    solved !== undefined && solved > 0 ? tokens / solved : null
+  return {
+    baselineTokens,
+    postTokens,
+    ...(baselineSolved !== undefined ? { baselineSolved } : {}),
+    ...(postSolved !== undefined ? { postSolved } : {}),
+    baselineTokensPerSolved: rate(baselineTokens, baselineSolved),
+    postTokensPerSolved: rate(postTokens, postSolved),
+    ...(report.baselineComposition?.truncated !== undefined
+      ? { baselineTruncated: report.baselineComposition.truncated }
+      : {}),
+    ...(report.postComposition?.truncated !== undefined
+      ? { postTruncated: report.postComposition.truncated }
+      : {}),
+  }
+}
+
+/** 渲染 K4 token 效率读数（只读 · 未判定）；共同输出上限分数始终显式标未测得。 */
+export function formatTokenEfficiencyLine(eff: TokenEfficiency): string {
+  const side = (
+    label: string,
+    tokens: number,
+    solved: number | undefined,
+    per: number | null,
+  ): string => {
+    const t = tokens.toLocaleString()
+    if (solved === undefined) return `${label} ${t} tokens（解决题次未测得）`
+    if (solved === 0) return `${label} ${t} tokens / 0 解决题次（未测得）`
+    return `${label} ${t} tokens / ${solved} 解决题次 = ${per!.toFixed(1)} tokens/解决题次`
+  }
+  const baseTrunc = eff.baselineTruncated !== undefined ? String(eff.baselineTruncated) : '未测得'
+  const postTrunc = eff.postTruncated !== undefined ? String(eff.postTruncated) : '未测得'
+  return (
+    `⛽ token 效率（只读 · 未判定）: ` +
+    `${side('基线', eff.baselineTokens, eff.baselineSolved, eff.baselineTokensPerSolved)} · ` +
+    `${side('改动后', eff.postTokens, eff.postSolved, eff.postTokensPerSolved)} · ` +
+    `共同输出 token 上限分数：未测得（测量未钉同一 max_tokens；截断题次 基线 ${baseTrunc} / 改动后 ${postTrunc}）`
+  )
+}
+
+/** 读侧校验 pending manifest 的 tokenEfficiency 形状（畸形整键省略）。 */
+function isTokenEfficiency(value: unknown): value is TokenEfficiency {
+  if (typeof value !== 'object' || value === null) return false
+  const e = value as Record<string, unknown>
+  if (typeof e.baselineTokens !== 'number' || typeof e.postTokens !== 'number') return false
+  for (const key of ['baselineTokensPerSolved', 'postTokensPerSolved'] as const) {
+    if (e[key] !== null && typeof e[key] !== 'number') return false
+  }
+  for (const key of [
+    'baselineSolved',
+    'postSolved',
+    'baselineTruncated',
+    'postTruncated',
+  ] as const) {
+    if (e[key] !== undefined && typeof e[key] !== 'number') return false
+  }
+  return true
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -552,6 +649,20 @@ export function buildImprovementReport(
     ...(context?.mechanismChecks !== undefined && context.mechanismChecks.length > 0
       ? { mechanismChecks: context.mechanismChecks }
       : {}),
+    ...(() => {
+      const eff = computeTokenEfficiency({
+        ...(sample.baselineTokens !== undefined ? { baselineTokens: sample.baselineTokens } : {}),
+        ...(sample.postTokens !== undefined ? { postTokens: sample.postTokens } : {}),
+        ...(sample.taskEvidence !== undefined ? { taskEvidence: sample.taskEvidence } : {}),
+        ...(sample.baselineComposition !== undefined
+          ? { baselineComposition: sample.baselineComposition }
+          : {}),
+        ...(sample.postComposition !== undefined
+          ? { postComposition: sample.postComposition }
+          : {}),
+      })
+      return eff ? { tokenEfficiency: eff } : {}
+    })(),
     ...(() => {
       const outcomes = evaluateProposalChecks({
         ...(context?.contrastTaskIds ? { contrastTaskIds: context.contrastTaskIds } : {}),
@@ -1793,6 +1904,8 @@ export interface PendingMeasurement {
   nullModelGate?: 'passed' | 'failed'
   /** E4 提案声明检查结果（只读、不进闸；缺席 = 未声明 / 旧 manifest）。 */
   proposalChecks?: ProposalCheckOutcome[]
+  /** K4 token 效率读数（只读、不进闸；缺席 = 未测 / 旧 manifest）。 */
+  tokenEfficiency?: TokenEfficiency
 }
 
 export interface PendingMeasurementCounts {
@@ -1807,6 +1920,7 @@ export interface PendingMeasurementCounts {
   tokenAfter?: number
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
+  tokenEfficiency?: TokenEfficiency
 }
 
 export function setPendingVerdict(
@@ -1836,6 +1950,7 @@ export function setPendingVerdict(
       ...(counts?.tokenAfter !== undefined && { tokenAfter: counts.tokenAfter }),
       ...(counts?.nullModelGate !== undefined && { nullModelGate: counts.nullModelGate }),
       ...(counts?.proposalChecks !== undefined && { proposalChecks: counts.proposalChecks }),
+      ...(counts?.tokenEfficiency !== undefined && { tokenEfficiency: counts.tokenEfficiency }),
       timestamp: new Date().toISOString(),
     }),
   )
@@ -1894,6 +2009,9 @@ export function getPendingMeasurement(): PendingMeasurement | null {
         : {}),
       ...(isProposalCheckOutcomeArray(parsed.proposalChecks)
         ? { proposalChecks: parsed.proposalChecks }
+        : {}),
+      ...(isTokenEfficiency(parsed.tokenEfficiency)
+        ? { tokenEfficiency: parsed.tokenEfficiency }
         : {}),
     }
   } catch {

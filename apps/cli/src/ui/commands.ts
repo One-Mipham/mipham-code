@@ -237,6 +237,7 @@ import {
   approvalBlockReason,
   formatCompositionLine,
   formatSimplicityReadout,
+  formatTokenEfficiencyLine,
   formatCompositionHint,
   formatCategoryTransferLine,
   readDecisions,
@@ -245,6 +246,7 @@ import {
   rateWithCI,
   type RateWithCI,
   type CrsiProposalOrigin,
+  type TokenEfficiency,
 } from '../core/improvement-track'
 import { routeFailure, formatFailureRouting, formatRoutingAdvice } from '../core/failure-routing'
 import { NPM_UPDATE_COMMAND, PACKAGE_VERSION, COAUTHOR_TRAILER } from '../shared/index.ts'
@@ -1983,6 +1985,7 @@ function pendingCounts(report: {
   postTokens?: number[]
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
+  tokenEfficiency?: TokenEfficiency
 }): {
   skillName?: string
   baselineComposition?: FailureComposition
@@ -1995,6 +1998,7 @@ function pendingCounts(report: {
   tokenAfter?: number
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
+  tokenEfficiency?: TokenEfficiency
 } {
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
@@ -2020,6 +2024,8 @@ function pendingCounts(report: {
     ...(report.nullModelGate !== undefined ? { nullModelGate: report.nullModelGate } : {}),
     // E4 提案声明检查（只读、不进闸）：带到批准那一刻呈现。
     ...(report.proposalChecks !== undefined ? { proposalChecks: report.proposalChecks } : {}),
+    // K4 token 效率（只读、不进闸）：带到批准那一刻呈现。
+    ...(report.tokenEfficiency !== undefined ? { tokenEfficiency: report.tokenEfficiency } : {}),
   }
 }
 
@@ -2155,6 +2161,9 @@ async function measureModification(
       // 空模型闸：只在闸失败时出声；它解释了 verdict 为什么被降级。
       const nullLine = formatNullModelLine(report)
       const taxLine = formatRsiTaxLine(report)
+      const tokenEffLine = report.tokenEfficiency
+        ? formatTokenEfficiencyLine(report.tokenEfficiency)
+        : null
       const compositionLine = formatCompositionLine(report)
       const compositionHint = formatCompositionHint(report)
       // RRSI P4：逐题证据按类别平均，回答「好处是不是只落在某一类题上」。只读、未判定。
@@ -2166,6 +2175,7 @@ async function measureModification(
         `\n   改进率: ${rate.improved}/${rate.total} (${(rate.rate * 100).toFixed(0)}%, Wilson 95% [${(rate.lo * 100).toFixed(0)}%, ${(rate.hi * 100).toFixed(0)}%])` +
         (costLine ? `\n${costLine}` : '') +
         (taxLine ? `\n${taxLine}` : '') +
+        (tokenEffLine ? `\n${tokenEffLine}` : '') +
         (nullLine ? `\n${nullLine}` : '') +
         (compositionLine ? `\n${compositionLine}` : '') +
         (compositionHint ? `\n${compositionHint}` : '') +
@@ -2208,6 +2218,10 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       ? `\n📋 泛化声明（未验证，只记录）: ${generalizationPlan}`
       : ''
     const proposalChecksLine = formatProposalChecksBlock(measurement?.proposalChecks)
+    const tokenEffLine =
+      measurement?.tokenEfficiency !== undefined
+        ? formatTokenEfficiencyLine(measurement.tokenEfficiency)
+        : null
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -2236,6 +2250,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (selectionReuse ? `\n${selectionReuse}` : '') +
         (composition ? `\n${composition}` : '') +
         (simplicityLine ? `\n${simplicityLine}` : '') +
+        (tokenEffLine ? `\n${tokenEffLine}` : '') +
         (proposalChecksLine ? `\n${proposalChecksLine}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
@@ -3026,6 +3041,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         // RSI Tax 同理：两条渲染路径都接（只接一条 = 局部正确全局遗漏）。
         const taxLine = formatRsiTaxLine(report)
         if (taxLine) predictionLine += `\n${taxLine}`
+        const tokenEffLine = report.tokenEfficiency
+          ? formatTokenEfficiencyLine(report.tokenEfficiency)
+          : null
+        if (tokenEffLine) predictionLine += `\n${tokenEffLine}`
         // 空模型闸同理：两条渲染路径都接。
         const nullLine = formatNullModelLine(report)
         if (nullLine) predictionLine += `\n${nullLine}`
