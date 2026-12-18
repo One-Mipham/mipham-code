@@ -258,3 +258,57 @@ describe('pruner：近期编辑无正收益（只列不删）', () => {
     expect(out).toContain('未测量 ≠ 无用；这里只把候选摆出来，删除仍由人决定。')
   })
 })
+
+describe('简化读数（K3）：批准后的净变化与 verdict 并列读数', () => {
+  const rec = (
+    id: string,
+    verdict: 'improved' | 'regressed' | 'inconclusive',
+    netLines?: number,
+  ): ImprovementRecord => ({
+    id,
+    timestamp: '2026-12-05T00:00:00Z',
+    skillName: 's',
+    changeSet: ['f'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [verdict === 'improved' ? 100 : 0],
+    deltaMean: verdict === 'improved' ? 100 : 0,
+    noise: 0,
+    minEffect: 20,
+    verdict,
+    ...(netLines !== undefined ? { netLines } : {}),
+  })
+
+  it('统计 improved 且净删行与非 improved 且净增行；旧记录缺读数计未测得', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [
+        rec('r1', 'improved', -4),
+        rec('r2', 'improved'),
+        rec('r3', 'inconclusive', 12),
+        rec('r4', 'regressed', -2),
+      ],
+    })
+    expect(out).toContain('### 简化读数（只读 · 未判定）')
+    expect(out).toContain('improved 且净删行: 1')
+    expect(out).toContain('有净变化读数的 improved 1 条')
+    expect(out).toContain('共 3/4 条有读数，1 条旧记录缺净变化读数（未测得）')
+    expect(out).toContain('非 improved 且净增行（复杂度成本提示）: 1')
+    expect(out).toContain('只读：机械净变化 + 实测 verdict 并列，不改判定或删除决定')
+  })
+
+  it('全部旧记录无净变化读数 ⇒ 明说未测得，不声称没有简化胜利', () => {
+    const out = buildRetirementReport({
+      lessons: '',
+      decisions: [],
+      handoffs: [],
+      rules: [],
+      records: [rec('r1', 'improved')],
+    })
+    expect(out).toContain('暂无净变化读数')
+    expect(out).toContain('不是「没有简化胜利」')
+  })
+})

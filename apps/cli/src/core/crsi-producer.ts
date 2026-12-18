@@ -942,11 +942,20 @@ export interface ProsePrediction {
  * 注意它不是 diff stat：只报**净额**，不报增删行数。
  * 行数定义 = 换行符数 + （末尾无换行且非空 ? 1 : 0）—— 定义写死，否则这个数不可证伪。
  */
+export function computeNetChange(
+  original: string,
+  updated: string,
+): { netChars: number; netLines: number } {
+  return {
+    netChars: updated.length - original.length,
+    netLines: countLines(updated) - countLines(original),
+  }
+}
+
 export function formatNetChange(original: string, updated: string): string {
   const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
-  const chars = updated.length - original.length
-  const lines = countLines(updated) - countLines(original)
-  return `📐 净变化（未判定）: 字符 ${signed(chars)}，行 ${signed(lines)}`
+  const { netChars, netLines } = computeNetChange(original, updated)
+  return `📐 净变化（未判定）: 字符 ${signed(netChars)}，行 ${signed(netLines)}`
 }
 
 function countLines(s: string): number {

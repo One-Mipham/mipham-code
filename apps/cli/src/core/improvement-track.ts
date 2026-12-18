@@ -213,6 +213,45 @@ export interface ImprovementReport {
    * 缺席 = 旧记录 / 非正文改动 / 无新增条款（未测得，不当作未激活）。只记录、不进判定。
    */
   clauseEffect?: ClauseEffect
+  /**
+   * 净变化（K3 simplicity readout）：候选相对原文的字符/行增减。
+   * 缺席 = 旧记录 / 未提供原文（未测得，不补 0）。只读，不进任何判定。
+   */
+  netChars?: number
+  netLines?: number
+}
+
+export type SimplicityClass = 'simplification-win' | 'complexity-cost' | 'neutral'
+
+/**
+ * 把机械净变化与实测 verdict 并列成只读分类（K3 / autoresearch simplicity criterion）：
+ *   - `simplification-win`：净删行（netLines < 0）且测量 improved；
+ *   - `complexity-cost`：净增行（netLines > 0）且测量未 improved（含 inconclusive/regressed）；
+ *   - `neutral`：其余组合（等量、增量但 improved、删行但未 improved）。
+ * 只做确定性算术，不做语义「是否过度复杂」判断、不进任何闸门。
+ */
+export function classifySimplicity(netLines: number, verdict: ImprovementVerdict): SimplicityClass {
+  if (netLines < 0 && verdict === 'improved') return 'simplification-win'
+  if (netLines > 0 && verdict !== 'improved') return 'complexity-cost'
+  return 'neutral'
+}
+
+/** 渲染只读简化读数（K3）；标签恒带「未判定/只读」，不改变 verdict。 */
+export function formatSimplicityReadout(input: {
+  netLines: number
+  netChars?: number
+  verdict: ImprovementVerdict
+}): string {
+  const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
+  const chars = input.netChars !== undefined ? `，字符 ${signed(input.netChars)}` : ''
+  const kind = classifySimplicity(input.netLines, input.verdict)
+  if (kind === 'simplification-win') {
+    return `📉 简化读数（未判定）: 净删 ${-input.netLines} 行${chars} + ${input.verdict} ⇒ 简化胜利（只读，不改判定）`
+  }
+  if (kind === 'complexity-cost') {
+    return `📈 简化读数（未判定）: 净增 ${input.netLines} 行${chars} + ${input.verdict} ⇒ 复杂度成本提示（只读，不改判定）`
+  }
+  return `📐 简化读数（未判定）: 行 ${signed(input.netLines)}${chars} · 判定 ${input.verdict}（只读，不改判定）`
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -338,6 +377,9 @@ export interface ImprovementContext {
   judgeTokens?: number
   /** 技能散文激活 / 如实用法读数（S3-3）；缺席 = 非正文改动 / 无新增条款。 */
   clauseEffect?: ClauseEffect
+  /** 净变化（K3，调用方从原文/候选算出）；缺席 = 未提供原文（未测得）。 */
+  netChars?: number
+  netLines?: number
 }
 
 export function buildImprovementReport(
@@ -458,6 +500,8 @@ export function buildImprovementReport(
           }),
         }
       : {}),
+    ...(context?.netChars !== undefined ? { netChars: context.netChars } : {}),
+    ...(context?.netLines !== undefined ? { netLines: context.netLines } : {}),
     ...(context?.expectedFixes !== undefined && sample.fixedTasks !== undefined
       ? {
           missedFixes: context.expectedFixes.filter((id) => !sample.fixedTasks!.includes(id)),

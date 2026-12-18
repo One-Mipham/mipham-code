@@ -247,6 +247,24 @@ export function buildRetirementReport(input: RetirementReportInput): string {
     }
   }
 
+  lines.push('', '### 简化读数（只读 · 未判定）')
+  const withNet = input.records.filter((r) => typeof r.netLines === 'number')
+  if (withNet.length === 0) {
+    lines.push('暂无净变化读数 —— 不是「没有简化胜利」（旧记录未记净变化，未测得）。')
+  } else {
+    const improved = withNet.filter((r) => r.verdict === 'improved')
+    const win = improved.filter((r) => r.netLines! < 0)
+    const cost = withNet.filter((r) => r.verdict !== 'improved' && r.netLines! > 0)
+    const missing = input.records.length - withNet.length
+    lines.push(
+      `improved 且净删行: ${win.length}（有净变化读数的 improved ${improved.length} 条；` +
+        `共 ${withNet.length}/${input.records.length} 条有读数` +
+        `${missing > 0 ? `，${missing} 条旧记录缺净变化读数（未测得）` : ''}）`,
+    )
+    lines.push(`非 improved 且净增行（复杂度成本提示）: ${cost.length}`)
+    lines.push('只读：机械净变化 + 实测 verdict 并列，不改判定或删除决定。')
+  }
+
   lines.push('', '### 近期编辑无正收益（只列不删）')
   if (input.records.length === 0) {
     lines.push('暂无测量记录 —— 不是「没有无收益编辑」。')

@@ -77,6 +77,7 @@ import {
   extractCrsiLessonSummaries,
   selectResidentLessons,
   formatNetChange,
+  computeNetChange,
   formatSeverityShift,
   LESSONS_FILE,
   MANAGED_RULES_FILE,
@@ -226,6 +227,7 @@ import {
   formatPendingComposition,
   approvalBlockReason,
   formatCompositionLine,
+  formatSimplicityReadout,
   formatCompositionHint,
   formatCategoryTransferLine,
   readDecisions,
@@ -2089,6 +2091,8 @@ async function measureModification(
         judgeTokens: 0,
         // 技能散文激活 / 如实用法读数（S3-3）：无新增条款时不写键。
         ...(clauseEffect ? { clauseEffect } : {}),
+        // K3 简化读数：记录净变化，供批准回执 / 退休报表并列 verdict（只读）。
+        ...computeNetChange(params.originalContent, params.newContent),
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
       setPendingVerdict(report.verdict, pendingCounts(report))
@@ -2153,6 +2157,15 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const prescriptionLine = pendingMod
       ? formatPrescriptionDeltaHeuristic(pendingMod.originalContent, pendingMod.newContent)
       : null
+    // K3 simplicity readout：净变化 + 测量 verdict 并列（只读，不改放行判断）。
+    // 与 formatNetChange 同源纯算术；缺席（无待批准修改 / 无测量 verdict）⇒ 整行不打。
+    const simplicityLine =
+      pendingMod && measurement
+        ? formatSimplicityReadout({
+            ...computeNetChange(pendingMod.originalContent, pendingMod.newContent),
+            verdict: measurement.verdict,
+          })
+        : null
     // S1-7 泛化声明：prose 产出时要求写下的留出/拒绝计划，在人类真正做决定时呈现。
     // 只展示、不进闸门；必须在 approvePending() 清空 pending target 之前读取。
     const generalizationPlan = getPendingDecisionTarget()?.generalizationPlan
@@ -2186,6 +2199,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}` +
         (selectionReuse ? `\n${selectionReuse}` : '') +
         (composition ? `\n${composition}` : '') +
+        (simplicityLine ? `\n${simplicityLine}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
@@ -2867,6 +2881,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
               : {}),
             judgeTokens: 0,
             ...(clauseEffect ? { clauseEffect } : {}),
+            // K3 简化读数：记录净变化，供批准回执 / 退休报表并列 verdict（只读）。
+            ...computeNetChange(proposal.originalContent, proposal.newContent),
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }

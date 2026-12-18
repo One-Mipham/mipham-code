@@ -2502,6 +2502,42 @@ describe('净变化的展示接线', () => {
   })
 })
 
+// K3 简化读数：批准回执把机械净变化与实测 verdict 并列（只读，不改放行判断）。
+describe('简化读数的批准回执接线（K3）', () => {
+  it('improved + 净删行 ⇒ 简化胜利', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    h.getPendingModification.mockReturnValueOnce({
+      originalContent: 'a\nb\nc\nd\n',
+      newContent: 'a\n',
+    })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain(
+      '📉 简化读数（未判定）: 净删 3 行，字符 -6 + improved ⇒ 简化胜利（只读，不改判定）',
+    )
+  })
+
+  it('inconclusive + 净增行 ⇒ 复杂度成本提示', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'inconclusive' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    h.getPendingModification.mockReturnValueOnce({
+      originalContent: 'a\n',
+      newContent: 'a\nb\n',
+    })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain(
+      '📈 简化读数（未判定）: 净增 1 行，字符 +2 + inconclusive ⇒ 复杂度成本提示（只读，不改判定）',
+    )
+  })
+
+  it('无待批准修改 ⇒ 不打简化读数行', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('简化读数')
+  })
+})
+
 // Freehand 预设负担启发式的展示接线：prose 回执、手工 modify 回执与批准回执三处都接。
 describe('预设负担启发式的展示接线', () => {
   it('prose 回执：新增 blanket 禁止 ⇒ 打出只读启发式行', async () => {

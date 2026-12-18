@@ -48,6 +48,8 @@ import {
   shouldBlockApproval,
   formatCompositionLine,
   formatCompositionHint,
+  classifySimplicity,
+  formatSimplicityReadout,
   appendDecision,
   readDecisions,
   latestDecision,
@@ -2676,5 +2678,47 @@ describe('端到端成本字段（S1-4）', () => {
     const old = buildImprovementReport(base, ['f.md'])
     expect('proposalTokens' in old).toBe(false)
     expect('judgeTokens' in old).toBe(false)
+  })
+})
+
+describe('简化读数（K3 / autoresearch simplicity criterion，只读）', () => {
+  it('classifySimplicity：删行+improved=win；增行+非improved=cost；其余中性', () => {
+    expect(classifySimplicity(-3, 'improved')).toBe('simplification-win')
+    expect(classifySimplicity(4, 'inconclusive')).toBe('complexity-cost')
+    expect(classifySimplicity(4, 'regressed')).toBe('complexity-cost')
+    expect(classifySimplicity(4, 'improved')).toBe('neutral')
+    expect(classifySimplicity(-3, 'inconclusive')).toBe('neutral')
+    expect(classifySimplicity(0, 'improved')).toBe('neutral')
+  })
+
+  it('formatSimplicityReadout：三类文案恒标只读/未判定，不改 verdict', () => {
+    const win = formatSimplicityReadout({ netLines: -3, netChars: -20, verdict: 'improved' })
+    expect(win).toContain('📉 简化读数（未判定）')
+    expect(win).toContain('净删 3 行，字符 -20')
+    expect(win).toContain('简化胜利（只读，不改判定）')
+    const cost = formatSimplicityReadout({ netLines: 5, netChars: 40, verdict: 'inconclusive' })
+    expect(cost).toContain('📈 简化读数（未判定）')
+    expect(cost).toContain('净增 5 行，字符 +40')
+    expect(cost).toContain('复杂度成本提示（只读，不改判定）')
+    const neutral = formatSimplicityReadout({ netLines: 0, verdict: 'improved' })
+    expect(neutral).toContain('📐 简化读数（未判定）')
+    expect(neutral).toContain('判定 improved（只读，不改判定）')
+  })
+
+  it('buildImprovementReport 透传 netLines/netChars；缺席不写键（旧记录形状不变）', () => {
+    const sample = {
+      skillName: 'safe-coding',
+      baselineScores: [0, 0, 0],
+      postScores: [100, 100, 100],
+    }
+    const withNet = buildImprovementReport(sample, ['f'], undefined, {
+      netLines: -2,
+      netChars: -10,
+    })
+    expect(withNet.netLines).toBe(-2)
+    expect(withNet.netChars).toBe(-10)
+    const legacy = buildImprovementReport(sample, ['f'])
+    expect('netLines' in legacy).toBe(false)
+    expect('netChars' in legacy).toBe(false)
   })
 })
