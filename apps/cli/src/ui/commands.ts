@@ -105,6 +105,13 @@ import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-revie
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
+import {
+  appendGeneralization,
+  createGeneralizationRecord,
+  generalizationReasonLabel,
+  readGeneralization,
+  renderGeneralizationReport,
+} from '../core/crsi-generalization'
 import { prefilterProposal } from '../core/proposal-guard'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
 import {
@@ -1589,6 +1596,14 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── Archive（只读 · DGM/AIDE² 谱系）：接受/拒绝、探索目标、最佳分支、踏脚石、权重建议 ──
   lines.push(renderArchiveReport(records, decisions))
 
+  // ── 泛化落差台账（只读 · RSI-Exam）：gate vs sealed 增益差；selectionUse 来自改进台账 ──
+  const selectionUseBySkill: Record<string, number> = {}
+  for (const r of records) {
+    if (!r.skillName) continue
+    selectionUseBySkill[r.skillName] = (selectionUseBySkill[r.skillName] ?? 0) + 1
+  }
+  lines.push(renderGeneralizationReport(readGeneralization(), selectionUseBySkill))
+
   return { content: lines.join('\n') }
 }
 
@@ -3057,6 +3072,42 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
         '',
         `可见→隐藏落差: **${gap.toFixed(1)} pp**（gate ${(c.rate! * 100).toFixed(1)}% → sealed ${(sc.rate! * 100).toFixed(1)}%；sealed 仅 ${sc.tasksTotal} 题，只读旁证，不进裁定）`,
       )
+    }
+
+    // 泛化落差台账（RSI-Exam 1.0, S1-1）：gate 与 sealed 的 on−off 配对增益差；
+    // 只读旁证，不进 verdict / 闸门 / 试用期。合格轮次落账，null 带原因也落账。
+    const gen = m.generalization
+    if (roundValid && m.sealed.oraclePassed && gen) {
+      const fmtGain = (v: number | null) =>
+        v === null ? '未测得' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`
+      if (gen.gap === null) {
+        lines.push(
+          '',
+          `泛化落差: 未测得（${generalizationReasonLabel(gen.reason)}；可见 gain ${fmtGain(gen.visibleGain)} / 隐藏 gain ${fmtGain(gen.holdoutGain)}；gate ${gen.visibleTasks} 题 / sealed ${gen.holdoutTasks} 题；只读旁证，不进裁定）`,
+        )
+      } else {
+        const pct = `${(gen.gap * 100).toFixed(1)}%`
+        lines.push(
+          '',
+          `泛化落差: **${pct}**（可见 gain ${fmtGain(gen.visibleGain)} / 隐藏 gain ${fmtGain(gen.holdoutGain)}；gate ${gen.visibleTasks} 题 / sealed ${gen.holdoutTasks} 题；sealed 只作旁证、永不参与选择；只读，不进裁定）`,
+        )
+      }
+      try {
+        const model = measurementModel(ctx)
+        appendGeneralization(
+          createGeneralizationRecord({
+            skillName: skill.name,
+            skillText: skill.text,
+            k,
+            gap: gen,
+            ...(model ? { model } : {}),
+            batteryDigest: performanceBatteryDigest(),
+            judge: JUDGE_VERSION,
+          }),
+        )
+      } catch {
+        // 台账是旁证，写入失败不改变本轮读数
+      }
     }
 
     lines.push(

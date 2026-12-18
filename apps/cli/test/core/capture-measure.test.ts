@@ -70,6 +70,29 @@ describe('measureCapture', () => {
     expect(res.sealed.capture.rate).toBeCloseTo(1, 6)
     expect(res.sealed.oraclePassed).toBe(true)
   })
+
+  it('泛化落差：两池配对增益都有 ⇒ gap 可算（本夹具两池皆满增益 ⇒ 0）', async () => {
+    const res = await measureCapture(armSplitLlm, {
+      skillName: 'safe-coding',
+      skillText: '校验输入',
+      k: 1,
+    })
+    expect(res.generalization.visibleGain).toBeCloseTo(100, 6)
+    expect(res.generalization.holdoutGain).toBeCloseTo(100, 6)
+    expect(res.generalization.gap).toBeCloseTo(0, 6)
+    expect(res.generalization.visibleTasks).toBeGreaterThan(0)
+    expect(res.generalization.holdoutTasks).toBe(1)
+  })
+
+  it('泛化落差：无配对题（未知 skill）⇒ null + reason，不是 0', async () => {
+    const res = await measureCapture(armSplitLlm, {
+      skillName: 'no-such-skill',
+      skillText: 'x',
+      k: 1,
+    })
+    expect(res.generalization.gap).toBeNull()
+    expect(res.generalization.reason).toBe('missing-arm')
+  })
 })
 
 describe('measureSealed', () => {

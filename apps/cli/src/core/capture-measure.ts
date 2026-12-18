@@ -15,6 +15,7 @@ import {
   type TaskPerformanceReport,
 } from './task-performance'
 import { computeCapture, perTaskValue, type CaptureResult } from './capture-rate'
+import { computeGeneralizationGap, type GeneralizationGap } from './crsi-generalization'
 
 export interface CaptureMeasurement {
   /** 本轮 gate 池的题目 —— 分类表据此分组，调用方不再重复推导过滤条件。 */
@@ -33,6 +34,8 @@ export interface CaptureMeasurement {
   controlRate: number | null
   /** sealed 池的同一套测量。每组只有 1 题，故它只是过拟合旁证，不是第二读数。 */
   sealed: { capture: CaptureResult; oraclePassed: boolean }
+  /** RSI-Exam 泛化落差（只读旁证）：gate 与 sealed 的 on−off 配对增益差。 */
+  generalization: GeneralizationGap
 }
 
 interface Arms {
@@ -105,6 +108,20 @@ export async function measureCapture(
 
   const oraclePassed = gateTasks.every(taskOraclePasses)
   const sealedOraclePassed = sealedTasks.every(taskOraclePasses)
+  const generalization = computeGeneralizationGap(
+    {
+      tasks: gateTasks,
+      offResults: gate.off.flatMap((r) => r.results),
+      onResults: gate.on.flatMap((r) => r.results),
+      k,
+    },
+    {
+      tasks: sealedTasks,
+      offResults: sealed.off.flatMap((r) => r.results),
+      onResults: sealed.on.flatMap((r) => r.results),
+      k,
+    },
+  )
 
   return {
     tasks: gateTasks,
@@ -114,6 +131,7 @@ export async function measureCapture(
     oraclePassed,
     controlRate: control.rate,
     sealed: { capture: sealed.capture, oraclePassed: sealedOraclePassed },
+    generalization,
   }
 }
 

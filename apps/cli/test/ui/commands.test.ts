@@ -1656,6 +1656,8 @@ const h = vi.hoisted(() => ({
   diagnoseAttempt: vi.fn((): null => null),
   diagnoseGateRejection: vi.fn((): null => null),
   endDirection: vi.fn(),
+  readGeneralization: vi.fn((): unknown[] => []),
+  appendGeneralization: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
@@ -1695,6 +1697,12 @@ vi.mock('../../src/core/crsi-direction', async (importOriginal) => ({
   diagnoseAttempt: h.diagnoseAttempt,
   diagnoseGateRejection: h.diagnoseGateRejection,
   endDirection: h.endDirection,
+}))
+
+vi.mock('../../src/core/crsi-generalization', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-generalization')>()),
+  readGeneralization: h.readGeneralization,
+  appendGeneralization: h.appendGeneralization,
 }))
 
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
@@ -3896,6 +3904,54 @@ describe('/crsi stats 的 Archive 段', () => {
     } finally {
       h.readImprovements.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 泛化落差台账（只读 · RSI-Exam）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的泛化落差段', () => {
+  it('输出 n、最新 gap、selection use 与「sealed 从不选择」警告', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [0],
+        postScores: [50],
+        deltaMean: 50,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+      },
+    ])
+    h.readGeneralization.mockReturnValue([
+      {
+        id: 'g1',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'research',
+        k: 3,
+        holdoutPool: 'sealed',
+        visibleGain: 50,
+        holdoutGain: 10,
+        gap: 0.8,
+        reason: null,
+        visibleTasks: 2,
+        holdoutTasks: 1,
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 泛化落差台账（只读 · RSI-Exam）')
+      expect(content).toContain('research: n=1 轮 · 可算 1 · 最新 gap 80.0%')
+      expect(content).toContain('gate 已用于 1 次测量')
+      expect(content).toContain('sealed 只作旁证、从不参与选择/裁定')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readGeneralization.mockReturnValue([])
     }
   })
 })

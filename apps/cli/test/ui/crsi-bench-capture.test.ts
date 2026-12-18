@@ -24,10 +24,15 @@ vi.mock('../../src/core/probation', async (importOriginal) => ({
 const measure = vi.fn()
 const measureSealedOnly = vi.fn()
 const measureOodOnly = vi.fn()
+const appendGeneralization = vi.fn()
 vi.mock('../../src/core/capture-measure', () => ({
   measureCapture: (...a: unknown[]) => measure(...a),
   measureSealed: (...a: unknown[]) => measureSealedOnly(...a),
   measureOod: (...a: unknown[]) => measureOodOnly(...a),
+}))
+vi.mock('../../src/core/crsi-generalization', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-generalization')>()),
+  appendGeneralization: (...a: unknown[]) => appendGeneralization(...a),
 }))
 
 import { JUDGE_VERSION, loadPerformanceTasks } from '../../src/core/task-performance'
@@ -94,6 +99,7 @@ beforeEach(() => {
   measure.mockReset()
   measureSealedOnly.mockReset()
   measureOodOnly.mockReset()
+  appendGeneralization.mockReset()
 })
 
 const bench = () => getCommand('/crsi bench')!
@@ -118,6 +124,52 @@ describe('捕获率何时有裁定资格', () => {
         judge: JUDGE_VERSION,
       }),
     )
+  })
+
+  it('泛化落差：合格轮次输出 gap 并写入台账（sealed 只作旁证）', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        generalization: {
+          visibleGain: 100,
+          holdoutGain: 10,
+          gap: 0.9,
+          reason: null,
+          visibleTasks: 2,
+          holdoutTasks: 1,
+        },
+      }),
+    )
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+    expect(content).toContain('泛化落差')
+    expect(content).toContain('90.0%')
+    expect(content).toContain('sealed')
+    expect(appendGeneralization).toHaveBeenCalledTimes(1)
+    expect(appendGeneralization.mock.calls[0]?.[0]).toMatchObject({
+      skillName: 'safe-coding',
+      gap: 0.9,
+      visibleGain: 100,
+      holdoutGain: 10,
+      holdoutPool: 'sealed',
+      k: 3,
+    })
+  })
+
+  it('泛化落差：作废轮次不落账', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        oraclePassed: false,
+        generalization: {
+          visibleGain: 100,
+          holdoutGain: 10,
+          gap: 0.9,
+          reason: null,
+          visibleTasks: 2,
+          holdoutTasks: 1,
+        },
+      }),
+    )
+    await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+    expect(appendGeneralization).not.toHaveBeenCalled()
   })
 
   it('sealed 无率 ⇒ 不打可见→隐藏落差（null ≠ 0）', async () => {
