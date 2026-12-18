@@ -625,6 +625,11 @@ export class CrsiSandbox {
     return result
   }
 
+  /** 当前待批准修改（供批准回执做只读启发式展示；无修改为 undefined）。 */
+  getCurrentModification(): CrsiModification | undefined {
+    return this.currentModification
+  }
+
   /**
    * Stage 4: Get the human-approvable diff of all modifications.
    *

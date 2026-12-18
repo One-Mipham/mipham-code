@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
+  assessPrescriptionDelta,
   assessPrescriptiveLoad,
   auditTextPrescription,
+  formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
   summarizeTierOutcomes,
 } from '../../src/core/crsi-prescription'
@@ -102,5 +104,58 @@ describe('renderPrescriptiveLoadReport', () => {
   it('无记录时明说未测得', () => {
     const text = renderPrescriptiveLoadReport(assessPrescriptiveLoad('', ''))
     expect(text).toContain('尚无改进记录（未测得）')
+  })
+})
+
+describe('assessPrescriptionDelta / formatPrescriptionDeltaHeuristic', () => {
+  it('新增 blanket 禁止 ⇒ 触发并报条数与样例', () => {
+    const d = assessPrescriptionDelta('- 必须验证输出\n', '- 必须验证输出\n- 禁止任何未授权修改\n')
+    expect(d.addedProhibitive).toBe(1)
+    expect(d.addedBlanketProhibitions).toBe(1)
+    expect(d.flagged).toBe(true)
+    const line = formatPrescriptionDeltaHeuristic(
+      '- 必须验证输出\n',
+      '- 必须验证输出\n- 禁止任何未授权修改\n',
+    )
+    expect(line).toContain('预设负担启发式（只读 · 未判定）')
+    expect(line).toContain('新增禁止 1 条（其中 blanket 1 条）')
+    expect(line).toContain('只提示、不进闸')
+  })
+
+  it('祈使行急增（≥50%）且新增祈使行 ⇒ 触发；温和增长不触发', () => {
+    const before = '- must a\n- must b\n'
+    const sharp = assessPrescriptionDelta(before, before + '- must c\n')
+    expect(sharp.addedImperative).toBe(1)
+    expect(sharp.imperativeGrowthPct).toBe(50)
+    expect(sharp.flagged).toBe(true)
+
+    const base = '- must a\n- must b\n- must c\n- must d\n'
+    const mild = assessPrescriptionDelta(base, base + '- must e\n')
+    expect(mild.addedImperative).toBe(1)
+    expect(mild.imperativeGrowthPct).toBe(25)
+    expect(mild.flagged).toBe(false)
+    expect(formatPrescriptionDeltaHeuristic(base, base + '- must e\n')).toBeNull()
+  })
+
+  it('基线为 0：不冒充百分比；单条不触发，两条急增触发', () => {
+    const one = assessPrescriptionDelta('- run tests\n', '- run tests\n- must check\n')
+    expect(one.imperativeGrowthPct).toBeNull()
+    expect(one.flagged).toBe(false)
+    const two = assessPrescriptionDelta(
+      '- run tests\n',
+      '- run tests\n- must check\n- always verify\n',
+    )
+    expect(two.flagged).toBe(true)
+    const line = formatPrescriptionDeltaHeuristic(
+      '- run tests\n',
+      '- run tests\n- must check\n- always verify\n',
+    )
+    expect(line).toContain('基线 0')
+  })
+
+  it('无变化或仅删除旧规则 ⇒ 不触发（回执逐字不变）', () => {
+    const text = '- must a\n- never do any x\n'
+    expect(assessPrescriptionDelta(text, text).flagged).toBe(false)
+    expect(formatPrescriptionDeltaHeuristic(text, '- must a\n')).toBeNull()
   })
 })

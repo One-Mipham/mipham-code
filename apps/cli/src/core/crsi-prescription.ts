@@ -60,6 +60,29 @@ export const PRESCRIPTION_TIER_ORDER: ReadonlyArray<ModelTier | 'unknown'> = [
   'unknown',
 ]
 
+/** 祈使/禁止行相对基线增长达到该百分比即视为「急增」（启发式，只提示）。 */
+export const PRESCRIPTIVE_GROWTH_THRESHOLD_PCT = 50
+
+export interface PrescriptionDelta {
+  before: TextPrescriptionAudit
+  after: TextPrescriptionAudit
+  /** 新增的非空内容行里命中祈使标记的行数。 */
+  addedImperative: number
+  /** 新增的非空内容行里命中禁止标记的行数。 */
+  addedProhibitive: number
+  /** 新增禁止行中命中「无差别/绝对」措辞的条数（never / always / any / 任何 / 所有 …）。 */
+  addedBlanketProhibitions: number
+  imperativeDelta: number
+  prohibitiveDelta: number
+  /** 基线为 0 时无百分比可算（null，不冒充 0% 或 ∞%）。 */
+  imperativeGrowthPct: number | null
+  prohibitiveGrowthPct: number | null
+  /** 新增 blanket 禁止行样本（去空白原文，最多 3 条）。 */
+  blanketSamples: string[]
+  /** 是否触发启发式提示（只读提示，不是拒绝）。 */
+  flagged: boolean
+}
+
 const IMPERATIVE_PATTERNS: readonly RegExp[] = [
   /\bmust\b/i,
   /\balways\b/i,
@@ -92,6 +115,23 @@ const PROHIBITIVE_PATTERNS: readonly RegExp[] = [
 ]
 
 const LIST_LINE = /^(?:[-*+]|\d+[.)])\s+(.+)$/
+/**
+ * 「无差别禁止」措辞的启发式判据：绝对词（never/always）或全称量词
+ * （all/any/every/任何/所有/一律…）。这是提示措辞风险的粗筛，不是语义判断。
+ */
+const BLANKET_PATTERNS: readonly RegExp[] = [
+  /\bnever\b/i,
+  /\balways\b/i,
+  /\b(?:all|any|every|everything|nothing)\b/i,
+  /任何/,
+  /所有/,
+  /一律/,
+  /永远/,
+  /全部/,
+  /总是/,
+  /绝不/,
+  /严禁/,
+]
 
 function normalizeInstruction(line: string): string {
   return line
@@ -254,6 +294,120 @@ export function summarizeTierOutcomes(
     out.push(bucket)
   }
   return out
+}
+
+function lineMatchesAny(line: string, patterns: readonly RegExp[]): boolean {
+  return patterns.some((re) => re.test(line))
+}
+
+/**
+ * 两份文本之间的预设负担变化（Freehand 启发式，只读）。
+ *
+ * 只在**新增**内容行里数祈使/禁止：删掉旧规则不算「新增负担」。触发条件：
+ *   - 新增了 blanket（绝对/全称）禁止行；或
+ *   - 新增了祈使/禁止行且该侧增长 ≥ 50%（基线为 0 时要求该侧至少新增 2 行）。
+ * 触发与否都不改变任何闸门；仅用于回执上提醒人类注意误拒风险。
+ */
+export function assessPrescriptionDelta(
+  originalText: string,
+  updatedText: string,
+): PrescriptionDelta {
+  const before = auditTextPrescription(originalText)
+  const after = auditTextPrescription(updatedText)
+
+  const beforeLines = new Set(
+    contentLines(originalText)
+      .map((l) => normalizeInstruction(l.raw))
+      .filter((s) => s.length > 0),
+  )
+  let addedImperative = 0
+  let addedProhibitive = 0
+  let addedBlanketProhibitions = 0
+  const blanketSamples: string[] = []
+  for (const { raw } of contentLines(updatedText)) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    const normalized = normalizeInstruction(trimmed)
+    if (!normalized || beforeLines.has(normalized)) continue
+    const imperative = lineMatchesAny(trimmed, IMPERATIVE_PATTERNS)
+    const prohibitive = lineMatchesAny(trimmed, PROHIBITIVE_PATTERNS)
+    if (imperative) addedImperative++
+    if (prohibitive) {
+      addedProhibitive++
+      if (lineMatchesAny(trimmed, BLANKET_PATTERNS)) {
+        addedBlanketProhibitions++
+        if (blanketSamples.length < 3) blanketSamples.push(trimmed)
+      }
+    }
+  }
+
+  const imperativeDelta = after.imperativeLines - before.imperativeLines
+  const prohibitiveDelta = after.prohibitiveLines - before.prohibitiveLines
+  const growthPct = (b: number, a: number): number | null => (b === 0 ? null : ((a - b) / b) * 100)
+  const imperativeGrowthPct = growthPct(before.imperativeLines, after.imperativeLines)
+  const prohibitiveGrowthPct = growthPct(before.prohibitiveLines, after.prohibitiveLines)
+
+  const sharp = (
+    beforeCount: number,
+    afterCount: number,
+    delta: number,
+    pct: number | null,
+  ): boolean => {
+    if (delta <= 0) return false
+    if (beforeCount === 0) return afterCount >= 2
+    return (pct ?? 0) >= PRESCRIPTIVE_GROWTH_THRESHOLD_PCT
+  }
+  const flagged =
+    addedBlanketProhibitions > 0 ||
+    sharp(before.imperativeLines, after.imperativeLines, addedImperative, imperativeGrowthPct) ||
+    sharp(before.prohibitiveLines, after.prohibitiveLines, addedProhibitive, prohibitiveGrowthPct)
+
+  return {
+    before,
+    after,
+    addedImperative,
+    addedProhibitive,
+    addedBlanketProhibitions,
+    imperativeDelta,
+    prohibitiveDelta,
+    imperativeGrowthPct,
+    prohibitiveGrowthPct,
+    blanketSamples,
+    flagged,
+  }
+}
+
+function pctLabel(pct: number | null): string {
+  if (pct === null) return '基线 0'
+  const rounded = Math.round(pct)
+  return `${rounded >= 0 ? '+' : ''}${rounded}%`
+}
+
+/**
+ * 回执上的预设负担启发式一行（只读 · 未判定）。未触发返回 `null` ⇒ 回执逐字不变。
+ * 触发时明确写出「启发式 / 只提示、不进闸」，不冒充语义判断。
+ */
+export function formatPrescriptionDeltaHeuristic(
+  originalText: string,
+  updatedText: string,
+): string | null {
+  const d = assessPrescriptionDelta(originalText, updatedText)
+  if (!d.flagged) return null
+  const parts: string[] = []
+  if (d.addedProhibitive > 0) {
+    const blanket =
+      d.addedBlanketProhibitions > 0 ? `（其中 blanket ${d.addedBlanketProhibitions} 条）` : ''
+    parts.push(`新增禁止 ${d.addedProhibitive} 条${blanket}`)
+  }
+  if (d.addedImperative > 0) parts.push(`新增祈使 ${d.addedImperative} 条`)
+  parts.push(
+    `祈使行 ${d.before.imperativeLines}→${d.after.imperativeLines}（${pctLabel(d.imperativeGrowthPct)}）`,
+  )
+  parts.push(
+    `禁止行 ${d.before.prohibitiveLines}→${d.after.prohibitiveLines}（${pctLabel(d.prohibitiveGrowthPct)}）`,
+  )
+  const sample = d.blanketSamples.length > 0 ? ` · 例:「${short(d.blanketSamples[0]!, 40)}」` : ''
+  return `⚠️ 预设负担启发式（只读 · 未判定）: ${parts.join('；')}${sample} · 可能诱发误拒（Freehand）；只提示、不进闸`
 }
 
 function short(s: string, max = 48): string {

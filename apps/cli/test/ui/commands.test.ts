@@ -1619,6 +1619,7 @@ const h = vi.hoisted(() => ({
   hasProposedProse: vi.fn(() => false),
   prefilterProposal: vi.fn(() => ({ pass: true, reasons: [] })),
   setPendingDecisionTarget: vi.fn(),
+  getPendingModification: vi.fn((): unknown => null),
   produceCrsiProposal: vi.fn(),
   produceCrossoverProposal: vi.fn(),
   produceRuleProposal: vi.fn(),
@@ -1666,6 +1667,7 @@ vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
     ...actual,
     runCrsiModification: h.runCrsiModification,
     setPendingDecisionTarget: h.setPendingDecisionTarget,
+    getPendingModification: h.getPendingModification,
     // 默认走真身（既有 --approve 用例靠「没有待批准沙箱」的真空回执驱动）；
     // 只有显式安排了返回值的用例才被代理，好让成功分支的附注可测。
     approvePending: () =>
@@ -1791,6 +1793,7 @@ beforeEach(() => {
   h.appendImprovement.mockReturnValue(undefined)
   h.setPendingVerdict.mockReturnValue(undefined)
   h.getPendingMeasurement.mockReturnValue(null)
+  h.getPendingModification.mockReturnValue(null)
 })
 
 describe('/crsi propose --prose 把 ε 送进判定侧', () => {
@@ -2434,6 +2437,47 @@ describe('净变化的展示接线', () => {
     expect(net).toBeGreaterThan(-1) // 正对照：找不到时下面两条会各自恒真
     expect(net).toBeLessThan(result.content.indexOf('📋 事前声明风险'))
     expect(net).toBeLessThan(result.content.indexOf('/crsi modify --approve'))
+  })
+})
+
+// Freehand 预设负担启发式的展示接线：prose 回执、手工 modify 回执与批准回执三处都接。
+describe('预设负担启发式的展示接线', () => {
+  it('prose 回执：新增 blanket 禁止 ⇒ 打出只读启发式行', async () => {
+    h.produceProseProposal.mockResolvedValue({
+      ...PROSE_PROPOSAL,
+      originalContent: '---\nname: research\n---\n\n- 必须验证输出\n',
+      newContent: '---\nname: research\n---\n\n- 必须验证输出\n- 禁止任何未授权修改\n',
+    })
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('预设负担启发式（只读 · 未判定）')
+    expect(result.content).toContain('新增禁止 1 条（其中 blanket 1 条）')
+    expect(result.content).toContain('只提示、不进闸')
+  })
+
+  it('prose 回执：未触发时整行不打（默认夹具逐字不变）', async () => {
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).not.toContain('预设负担启发式')
+  })
+
+  it('手工 modify 回执：同样打出启发式行', async () => {
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), [
+      'd',
+      PROSE_FILE,
+      '- never modify any file',
+    ])
+    expect(result.content).toContain('预设负担启发式（只读 · 未判定）')
+  })
+
+  it('批准回执：待批准修改急增禁止 ⇒ 打出启发式行，不参与放行', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    h.getPendingModification.mockReturnValueOnce({
+      originalContent: '- 必须验证输出\n',
+      newContent: '- 必须验证输出\n- never modify any file\n',
+    })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('已合并（测试桩）')
+    expect(result.content).toContain('预设负担启发式（只读 · 未判定）')
   })
 })
 

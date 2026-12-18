@@ -38,6 +38,7 @@ import {
   setPendingProbation,
   setPendingDecisionTarget,
   proposalDecisionId,
+  getPendingModification,
 } from '../core/crsi-modify'
 import {
   diagnoseAttempt,
@@ -107,6 +108,7 @@ import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-reti
 import { renderArchiveReport } from '../core/crsi-archive'
 import {
   assessPrescriptiveLoad,
+  formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
   summarizeTierOutcomes,
   type PrescriptiveLoadAudit,
@@ -1921,6 +1923,12 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     if (reason) {
       return { content: `❌ ${reason}，禁止固化。请 /crsi modify --reject 丢弃，或改进后再试。` }
     }
+    // Freehand 启发式：待批准修改若急增祈使/禁止散文或加入 blanket 禁止，回执上只读提示。
+    // 必须在 approvePending() 清空 pendingSandbox 之前取内容；不参与上面的放行判断。
+    const pendingMod = getPendingModification()
+    const prescriptionLine = pendingMod
+      ? formatPrescriptionDeltaHeuristic(pendingMod.originalContent, pendingMod.newContent)
+      : null
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -1948,6 +1956,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}` +
         (selectionReuse ? `\n${selectionReuse}` : '') +
         (composition ? `\n${composition}` : '') +
+        (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
     }
   }
@@ -2125,6 +2134,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
   })
 
+  const prescriptionLine = formatPrescriptionDeltaHeuristic(originalContent, newContent)
   return {
     content:
       `✅ 测试通过。审阅下方 diff：\n` +
@@ -2132,6 +2142,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       renderGateNote(result) +
       `\n${result.diff}\n` +
       improvementLine +
+      (prescriptionLine ? `\n${prescriptionLine}` : '') +
       '\n/crsi modify --approve  合并\n/crsi modify --reject   丢弃',
   }
 }
@@ -2664,6 +2675,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     // 零也打，正是因为它才是「这次没长胖」的可证伪读数；只打非零等于让读者看不见基线。
     // 前缀 `\n` 是为了自成一行：`predictionLine` 不以换行结尾（同下条注释记的那个坑）。
     const netChangeLine = `\n${formatNetChange(proposal.originalContent, proposal.newContent)}`
+    // Freehand 启发式：预设散文急增或加入 blanket 禁止时的只读提示；未触发返回 null ⇒ 回执不变。
+    const prescriptionLine = formatPrescriptionDeltaHeuristic(
+      proposal.originalContent,
+      proposal.newContent,
+    )
 
     const directionLine = `\n${formatDirectionLine(currentDirection)}`
 
@@ -2674,6 +2690,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         `\n${result.diff}\n\n` +
         predictionLine +
         netChangeLine +
+        (prescriptionLine ? `\n${prescriptionLine}` : '') +
         riskLine +
         directionLine +
         // 操作提示必须**自成一行**：`predictionLine` / `netChangeLine` / `riskLine` 三条都自我

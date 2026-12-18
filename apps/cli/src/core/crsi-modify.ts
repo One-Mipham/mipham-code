@@ -24,7 +24,7 @@ import {
   type CrsiDecision,
   type CrsiProposalOrigin,
 } from './improvement-track'
-import type { CrsiModificationResult } from './crsi-sandbox'
+import type { CrsiModification, CrsiModificationResult } from './crsi-sandbox'
 import {
   appendEvalScore,
   getContractHistory,
@@ -125,6 +125,11 @@ let pendingDecisionTarget: PendingDecisionTarget | null = null
 
 export function setPendingDecisionTarget(target: PendingDecisionTarget | null): void {
   pendingDecisionTarget = target
+}
+
+/** 当前待批准修改的内容（批准回执做只读启发式用）；无待批准修改 ⇒ null。 */
+export function getPendingModification(): CrsiModification | null {
+  return pendingSandbox?.getCurrentModification() ?? null
 }
 
 /** 未测量路径（--pending / --rule / --crossover / 默认 lessons）的提议级 id。 */
