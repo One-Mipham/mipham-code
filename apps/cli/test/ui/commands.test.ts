@@ -5533,6 +5533,70 @@ describe('/crsi stats 的失败机制地图段与 prose 先验接线', () => {
   })
 })
 
+describe('/crsi stats 的目标台账段（E5 / N4）', () => {
+  it('渲染 planned → accepted → measured 计数与 join 链接', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'tl-r1',
+        timestamp: '2026-12-18T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+        causal: true,
+        baselineScores: [0],
+        postScores: [100],
+        deltaMean: 100,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        problemKey: 'timeout: bash 超时',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'tl-r1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        problemKey: 'timeout: bash 超时',
+        timestamp: '2026-12-18T01:00:00Z',
+        target: { targetFailure: '修 Bash 超时', expectedEffect: 5 },
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 目标台账（只读 · planned → accepted → measured）')
+      expect(content).toContain('merged-improved 1')
+      expect(content).toContain('decision:tl-r1 · record:tl-r1')
+      expect(content).toContain('目标=修 Bash 超时 · 预期=5')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('prose 路径把目标块写进待决定目标（expectedEffect / expectedFixes / relevantTaskIds）', async () => {
+    h.produceProseProposal.mockResolvedValue({
+      ...PROSE_PROPOSAL,
+      expectedEffect: 5,
+      expectedFixes: ['perf-x'],
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const lasts = h.setPendingDecisionTarget.mock.calls.map(
+      (c) => c[0] as { target?: Record<string, unknown> },
+    )
+    expect(lasts.length).toBeGreaterThanOrEqual(2)
+    expect(lasts.at(-1)!.target).toEqual({
+      targetFailure: PROSE_PROPOSAL.description,
+      expectedEffect: 5,
+      expectedFixes: ['perf-x'],
+    })
+  })
+})
+
 // ═══════════════════════════════════════════════════════════════
 // /crsi inventory —— B0–L5 递归证据表（RSI-Exam S1-9）
 // ═══════════════════════════════════════════════════════════════

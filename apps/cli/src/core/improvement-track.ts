@@ -265,6 +265,25 @@ export interface ImprovementRecord extends ImprovementReport {
  * id 三种命名空间：测量过的尝试用 ImprovementRecord id；闸门拒绝用
  * `gate:<sha1>`；未测量路径上的人类决定用 `proposal:<sha1>`。
  */
+/**
+ * 目标条件台账（E5 / N4，EnvOpt TCR 类比）：在**提案时**就把「这次想修什么」
+ * 固化进决定记录（不只是测量后的 ImprovementRecord），这样未测量的提案也不会丢
+ * 预测与目标。全部字段可选；缺席 = 旧记录 / 该路径未提供（未测得，不补默认值）。
+ * 只记录、只读视图，不进任何判定或闸门。
+ */
+export interface CrsiDecisionTarget {
+  /** 目标失败 / 想修的问题（人可读一句；通常为 proposal.description）。 */
+  targetFailure?: string
+  /** 目标要求（可选，规范化的问题/需求描述）。 */
+  targetRequirement?: string
+  /** 事前预期效果（ε，点数）；缺席 = 未预测。 */
+  expectedEffect?: number
+  /** 事前预测会被修好的题 id；缺席 = 未预测。 */
+  expectedFixes?: string[]
+  /** 与目标相关的可测题 id（如目标 skill 绑定的 gate 题）；缺席 = 未提供。 */
+  relevantTaskIds?: string[]
+}
+
 export interface CrsiDecision {
   id: string
   source: 'human' | 'gate'
@@ -305,6 +324,11 @@ export interface CrsiDecision {
    * （未测得，不当作没有泛化计划）。只记录、不进任何判定或闸门。
    */
   generalizationPlan?: string
+  /**
+   * 目标条件记录（E5 / N4）：提案时的 targetFailure / expectedEffect / expectedFixes /
+   * relevantTaskIds。缺席 = 旧记录 / 未提供（未测得）。只记录、不进任何判定。
+   */
+  target?: CrsiDecisionTarget
   timestamp: string
 }
 

@@ -22,6 +22,7 @@ import {
   resolveParentDecisionId,
   setPendingVerdict,
   type CrsiDecision,
+  type CrsiDecisionTarget,
   type CrsiProposalOrigin,
 } from './improvement-track'
 import type { CrsiModification, CrsiModificationResult } from './crsi-sandbox'
@@ -68,6 +69,10 @@ export interface CrsiProposal {
   risk?: string
   /** 泛化声明（S1-7，有界文本）；缺席 = 未提供。只记录、不进闸门。 */
   generalizationPlan?: string
+  /** 事前预测会被修好的题 id（P4 / 目标台账）；缺席 = 未提供。 */
+  expectedFixes?: string[]
+  /** 与目标相关的可测题 id（E5 / 目标台账）；缺席 = 未提供。 */
+  relevantTaskIds?: string[]
   /**
    * 声明这是一次**合并型**提案（整合已有内容，而非新增）。
    * 只有它为 true 时 `validateMergeConvergence` 才开火 —— 学习本身就是增长，
@@ -126,6 +131,8 @@ export interface PendingDecisionTarget {
   proposalTokens?: number
   /** 泛化声明（S1-7，有界文本）；缺席 = 非 prose / 模型没写。只记录、不进闸门。 */
   generalizationPlan?: string
+  /** 目标条件记录（E5 / N4）；缺席 = 未提供。只记录、不进闸门。 */
+  target?: CrsiDecisionTarget
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
@@ -165,6 +172,21 @@ function currentEvalQueries(): number | undefined {
   }
 }
 
+/** 从提案固化目标条件块（E5 / N4）；全部字段缺席 ⇒ undefined（不写空对象）。 */
+function targetFromProposal(proposal: CrsiProposal): CrsiDecisionTarget | undefined {
+  const target: CrsiDecisionTarget = {
+    ...(proposal.description ? { targetFailure: proposal.description.slice(0, 300) } : {}),
+    ...(proposal.expectedEffect !== undefined ? { expectedEffect: proposal.expectedEffect } : {}),
+    ...(proposal.expectedFixes !== undefined
+      ? { expectedFixes: proposal.expectedFixes.slice(0, 30) }
+      : {}),
+    ...(proposal.relevantTaskIds !== undefined
+      ? { relevantTaskIds: proposal.relevantTaskIds.slice(0, 50) }
+      : {}),
+  }
+  return Object.keys(target).length > 0 ? target : undefined
+}
+
 /**
  * 闸门拒绝落账。只用于**候选质量问题** —— 量具不可用 / 仪器故障不是候选的负证据，
  * 不在这里记（否则会把一次基础设施事故喂成「这个方向被拒过」）。
@@ -182,6 +204,7 @@ function recordGateDecision(
     parentId = undefined
   }
   const evalQueries = currentEvalQueries()
+  const target = targetFromProposal(proposal)
   const decision: CrsiDecision = {
     id: gateDecisionId(proposal.filePath, proposal.newContent),
     source: 'gate',
@@ -198,6 +221,7 @@ function recordGateDecision(
     candidateContentHash: contentHash(proposal.newContent),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
     ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
+    ...(target ? { target } : {}),
     ...(evalQueries !== undefined ? { evalQueries } : {}),
     timestamp: new Date().toISOString(),
   }
@@ -495,6 +519,7 @@ export function approvePending(): {
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
         ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
+        ...(target.target ? { target: target.target } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })
@@ -570,6 +595,7 @@ export function rejectPending(reason?: string): {
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
         ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
+        ...(target.target ? { target: target.target } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
       })

@@ -1099,4 +1099,72 @@ describe('S1-7 泛化声明进决定记录', () => {
     const dec = readDecisions().find((d) => d.id === 'proposal:gen-absent')!
     expect('generalizationPlan' in dec).toBe(false)
   })
+
+  it('批准与拒绝都把提案时的目标块写入决定记录（E5 / N4，只记录）', async () => {
+    const target = {
+      targetFailure: '修 Bash 超时',
+      expectedEffect: 5,
+      expectedFixes: ['t1'],
+      relevantTaskIds: ['t1', 't2'],
+    }
+    await openPending('target-approve')
+    setPendingDecisionTarget({
+      id: 'proposal:target-approve',
+      filePath: WORKTREE_FILE,
+      target,
+    })
+    expect(getPendingDecisionTarget()?.target).toEqual(target)
+    expect(approvePending().success).toBe(true)
+    expect(getPendingDecisionTarget()).toBeNull()
+    const approved = readDecisions().find((d) => d.id === 'proposal:target-approve')!
+    expect(approved.target).toEqual(target)
+
+    await openPending('target-reject')
+    setPendingDecisionTarget({
+      id: 'proposal:target-reject',
+      filePath: WORKTREE_FILE,
+      target: { targetFailure: 'x' },
+    })
+    expect(rejectPending('不需要').success).toBe(true)
+    const rejected = readDecisions().find((d) => d.id === 'proposal:target-reject')!
+    expect(rejected.target).toEqual({ targetFailure: 'x' })
+  })
+
+  it('闸门拒绝的决定同样记录提案目标块；未提供时不写键', async () => {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      {
+        description: 'gate-target',
+        filePath: WORKTREE_FILE,
+        newContent: 'gate-target\n',
+        blastRadius: [],
+        expectedEffect: 7,
+        expectedFixes: ['t9'],
+        relevantTaskIds: ['t9'],
+      },
+      sandbox,
+    )
+    expect(result.phase).toBe('failed')
+    const dec = readDecisions().at(-1)!
+    expect(dec.source).toBe('gate')
+    expect(dec.target).toEqual({
+      targetFailure: 'gate-target',
+      expectedEffect: 7,
+      expectedFixes: ['t9'],
+      relevantTaskIds: ['t9'],
+    })
+
+    const sandbox2 = new CrsiSandbox(sandboxRepo)
+    await runCrsiModification(
+      {
+        description: 'gate-no-target',
+        filePath: WORKTREE_FILE,
+        newContent: 'gate-no-target\n',
+        blastRadius: [],
+      },
+      sandbox2,
+    )
+    const dec2 = readDecisions().at(-1)!
+    expect(dec2.target).toEqual({ targetFailure: 'gate-no-target' })
+  })
 })

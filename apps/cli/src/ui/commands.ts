@@ -156,6 +156,7 @@ import {
   renderFailureMapBlock,
   renderFailureMapReport,
 } from '../core/crsi-failure-map'
+import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -1744,6 +1745,15 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   const failureMapFidelity = verifyFailureMap(failureMap, failureMapInput)
   lines.push('', renderFailureMapReport(failureMap, failureMapFidelity.warnings))
 
+  // ── 目标台账（E5 / N4，只读）：planned → accepted → measured 的决策/测量/试用期/handoff join ──
+  const targetLedger = buildTargetLedger({
+    decisions,
+    records,
+    probations: readProbations(),
+    handoffs: readHandoffs(),
+  })
+  lines.push('', renderTargetLedgerReport(targetLedger))
+
   // ── Archive（只读 · DGM/AIDE² 谱系）：接受/拒绝、探索目标、最佳分支、踏脚石、权重建议 ──
   lines.push(renderArchiveReport(records, decisions))
 
@@ -2045,6 +2055,7 @@ async function measureModification(
     origin: params.origin,
     ...lineage,
     ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
+    target: { targetFailure: params.description },
   })
   let improvementLine = ''
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
@@ -2123,6 +2134,7 @@ async function measureModification(
         origin: params.origin,
         ...lineage,
         ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
+        target: { targetFailure: params.description },
       })
       const rate = improvementRate(readImprovements())
       const label =
@@ -2652,6 +2664,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(inboxDescription),
       origin: 'pending',
       proposalTokens: 0,
+      target: { targetFailure: inboxDescription },
     })
     return {
       content:
@@ -2796,6 +2809,19 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         filePath: proposal.filePath,
       })
 
+    // 目标台账（E5 / N4）：在提案时固化目标块，闸门拒绝 / 批准 / 拒绝都带走它。
+    const targetSkill = resolveSkillName(proposal.filePath, proposal.originalContent)
+    const boundTaskIds = targetSkill
+      ? loadPerformanceTasks()
+          .filter((t) => t.skill === targetSkill)
+          .map((t) => t.id)
+      : []
+    const proseTarget = {
+      targetFailure: proposal.description,
+      ...(proposal.expectedEffect !== undefined ? { expectedEffect: proposal.expectedEffect } : {}),
+      ...(proposal.expectedFixes !== undefined ? { expectedFixes: proposal.expectedFixes } : {}),
+      ...(boundTaskIds.length > 0 ? { relevantTaskIds: boundTaskIds } : {}),
+    }
     const result = await runCrsiModification(
       {
         description: proposal.description,
@@ -2803,6 +2829,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         newContent: proposal.newContent,
         originalContent: proposal.originalContent,
         blastRadius: [proposal.filePath],
+        ...(proposal.expectedEffect !== undefined
+          ? { expectedEffect: proposal.expectedEffect }
+          : {}),
+        ...(proposal.expectedFixes !== undefined ? { expectedFixes: proposal.expectedFixes } : {}),
+        ...(boundTaskIds.length > 0 ? { relevantTaskIds: boundTaskIds } : {}),
         ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
       },
       undefined,
@@ -2849,6 +2880,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       ...proseLineage,
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
       ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
+      target: proseTarget,
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
@@ -2947,6 +2979,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...(proposal.generalizationPlan
             ? { generalizationPlan: proposal.generalizationPlan }
             : {}),
+          target: proseTarget,
         })
         if (report.predictionHit !== undefined) {
           predictionLine =
@@ -3080,6 +3113,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'rule',
       proposalTokens: 0,
+      target: { targetFailure: proposal.description },
     })
 
     return {
@@ -3125,6 +3159,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'crossover',
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
+      target: { targetFailure: proposal.description },
     })
 
     // 档位迁移：**只呈现、不判定**，与 ε 命中 / 代价 / 事前风险 / 净变化同一纪律
@@ -3194,6 +3229,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     problemKey: normalizeProblemKey(proposal.description),
     origin: 'lessons',
     proposalTokens: 0,
+    target: { targetFailure: proposal.description },
   })
 
   return {
