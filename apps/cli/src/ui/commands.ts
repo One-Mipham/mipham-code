@@ -136,6 +136,13 @@ import {
 } from '../core/crsi-exposure'
 import { renderAuditReport } from '../core/crsi-audit'
 import {
+  buildNegativeRegistry,
+  detectAdaptiveStops,
+  parseAdaptiveStopHints,
+  renderNegativeResultsBlock,
+  renderNegativeResultsReport,
+} from '../core/crsi-negative-results'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -1573,6 +1580,31 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     lines.push('只读提示：不改判定，不自动回退。')
   }
 
+  // ── 负结果登记 + 自适应停止提示（survey §6，只读）：登记失败读数与停止候选 ──
+  const negativeRegistry = buildNegativeRegistry(records, decisions)
+  lines.push('', renderNegativeResultsReport(negativeRegistry))
+  const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
+  if (stopSuggestions.length > 0) {
+    lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
+    for (const s of stopSuggestions) {
+      const spend = s.exceeded
+        .map((e) =>
+          e.axis === 'tokens'
+            ? `累计 token ${e.known.toLocaleString()} > 阈值 ${e.hint.toLocaleString()}`
+            : `累计耗时 ${e.known}ms > 阈值 ${e.hint}ms`,
+        )
+        .join('；')
+      lines.push(
+        `- skill「${s.skillName}」: 最近 ${s.recentCount} 次测量 ${s.recentNonImproved} 次未 improved，且 ${spend}；` +
+          '停止或切换机制族候选。',
+      )
+    }
+    lines.push(
+      '只读提示：不自动停止、不改判定、不进任何闸门；阈值由 MIPHAM_CRSI_STOP_TOKEN_HINT / MIPHAM_CRSI_STOP_TIME_HINT_MS 设定（未设不提示），' +
+        '耐心窗口 MIPHAM_CRSI_STOP_PATIENCE（默认 5）。',
+    )
+  }
+
   // ── SIM：按问题分组（只读视图；分组不是过滤器，无键的旧记录仍在总台账里） ──
   const groups = groupImprovementsByProblem(records)
   lines.push('')
@@ -2402,7 +2434,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // RRSI 提案侧：停滞时不只提示换族，而是**显式**改走第一个可行的未试机制族。
   // 复用既有分支：把 args 换成对应旗标递归一次，再在回执首行说明路由原因。
   if (args[0] === '--explore') {
-    const stall = detectOriginStall(readDecisions(), readImprovements())
+    const decisionsNow = readDecisions()
+    const recordsNow = readImprovements()
+    const stall = detectOriginStall(decisionsNow, recordsNow)
+    const negativeBlock = renderNegativeResultsBlock(
+      buildNegativeRegistry(recordsNow, decisionsNow),
+    )
     if (!stall) {
       return {
         content:
@@ -2454,7 +2491,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         content:
           `🔁 停滞：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved。\n` +
           `没有可行的未试机制族（${stall.untried.join('、')}）：\n- ${reasons.join('\n- ')}\n` +
-          '补齐前置条件后重试，或显式用 --rule / --prose / --crossover。',
+          '补齐前置条件后重试，或显式用 --rule / --prose / --crossover。' +
+          (negativeBlock ? `\n\n${negativeBlock}` : ''),
       }
     }
 
@@ -2470,8 +2508,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return {
       content:
         `🧭 探索路由：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved；` +
-        `改走未试族 ${pick}（按 lessons → rule → prose → crossover 取第一个可行的）。\n\n` +
-        inner.content,
+        `改走未试族 ${pick}（按 lessons → rule → prose → crossover 取第一个可行的）。` +
+        (negativeBlock ? `\n\n${negativeBlock}` : '') +
+        `\n\n${inner.content}`,
     }
   }
 

@@ -4314,6 +4314,19 @@ describe('/crsi propose --explore', () => {
     expect(h.runCrsiModification).not.toHaveBeenCalled()
   })
 
+  it('--explore 回执附带负结果登记有界摘要（只读、标「不是指令」）', async () => {
+    h.readImprovements.mockReturnValue(stall())
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue(signal)
+    h.produceRuleProposal.mockReturnValue(ruleProposal)
+
+    const result = await getCommand('/crsi propose')!(mkCtx(), ['--explore'])
+    expect(result.content).toContain('探索路由')
+    expect(result.content).toContain('🧾 负结果登记（只读')
+    expect(result.content).toContain('不是指令')
+    expect(result.content).toContain('[lessons]')
+  })
+
   it('rule 不可行但 prose 可行 ⇒ 改走 prose', async () => {
     h.readImprovements.mockReturnValue(stall())
     h.readDecisions.mockReturnValue([])
@@ -5191,6 +5204,81 @@ describe('/crsi stats 的机制审计链段', () => {
       h.readImprovements.mockReturnValue([])
       h.readProbations.mockReturnValue([])
       h.readHandoffs.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 负结果登记 + 自适应停止提示（survey §6）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的负结果登记与自适应停止提示', () => {
+  const rec = (i: number, over: Record<string, unknown> = {}) => ({
+    id: `nr-${i}`,
+    timestamp: `2026-12-18T04:0${i}:00.000Z`,
+    skillName: 'safe-coding',
+    changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+    causal: true,
+    baselineScores: [40, 40, 40],
+    postScores: [40, 40, 40],
+    deltaMean: 0,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'inconclusive',
+    origin: 'prose',
+    baselineTokens: [100],
+    postTokens: [100],
+    ...over,
+  })
+
+  it('渲染负结果登记；设了阈值且最近 k 次未 improved 时给出停止候选', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readImprovements.mockReturnValue([1, 2, 3, 4, 5].map((i) => rec(i)))
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'gate:x',
+        source: 'gate',
+        decision: 'rejected',
+        origin: 'prose',
+        filePath: 'apps/cli/skills/standard/safe-coding/SKILL.md',
+        reason: 'blast radius',
+        timestamp: '2026-12-18T04:10:00.000Z',
+      },
+    ])
+    vi.stubEnv('MIPHAM_CRSI_STOP_PATIENCE', '5')
+    vi.stubEnv('MIPHAM_CRSI_STOP_TOKEN_HINT', '500')
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 负结果登记（只读 · 按机制族 / 文件）')
+      expect(content).toContain('按机制族: prose（测量 5')
+      expect(content).toContain('闸门拒 1')
+      expect(content).toContain('### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
+      expect(content).toContain('skill「safe-coding」')
+      expect(content).toContain('累计 token')
+      expect(content).toContain('停止或切换机制族候选')
+      expect(content).toContain('不自动停止')
+    } finally {
+      vi.unstubAllEnvs()
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('未设花费阈值时只出负结果登记，不出自适应停止提示', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readImprovements.mockReturnValue([1, 2, 3, 4, 5].map((i) => rec(i)))
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 负结果登记（只读 · 按机制族 / 文件）')
+      expect(content).not.toContain('### 自适应停止提示')
+    } finally {
+      h.readImprovements.mockReturnValue([])
     }
   })
 })
