@@ -385,7 +385,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.12.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.13.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -744,10 +744,11 @@ describe('proposal-side token capture (S1-4)', () => {
   })
 })
 
-describe('S1-7 泛化声明（generalizationPlan）', () => {
-  const CONTEXT = { simBlock: '', taskIds: ['perf-a'] }
+describe('E4 提案声明（contrastTaskIds / mechanismChecks）', () => {
+  const TASKS = ['perf-a', 'perf-b']
+  const CONTEXT = { simBlock: '', taskIds: TASKS }
 
-  it('提示词 v1.12.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
+  it('提示词列出可选声明字段与口径（只记录检查，不进判定）', async () => {
     const seen: string[] = []
     await generateProseContent(
       SIGNAL,
@@ -757,7 +758,108 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.12.0')
+    expect(seen[0]).toContain('"contrastTaskIds"')
+    expect(seen[0]).toContain('"mechanismChecks"')
+    expect(seen[0]).toContain('只记录检查，不进任何判定')
+  })
+
+  it('没有任务清单时不出现声明字段（纯增量）', async () => {
+    const seen: string[] = []
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: [],
+    })
+    expect(seen[0]).not.toContain('contrastTaskIds')
+    expect(seen[0]).not.toContain('mechanismChecks')
+  })
+
+  it('解析并过滤：编造的题 id 丢弃，非法机制项丢弃，全空 ⇒ 键缺席', async () => {
+    const seen: string[] = []
+    const r = await generateProseContent(
+      SIGNAL,
+      capturingLlm(
+        seen,
+        JSON.stringify({
+          expectedDelta: 5,
+          contrastTaskIds: ['perf-a', 'perf-幻觉', 'perf-a'],
+          mechanismChecks: [
+            { taskId: 'perf-b', metric: 'delta', op: '>=', value: 20 },
+            { taskId: 'perf-幻觉', metric: 'delta', op: '>=', value: 20 },
+            { taskId: 'perf-a', metric: 'nope', op: '>=', value: 20 },
+          ],
+        }) + '\n# Body\n',
+      ),
+      'f.md',
+      'old',
+      '',
+      CONTEXT,
+    )
+    expect(r!.contrastTaskIds).toEqual(['perf-a'])
+    expect(r!.mechanismChecks).toEqual([{ taskId: 'perf-b', metric: 'delta', op: '>=', value: 20 }])
+
+    const empty = await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '{"expectedDelta": 5, "contrastTaskIds": ["幻觉"]}\n# Body\n'),
+      'f.md',
+      'old',
+      '',
+      CONTEXT,
+    )
+    expect('contrastTaskIds' in empty!).toBe(false)
+  })
+
+  it('没有任务清单时即使模型声明也不进结果', async () => {
+    const seen: string[] = []
+    const r = await generateProseContent(
+      SIGNAL,
+      capturingLlm(
+        seen,
+        '{"expectedDelta": 5, "contrastTaskIds": ["perf-a"], "mechanismChecks": [{"taskId":"perf-a","metric":"delta","op":">","value":0}]}\n# Body\n',
+      ),
+      'f.md',
+      'old',
+      '',
+      { simBlock: '', taskIds: [] },
+    )
+    expect('contrastTaskIds' in r!).toBe(false)
+    expect('mechanismChecks' in r!).toBe(false)
+  })
+
+  it('produceProseProposal 把声明带到结果', async () => {
+    const llm = twoStageLlm(
+      SKILL_FILES[0]!,
+      JSON.stringify({
+        expectedDelta: 5,
+        contrastTaskIds: ['perf-a'],
+        mechanismChecks: [{ taskId: 'perf-b', metric: 'postPassRate', op: '>', value: 50 }],
+      }) + '\n# New body\n',
+    )
+    const provider = vi.fn((_filePath: string, _original: string) => ({
+      simBlock: '',
+      taskIds: TASKS,
+    }))
+    const result = await produceProseProposal(SIGNAL, llm, SKILL_FILES, () => 'OLD', '', provider)
+    expect(result!.contrastTaskIds).toEqual(['perf-a'])
+    expect(result!.mechanismChecks).toEqual([
+      { taskId: 'perf-b', metric: 'postPassRate', op: '>', value: 50 },
+    ])
+  })
+})
+
+describe('S1-7 泛化声明（generalizationPlan）', () => {
+  const CONTEXT = { simBlock: '', taskIds: ['perf-a'] }
+
+  it('提示词 v1.13.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      CONTEXT,
+    )
+    expect(seen[0]).toContain('producer-prose-generate v1.13.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')

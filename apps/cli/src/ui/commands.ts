@@ -158,6 +158,7 @@ import {
 } from '../core/crsi-failure-map'
 import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
 import { computePeerMemory, renderPeerMemoryBlock } from '../core/crsi-peer-memory'
+import { formatProposalChecksBlock, type ProposalCheckOutcome } from '../core/crsi-proposal-checks'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -1981,6 +1982,7 @@ function pendingCounts(report: {
   baselineTokens?: number[]
   postTokens?: number[]
   nullModelGate?: 'passed' | 'failed'
+  proposalChecks?: ProposalCheckOutcome[]
 }): {
   skillName?: string
   baselineComposition?: FailureComposition
@@ -1992,6 +1994,7 @@ function pendingCounts(report: {
   tokenBefore?: number
   tokenAfter?: number
   nullModelGate?: 'passed' | 'failed'
+  proposalChecks?: ProposalCheckOutcome[]
 } {
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
@@ -2015,6 +2018,8 @@ function pendingCounts(report: {
       : {}),
     // 空模型闸失败 ⇒ 该测量不可归因；随 manifest 带到批准那一刻，路由才能让位。
     ...(report.nullModelGate !== undefined ? { nullModelGate: report.nullModelGate } : {}),
+    // E4 提案声明检查（只读、不进闸）：带到批准那一刻呈现。
+    ...(report.proposalChecks !== undefined ? { proposalChecks: report.proposalChecks } : {}),
   }
 }
 
@@ -2202,6 +2207,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const generalizationLine = generalizationPlan
       ? `\n📋 泛化声明（未验证，只记录）: ${generalizationPlan}`
       : ''
+    const proposalChecksLine = formatProposalChecksBlock(measurement?.proposalChecks)
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -2230,6 +2236,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (selectionReuse ? `\n${selectionReuse}` : '') +
         (composition ? `\n${composition}` : '') +
         (simplicityLine ? `\n${simplicityLine}` : '') +
+        (proposalChecksLine ? `\n${proposalChecksLine}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
@@ -2834,6 +2841,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       ...(proposal.expectedFixes !== undefined ? { expectedFixes: proposal.expectedFixes } : {}),
       ...(boundTaskIds.length > 0 ? { relevantTaskIds: boundTaskIds } : {}),
     }
+    // E4 提案声明（对比题 / 机制预期）：事前落账、执行后按逐题读数确定性评估（只读）。
+    const proposalDeclarations = {
+      ...(proposal.contrastTaskIds !== undefined && proposal.contrastTaskIds.length > 0
+        ? { contrastTaskIds: proposal.contrastTaskIds }
+        : {}),
+      ...(proposal.mechanismChecks !== undefined && proposal.mechanismChecks.length > 0
+        ? { mechanismChecks: proposal.mechanismChecks }
+        : {}),
+    }
     const result = await runCrsiModification(
       {
         description: proposal.description,
@@ -2847,6 +2863,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         ...(proposal.expectedFixes !== undefined ? { expectedFixes: proposal.expectedFixes } : {}),
         ...(boundTaskIds.length > 0 ? { relevantTaskIds: boundTaskIds } : {}),
         ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
+        ...proposalDeclarations,
       },
       undefined,
       {
@@ -2892,6 +2909,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       ...proseLineage,
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
       ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
+      ...proposalDeclarations,
       target: proseTarget,
     })
 
@@ -2963,6 +2981,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             ...(clauseEffect ? { clauseEffect } : {}),
             // K3 简化读数：记录净变化，供批准回执 / 退休报表并列 verdict（只读）。
             ...computeNetChange(proposal.originalContent, proposal.newContent),
+            // E4：事前声明随记录落账，并按逐题读数确定性评估（只读）。
+            ...proposalDeclarations,
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -2991,6 +3011,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...(proposal.generalizationPlan
             ? { generalizationPlan: proposal.generalizationPlan }
             : {}),
+          ...proposalDeclarations,
           target: proseTarget,
         })
         if (report.predictionHit !== undefined) {
@@ -3025,6 +3046,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         // RRSI P4 同理：两条渲染路径都接（只接一条 = 局部正确全局遗漏）。
         const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
         if (transferLine) predictionLine += `\n${transferLine}`
+        // E4 提案声明检查（只读，不进闸门）：对比题 / 机制预期按逐题读数评估。
+        const checksBlock = formatProposalChecksBlock(report.proposalChecks)
+        if (checksBlock) predictionLine += `\n${checksBlock}`
       }
     } catch {
       // 测量失败（LLM 不可用等）不阻断提案流程 —— 与手工路径 :889 的处置一致。

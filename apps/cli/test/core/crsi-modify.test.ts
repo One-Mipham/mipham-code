@@ -1167,4 +1167,50 @@ describe('S1-7 泛化声明进决定记录', () => {
     const dec2 = readDecisions().at(-1)!
     expect(dec2.target).toEqual({ targetFailure: 'gate-no-target' })
   })
+
+  it('E4 提案声明：批准 / 拒绝 / 闸门拒绝都落账；未声明不写键', async () => {
+    const checks = [{ taskId: 't1', metric: 'delta' as const, op: '>=' as const, value: 20 }]
+    await openPending('e4-approve')
+    setPendingDecisionTarget({
+      id: 'proposal:e4-approve',
+      filePath: WORKTREE_FILE,
+      contrastTaskIds: ['t2'],
+      mechanismChecks: checks,
+    })
+    expect(getPendingDecisionTarget()?.contrastTaskIds).toEqual(['t2'])
+    expect(getPendingDecisionTarget()?.mechanismChecks).toEqual(checks)
+    expect(approvePending().success).toBe(true)
+    const approved = readDecisions().find((d) => d.id === 'proposal:e4-approve')!
+    expect(approved.contrastTaskIds).toEqual(['t2'])
+    expect(approved.mechanismChecks).toEqual(checks)
+
+    await openPending('e4-reject')
+    setPendingDecisionTarget({
+      id: 'proposal:e4-reject',
+      filePath: WORKTREE_FILE,
+      contrastTaskIds: ['t3'],
+    })
+    expect(rejectPending('不要').success).toBe(true)
+    const rejected = readDecisions().find((d) => d.id === 'proposal:e4-reject')!
+    expect(rejected.contrastTaskIds).toEqual(['t3'])
+    expect('mechanismChecks' in rejected).toBe(false)
+
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const result = await runCrsiModification(
+      {
+        description: 'gate-e4',
+        filePath: WORKTREE_FILE,
+        newContent: 'gate-e4\n',
+        blastRadius: [],
+        contrastTaskIds: ['t4'],
+        mechanismChecks: checks,
+      },
+      sandbox,
+    )
+    expect(result.phase).toBe('failed')
+    const gate = readDecisions().at(-1)!
+    expect(gate.source).toBe('gate')
+    expect(gate.contrastTaskIds).toEqual(['t4'])
+    expect(gate.mechanismChecks).toEqual(checks)
+  })
 })

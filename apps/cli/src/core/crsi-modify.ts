@@ -41,6 +41,7 @@ import { mechanismSentinel, type RewardFn, type ScoreReport } from './reward-fn'
 import { openProbation, recordNoInstrument } from './probation'
 import { validateProposalContent, validateProposalOrigin } from './crsi-screener'
 import { recordDirectionDecision, type CrsiDirection } from './crsi-direction'
+import type { MechanismCheck } from './crsi-proposal-checks'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -73,6 +74,10 @@ export interface CrsiProposal {
   expectedFixes?: string[]
   /** 与目标相关的可测题 id（E5 / 目标台账）；缺席 = 未提供。 */
   relevantTaskIds?: string[]
+  /** E4：预计不会被弄坏的对比题 id；缺席 = 未声明。只记录、不进闸门。 */
+  contrastTaskIds?: string[]
+  /** E4：事前机制读数预期；缺席 = 未声明。只记录、不进闸门。 */
+  mechanismChecks?: MechanismCheck[]
   /**
    * 声明这是一次**合并型**提案（整合已有内容，而非新增）。
    * 只有它为 true 时 `validateMergeConvergence` 才开火 —— 学习本身就是增长，
@@ -133,6 +138,9 @@ export interface PendingDecisionTarget {
   generalizationPlan?: string
   /** 目标条件记录（E5 / N4）；缺席 = 未提供。只记录、不进闸门。 */
   target?: CrsiDecisionTarget
+  /** E4 事前声明（只记录、不进闸门）；缺席 = 未声明。 */
+  contrastTaskIds?: string[]
+  mechanismChecks?: MechanismCheck[]
 }
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
@@ -221,6 +229,12 @@ function recordGateDecision(
     candidateContentHash: contentHash(proposal.newContent),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
     ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
+    ...(proposal.contrastTaskIds !== undefined && proposal.contrastTaskIds.length > 0
+      ? { contrastTaskIds: proposal.contrastTaskIds }
+      : {}),
+    ...(proposal.mechanismChecks !== undefined && proposal.mechanismChecks.length > 0
+      ? { mechanismChecks: proposal.mechanismChecks }
+      : {}),
     ...(target ? { target } : {}),
     ...(evalQueries !== undefined ? { evalQueries } : {}),
     timestamp: new Date().toISOString(),
@@ -519,6 +533,12 @@ export function approvePending(): {
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
         ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
+        ...(target.contrastTaskIds !== undefined && target.contrastTaskIds.length > 0
+          ? { contrastTaskIds: target.contrastTaskIds }
+          : {}),
+        ...(target.mechanismChecks !== undefined && target.mechanismChecks.length > 0
+          ? { mechanismChecks: target.mechanismChecks }
+          : {}),
         ...(target.target ? { target: target.target } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),
@@ -595,6 +615,12 @@ export function rejectPending(reason?: string): {
           : {}),
         ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
         ...(target.generalizationPlan ? { generalizationPlan: target.generalizationPlan } : {}),
+        ...(target.contrastTaskIds !== undefined && target.contrastTaskIds.length > 0
+          ? { contrastTaskIds: target.contrastTaskIds }
+          : {}),
+        ...(target.mechanismChecks !== undefined && target.mechanismChecks.length > 0
+          ? { mechanismChecks: target.mechanismChecks }
+          : {}),
         ...(target.target ? { target: target.target } : {}),
         ...(evalQueries !== undefined ? { evalQueries } : {}),
         timestamp: new Date().toISOString(),

@@ -14,6 +14,12 @@ import { boundFailureTraces } from './task-performance'
 import { miphamHome } from './paths.ts'
 import { routeFailure, formatFailureRouting } from './failure-routing'
 import type { ModelTier } from '../shared/types'
+import {
+  evaluateProposalChecks,
+  isProposalCheckOutcomeArray,
+  type MechanismCheck,
+  type ProposalCheckOutcome,
+} from './crsi-proposal-checks'
 
 export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
 
@@ -219,6 +225,14 @@ export interface ImprovementReport {
    */
   netChars?: number
   netLines?: number
+  /**
+   * E4（EvalOpt 对比题 / 机制检查）：执行前声明的对比题 id 与机制预期，
+   * 以及执行后按逐题读数确定性评估的结果（只读、不进任何判定）。
+   * 缺席 = 未声明 / 旧记录（不补空数组）。
+   */
+  contrastTaskIds?: string[]
+  mechanismChecks?: MechanismCheck[]
+  proposalChecks?: ProposalCheckOutcome[]
 }
 
 export type SimplicityClass = 'simplification-win' | 'complexity-cost' | 'neutral'
@@ -329,6 +343,9 @@ export interface CrsiDecision {
    * relevantTaskIds。缺席 = 旧记录 / 未提供（未测得）。只记录、不进任何判定。
    */
   target?: CrsiDecisionTarget
+  /** E4 提案事前声明（只记录、不进任何判定）；缺席 = 未声明 / 旧记录。 */
+  contrastTaskIds?: string[]
+  mechanismChecks?: MechanismCheck[]
   timestamp: string
 }
 
@@ -404,6 +421,9 @@ export interface ImprovementContext {
   /** 净变化（K3，调用方从原文/候选算出）；缺席 = 未提供原文（未测得）。 */
   netChars?: number
   netLines?: number
+  /** E4 事前声明：对比题 id / 机制检查（报告内按 sample.taskEvidence 评估）。 */
+  contrastTaskIds?: string[]
+  mechanismChecks?: MechanismCheck[]
 }
 
 export function buildImprovementReport(
@@ -526,6 +546,20 @@ export function buildImprovementReport(
       : {}),
     ...(context?.netChars !== undefined ? { netChars: context.netChars } : {}),
     ...(context?.netLines !== undefined ? { netLines: context.netLines } : {}),
+    ...(context?.contrastTaskIds !== undefined && context.contrastTaskIds.length > 0
+      ? { contrastTaskIds: context.contrastTaskIds }
+      : {}),
+    ...(context?.mechanismChecks !== undefined && context.mechanismChecks.length > 0
+      ? { mechanismChecks: context.mechanismChecks }
+      : {}),
+    ...(() => {
+      const outcomes = evaluateProposalChecks({
+        ...(context?.contrastTaskIds ? { contrastTaskIds: context.contrastTaskIds } : {}),
+        ...(context?.mechanismChecks ? { mechanismChecks: context.mechanismChecks } : {}),
+        ...(sample.taskEvidence ? { taskEvidence: sample.taskEvidence } : {}),
+      })
+      return outcomes.length > 0 ? { proposalChecks: outcomes } : {}
+    })(),
     ...(context?.expectedFixes !== undefined && sample.fixedTasks !== undefined
       ? {
           missedFixes: context.expectedFixes.filter((id) => !sample.fixedTasks!.includes(id)),
@@ -1757,6 +1791,8 @@ export interface PendingMeasurement {
   tokenAfter?: number
   /** 空模型闸读数；`failed` 时该测量的改进不可归因，路由须让位（缺席 = 旧 manifest）。 */
   nullModelGate?: 'passed' | 'failed'
+  /** E4 提案声明检查结果（只读、不进闸；缺席 = 未声明 / 旧 manifest）。 */
+  proposalChecks?: ProposalCheckOutcome[]
 }
 
 export interface PendingMeasurementCounts {
@@ -1770,6 +1806,7 @@ export interface PendingMeasurementCounts {
   tokenBefore?: number
   tokenAfter?: number
   nullModelGate?: 'passed' | 'failed'
+  proposalChecks?: ProposalCheckOutcome[]
 }
 
 export function setPendingVerdict(
@@ -1798,6 +1835,7 @@ export function setPendingVerdict(
       ...(counts?.tokenBefore !== undefined && { tokenBefore: counts.tokenBefore }),
       ...(counts?.tokenAfter !== undefined && { tokenAfter: counts.tokenAfter }),
       ...(counts?.nullModelGate !== undefined && { nullModelGate: counts.nullModelGate }),
+      ...(counts?.proposalChecks !== undefined && { proposalChecks: counts.proposalChecks }),
       timestamp: new Date().toISOString(),
     }),
   )
@@ -1853,6 +1891,9 @@ export function getPendingMeasurement(): PendingMeasurement | null {
       ...(typeof parsed.tokenAfter === 'number' ? { tokenAfter: parsed.tokenAfter } : {}),
       ...(parsed.nullModelGate === 'passed' || parsed.nullModelGate === 'failed'
         ? { nullModelGate: parsed.nullModelGate }
+        : {}),
+      ...(isProposalCheckOutcomeArray(parsed.proposalChecks)
+        ? { proposalChecks: parsed.proposalChecks }
         : {}),
     }
   } catch {

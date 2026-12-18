@@ -18,6 +18,11 @@ import { join } from 'node:path'
 import { appendRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
 import { revocationKeyForSignal } from './crsi-lesson-key'
+import {
+  sanitizeMechanismChecks,
+  filterProposalChecksToAllowed,
+  type MechanismCheck,
+} from './crsi-proposal-checks'
 
 /** 教训文件（相对仓库根）。预建，沙箱只能改已存在文件。 */
 export const LESSONS_FILE = 'apps/cli/crsi-lessons.md'
@@ -808,7 +813,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.12.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.13.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -881,13 +886,17 @@ function buildGenerateProsePrompt(
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',
     taskIds.length > 0
-      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "expectedFixes": ["<题 id>"]}'
+      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "expectedFixes": ["<题 id>"], "contrastTaskIds": ["<题 id>"], "mechanismChecks": [{"taskId": "<题 id>", "metric": "basePassRate|postPassRate|delta", "op": ">=|<=|==|>|<", "value": <number>}]}'
       : '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>"}',
     '- expectedDelta 是预期该 skill 的任务表现提升**点数**（可正可负；无法预测写 null）。',
     '- risk 是这次改动可能在哪方面变差（一句话）。',
     `- generalizationPlan 是必写的泛化声明（只记录、不进任何判定）：(i) 留出/重复检查计划（如何确认改进不只在当前选材池上成立）；(ii) ${taskIds.length > 0 ? '预期修好的题（与 expectedFixes 一致）' : '预期改善的行为'}；(iii) 若增益只在可见/选择池出现、留出未复现就拒绝或回退的规则。`,
     ...(taskIds.length > 0
-      ? ['- expectedFixes 是你预测这次改动会**修好**的题 id 列表（从上面清单里选；没把握写 []）。']
+      ? [
+          '- expectedFixes 是你预测这次改动会**修好**的题 id 列表（从上面清单里选；没把握写 []）。',
+          '- contrastTaskIds（可选，E4）：预计**不会被弄坏**的对比题 id 列表（从上面清单里选；只记录检查，不进任何判定）。',
+          '- mechanismChecks（可选，E4）：事前写下的机制读数预期，每项 {taskId, metric: basePassRate|postPassRate|delta, op: >=|<=|==|>|<, value}（value 为百分点 0..100）；只记录检查，不进任何判定。',
+        ]
       : []),
     '第 2 行起：改进后的完整 markdown（保持 YAML frontmatter 的 name/description 字段，正文针对失败信号做针对性改进）。不要用代码围栏包住。',
   ].join('\n')
@@ -945,6 +954,10 @@ export interface ProsePrediction {
    * 已按目标 skill 的已知 id **fail-closed 过滤**（编造的 id 进不来）。
    */
   expectedFixes?: string[]
+  /** E4：预计不会被弄坏的对比题 id（已按目标 skill 题清单过滤）；缺席 = 未声明。 */
+  contrastTaskIds?: string[]
+  /** E4：事前机制读数预期（已按目标 skill 题清单过滤）；缺席 = 未声明。 */
+  mechanismChecks?: MechanismCheck[]
 }
 
 /**
@@ -1032,6 +1045,8 @@ export function parseProsePrediction(raw: string): ProsePrediction {
     risk?: unknown
     generalizationPlan?: unknown
     expectedFixes?: unknown
+    contrastTaskIds?: unknown
+    mechanismChecks?: unknown
   }
   if (!('expectedDelta' in rec)) return { body: stripped } // 不带 ε 的 JSON 不吃
 
@@ -1047,6 +1062,10 @@ export function parseProsePrediction(raw: string): ProsePrediction {
   const expectedFixes = Array.isArray(rec.expectedFixes)
     ? rec.expectedFixes.filter((x): x is string => typeof x === 'string')
     : undefined
+  const contrastTaskIds = Array.isArray(rec.contrastTaskIds)
+    ? rec.contrastTaskIds.filter((x): x is string => typeof x === 'string')
+    : undefined
+  const mechanismChecks = sanitizeMechanismChecks(rec.mechanismChecks)
   // 剥掉 JSON 行本身 + 紧随其后的空行
   const body = lines
     .slice(firstIdx + 1)
@@ -1059,6 +1078,8 @@ export function parseProsePrediction(raw: string): ProsePrediction {
     ...(risk !== undefined ? { risk } : {}),
     ...(generalizationPlan !== undefined ? { generalizationPlan } : {}),
     ...(expectedFixes !== undefined ? { expectedFixes } : {}),
+    ...(contrastTaskIds !== undefined ? { contrastTaskIds } : {}),
+    ...(mechanismChecks !== undefined ? { mechanismChecks } : {}),
   }
 }
 
@@ -1088,10 +1109,26 @@ async function generateProseContentResult(
     }
     return wrap(answer)
   }
-  if (parsed.expectedFixes === undefined) return wrap(parsed)
   // fail-closed：只认目标 skill 真的有的题 id，编造的丢弃。
   const allowed = new Set(target.taskIds)
-  return wrap({ ...parsed, expectedFixes: parsed.expectedFixes.filter((id) => allowed.has(id)) })
+  const filteredChecks = filterProposalChecksToAllowed(
+    target.taskIds,
+    parsed.contrastTaskIds,
+    parsed.mechanismChecks,
+  )
+  const answer: ProsePrediction = {
+    body: parsed.body,
+    ...(parsed.expectedEffect !== undefined ? { expectedEffect: parsed.expectedEffect } : {}),
+    ...(parsed.risk !== undefined ? { risk: parsed.risk } : {}),
+    ...(parsed.generalizationPlan !== undefined
+      ? { generalizationPlan: parsed.generalizationPlan }
+      : {}),
+    ...(parsed.expectedFixes !== undefined
+      ? { expectedFixes: parsed.expectedFixes.filter((id) => allowed.has(id)) }
+      : {}),
+    ...filteredChecks,
+  }
+  return wrap(answer)
 }
 
 export async function generateProseContent(
@@ -1130,6 +1167,10 @@ export interface ProseProposalResult {
   generalizationPlan?: string
   /** P4：事前预测会被修好的题 id（已按目标 skill 的题清单过滤）。 */
   expectedFixes?: string[]
+  /** E4：预计不会被弄坏的对比题 id（已按目标 skill 的题清单过滤）。 */
+  contrastTaskIds?: string[]
+  /** E4：事前机制读数预期（已按目标 skill 的题清单过滤）。 */
+  mechanismChecks?: MechanismCheck[]
   /**
    * 提案侧生成成本（S1-4）：选目标 + 生成的 token 合计。
    * 缺席 = 某次 LLM 调用未报 usage（部分和会低估 ⇒ 宁缺不假）。
@@ -1196,6 +1237,12 @@ export async function produceProseProposal(
       ? { generalizationPlan: prediction.generalizationPlan }
       : {}),
     ...(prediction.expectedFixes !== undefined ? { expectedFixes: prediction.expectedFixes } : {}),
+    ...(prediction.contrastTaskIds !== undefined
+      ? { contrastTaskIds: prediction.contrastTaskIds }
+      : {}),
+    ...(prediction.mechanismChecks !== undefined
+      ? { mechanismChecks: prediction.mechanismChecks }
+      : {}),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
   }
 }

@@ -2147,7 +2147,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.12.0')
+      expect(record.promptVersion).toBe('1.13.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -5704,6 +5704,99 @@ describe('/crsi propose --prose 记录 clauseEffect', () => {
 // ═══════════════════════════════════════════════════════════════
 // /crsi propose --prose —— 泛化声明带到待决定目标（S1-7）
 // ═══════════════════════════════════════════════════════════════
+
+// E4 提案声明检查：批准回执展示 manifest 带出的结果（只读、不进闸门）。
+describe('提案声明检查的批准回执接线（E4）', () => {
+  it('pending manifest 有 proposalChecks ⇒ 回执展示汇总与明细', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'improved',
+      proposalChecks: [
+        { kind: 'contrast', taskId: 'perf-a', status: 'satisfied', detail: '对比题 perf-a: ok' },
+      ],
+    })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('🧪 提案声明检查（只读 · 未判定，不进闸门）')
+    expect(result.content).toContain('对比题 satisfied 1 / violated 0 / unmeasured 0')
+    expect(result.content).toContain('- 对比题 perf-a: ok')
+  })
+
+  it('没有 proposalChecks ⇒ 整段不打（缺席 ≠ 空声明）', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).not.toContain('提案声明检查')
+  })
+})
+
+describe('/crsi propose --prose 的提案声明（E4）', () => {
+  const SAMPLE_WITH_EVIDENCE = {
+    ...SAMPLE,
+    taskEvidence: [
+      { id: 'perf-a', basePass: 0, baseSeen: 3, postPass: 3, postSeen: 3 },
+      { id: 'perf-b', basePass: 3, baseSeen: 3, postPass: 1, postSeen: 3 },
+    ],
+  }
+
+  it('声明进入提案 / pending target / 测量记录，回执展示评估结果', async () => {
+    h.measure.mockResolvedValue(SAMPLE_WITH_EVIDENCE)
+    h.produceProseProposal.mockResolvedValue({
+      ...PROSE_PROPOSAL,
+      contrastTaskIds: ['perf-b'],
+      mechanismChecks: [{ taskId: 'perf-a', metric: 'delta', op: '>=', value: 50 }],
+    })
+    h.setPendingDecisionTarget.mockClear()
+    h.runCrsiModification.mockClear()
+    h.appendImprovement.mockClear()
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).toContain('🧪 提案声明检查（只读 · 未判定，不进闸门）')
+    expect(result.content).toContain('机制检查 satisfied 1 / violated 0 / unmeasured 0')
+    expect(result.content).toContain('- 对比题 perf-b: 基线 100.0% → 改动后 33.3%（下降）')
+
+    const proposalArg = (h.runCrsiModification.mock.calls[0] as unknown[])[0] as Record<
+      string,
+      unknown
+    >
+    expect(proposalArg.contrastTaskIds).toEqual(['perf-b'])
+    expect(proposalArg.mechanismChecks).toEqual([
+      { taskId: 'perf-a', metric: 'delta', op: '>=', value: 50 },
+    ])
+    const calls = h.setPendingDecisionTarget.mock.calls.map((c) => c[0]) as Array<
+      Record<string, unknown>
+    >
+    for (const c of calls) {
+      expect(c.contrastTaskIds).toEqual(['perf-b'])
+      expect(c.mechanismChecks).toEqual([
+        { taskId: 'perf-a', metric: 'delta', op: '>=', value: 50 },
+      ])
+    }
+    const record = h.appendImprovement.mock.calls.at(-1)![0] as Record<string, unknown>
+    expect(record.contrastTaskIds).toEqual(['perf-b'])
+    expect(record.mechanismChecks).toEqual([
+      { taskId: 'perf-a', metric: 'delta', op: '>=', value: 50 },
+    ])
+    expect(record.proposalChecks).toEqual([
+      expect.objectContaining({ kind: 'contrast', taskId: 'perf-b', status: 'violated' }),
+      expect.objectContaining({ kind: 'mechanism', taskId: 'perf-a', status: 'satisfied' }),
+    ])
+  })
+
+  it('未声明 ⇒ 不写键、回执不打检查段', async () => {
+    h.setPendingDecisionTarget.mockClear()
+    h.runCrsiModification.mockClear()
+    h.appendImprovement.mockClear()
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(result.content).not.toContain('提案声明检查')
+    const proposalArg = (h.runCrsiModification.mock.calls[0] as unknown[])[0] as Record<
+      string,
+      unknown
+    >
+    expect('contrastTaskIds' in proposalArg).toBe(false)
+    expect('mechanismChecks' in proposalArg).toBe(false)
+    const record = h.appendImprovement.mock.calls.at(-1)![0] as Record<string, unknown>
+    expect('proposalChecks' in record).toBe(false)
+  })
+})
 
 describe('/crsi propose --prose 的泛化声明', () => {
   it('proposal.generalizationPlan 进入 setPendingDecisionTarget（测量后覆盖的目标也带）', async () => {

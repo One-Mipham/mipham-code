@@ -41,6 +41,7 @@ import {
   setPendingVerdict,
   getPendingVerdict,
   getPendingMeasurement,
+  pendingVerdictPath,
   formatPendingCostBenefit,
   formatPendingComputeAttribution,
   formatPendingSelectionReuse,
@@ -2720,5 +2721,61 @@ describe('简化读数（K3 / autoresearch simplicity criterion，只读）', ()
     const legacy = buildImprovementReport(sample, ['f'])
     expect('netLines' in legacy).toBe(false)
     expect('netChars' in legacy).toBe(false)
+  })
+})
+
+describe('E4 提案声明检查（只读，不进判定）', () => {
+  it('buildImprovementReport 记录声明并按逐题读数评估（satisfied / violated / unmeasured）', () => {
+    const sample = {
+      skillName: 'safe-coding',
+      baselineScores: [0, 0],
+      postScores: [100, 100],
+      taskEvidence: [
+        { id: 'a', basePass: 1, baseSeen: 3, postPass: 2, postSeen: 3 },
+        { id: 'b', basePass: 3, baseSeen: 3, postPass: 1, postSeen: 3 },
+      ],
+    }
+    const report = buildImprovementReport(sample, ['f'], undefined, {
+      contrastTaskIds: ['a', 'b', 'missing'],
+      mechanismChecks: [{ taskId: 'a', metric: 'delta', op: '>', value: 10 }],
+    })
+    expect(report.contrastTaskIds).toEqual(['a', 'b', 'missing'])
+    expect(report.mechanismChecks).toEqual([{ taskId: 'a', metric: 'delta', op: '>', value: 10 }])
+    expect(report.proposalChecks).toEqual([
+      expect.objectContaining({ kind: 'contrast', taskId: 'a', status: 'satisfied' }),
+      expect.objectContaining({ kind: 'contrast', taskId: 'b', status: 'violated' }),
+      expect.objectContaining({ kind: 'contrast', taskId: 'missing', status: 'unmeasured' }),
+      expect.objectContaining({ kind: 'mechanism', taskId: 'a', status: 'satisfied' }),
+    ])
+  })
+
+  it('未声明 ⇒ 三键缺席（旧记录形状不变）', () => {
+    const report = buildImprovementReport(
+      { skillName: 's', baselineScores: [0], postScores: [0] },
+      ['f'],
+    )
+    expect('contrastTaskIds' in report).toBe(false)
+    expect('mechanismChecks' in report).toBe(false)
+    expect('proposalChecks' in report).toBe(false)
+  })
+
+  it('pending manifest 原样读回 proposalChecks；畸形则省略', () => {
+    const checks = [
+      {
+        kind: 'contrast' as const,
+        taskId: 'a',
+        status: 'satisfied' as const,
+        detail: '对比题 a: ok',
+      },
+    ]
+    setPendingVerdict('improved', { proposalChecks: checks })
+    expect(getPendingMeasurement()!.proposalChecks).toEqual(checks)
+    // 畸形：绕过类型写入再读
+    const file = pendingVerdictPath()
+    const raw = JSON.parse(readFileSync(file, 'utf-8'))
+    raw.proposalChecks = [{ kind: 'bogus' }]
+    writeFileSync(file, JSON.stringify(raw))
+    expect('proposalChecks' in getPendingMeasurement()!).toBe(false)
+    setPendingVerdict(null)
   })
 })
