@@ -107,6 +107,7 @@ import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
 import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
+import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
 import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
@@ -1476,6 +1477,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 策略臂 UCB 诊断（AIDE² 多臂，只读）：尝试 / 奖励 / 探索份额 / Wilson 下界与 UCB 上界 ──
   lines.push(renderArmDiagnostics(computeArmDiagnostics(decisions, records)))
+
+  // ── 多指标 Pareto 视图（AlphaEvolve，只读）：Δ / token / 耗时 / 弄坏题的非支配前沿 ──
+  lines.push(renderParetoReport(computeParetoFrontier(records)))
 
   // ── 停滞提示（origin 轴）：只读，不改判定，也不替人选方向 ──
   const stall = detectOriginStall(decisions, records)

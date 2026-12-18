@@ -3951,6 +3951,61 @@ describe('/crsi stats 的策略臂 UCB 诊断段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 多指标 Pareto 只读视图（AlphaEvolve）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的多指标 Pareto 视图段', () => {
+  it('按 skill 展示前沿与最佳分/最佳成本', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-fast',
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [90],
+        deltaMean: 40,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        baselineTokens: [100],
+        postTokens: [100],
+        baselineDurations: [1000],
+        postDurations: [1000],
+        brokenTasks: [],
+      },
+      {
+        id: 'r-cheap',
+        timestamp: '2026-12-17T01:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        baselineTokens: [20],
+        postTokens: [30],
+        baselineDurations: [500],
+        postDurations: [500],
+        brokenTasks: [],
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 多指标 Pareto 视图（只读 · AlphaEvolve）')
+      expect(content).toContain('skill「research」: 前沿 2/2 条')
+      expect(content).toContain('最佳分 r-fast')
+      expect(content).toContain('最佳成本 r-cheap')
+      expect(content).toContain('前沿 [improved] r-fast · Δ+40.0 · token 200 · 耗时 2,000ms')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi stats —— Archive（只读 · DGM/AIDE² 谱系）
 // ═══════════════════════════════════════════════════════════════
 
