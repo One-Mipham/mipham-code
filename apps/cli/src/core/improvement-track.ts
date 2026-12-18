@@ -255,6 +255,36 @@ export interface TokenEfficiency {
   postTruncated?: number
 }
 
+/**
+ * E4 一次性新鲜确认（EvalOpt fresh confirmation 类比，只读、不改判定）：
+ * 对「正向但落在噪声内」的 inconclusive 初始测量重跑一批同重复数的测量，
+ * 初始与新鲜两批同时保留；待批准闸门仍以初始 verdict 为依据，新鲜批次只呈现。
+ */
+export interface FreshConfirmationBatch {
+  verdict: ImprovementVerdict
+  deltaMean?: number
+  noise?: number
+  minEffect?: number
+  baselineScores?: number[]
+  postScores?: number[]
+}
+
+export interface FreshConfirmation {
+  timestamp: string
+  initial: FreshConfirmationBatch
+  fresh: FreshConfirmationBatch & {
+    deltaMean: number
+    noise: number
+    minEffect: number
+    baselineScores: number[]
+    postScores: number[]
+  }
+}
+
+export interface FreshConfirmationRecord extends FreshConfirmation {
+  filePath: string
+}
+
 export type SimplicityClass = 'simplification-win' | 'complexity-cost' | 'neutral'
 
 /**
@@ -363,6 +393,107 @@ function isTokenEfficiency(value: unknown): value is TokenEfficiency {
     if (e[key] !== undefined && typeof e[key] !== 'number') return false
   }
   return true
+}
+
+function isInitialScores(
+  value: unknown,
+): value is { baselineScores: number[]; postScores: number[] } {
+  if (typeof value !== 'object' || value === null) return false
+  const s = value as Record<string, unknown>
+  const nums = (v: unknown): boolean => Array.isArray(v) && v.every((n) => typeof n === 'number')
+  return nums(s.baselineScores) && nums(s.postScores)
+}
+
+function isFreshBatch(value: unknown, strict: boolean): value is FreshConfirmationBatch {
+  if (typeof value !== 'object' || value === null) return false
+  const b = value as Record<string, unknown>
+  if (b.verdict !== 'improved' && b.verdict !== 'regressed' && b.verdict !== 'inconclusive') {
+    return false
+  }
+  for (const key of ['deltaMean', 'noise', 'minEffect'] as const) {
+    if (b[key] !== undefined && typeof b[key] !== 'number') return false
+    if (strict && typeof b[key] !== 'number') return false
+  }
+  for (const key of ['baselineScores', 'postScores'] as const) {
+    if (b[key] !== undefined) {
+      if (!Array.isArray(b[key]) || !(b[key] as unknown[]).every((n) => typeof n === 'number')) {
+        return false
+      }
+    }
+    if (strict && !Array.isArray(b[key])) return false
+  }
+  return true
+}
+
+function isFreshConfirmation(value: unknown): value is FreshConfirmation {
+  if (typeof value !== 'object' || value === null) return false
+  const f = value as Record<string, unknown>
+  return (
+    typeof f.timestamp === 'string' && isFreshBatch(f.initial, false) && isFreshBatch(f.fresh, true)
+  )
+}
+
+/** 渲染一次性新鲜确认（只读 · 不改判定）：初始批次与新鲜批次并列呈现。 */
+export function formatFreshConfirmationLine(fc: FreshConfirmation): string {
+  const fmt = (v: number | undefined) => (v === undefined ? '未测得' : v.toFixed(1))
+  const initial =
+    `初始 ${fc.initial.verdict}（delta ${fmt(fc.initial.deltaMean)}` +
+    `${fc.initial.minEffect !== undefined ? `，阈值 ${fmt(fc.initial.minEffect)}` : ''}）`
+  const fresh = `新鲜 ${fc.fresh.verdict}（delta ${fmt(fc.fresh.deltaMean)}，阈值 ${fmt(fc.fresh.minEffect)}）`
+  const differs = fc.initial.verdict !== fc.fresh.verdict
+  return (
+    `🔁 新鲜确认（一次性 · 只读）: ${initial} → ${fresh}` +
+    `${differs ? ' ⚠️ 两批 verdict 不一致（只呈现，不改写入闸门）' : '（两批 verdict 一致）'}`
+  )
+}
+
+/** 把新鲜确认写进当前 pending manifest（一次性：已有 freshConfirmation 时拒绝覆盖）。 */
+export function recordPendingFreshConfirmation(fc: FreshConfirmation): boolean {
+  const file = pendingVerdictPath()
+  if (!existsSync(file)) return false
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>
+    if (parsed.freshConfirmation !== undefined) return false
+    parsed.freshConfirmation = fc
+    atomicWriteFileSync(file, JSON.stringify(parsed))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 新鲜确认台账路径（保留两批原始分数，批准清空 manifest 后仍可回看）。 */
+export function freshConfirmationsPath(): string {
+  return `${miphamHome('crsi')}/fresh-confirmations.jsonl`
+}
+
+export function readFreshConfirmations(): FreshConfirmationRecord[] {
+  const file = freshConfirmationsPath()
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf-8')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as FreshConfirmationRecord]
+      } catch {
+        return []
+      }
+    })
+}
+
+/** 追加新鲜确认台账（原子读-改-写；0600）。 */
+export function appendFreshConfirmation(record: FreshConfirmationRecord): void {
+  const file = freshConfirmationsPath()
+  mkdirSync(miphamHome('crsi'), { recursive: true })
+  const existing = readFreshConfirmations()
+  existing.push(record)
+  atomicWriteFileSync(file, existing.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  try {
+    chmodSync(file, 0o600)
+  } catch {
+    // best effort
+  }
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -1906,6 +2037,12 @@ export interface PendingMeasurement {
   proposalChecks?: ProposalCheckOutcome[]
   /** K4 token 效率读数（只读、不进闸；缺席 = 未测 / 旧 manifest）。 */
   tokenEfficiency?: TokenEfficiency
+  /** 初始测量阈值（E4 新鲜确认对比用）；缺席 = 旧 manifest（未测得）。 */
+  minEffect?: number
+  /** 初始测量两臂分数（E4 新鲜确认保留两批用）；缺席 = 旧 manifest（未测得）。 */
+  initialScores?: { baselineScores: number[]; postScores: number[] }
+  /** E4 一次性新鲜确认（只读，不改写入闸门）；缺席 = 未做 / 旧 manifest。 */
+  freshConfirmation?: FreshConfirmation
 }
 
 export interface PendingMeasurementCounts {
@@ -1921,6 +2058,8 @@ export interface PendingMeasurementCounts {
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
   tokenEfficiency?: TokenEfficiency
+  minEffect?: number
+  initialScores?: { baselineScores: number[]; postScores: number[] }
 }
 
 export function setPendingVerdict(
@@ -1951,6 +2090,8 @@ export function setPendingVerdict(
       ...(counts?.nullModelGate !== undefined && { nullModelGate: counts.nullModelGate }),
       ...(counts?.proposalChecks !== undefined && { proposalChecks: counts.proposalChecks }),
       ...(counts?.tokenEfficiency !== undefined && { tokenEfficiency: counts.tokenEfficiency }),
+      ...(counts?.minEffect !== undefined && { minEffect: counts.minEffect }),
+      ...(counts?.initialScores !== undefined && { initialScores: counts.initialScores }),
       timestamp: new Date().toISOString(),
     }),
   )
@@ -2012,6 +2153,11 @@ export function getPendingMeasurement(): PendingMeasurement | null {
         : {}),
       ...(isTokenEfficiency(parsed.tokenEfficiency)
         ? { tokenEfficiency: parsed.tokenEfficiency }
+        : {}),
+      ...(typeof parsed.minEffect === 'number' ? { minEffect: parsed.minEffect } : {}),
+      ...(isInitialScores(parsed.initialScores) ? { initialScores: parsed.initialScores } : {}),
+      ...(isFreshConfirmation(parsed.freshConfirmation)
+        ? { freshConfirmation: parsed.freshConfirmation }
         : {}),
     }
   } catch {

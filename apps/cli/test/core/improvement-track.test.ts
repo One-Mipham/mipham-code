@@ -53,6 +53,11 @@ import {
   formatSimplicityReadout,
   computeTokenEfficiency,
   formatTokenEfficiencyLine,
+  formatFreshConfirmationLine,
+  recordPendingFreshConfirmation,
+  appendFreshConfirmation,
+  readFreshConfirmations,
+  freshConfirmationsPath,
   appendDecision,
   readDecisions,
   latestDecision,
@@ -70,6 +75,7 @@ import type { ImprovementRecord } from '../../src/core/improvement-track'
 beforeEach(() => {
   rmSync(join(homedir(), '.mipham', 'crsi', 'improvements.jsonl'), { force: true })
   rmSync(join(homedir(), '.mipham', 'crsi', 'decisions.jsonl'), { force: true })
+  rmSync(join(homedir(), '.mipham', 'crsi', 'fresh-confirmations.jsonl'), { force: true })
   setPendingVerdict(null)
 })
 
@@ -2888,5 +2894,103 @@ describe('K4 token 效率读数（只读，不进判定）', () => {
     writeFileSync(file, JSON.stringify(raw))
     expect('tokenEfficiency' in getPendingMeasurement()!).toBe(false)
     setPendingVerdict(null)
+  })
+})
+
+describe('E4 一次性新鲜确认（只读，不改写入闸门）', () => {
+  const initial = {
+    verdict: 'inconclusive' as const,
+    deltaMean: 7,
+    noise: 0,
+    minEffect: 20,
+    baselineScores: [50, 50, 50],
+    postScores: [57, 57, 57],
+  }
+  const fresh = {
+    verdict: 'inconclusive' as const,
+    deltaMean: 6,
+    noise: 1,
+    minEffect: 20,
+    baselineScores: [50, 50, 50],
+    postScores: [56, 56, 56],
+  }
+
+  it('formatFreshConfirmationLine 并列初始与新鲜批次，明确只读且不改闸门', () => {
+    const same = formatFreshConfirmationLine({
+      timestamp: '2026-12-18T00:00:00Z',
+      initial,
+      fresh,
+    })
+    expect(same).toContain('🔁 新鲜确认（一次性 · 只读）')
+    expect(same).toContain('初始 inconclusive（delta 7.0，阈值 20.0）')
+    expect(same).toContain('新鲜 inconclusive（delta 6.0，阈值 20.0）')
+    expect(same).toContain('两批 verdict 一致')
+
+    const differs = formatFreshConfirmationLine({
+      timestamp: '2026-12-18T00:00:00Z',
+      initial,
+      fresh: { ...fresh, verdict: 'regressed', deltaMean: -30 },
+    })
+    expect(differs).toContain('两批 verdict 不一致')
+    expect(differs).toContain('不改写入闸门')
+    const missing = formatFreshConfirmationLine({
+      timestamp: '2026-12-18T00:00:00Z',
+      initial: { verdict: 'inconclusive' },
+      fresh,
+    })
+    expect(missing).toContain('delta 未测得')
+  })
+
+  it('recordPendingFreshConfirmation 一次性写入 pending manifest，不覆盖已有记录', () => {
+    setPendingVerdict('inconclusive', {
+      deltaMean: 7,
+      noise: 0,
+      minEffect: 20,
+      initialScores: { baselineScores: initial.baselineScores, postScores: initial.postScores },
+    })
+    const fc = { timestamp: '2026-12-18T00:00:00Z', initial, fresh }
+    expect(recordPendingFreshConfirmation(fc)).toBe(true)
+    const loaded = getPendingMeasurement()!
+    expect(loaded.verdict).toBe('inconclusive')
+    expect(loaded.minEffect).toBe(20)
+    expect(loaded.initialScores).toEqual({
+      baselineScores: initial.baselineScores,
+      postScores: initial.postScores,
+    })
+    expect(loaded.freshConfirmation).toEqual(fc)
+    expect(recordPendingFreshConfirmation({ ...fc, timestamp: '2026-12-18T01:00:00Z' })).toBe(false)
+    expect(getPendingMeasurement()!.freshConfirmation!.timestamp).toBe('2026-12-18T00:00:00Z')
+
+    setPendingVerdict(null)
+    expect(recordPendingFreshConfirmation(fc)).toBe(false)
+  })
+
+  it('畸形 freshConfirmation / initialScores 读取时整键省略', () => {
+    setPendingVerdict('improved')
+    const file = pendingVerdictPath()
+    const raw = JSON.parse(readFileSync(file, 'utf-8'))
+    raw.initialScores = { baselineScores: ['x'] }
+    raw.freshConfirmation = { timestamp: 't', initial: { verdict: 'improved' }, fresh: {} }
+    writeFileSync(file, JSON.stringify(raw))
+    const m = getPendingMeasurement()!
+    expect('initialScores' in m).toBe(false)
+    expect('freshConfirmation' in m).toBe(false)
+    setPendingVerdict(null)
+  })
+
+  it('appendFreshConfirmation 台账保留两批分数并可读回', () => {
+    const rec = {
+      filePath: 'apps/cli/skills/research/SKILL.md',
+      timestamp: '2026-12-18T00:00:00Z',
+      initial,
+      fresh,
+    }
+    expect(readFreshConfirmations()).toEqual([])
+    appendFreshConfirmation(rec)
+    appendFreshConfirmation({ ...rec, timestamp: '2026-12-18T01:00:00Z' })
+    const read = readFreshConfirmations()
+    expect(read).toHaveLength(2)
+    expect(read[0]).toEqual(rec)
+    expect(freshConfirmationsPath()).toContain('fresh-confirmations.jsonl')
   })
 })

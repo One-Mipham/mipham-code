@@ -238,6 +238,9 @@ import {
   formatCompositionLine,
   formatSimplicityReadout,
   formatTokenEfficiencyLine,
+  formatFreshConfirmationLine,
+  recordPendingFreshConfirmation,
+  appendFreshConfirmation,
   formatCompositionHint,
   formatCategoryTransferLine,
   readDecisions,
@@ -1986,6 +1989,9 @@ function pendingCounts(report: {
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
   tokenEfficiency?: TokenEfficiency
+  minEffect?: number
+  baselineScores?: number[]
+  postScores?: number[]
 }): {
   skillName?: string
   baselineComposition?: FailureComposition
@@ -1999,6 +2005,8 @@ function pendingCounts(report: {
   nullModelGate?: 'passed' | 'failed'
   proposalChecks?: ProposalCheckOutcome[]
   tokenEfficiency?: TokenEfficiency
+  minEffect?: number
+  initialScores?: { baselineScores: number[]; postScores: number[] }
 } {
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0)
   return {
@@ -2026,6 +2034,16 @@ function pendingCounts(report: {
     ...(report.proposalChecks !== undefined ? { proposalChecks: report.proposalChecks } : {}),
     // K4 token 效率（只读、不进闸）：带到批准那一刻呈现。
     ...(report.tokenEfficiency !== undefined ? { tokenEfficiency: report.tokenEfficiency } : {}),
+    // E4 新鲜确认：保存初始阈值与两臂分数，供一次性新采样对比并保留两批。
+    ...(report.minEffect !== undefined ? { minEffect: report.minEffect } : {}),
+    ...(report.baselineScores !== undefined && report.postScores !== undefined
+      ? {
+          initialScores: {
+            baselineScores: report.baselineScores,
+            postScores: report.postScores,
+          },
+        }
+      : {}),
   }
 }
 
@@ -2190,6 +2208,85 @@ async function measureModification(
 }
 
 const crsiModifyCmd: CommandHandler = async (ctx, args) => {
+  if (args[0] === '--fresh') {
+    const pendingMod = getPendingModification()
+    if (!pendingMod) return { content: '⚠️ 没有待批准的修改，无法新鲜确认。' }
+    const measurement = getPendingMeasurement()
+    if (!measurement) {
+      return {
+        content: '⚠️ 没有待批准测量的读数，无法新鲜确认。请先运行 /crsi modify 完成初始测量。',
+      }
+    }
+    if (measurement.freshConfirmation) {
+      return { content: '⚠️ 已做过一次新鲜确认（一次性，不重复采样）。' }
+    }
+    if (
+      measurement.verdict !== 'inconclusive' ||
+      measurement.deltaMean === undefined ||
+      measurement.deltaMean <= 0
+    ) {
+      return {
+        content:
+          `⚠️ 新鲜确认只用于「正向但落在噪声内」的 inconclusive 初始测量` +
+          `（当前 verdict ${measurement.verdict}，delta ${measurement.deltaMean ?? '未测得'}）。`,
+      }
+    }
+    const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+    try {
+      const outcome = await measureSkillDeltaCascaded(llm, {
+        filePath: pendingMod.filePath,
+        originalContent: pendingMod.originalContent,
+        newContent: pendingMod.newContent,
+      })
+      if (outcome.kind === 'screened') {
+        const skip = createCascadeSkipRecord({
+          screen: outcome.screen,
+          filePath: pendingMod.filePath,
+          description: pendingMod.description,
+          origin: getPendingDecisionTarget()?.origin,
+        })
+        if (skip) appendCascadeSkip(skip)
+        return {
+          content: `⏭️ 新鲜确认未进行：预筛跳过（${formatCascadeSkipLine(outcome.screen) ?? ''}）；未消耗全量测量。`,
+        }
+      }
+      if (outcome.kind !== 'measured') {
+        return { content: '⚠️ 新鲜确认未测到（仪器/上游未产出有效读数）；不改动初始判定。' }
+      }
+      const freshReport = buildImprovementReport(outcome.sample, [pendingMod.filePath])
+      const fc = {
+        timestamp: new Date().toISOString(),
+        initial: {
+          verdict: measurement.verdict,
+          ...(measurement.deltaMean !== undefined ? { deltaMean: measurement.deltaMean } : {}),
+          ...(measurement.noise !== undefined ? { noise: measurement.noise } : {}),
+          ...(measurement.minEffect !== undefined ? { minEffect: measurement.minEffect } : {}),
+          ...(measurement.initialScores ? measurement.initialScores : {}),
+        },
+        fresh: {
+          verdict: freshReport.verdict,
+          deltaMean: freshReport.deltaMean,
+          noise: freshReport.noise,
+          minEffect: freshReport.minEffect,
+          baselineScores: outcome.sample.baselineScores,
+          postScores: outcome.sample.postScores,
+        },
+      }
+      recordPendingFreshConfirmation(fc)
+      try {
+        appendFreshConfirmation({ filePath: pendingMod.filePath, ...fc })
+      } catch {
+        // 台账是旁证，写入失败不改变呈现
+      }
+      return {
+        content:
+          `${formatFreshConfirmationLine(fc)}\n` +
+          '初始 verdict 仍为待批准闸门依据；新鲜批次只呈现、不改判定/闸门。',
+      }
+    } catch {
+      return { content: '⚠️ 新鲜确认失败（测量不可用）；不改动初始判定。' }
+    }
+  }
   if (args[0] === '--approve') {
     const measurement = getPendingMeasurement()
     const reason = approvalBlockReason(measurement ?? 'inconclusive')
@@ -2222,6 +2319,10 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       measurement?.tokenEfficiency !== undefined
         ? formatTokenEfficiencyLine(measurement.tokenEfficiency)
         : null
+    const freshLine =
+      measurement?.freshConfirmation !== undefined
+        ? formatFreshConfirmationLine(measurement.freshConfirmation)
+        : null
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -2251,6 +2352,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (composition ? `\n${composition}` : '') +
         (simplicityLine ? `\n${simplicityLine}` : '') +
         (tokenEffLine ? `\n${tokenEffLine}` : '') +
+        (freshLine ? `\n${freshLine}` : '') +
         (proposalChecksLine ? `\n${proposalChecksLine}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
@@ -2365,6 +2467,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       content:
         'Usage: /crsi modify <description> <filePath> <newContent>\n' +
         '       /crsi modify --integrate [--drop-conflicts] <description> <filePath> <proposal1> <proposal2> [...]\n' +
+        '       /crsi modify --fresh  对正向 inconclusive 初始测量做一次性新鲜确认（只读）\n' +
         '- description 单 token（不含空格）\n' +
         '- newContent 用 \\n 表示换行\n' +
         '测试通过后：/crsi modify --approve 合并，/crsi modify --reject 丢弃',

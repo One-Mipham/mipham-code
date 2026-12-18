@@ -1668,6 +1668,8 @@ const h = vi.hoisted(() => ({
   readHandoffs: vi.fn((): unknown[] => []),
   readSignals: vi.fn(),
   appendGeneralization: vi.fn(),
+  recordPendingFreshConfirmation: vi.fn(() => true),
+  appendFreshConfirmation: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
@@ -1777,6 +1779,8 @@ vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   getPendingMeasurement: h.getPendingMeasurement,
   readImprovements: h.readImprovements,
   readDecisions: h.readDecisions,
+  recordPendingFreshConfirmation: h.recordPendingFreshConfirmation,
+  appendFreshConfirmation: h.appendFreshConfirmation,
 }))
 
 vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
@@ -5882,5 +5886,177 @@ describe('token 效率读数的回执接线（K4）', () => {
     ])
     expect(result.content).toContain('⛽ token 效率（只读 · 未判定）')
     expect(result.content).toContain('改动后 150 tokens / 3 解决题次 = 50.0 tokens/解决题次')
+  })
+})
+
+// E4 一次性新鲜确认：只对「正向但落在噪声内」的 inconclusive 初始测量重测一批。
+describe('新鲜确认命令（E4 /crsi modify --fresh）', () => {
+  const MOD = {
+    id: 'mod-fresh',
+    description: '修 skill',
+    filePath: PROSE_FILE,
+    originalContent: 'old',
+    newContent: 'new',
+    timestamp: '2026-12-18T00:00:00Z',
+  }
+  const INCONCLUSIVE_POSITIVE = {
+    verdict: 'inconclusive',
+    deltaMean: 7,
+    noise: 0,
+    minEffect: 20,
+    initialScores: { baselineScores: SAMPLE.baselineScores, postScores: SAMPLE.postScores },
+  }
+
+  it('正向 inconclusive 初始测量 ⇒ 跑新采样并展示初始 + 新鲜两批', async () => {
+    h.getPendingModification.mockReturnValueOnce(MOD)
+    h.getPendingMeasurement.mockReturnValue(INCONCLUSIVE_POSITIVE)
+    h.recordPendingFreshConfirmation.mockClear()
+    h.appendFreshConfirmation.mockClear()
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])
+    expect(result.content).toContain('🔁 新鲜确认（一次性 · 只读）')
+    expect(result.content).toContain('初始 inconclusive（delta 7.0，阈值 20.0）')
+    expect(result.content).toContain('新鲜 inconclusive（delta 7.0，阈值 20.0）')
+    expect(result.content).toContain('不改判定/闸门')
+    expect(h.recordPendingFreshConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initial: expect.objectContaining({ verdict: 'inconclusive', deltaMean: 7, minEffect: 20 }),
+        fresh: expect.objectContaining({
+          verdict: 'inconclusive',
+          deltaMean: 7,
+          baselineScores: SAMPLE.baselineScores,
+          postScores: SAMPLE.postScores,
+        }),
+      }),
+    )
+    expect(h.appendFreshConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: PROSE_FILE, initial: expect.any(Object) }),
+    )
+  })
+
+  it('新鲜批次与初始不一致时只警示，不改写入闸门', async () => {
+    h.getPendingModification.mockReturnValueOnce(MOD)
+    h.getPendingMeasurement.mockReturnValue(INCONCLUSIVE_POSITIVE)
+    // 新采样大幅负向（regressed）：delta -50，噪声 0 ⇒ minEffect 20
+    h.measure.mockResolvedValueOnce({
+      skillName: 'research',
+      baselineScores: [50, 50, 50],
+      postScores: [0, 0, 0],
+    })
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])
+    expect(result.content).toContain('新鲜 regressed（delta -50.0，阈值 20.0）')
+    expect(result.content).toContain('两批 verdict 不一致')
+    expect(result.content).toContain('不改写入闸门')
+    expect(result.content).not.toContain('禁止固化')
+  })
+
+  it('非正向 / 非 inconclusive ⇒ 拒绝新鲜确认且不测量', async () => {
+    h.getPendingModification.mockReturnValue(MOD)
+    for (const m of [
+      { verdict: 'inconclusive', deltaMean: 0 },
+      { verdict: 'inconclusive', deltaMean: -5 },
+      { verdict: 'inconclusive' },
+      { verdict: 'improved', deltaMean: 30 },
+      { verdict: 'regressed', deltaMean: -30 },
+    ]) {
+      h.getPendingMeasurement.mockReturnValue(m)
+      h.measure.mockClear()
+      const result = await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])
+      expect(result.content).toContain('只用于「正向但落在噪声内」')
+      expect(h.measure).not.toHaveBeenCalled()
+    }
+  })
+
+  it('已有 freshConfirmation ⇒ 一次性拒绝；无待批准修改/读数 ⇒ 明确报缺', async () => {
+    h.getPendingModification.mockReturnValueOnce(MOD)
+    h.getPendingMeasurement.mockReturnValue({
+      ...INCONCLUSIVE_POSITIVE,
+      freshConfirmation: {
+        timestamp: 't',
+        initial: { verdict: 'inconclusive' },
+        fresh: {
+          verdict: 'inconclusive',
+          deltaMean: 1,
+          noise: 0,
+          minEffect: 20,
+          baselineScores: [0],
+          postScores: [1],
+        },
+      },
+    })
+    expect((await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])).content).toContain(
+      '已做过一次新鲜确认',
+    )
+
+    h.getPendingModification.mockReturnValueOnce(null)
+    expect((await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])).content).toContain(
+      '没有待批准的修改',
+    )
+
+    h.getPendingModification.mockReturnValueOnce(MOD)
+    h.getPendingMeasurement.mockReturnValue(null)
+    expect((await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])).content).toContain(
+      '没有待批准测量的读数',
+    )
+  })
+
+  it('预筛跳过 / 未测到 ⇒ 不写入新鲜确认、保留初始判定', async () => {
+    h.getPendingModification.mockReturnValue(MOD)
+    h.getPendingMeasurement.mockReturnValue(INCONCLUSIVE_POSITIVE)
+    h.recordPendingFreshConfirmation.mockClear()
+    h.cascadeResult = {
+      kind: 'screened',
+      screen: {
+        skillName: 'research',
+        seed: 0,
+        taskIds: ['t'],
+        passed: false,
+        reason: 'all-no-output',
+        taskOutcomes: [{ id: 't', outcome: 'no-output' }],
+        tokensUsed: 5,
+        durationMs: 1,
+      },
+    }
+    const screened = await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])
+    expect(screened.content).toContain('新鲜确认未进行：预筛跳过')
+    expect(h.recordPendingFreshConfirmation).not.toHaveBeenCalled()
+
+    h.cascadeResult = {
+      kind: 'unmeasured',
+      screen: {
+        skillName: 'research',
+        seed: 0,
+        taskIds: ['t'],
+        passed: true,
+        taskOutcomes: [],
+        durationMs: 1,
+      },
+    }
+    const unmeasured = await getCommand('/crsi modify')!(mkProseCtx(), ['--fresh'])
+    expect(unmeasured.content).toContain('未测到')
+    expect(h.recordPendingFreshConfirmation).not.toHaveBeenCalled()
+  })
+
+  it('批准回执展示 pending manifest 里的新鲜确认（只读）', async () => {
+    h.getPendingMeasurement.mockReturnValue({
+      verdict: 'inconclusive',
+      deltaMean: 7,
+      minEffect: 20,
+      freshConfirmation: {
+        timestamp: 't',
+        initial: { verdict: 'inconclusive', deltaMean: 7, minEffect: 20 },
+        fresh: {
+          verdict: 'inconclusive',
+          deltaMean: 6,
+          noise: 0,
+          minEffect: 20,
+          baselineScores: [0],
+          postScores: [1],
+        },
+      },
+    })
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('🔁 新鲜确认（一次性 · 只读）')
+    expect(result.content).toContain('初始 inconclusive（delta 7.0，阈值 20.0）')
   })
 })
