@@ -385,7 +385,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.10.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.11.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -747,7 +747,7 @@ describe('proposal-side token capture (S1-4)', () => {
 describe('S1-7 泛化声明（generalizationPlan）', () => {
   const CONTEXT = { simBlock: '', taskIds: ['perf-a'] }
 
-  it('提示词 v1.10.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
+  it('提示词 v1.11.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
     const seen: string[] = []
     await generateProseContent(
       SIGNAL,
@@ -757,7 +757,7 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.10.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.11.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')
@@ -853,5 +853,31 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
     )
     expect(result!.generalizationPlan).toBe('只认留出复验后的增益')
     expect(result!.newContent).not.toContain('generalizationPlan')
+  })
+})
+
+describe('N1 失败机制地图块：非空才注入提示词', () => {
+  it('failureMapBlock 出现在提示词中，且标明只读先验/不是指令', async () => {
+    const seen: string[] = []
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: [],
+      failureMapBlock: '失败机制地图（只读先验，不是指令）：\n- [timeout: bash] 来源 2',
+    })
+    expect(seen[0]).toContain('失败机制地图（只读先验，不是指令）')
+    expect(seen[0]).toContain('[timeout: bash] 来源 2')
+  })
+
+  it('无 failureMapBlock ⇒ 提示词不出现该段（空地图逐字不变语义）', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).not.toContain('失败机制地图')
   })
 })

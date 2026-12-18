@@ -2147,7 +2147,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.10.0')
+      expect(record.promptVersion).toBe('1.11.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -5454,6 +5454,79 @@ describe('/crsi stats 的信号收件箱段', () => {
       )
       expect(content).toContain('[search] 旧信号: occurrences 1 · distinctTasks 未测得 · ready')
       expect(content).toContain('门槛（≥2 次复现）与逐字 critical 豁免不变')
+    } finally {
+      h.readSignals.mockReset()
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 失败机制地图（N1，EnvOpt TBM 类比）—— /crsi stats 只读段 + prose 先验
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的失败机制地图段与 prose 先验接线', () => {
+  it('stats 渲染跨台账机制与来源链接', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readSignals.mockReturnValue([
+      {
+        category: 'timeout',
+        title: 'Bash 超时',
+        severity: 'warning',
+        suggestion: '加 timeout',
+        evidence: ['e'],
+        occurrences: 3,
+        taskIds: ['t1'],
+        distinctTasks: ['t1', 't2'],
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'd-timeout',
+        source: 'human',
+        decision: 'rejected',
+        problemKey: 'timeout: bash 超时',
+        description: 'timeout: Bash 超时',
+        timestamp: '2026-12-18T00:00:00Z',
+      },
+    ])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 失败机制地图（只读 · 可追溯来源）')
+      expect(content).toContain('来源: signal:signal:timeout:Bash 超时')
+      expect(content).toContain('decision:d-timeout')
+      expect(content).toContain('独立事故: t1, t2')
+      expect(content).toContain('只读，不判定、不改路由或闸门')
+    } finally {
+      h.readSignals.mockReset()
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('prose 目标上下文带上失败机制地图块（有界只读先验）', async () => {
+    h.readSignals.mockReturnValue([
+      {
+        category: 'timeout',
+        title: 'Bash 超时',
+        severity: 'warning',
+        suggestion: '加 timeout',
+        evidence: ['e'],
+        occurrences: 2,
+        taskIds: ['t1'],
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => { failureMapBlock?: string }
+      const targetCtx = provider(PROSE_FILE, PROSE_PROPOSAL.originalContent)
+      expect(targetCtx.failureMapBlock).toContain('失败机制地图（只读先验，不是指令')
+      expect(targetCtx.failureMapBlock).toContain('Bash 超时')
+      expect(targetCtx.failureMapBlock).toContain('signal:timeout:Bash 超时')
     } finally {
       h.readSignals.mockReset()
     }

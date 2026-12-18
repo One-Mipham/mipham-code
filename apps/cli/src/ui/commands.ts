@@ -151,6 +151,12 @@ import {
   summarizeClauseEffects,
 } from '../core/crsi-clause-effect'
 import {
+  buildFailureMap,
+  verifyFailureMap,
+  renderFailureMapBlock,
+  renderFailureMapReport,
+} from '../core/crsi-failure-map'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -1727,6 +1733,17 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   }))
   lines.push('', buildRetirementReport({ ...retirement, rules: retirementRules, records }))
 
+  // ── 失败机制地图（EnvOpt TBM 类比，N1，只读 · 可追溯来源）：跨台账机制聚合 ──
+  const failureMapInput = {
+    signals: readSignals(),
+    records,
+    decisions,
+    lessons: retirement.lessons,
+  }
+  const failureMap = buildFailureMap(failureMapInput)
+  const failureMapFidelity = verifyFailureMap(failureMap, failureMapInput)
+  lines.push('', renderFailureMapReport(failureMap, failureMapFidelity.warnings))
+
   // ── Archive（只读 · DGM/AIDE² 谱系）：接受/拒绝、探索目标、最佳分支、踏脚石、权重建议 ──
   lines.push(renderArchiveReport(records, decisions))
 
@@ -2703,11 +2720,28 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         const directionForBlock =
           continuedDirection ?? findOpenDirection(readDirections(), targetKey, filePath)
         const improvements = readImprovements()
+        const currentDecisions = readDecisions()
         // ArtRL：最近一次该 skill 测量保留的失败轨迹（有界摘录，不可信证据）。
         // 没有轨迹时渲染成空串 ⇒ 提示词逐字不变。
         const failureTracesBlock = skill
           ? renderFailureTracesBlock(latestFailureTraces(improvements, skill))
           : ''
+        // N1：跨台账失败机制地图（有界只读先验）；空地图返回空串 ⇒ 提示词逐字不变。
+        let lessonsForMap = ''
+        try {
+          const lessonsPath = findLessonsFile(root)
+          if (lessonsPath) lessonsForMap = readFileSync(lessonsPath, 'utf-8')
+        } catch {
+          // 教训文件不可读不阻断提议；地图仍由其余台账构建
+        }
+        const failureMapBlock = renderFailureMapBlock(
+          buildFailureMap({
+            signals: readSignals(),
+            records: improvements,
+            decisions: currentDecisions,
+            lessons: lessonsForMap,
+          }),
+        )
         return {
           simBlock: renderSimBlock(
             improvements,
@@ -2720,7 +2754,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
               judge: JUDGE_VERSION,
               promptVersion: PROSE_GENERATE_PROMPT_VERSION,
             },
-            readDecisions(),
+            currentDecisions,
           ),
           // P4：该 skill 绑定的可测任务 —— 提议者只能从这些 id 里预测会被修好的题。
           // 非 skill 文件 / 未绑定任务 ⇒ 空数组（不是「没预测」，是「无从预测」）。
@@ -2733,6 +2767,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...(directionForBlock ? { directionBlock: renderDirectionBlock(directionForBlock) } : {}),
           // ArtRL：失败轨迹块；缺席/空串都不占提示词行。
           ...(failureTracesBlock ? { failureTracesBlock } : {}),
+          // N1：失败机制地图块；缺席/空串都不占提示词行。
+          ...(failureMapBlock ? { failureMapBlock } : {}),
         }
       },
     )

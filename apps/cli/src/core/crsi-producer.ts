@@ -808,7 +808,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.10.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.11.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -817,7 +817,7 @@ function buildGenerateProsePrompt(
   lessonsBlock: string,
   target: ProseTargetContext,
 ): string {
-  const { simBlock, taskIds, directionBlock, failureTracesBlock } = target
+  const { simBlock, taskIds, directionBlock, failureTracesBlock, failureMapBlock } = target
   return [
     `你是 CRSI producer（producer-prose-generate v${PROSE_GENERATE_PROMPT_VERSION}）。基于失败信号，改进目标 skill 的内容。`,
     // 常驻教训**内联**（不是指针）：算子是无工具的 `llm.chat` 单条消息，给它指针等于零。
@@ -839,6 +839,9 @@ function buildGenerateProsePrompt(
     // ArtRL（2612.21970）失败轨迹：失败题上模型实际输出的有界摘录（不可信证据）。
     // 纯增量：无轨迹时提示词与从前逐字相同。
     ...(failureTracesBlock ? ['', failureTracesBlock] : []),
+    // 失败机制地图（EnvOpt TBM 类比，N1）：跨台账的确定性只读先验。
+    // 纯增量：无地图时提示词与从前逐字相同（仅版本号随本笔前进）。
+    ...(failureMapBlock ? ['', failureMapBlock] : []),
     // P4：可预测的题清单。该 skill 没有可测任务时不占行 —— 提示词与加这条之前逐字相同。
     ...(taskIds.length > 0
       ? [
@@ -900,6 +903,8 @@ export interface ProseTargetContext {
   directionBlock?: string
   /** 失败轨迹摘录块（ArtRL）。缺席/空串 = 无轨迹，提示词逐字不变。 */
   failureTracesBlock?: string
+  /** 失败机制地图块（N1，只读先验）。缺席/空串 = 无地图，提示词逐字不变。 */
+  failureMapBlock?: string
 }
 
 export type ProseTargetContextProvider = (

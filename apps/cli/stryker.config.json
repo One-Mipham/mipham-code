@@ -14,6 +14,7 @@
     "src/core/crsi-direction.ts",
     "src/core/crsi-audit.ts",
     "src/core/crsi-clause-effect.ts",
+    "src/core/crsi-failure-map.ts",
     "src/core/crsi-negative-results.ts",
     "src/core/crsi-exposure.ts",
     "src/core/crsi-funnel.ts",
