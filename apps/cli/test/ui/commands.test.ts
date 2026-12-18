@@ -2608,6 +2608,7 @@ describe('/crsi modify --integrate（ELITE 多提案整合）', () => {
     // 闸门拒绝也走同一调用：整合路径的 run 必须带 origin，否则拒绝记录落进「无来源」。
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'integrate',
+      proposalTokens: 0,
     })
   })
 
@@ -4265,6 +4266,7 @@ describe('/crsi propose --explore', () => {
     expect(result.content).toContain('lessons')
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'rule',
+      proposalTokens: 0,
     })
   })
 
@@ -4391,6 +4393,7 @@ describe('提案路径的来源（origin）', () => {
     expect(content).toContain('✅')
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'lessons',
+      proposalTokens: 0,
     })
     expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
       expect.objectContaining({ origin: 'lessons' }),
@@ -4425,6 +4428,7 @@ describe('提案路径的来源（origin）', () => {
     await getCommand('/crsi propose')!(mkProseCtx(), ['--pending'])
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'pending',
+      proposalTokens: 0,
     })
     expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
       expect.objectContaining({ origin: 'pending' }),
@@ -4435,6 +4439,7 @@ describe('提案路径的来源（origin）', () => {
     await getCommand('/crsi propose')!(mkProseCtx(), ['--rule'])
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'rule',
+      proposalTokens: 0,
     })
     expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
       expect.objectContaining({ origin: 'rule' }),
@@ -4446,6 +4451,7 @@ describe('提案路径的来源（origin）', () => {
     await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
     expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
       origin: 'manual',
+      proposalTokens: 0,
     })
     expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
       expect.objectContaining({ origin: 'manual' }),
@@ -4881,5 +4887,105 @@ describe('/crsi stats 的证据新鲜度段', () => {
     expect(record.model).toBe('arm-model')
     expect(record.baselineModel).toBe('arm-model')
     expect(record.postModel).toBe('arm-model')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 提案漏斗 + 端到端成本（RSI-Exam S1-4）
+// ═══════════════════════════════════════════════════════════════
+
+describe('提案侧/判题侧 token 落账与 /crsi stats 漏斗段', () => {
+  it('手工 modify 路径记 proposalTokens: 0 与 judgeTokens: 0', async () => {
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineTokens: [10],
+      postTokens: [20],
+      screenTokens: 5,
+    })
+    await getCommand('/crsi modify')!(mkProseCtx(), ['d', PROSE_FILE, '新正文'])
+    const record = h.appendImprovement.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(record.proposalTokens).toBe(0)
+    expect(record.judgeTokens).toBe(0)
+    expect(h.setPendingDecisionTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalTokens: 0 }),
+    )
+  })
+
+  it('prose 路径把 produceProseProposal 报的 proposalTokens 带进测量记录与闸门 opts', async () => {
+    h.produceProseProposal.mockResolvedValue({ ...PROSE_PROPOSAL, proposalTokens: 77 })
+    h.measure.mockResolvedValue({
+      ...SAMPLE,
+      baselineTokens: [10],
+      postTokens: [20],
+      screenTokens: 5,
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const record = h.appendImprovement.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(record.proposalTokens).toBe(77)
+    expect(record.judgeTokens).toBe(0)
+    const opts = h.runCrsiModification.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(opts.proposalTokens).toBe(77)
+  })
+
+  it('/crsi stats 渲染漏斗段与端到端每次 improved 成本', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'g-funnel',
+        source: 'gate',
+        decision: 'rejected',
+        reason: 'blast radius 未声明：自修改必须枚举触及的全部代码路径。',
+        timestamp: '2026-12-18T00:00:00Z',
+      },
+      {
+        id: 'r-funnel',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        timestamp: '2026-12-18T00:01:00Z',
+      },
+    ])
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-funnel',
+        timestamp: '2026-12-18T00:00:30Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        causal: true,
+        baselineScores: [50],
+        postScores: [100],
+        deltaMean: 50,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        baselineTokens: [100],
+        postTokens: [50],
+        screenTokens: 10,
+        proposalTokens: 20,
+        judgeTokens: 0,
+      },
+    ])
+    h.readCascadeSkips.mockReturnValue([])
+    h.readDirections.mockReturnValue([])
+    h.readGeneralization.mockReturnValue([])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain('### 提案漏斗（只读 · 不进任何 verdict / 闸门）')
+      expect(content).toContain('闸门拒绝 1')
+      expect(content).toContain('blast-radius 1')
+      expect(content).toContain('invalid/no-credit: 1')
+      expect(content).toContain('💸 端到端每次 improved 的 token: 180')
+      expect(content).toContain('端到端完整读数 1/1 条')
+      expect(content).toContain('判题 0（1 条已报 / 0 条未测）')
+    } finally {
+      h.readDecisions.mockReturnValue([])
+      h.readImprovements.mockReturnValue([])
+      h.readCascadeSkips.mockReturnValue([])
+      h.readDirections.mockReturnValue([])
+      h.readGeneralization.mockReturnValue([])
+    }
   })
 })

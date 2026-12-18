@@ -676,3 +676,68 @@ describe('P4 任务级预测（expectedFixes）', () => {
     expect(seen[1]).toContain('perf-a')
   })
 })
+
+describe('proposal-side token capture (S1-4)', () => {
+  function usageStageLlm(
+    answers: string[],
+    usages: Array<{ input: number; output: number; cacheRead?: number } | null>,
+  ): Llm {
+    let call = 0
+    return {
+      chat: async function* () {
+        const idx = call++
+        const u = usages[idx]
+        if (u) {
+          yield {
+            type: 'usage' as const,
+            inputTokens: u.input,
+            outputTokens: u.output,
+            ...(u.cacheRead !== undefined ? { cacheReadTokens: u.cacheRead } : {}),
+          }
+        }
+        yield { type: 'text' as const, content: answers[idx] ?? '' }
+        yield { type: 'stop' as const }
+      },
+    }
+  }
+
+  it('sums usage from both selection and generation calls', async () => {
+    const llm = usageStageLlm(
+      [SKILL_FILES[0]!, '# New body\n'],
+      [
+        { input: 10, output: 5 },
+        { input: 100, output: 20, cacheRead: 30 },
+      ],
+    )
+    const result = await produceProseProposal(
+      SIGNAL,
+      llm,
+      SKILL_FILES,
+      () => 'OLD',
+      '',
+      () => EMPTY_TARGET,
+    )
+    expect(result).not.toBeNull()
+    expect(result!.proposalTokens).toBe(165)
+  })
+
+  it('leaves proposalTokens absent when either call did not report usage', async () => {
+    const llm = usageStageLlm([SKILL_FILES[0]!, '# New body\n'], [{ input: 10, output: 5 }, null])
+    const result = await produceProseProposal(
+      SIGNAL,
+      llm,
+      SKILL_FILES,
+      () => 'OLD',
+      '',
+      () => EMPTY_TARGET,
+    )
+    expect(result).not.toBeNull()
+    expect('proposalTokens' in result!).toBe(false)
+  })
+
+  it('keeps selectTargetSkill / generateProseContent return contracts unchanged', async () => {
+    const llm = usageStageLlm(['# Body\n'], [{ input: 1, output: 1 }])
+    const pred = await generateProseContent(SIGNAL, llm, 'f.md', 'old', '', EMPTY_TARGET)
+    expect(pred).toEqual({ body: '# Body' })
+  })
+})

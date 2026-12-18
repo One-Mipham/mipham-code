@@ -277,3 +277,44 @@ describe('produceCrossoverProposal', () => {
     expect(await produceCrossoverProposal(textLlm(''), LESSONS, '2026-08-28')).toBeNull()
   })
 })
+
+describe('produceCrossoverProposal proposal-side tokens', () => {
+  const JSON_RESULT = JSON.stringify({
+    titleA: HEADER_A,
+    titleB: HEADER_B,
+    merged: {
+      category: 'research',
+      title: '读码优先 + 借鉴查许可',
+      suggestion: '先读码再下结论，借鉴要查许可',
+      evidence: ['综合证据 1', '综合证据 2'],
+    },
+  })
+
+  function usageLlm(text: string, usage: { input: number; output: number } | null): Llm {
+    return {
+      chat: async function* () {
+        if (usage) {
+          yield { type: 'usage' as const, inputTokens: usage.input, outputTokens: usage.output }
+        }
+        yield { type: 'text' as const, content: text }
+        yield { type: 'stop' as const }
+      },
+    }
+  }
+
+  it('reports summed usage when provider reports it', async () => {
+    const p = await produceCrossoverProposal(
+      usageLlm(JSON_RESULT, { input: 40, output: 10 }),
+      LESSONS,
+      '2026-08-28',
+    )
+    expect(p).not.toBeNull()
+    expect(p!.proposalTokens).toBe(50)
+  })
+
+  it('omits proposalTokens when usage is not reported', async () => {
+    const p = await produceCrossoverProposal(usageLlm(JSON_RESULT, null), LESSONS, '2026-08-28')
+    expect(p).not.toBeNull()
+    expect('proposalTokens' in p!).toBe(false)
+  })
+})

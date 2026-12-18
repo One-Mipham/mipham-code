@@ -2639,3 +2639,23 @@ describe('各臂仪器身份持久化', () => {
     expect('judge' in noArm).toBe(false)
   })
 })
+
+describe('端到端成本字段（S1-4）', () => {
+  const base = { skillName: 'safe-coding', baselineScores: [0], postScores: [100] }
+  it('proposalTokens / judgeTokens 经 context 落进报告（0 保留，缺席不写键）', () => {
+    const r = buildImprovementReport(
+      { ...base, baselineTokens: [10], postTokens: [20] },
+      ['f.md'],
+      undefined,
+      {
+        proposalTokens: 0,
+        judgeTokens: 0,
+      },
+    )
+    expect(r.proposalTokens).toBe(0)
+    expect(r.judgeTokens).toBe(0)
+    const old = buildImprovementReport(base, ['f.md'])
+    expect('proposalTokens' in old).toBe(false)
+    expect('judgeTokens' in old).toBe(false)
+  })
+})

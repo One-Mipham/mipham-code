@@ -472,6 +472,34 @@ describe('runCrsiModification', () => {
     expect(readDecisions().at(-1)).toMatchObject({ source: 'gate', origin: 'prose' })
     expect(readDecisions().at(-1)!.reason).toContain('credential-shape')
   })
+
+  it('闸门拒绝决定带 proposalTokens（未传则缺席，不补 0）', async () => {
+    const sandbox1 = new CrsiSandbox(sandboxRepo)
+    await runCrsiModification(
+      {
+        description: 'credential',
+        filePath: WORKTREE_FILE,
+        newContent: `sk-ant-${'c'.repeat(30)}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox1,
+      { origin: 'prose', proposalTokens: 42 },
+    )
+    expect(readDecisions().at(-1)!.proposalTokens).toBe(42)
+
+    const sandbox2 = new CrsiSandbox(sandboxRepo)
+    await runCrsiModification(
+      {
+        description: 'credential2',
+        filePath: WORKTREE_FILE,
+        newContent: `sk-ant-${'d'.repeat(30)}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox2,
+      { origin: 'prose' },
+    )
+    expect('proposalTokens' in readDecisions().at(-1)!).toBe(false)
+  })
 })
 
 describe('组件一致性闸（P1b）', () => {
@@ -753,6 +781,7 @@ describe('决定台账接线', () => {
       parentId: null,
       baseContentHash: 'base-hash',
       candidateContentHash: 'cand-hash',
+      proposalTokens: 33,
     })
     const r = rejectPending('方向不对')
     expect(r.success).toBe(true)
@@ -763,6 +792,7 @@ describe('决定台账接线', () => {
     expect(d.parentId).toBeNull()
     expect(d.baseContentHash).toBe('base-hash')
     expect(d.candidateContentHash).toBe('cand-hash')
+    expect(d.proposalTokens).toBe(33)
   })
 })
 

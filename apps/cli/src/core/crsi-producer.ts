@@ -724,8 +724,17 @@ function buildSelectSkillPrompt(signal: CrsiSignal, skillFiles: string[]): strin
   ].join('\n')
 }
 
-async function collectLlmText(llm: Llm, prompt: string): Promise<string> {
+/**
+ * 收集一次 LLM 调用（producer 生成侧）的文本与 token 用量。
+ * `tokens` 缺席 = provider 未报 usage（不补 0 —— 未测得 ≠ 免费）。
+ */
+async function collectLlmResult(
+  llm: Llm,
+  prompt: string,
+): Promise<{ text: string; tokens?: number }> {
   let text = ''
+  let tokens = 0
+  let usageReported = false
   const req = {
     // 空串 ⇒ `ProviderRegistry.chat` 回退到 active model。传 `'prose'` 会把
     // 这个内部算子名当成模型 id 发给真实 provider（DeepSeek 直接 400），
@@ -736,8 +745,17 @@ async function collectLlmText(llm: Llm, prompt: string): Promise<string> {
   }
   for await (const chunk of llm.chat(req)) {
     if (chunk.type === 'text' && chunk.content) text += chunk.content
+    // 提案侧成本（S1-4）：producer 生成调用烧掉的 token 进端到端读数。
+    if (chunk.type === 'usage') {
+      usageReported = true
+      tokens +=
+        (chunk.inputTokens ?? 0) +
+        (chunk.outputTokens ?? 0) +
+        (chunk.cacheReadTokens ?? 0) +
+        (chunk.cacheWriteTokens ?? 0)
+    }
   }
-  return text.trim()
+  return { text: text.trim(), ...(usageReported ? { tokens } : {}) }
 }
 
 function extractFilePath(response: string, skillFiles: string[]): string | null {
@@ -747,16 +765,27 @@ function extractFilePath(response: string, skillFiles: string[]): string | null 
   return null
 }
 
+async function selectTargetSkillResult(
+  signal: CrsiSignal,
+  llm: Llm,
+  skillFiles: string[],
+): Promise<{ filePath: string; tokens?: number } | null> {
+  if (skillFiles.length === 0) return null
+  const prompt = buildSelectSkillPrompt(signal, skillFiles)
+  const { text: response, tokens } = await collectLlmResult(llm, prompt)
+  if (!response) return null
+  const filePath = extractFilePath(response, skillFiles)
+  if (!filePath) return null
+  return { filePath, ...(tokens !== undefined ? { tokens } : {}) }
+}
+
 export async function selectTargetSkill(
   signal: CrsiSignal,
   llm: Llm,
   skillFiles: string[],
 ): Promise<string | null> {
-  if (skillFiles.length === 0) return null
-  const prompt = buildSelectSkillPrompt(signal, skillFiles)
-  const response = await collectLlmText(llm, prompt)
-  if (!response) return null
-  return extractFilePath(response, skillFiles)
+  const result = await selectTargetSkillResult(signal, llm, skillFiles)
+  return result?.filePath ?? null
 }
 
 export const PROSE_GENERATE_PROMPT_VERSION = '1.9.0'
@@ -965,6 +994,35 @@ export function parseProsePrediction(raw: string): ProsePrediction {
   }
 }
 
+async function generateProseContentResult(
+  signal: CrsiSignal,
+  llm: Llm,
+  filePath: string,
+  originalContent: string,
+  lessonsBlock: string,
+  target: ProseTargetContext,
+): Promise<{ prediction: ProsePrediction; tokens?: number } | null> {
+  const prompt = buildGenerateProsePrompt(signal, filePath, originalContent, lessonsBlock, target)
+  const { text: response, tokens } = await collectLlmResult(llm, prompt)
+  if (!response) return null
+  const parsed = parseProsePrediction(response)
+  const wrap = (prediction: ProsePrediction) => ({
+    prediction,
+    ...(tokens !== undefined ? { tokens } : {}),
+  })
+  // 没有题清单 ⇒ 无从判定，整键剥掉（模型即便猜了 id 也不进记录）。
+  if (target.taskIds.length === 0) {
+    const answer: ProsePrediction = { body: parsed.body }
+    if (parsed.expectedEffect !== undefined) answer.expectedEffect = parsed.expectedEffect
+    if (parsed.risk !== undefined) answer.risk = parsed.risk
+    return wrap(answer)
+  }
+  if (parsed.expectedFixes === undefined) return wrap(parsed)
+  // fail-closed：只认目标 skill 真的有的题 id，编造的丢弃。
+  const allowed = new Set(target.taskIds)
+  return wrap({ ...parsed, expectedFixes: parsed.expectedFixes.filter((id) => allowed.has(id)) })
+}
+
 export async function generateProseContent(
   signal: CrsiSignal,
   llm: Llm,
@@ -977,21 +1035,15 @@ export async function generateProseContent(
    */
   target: ProseTargetContext,
 ): Promise<ProsePrediction | null> {
-  const prompt = buildGenerateProsePrompt(signal, filePath, originalContent, lessonsBlock, target)
-  const response = await collectLlmText(llm, prompt)
-  if (!response) return null
-  const parsed = parseProsePrediction(response)
-  // 没有题清单 ⇒ 无从判定，整键剥掉（模型即便猜了 id 也不进记录）。
-  if (target.taskIds.length === 0) {
-    const answer: ProsePrediction = { body: parsed.body }
-    if (parsed.expectedEffect !== undefined) answer.expectedEffect = parsed.expectedEffect
-    if (parsed.risk !== undefined) answer.risk = parsed.risk
-    return answer
-  }
-  if (parsed.expectedFixes === undefined) return parsed
-  // fail-closed：只认目标 skill 真的有的题 id，编造的丢弃。
-  const allowed = new Set(target.taskIds)
-  return { ...parsed, expectedFixes: parsed.expectedFixes.filter((id) => allowed.has(id)) }
+  const result = await generateProseContentResult(
+    signal,
+    llm,
+    filePath,
+    originalContent,
+    lessonsBlock,
+    target,
+  )
+  return result?.prediction ?? null
 }
 
 export interface ProseProposalResult {
@@ -1005,6 +1057,11 @@ export interface ProseProposalResult {
   risk?: string
   /** P4：事前预测会被修好的题 id（已按目标 skill 的题清单过滤）。 */
   expectedFixes?: string[]
+  /**
+   * 提案侧生成成本（S1-4）：选目标 + 生成的 token 合计。
+   * 缺席 = 某次 LLM 调用未报 usage（部分和会低估 ⇒ 宁缺不假）。
+   */
+  proposalTokens?: number
 }
 
 export async function produceProseProposal(
@@ -1026,8 +1083,9 @@ export async function produceProseProposal(
    */
   targetOf: ProseTargetContextProvider,
 ): Promise<ProseProposalResult | null> {
-  const filePath = await selectTargetSkill(signal, llm, skillFiles)
-  if (!filePath) return null
+  const target = await selectTargetSkillResult(signal, llm, skillFiles)
+  if (!target) return null
+  const filePath = target.filePath
 
   let originalContent: string
   try {
@@ -1036,7 +1094,7 @@ export async function produceProseProposal(
     return null
   }
 
-  const generated = await generateProseContent(
+  const generated = await generateProseContentResult(
     signal,
     llm,
     filePath,
@@ -1044,16 +1102,25 @@ export async function produceProseProposal(
     lessonsBlock,
     targetOf(filePath, originalContent),
   )
-  if (!generated || !generated.body) return null
+  if (!generated || !generated.prediction.body) return null
+  const prediction = generated.prediction
+  // 两次调用都报 usage 才记合计 —— 只有一半就报数会低估提案成本。
+  const proposalTokens =
+    target.tokens !== undefined && generated.tokens !== undefined
+      ? target.tokens + generated.tokens
+      : undefined
 
   return {
     filePath,
-    newContent: generated.body,
+    newContent: prediction.body,
     originalContent,
     description: signal.title,
-    ...(generated.expectedEffect !== undefined ? { expectedEffect: generated.expectedEffect } : {}),
-    ...(generated.risk !== undefined ? { risk: generated.risk } : {}),
-    ...(generated.expectedFixes !== undefined ? { expectedFixes: generated.expectedFixes } : {}),
+    ...(prediction.expectedEffect !== undefined
+      ? { expectedEffect: prediction.expectedEffect }
+      : {}),
+    ...(prediction.risk !== undefined ? { risk: prediction.risk } : {}),
+    ...(prediction.expectedFixes !== undefined ? { expectedFixes: prediction.expectedFixes } : {}),
+    ...(proposalTokens !== undefined ? { proposalTokens } : {}),
   }
 }
 
@@ -1263,8 +1330,13 @@ export async function produceCrossoverProposal(
   severityA: LessonSeverity
   severityB: LessonSeverity
   mergedSeverity: LessonSeverity
+  /** 提案侧生成成本（S1-4）：合并调用 token；缺席 = provider 未报 usage。 */
+  proposalTokens?: number
 } | null> {
-  const response = await collectLlmText(llm, buildCrossoverPrompt(currentLessons))
+  const { text: response, tokens } = await collectLlmResult(
+    llm,
+    buildCrossoverPrompt(currentLessons),
+  )
   if (!response) return null
 
   const parsed = parseCrossoverResult(response)
@@ -1306,5 +1378,6 @@ export async function produceCrossoverProposal(
     severityA,
     severityB,
     mergedSeverity,
+    ...(tokens !== undefined ? { proposalTokens: tokens } : {}),
   }
 }

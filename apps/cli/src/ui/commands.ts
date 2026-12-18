@@ -124,6 +124,11 @@ import {
   renderCascadeReport,
 } from '../core/crsi-cascade'
 import {
+  formatEndToEndCostLines,
+  renderProposalFunnelReport,
+  summarizeProposalFunnel,
+} from '../core/crsi-funnel'
+import {
   assessPrescriptiveLoad,
   formatPrescriptionDeltaHeuristic,
   renderPrescriptiveLoadReport,
@@ -1419,6 +1424,13 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 按来源（产出者）：只读读数，永不进裁决 ──
   // 批准率只含人类裁定（闸门拒绝单列）；分母为 0 印 `—`（null ≠ 0）；n<5 按列各自降级。
   const decisions = readDecisions()
+  const funnelSummary = summarizeProposalFunnel({
+    decisions,
+    records,
+    cascadeSkips: readCascadeSkips(),
+    directions: readDirections(),
+    generalization: readGeneralization(),
+  })
   const rollup = summarizeByOrigin(decisions, records)
   lines.push('', '### 按来源（产出者）')
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`
@@ -1501,6 +1513,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 评估级联（AlphaEvolve / DGM，只读）：预筛通过/跳过与预筛 token ──
   lines.push(renderCascadeReport(records, readCascadeSkips()))
+
+  // ── 提案漏斗 + 失败模式（RSI-Exam，只读）：阶段 / 闸门分类 / 端到端成本 ──
+  lines.push(`\n${renderProposalFunnelReport(funnelSummary)}`)
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(
@@ -1625,6 +1640,8 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // 成本记到结果上：分母只算带 token 的 improved（未报 token 的不进分母、也不当免费）。
   const taxPerImproved = formatTaxPerImproved(tax)
   if (taxPerImproved) lines.push(taxPerImproved)
+  // 端到端成本（S1-4）：测量两臂 + 预筛 + 提案产出 + 判题；缺席分量记未测得。
+  lines.push(...formatEndToEndCostLines(funnelSummary.endToEndCost))
 
   // ── 试用期：未结窗口也打出来（「开了没读数」与「从未开窗」不同形） ──
   lines.push(...formatProbationLines())
@@ -1857,6 +1874,8 @@ async function measureModification(
     attemptDiff?: string
     /** 提案产出者；两段式 target 与测量记录都带它。 */
     origin: CrsiProposalOrigin
+    /** 提案侧生成 token（S1-4）；模板/手工路径记 0，未报 usage 缺席。 */
+    proposalTokens?: number
   },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
@@ -1874,6 +1893,7 @@ async function measureModification(
     problemKey: normalizeProblemKey(params.description),
     origin: params.origin,
     ...lineage,
+    ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
   })
   let improvementLine = ''
   // 先清空：非 skill 文件 / 没量到样本 / 抛错，都不该留下上一轮的基线。
@@ -1926,6 +1946,9 @@ async function measureModification(
         screenSeed: screen.seed,
         screenTaskIds: screen.taskIds,
         ...(screen.tokensUsed !== undefined ? { screenTokens: screen.tokensUsed } : {}),
+        // 端到端成本（S1-4）：提案侧 + 判题侧（本地确定性测试 = 0 token）。
+        ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
+        judgeTokens: 0,
       })
       const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
       setPendingVerdict(report.verdict, pendingCounts(report))
@@ -1938,6 +1961,7 @@ async function measureModification(
         problemKey: normalizeProblemKey(params.description),
         origin: params.origin,
         ...lineage,
+        ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
       })
       const rate = improvementRate(readImprovements())
       const label =
@@ -2095,7 +2119,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         blastRadius: [filePath],
       },
       undefined,
-      { origin: 'integrate' },
+      { origin: 'integrate', proposalTokens: 0 },
     )
     if (!result.applied || result.phase === 'failed') {
       return {
@@ -2109,6 +2133,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       originalContent,
       newContent: integration.content,
       origin: 'integrate',
+      proposalTokens: 0,
       ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     const conflictNote = integration.conflicts.length > 0 ? ` · 丢弃冲突 ${conflictList}` : ''
@@ -2176,7 +2201,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       blastRadius: [filePath],
     },
     undefined,
-    { origin: 'manual' },
+    { origin: 'manual', proposalTokens: 0 },
   )
   if (!result.applied || result.phase === 'failed') {
     return {
@@ -2191,6 +2216,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     originalContent,
     newContent,
     origin: 'manual',
+    proposalTokens: 0,
     ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
   })
 
@@ -2429,7 +2455,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         blastRadius: [LESSONS_FILE],
       },
       undefined,
-      { origin: 'pending' },
+      { origin: 'pending', proposalTokens: 0 },
     )
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
@@ -2440,6 +2466,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       description: inboxDescription,
       problemKey: normalizeProblemKey(inboxDescription),
       origin: 'pending',
+      proposalTokens: 0,
     })
     return {
       content:
@@ -2574,7 +2601,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         blastRadius: [proposal.filePath],
       },
       undefined,
-      { origin: 'prose' },
+      {
+        origin: 'prose',
+        ...(proposal.proposalTokens !== undefined
+          ? { proposalTokens: proposal.proposalTokens }
+          : {}),
+      },
     )
     if (!result.applied || result.phase === 'failed') {
       // 闸门拒绝也算一次尝试：诊断保留，下一次提议看得到「上次卡在哪」。
@@ -2610,6 +2642,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       origin: 'prose',
       directionId: currentDirection.id,
       ...proseLineage,
+      ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
     })
 
     // ε 预登记落地：prose 路径此前**不测量**（measureSkillDeltaRepeated 全仓库只有手工路径一个
@@ -2664,6 +2697,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             screenSeed: screen.seed,
             screenTaskIds: screen.taskIds,
             ...(screen.tokensUsed !== undefined ? { screenTokens: screen.tokensUsed } : {}),
+            // 端到端成本（S1-4）：提案侧 + 判题侧（本地确定性测试 = 0 token）。
+            ...(proposal.proposalTokens !== undefined
+              ? { proposalTokens: proposal.proposalTokens }
+              : {}),
+            judgeTokens: 0,
           },
         )
         const record = { ...report, id: randomUUID(), timestamp: new Date().toISOString() }
@@ -2686,6 +2724,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           origin: 'prose',
           directionId: currentDirection.id,
           ...proseLineage,
+          ...(proposal.proposalTokens !== undefined
+            ? { proposalTokens: proposal.proposalTokens }
+            : {}),
         })
         if (report.predictionHit !== undefined) {
           predictionLine =
@@ -2805,7 +2846,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     }
 
-    const result = await runCrsiModification(proposal, undefined, { origin: 'rule' })
+    const result = await runCrsiModification(proposal, undefined, {
+      origin: 'rule',
+      proposalTokens: 0,
+    })
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 固化失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -2815,6 +2859,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       description: proposal.description,
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'rule',
+      proposalTokens: 0,
     })
 
     return {
@@ -2846,7 +2891,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '没有找到可合并的重叠教训对。' }
     }
 
-    const result = await runCrsiModification(proposal, undefined, { origin: 'crossover' })
+    const result = await runCrsiModification(proposal, undefined, {
+      origin: 'crossover',
+      ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
+    })
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 合并失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -2856,6 +2904,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       description: proposal.description,
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'crossover',
+      ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
     })
 
     // 档位迁移：**只呈现、不判定**，与 ε 命中 / 代价 / 事前风险 / 净变化同一纪律
@@ -2911,7 +2960,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }
   }
 
-  const result = await runCrsiModification(proposal, undefined, { origin: 'lessons' })
+  const result = await runCrsiModification(proposal, undefined, {
+    origin: 'lessons',
+    proposalTokens: 0,
+  })
   if (!result.applied || result.phase === 'failed') {
     return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
   }
@@ -2921,6 +2973,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     description: proposal.description,
     problemKey: normalizeProblemKey(proposal.description),
     origin: 'lessons',
+    proposalTokens: 0,
   })
 
   return {

@@ -171,6 +171,17 @@ export interface ImprovementReport {
    */
   baselineModel?: string
   postModel?: string
+  /**
+   * 提案侧成本（S1-4）：产出这份候选的 LLM 生成调用 token（prose 选目标+生成、
+   * crossover 合并）；模板/手工路径无 LLM 调用记 0。
+   * 缺席 = 旧记录 / provider 未报 usage（**未测得 ≠ 0**）。只记录、不进判定。
+   */
+  proposalTokens?: number
+  /**
+   * 判题侧成本（S1-4）：冻结本地测试判题（`judgeGeneratedCode`）的 token。
+   * 新记录记 0（确定性本地测试不调 LLM）；缺席 = 旧记录（未测得）。
+   */
+  judgeTokens?: number
 }
 
 export interface ImprovementRecord extends ImprovementReport {
@@ -204,6 +215,8 @@ export interface CrsiDecision {
   baseContentHash?: string
   /** 候选内容哈希；缺席 = 旧记录 / 未标。 */
   candidateContentHash?: string
+  /** 提案侧生成 token（S1-4）；缺席 = 旧记录 / 未报 usage（未测得 ≠ 0）。 */
+  proposalTokens?: number
   timestamp: string
 }
 
@@ -270,6 +283,10 @@ export interface ImprovementContext {
   /** 各臂仪器身份（记录用）：基线臂 / 改动后臂解析模型。 */
   baselineModel?: string
   postModel?: string
+  /** 提案侧生成 token（S1-4）；缺席 = 未报 usage（不补 0）。 */
+  proposalTokens?: number
+  /** 判题侧 token（S1-4）：确定性本地判题记 0。 */
+  judgeTokens?: number
 }
 
 export function buildImprovementReport(
@@ -354,6 +371,9 @@ export function buildImprovementReport(
     ...((context?.postModel ?? sample.postModel) !== undefined
       ? { postModel: context?.postModel ?? sample.postModel }
       : {}),
+    // 端到端成本（S1-4）：提案侧与判题侧 token；缺席 = 未测得（不补 0）。
+    ...(context?.proposalTokens !== undefined ? { proposalTokens: context.proposalTokens } : {}),
+    ...(context?.judgeTokens !== undefined ? { judgeTokens: context.judgeTokens } : {}),
     // P4：三键各自独立落地 —— 预测可以没有实测（旧样本），实测也可以没有预测（手工路径）；
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
