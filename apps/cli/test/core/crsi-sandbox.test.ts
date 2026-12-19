@@ -8,6 +8,7 @@ import {
   PROTECTED_CRITICAL_FILES,
   measureScaffold,
   validateMergeConvergence,
+  assertSandboxRepoRoot,
 } from '../../src/core/crsi-sandbox'
 import { LESSONS_FILE, MANAGED_RULES_FILE } from '../../src/core/crsi-producer'
 import {
@@ -677,6 +678,186 @@ describe('merge() 的回退目标', () => {
     } finally {
       sandbox.finalize()
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+// ── 变异测试补强（2026-12-19）──
+describe('validateBlastRadius 精确理由', () => {
+  it('未声明与未覆盖的错误串点名要求', () => {
+    expect(validateBlastRadius({})).toContain('blast radius 未声明')
+    expect(validateBlastRadius({})).toContain('局部正确全局遗漏')
+    const msg = validateBlastRadius({
+      filePath: 'apps/cli/src/foo.ts',
+      blastRadius: ['apps/cli/src/bar.ts'],
+    })
+    expect(msg).toContain('blast radius 未覆盖目标文件 "apps/cli/src/foo.ts"')
+    expect(msg).toContain('声明必须包含被修改文件本身（前缀匹配）')
+  })
+})
+
+describe('assertSandboxRepoRoot 形状闸', () => {
+  it('非 git 目录 ⇒ 明确拒绝并说清需要仓库根', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crsi-not-git-'))
+    try {
+      expect(() => assertSandboxRepoRoot(dir)).toThrow(/不在任何仓库内/)
+      expect(() => assertSandboxRepoRoot(dir)).toThrow(/请在仓库根运行/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('仓库子目录 ⇒ 拒绝并点名外层仓库', () => {
+    const root = initSandboxRepo()
+    try {
+      const sub = join(root, 'apps')
+      expect(() => assertSandboxRepoRoot(sub)).toThrow(/属于外层仓库/)
+      expect(() => assertSandboxRepoRoot(sub)).toThrow(/请在仓库根运行/)
+      expect(() => assertSandboxRepoRoot(sub)).toThrow(root)
+      expect(() => assertSandboxRepoRoot(sub)).toThrow(/副本目录/)
+      expect(() => assertSandboxRepoRoot(sub)).toThrow(/worktree add \/ cherry-pick/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('CrsiSandbox 守卫与报告分支', () => {
+  let root: string
+  let sb: CrsiSandbox
+  beforeEach(() => {
+    root = initSandboxRepo()
+    sb = new CrsiSandbox(root)
+  })
+  afterEach(() => {
+    try {
+      sb.removeWorktree()
+    } catch {
+      // best-effort
+    }
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const mod = (
+    filePath: string,
+    originalContent = '',
+    newContent = 'x',
+  ): import('../../src/core/crsi-sandbox').CrsiModification => ({
+    id: `m-${filePath}`,
+    description: 'd',
+    filePath,
+    newContent,
+    originalContent,
+    timestamp: 't',
+  })
+
+  it('路径穿越被拒，错误写入并进 report.modifications', () => {
+    sb.createWorktree()
+    const result = sb.applyModification(mod('../escape.txt'))
+    expect(result.applied).toBe(false)
+    expect(result.phase).toBe('failed')
+    expect(result.error).toContain('Path traversal blocked')
+    expect(result.error).toContain('../escape.txt')
+    expect(sb.getReport().modifications).toHaveLength(1)
+    expect(sb.getReport().summary.total).toBe(1)
+  })
+
+  it('worktree 里不存在的文件被拒并进 report', () => {
+    sb.createWorktree()
+    const result = sb.applyModification(mod('apps/cli/NOPE.md'))
+    expect(result.applied).toBe(false)
+    expect(result.phase).toBe('failed')
+    expect(result.error).toContain('File not found in worktree')
+    expect(sb.getReport().modifications).toHaveLength(1)
+    expect(sb.getReport().summary.applied).toBe(0)
+  })
+
+  it('写入失败（目标为目录）⇒ failed + 错误串 + 进 report', () => {
+    sb.createWorktree()
+    const result = sb.applyModification(mod('apps/cli'))
+    expect(result.applied).toBe(false)
+    expect(result.phase).toBe('failed')
+    expect(result.error).toContain('Failed to apply modification')
+    expect(sb.getReport().modifications).toHaveLength(1)
+  })
+
+  it('受保护路径拒绝也进 report.modifications', () => {
+    sb.createWorktree()
+    const r = sb.applyModification(mod('apps/cli/src/core/crsi-sandbox.ts'))
+    expect(r.applied).toBe(false)
+    expect(sb.getReport().modifications).toHaveLength(1)
+    expect(sb.getReport().modifications[0]).toBe(r)
+  })
+
+  it('runTests 无 worktree ⇒ 明确原因', () => {
+    expect(sb.runTests()).toEqual({
+      passed: false,
+      totalTests: 0,
+      failedTests: 0,
+      output: 'No worktree available.',
+    })
+  })
+
+  it('merge 无 worktree / 有未过测修改 ⇒ 拒绝且原因具体', () => {
+    expect(sb.merge()).toEqual({ success: false, message: 'No worktree to merge from.' })
+    sb.createWorktree()
+    sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, 'changed\n'))
+    const r = sb.merge()
+    expect(r.success).toBe(false)
+    expect(r.message).toBe('1 modification(s) not ready to merge (phase: applied). Cannot merge.')
+  })
+
+  it('rollback 无 worktree ⇒ 拒绝', () => {
+    expect(sb.rollback()).toEqual({ success: false, message: 'No worktree to roll back.' })
+  })
+
+  it('rollback：merged 保持 merged，其余记 rolled-back，summary 计数并清 worktree', () => {
+    const { worktreePath } = sb.createWorktree()
+    sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, 'a\n'))
+    sb.applyModification(mod(WORKTREE_FILE, '', 'b\n'))
+    sb.getReport().modifications[0]!.phase = 'merged'
+    const r = sb.rollback()
+    expect(r).toEqual({ success: true, message: 'Rolled back 1 modification(s).' })
+    expect(sb.getReport().modifications.map((m) => m.phase)).toEqual(['merged', 'rolled-back'])
+    expect(existsSync(worktreePath)).toBe(false)
+  })
+
+  it('merge 接受 approved 阶段的修改', () => {
+    sb.createWorktree()
+    const applied = sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, `${FIXTURE_BODY}more\n`))
+    expect(applied.applied).toBe(true)
+    sb.getReport().modifications[0]!.phase = 'approved'
+    writeFileSync(join(root, 'apps/cli/UNRELATED.md'), 'x\n')
+    execSync('git add -A && git commit -q -m unrelated', { cwd: root, stdio: 'ignore' })
+    const merged = sb.merge()
+    expect(merged.success).toBe(true)
+    expect(merged.message).toBe('Successfully merged 1 modification(s).')
+    expect(sb.getReport().modifications[0]!.phase).toBe('merged')
+    expect(sb.getReport().summary.merged).toBe(1)
+  })
+
+  it('loadReport / listReports：读回、只列 .json、坏档与缺失返回 null', () => {
+    sb.createWorktree()
+    const report = sb.finalize()
+    expect(CrsiSandbox.loadReport(report.sessionId)).toEqual(report)
+    const dir = join(homedir(), '.mipham', 'crsi-sandbox')
+    writeFileSync(join(dir, 'notes.txt'), 'x')
+    writeFileSync(join(dir, 'broken.json'), '{not json')
+    const ids = CrsiSandbox.listReports()
+    expect(ids).toContain(report.sessionId)
+    expect(ids).not.toContain('notes')
+    expect(ids).not.toContain('notes.txt')
+    expect(CrsiSandbox.loadReport('broken')).toBeNull()
+    expect(CrsiSandbox.loadReport('missing-session-xyz')).toBeNull()
+  })
+
+  it('报告目录不存在时 listReports 返回空数组', () => {
+    const dir = join(homedir(), '.mipham', 'crsi-sandbox')
+    rmSync(dir, { recursive: true, force: true })
+    try {
+      expect(CrsiSandbox.listReports()).toEqual([])
+    } finally {
+      mkdirSync(dir, { recursive: true })
     }
   })
 })
