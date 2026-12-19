@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.83] — 2026-12-19
+
+### Added
+
+- **CRSI 信号优先级** —— `--pending` 派生按严重度、复现次数、独立事故熵与证据分歧度排序，并为前 `max` 条保留 20% 哈希锚槽（`sha256(category::title)` mod 5 === 0，按哈希序确定性选取）；≥2 次复现门槛与逐字 `critical` 豁免不变，只读排序不进闸门。
+- **离线 producer 提示词评估** —— `/crsi eval --freeze-prose-samples` 冻结历史 prose 测量样本；按 `promptVersion` 确定性评分（improved − regressed 比例、meanDelta、预测命中、净行数），`/crsi stats` 只读呈现，不重跑模型。
+- **有效变更 / scaffold 预检** —— 按渲染注入内容比较，只改 frontmatter 非注入字段、换行、尾随空白或归一化写法被拒绝为 `no-op (rendered)`；结构增删改须在 prose 首行 JSON 显式声明 `scaffoldChange`，未声明 fail-closed 拒绝；生成提示词升至 v1.14.0。
+- **归档版本分支** —— `/crsi modify --from <decisionId|commit>` 从已合并决定的 commit 或 7–40 位十六进制 commit 分叉，以归档内容为测量基线与内容哈希，谱系 `parentId` 指向该决定。
+- **建议性评审轮次** —— `/crsi review --advisory [<targetId> <note...>]` 记录并列出按 targetId 递增轮次的 advisory 评审（0600 append-only）；批准回执与 `/crsi stats` 只读展示，不参与批准或任何闸门。
+
+### Fixed
+
+- **Anthropic 流式工具输入** —— `content_block_start` 携带的非空工具输入在无 `input_json_delta` 时生效；标准 `{}` + delta 路径不变。
+- **MCP 参数级权限规则** —— 支持 `mcp__server__tool(param:value*)` 形态，deny / ask / allow 均按参数通配匹配；`mcp__server__tool(*)` 仍被拒绝。
+- **WebSearch 域名过滤规范化** —— 规则与主机名两侧统一去除 scheme、路径、端口与前导 `*.` 并按主机匹配。
+- **WebFetch HTTP→HTTPS 升级失败提示** —— 错误信息说明原始 URL 已被升级为 HTTPS、站点可能仅提供 HTTP。
+- **插件清单字段校验** —— `mipham plugin validate` 对 Claude 格式 `plugin.json` 中的 `commands` / `outputStyles` / `workflows` 声明逐条警告并列出路径（`--strict` 退出 1）。
+- **钩子失败策略别名** —— 支持 `onFailure: "continue"` 等价于 `failureMode: "open"`，显式 `failureMode` 优先；失败提示同步说明两种写法。
+
+### Tests
+
+- 套件 7,230 → 7,308（7,303 passed + 5 skipped / 542 文件）；新增 scaffold 预检、提示词评估、归档分支、advisory 评审、MCP 参数规则、域名规范化与失败策略等覆盖。
+
 ## [0.85.82] — 2026-12-18
 
 ### Added

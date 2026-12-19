@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.83 (2026-12-19)
+
+- Version sync with Mipham Code CLI 0.85.83
+- Added: CRSI inbox signal priority ranking with hash-anchor slots; offline producer prompt evaluation; rendered-content scaffold preflight and `scaffoldChange` declarations (prompt v1.14.0); archived version branches via `/crsi modify --from`; advisory review rounds via `/crsi review --advisory`.
+- Fixed: Anthropic streaming tool input supplied in `content_block_start`; MCP parameter-level permission rules (`mcp__server__tool(param:value*)`); WebSearch domain-rule normalization; clearer WebFetch HTTP-to-HTTPS upgrade failure message; plugin manifest `commands` / `outputStyles` / `workflows` warnings; hook `onFailure: "continue"` alias for `failureMode: "open"`.
+
 ## 0.85.82 (2026-12-18)
 
 - Version sync with Mipham Code CLI 0.85.82
