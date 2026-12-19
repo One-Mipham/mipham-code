@@ -66,3 +66,62 @@ describe('permission-rule-ack', () => {
     expect(unacknowledgedRuleWarnings([WARN_A])).toEqual([WARN_A])
   })
 })
+
+describe('permission-rule-ack —— 边界与文件格式', () => {
+  beforeEach(() => {
+    rmSync(HOME, { recursive: true, force: true })
+  })
+
+  it('记账文件路径是 ~/.mipham/permission-rule-acks.json，形状是 { acknowledged: string[] }，权限 0644', async () => {
+    unacknowledgedRuleWarnings([WARN_A])
+    const path = join(HOME, '.mipham', 'permission-rule-acks.json')
+    expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ acknowledged: [WARN_A] })
+    expect(readFileSync(path, 'utf-8').endsWith('\n')).toBe(true)
+    const mode = (await import('node:fs')).statSync(path).mode & 0o777
+    expect(mode).toBe(0o644)
+  })
+
+  it('acknowledged 不是数组 ⇒ 当作没记过', () => {
+    const path = join(HOME, '.mipham', 'permission-rule-acks.json')
+    mkdirSync(join(HOME, '.mipham'), { recursive: true })
+    writeFileSync(path, JSON.stringify({ acknowledged: 'not-an-array' }), 'utf-8')
+    expect(unacknowledgedRuleWarnings([WARN_A])).toEqual([WARN_A])
+    expect(JSON.parse(readFileSync(path, 'utf-8')).acknowledged).toEqual([WARN_A])
+  })
+
+  it('acknowledged 里的非字符串条目被过滤掉', () => {
+    const path = join(HOME, '.mipham', 'permission-rule-acks.json')
+    mkdirSync(join(HOME, '.mipham'), { recursive: true })
+    writeFileSync(path, JSON.stringify({ acknowledged: [123, WARN_A, null] }), 'utf-8')
+    expect(unacknowledgedRuleWarnings([WARN_A, WARN_B])).toEqual([WARN_B])
+    const stored = JSON.parse(readFileSync(path, 'utf-8')).acknowledged
+    expect(stored.every((v: unknown) => typeof v === 'string')).toBe(true)
+    expect(stored).toContain(WARN_A)
+    expect(stored).toContain(WARN_B)
+  })
+
+  it('超过 200 条时只保留最近 200 条', () => {
+    const messages = Array.from({ length: 205 }, (_, i) => `warn-${i}`)
+    expect(unacknowledgedRuleWarnings(messages)).toEqual(messages)
+    const path = join(HOME, '.mipham', 'permission-rule-acks.json')
+    const stored = JSON.parse(readFileSync(path, 'utf-8')).acknowledged as string[]
+    expect(stored).toHaveLength(200)
+    expect(stored[0]).toBe('warn-5')
+    expect(stored[199]).toBe('warn-204')
+    expect(unacknowledgedRuleWarnings(['warn-0'])).toEqual(['warn-0'])
+  })
+
+  it('全部都是新消息但写盘失败 ⇒ 仍然返回全部新消息', () => {
+    mkdirSync(HOME, { recursive: true })
+    writeFileSync(join(HOME, '.mipham'), '')
+    expect(unacknowledgedRuleWarnings([WARN_A, WARN_B])).toEqual([WARN_A, WARN_B])
+  })
+
+  it('空消息列表即使已有记账也不改动文件', () => {
+    unacknowledgedRuleWarnings([WARN_A])
+    const path = join(HOME, '.mipham', 'permission-rule-acks.json')
+    const before = readFileSync(path, 'utf-8')
+    expect(unacknowledgedRuleWarnings([])).toEqual([])
+    expect(readFileSync(path, 'utf-8')).toBe(before)
+  })
+})
