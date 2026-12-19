@@ -55,6 +55,12 @@ import { resolveMcpTrustPolicy } from '../mcp/trust'
 import { formatMcpConnectFailures } from '../mcp/connect-failures'
 import { PluginManager } from '../plugin/plugin-manager'
 import { loadPlugins } from '../plugin/plugin-loader'
+import { ConstitutionLoader } from '../core/constitution-loader'
+import { SKILLS_KEY } from '../skills/seam'
+import type { Skills } from '../skills/seam'
+import { LLM_KEY } from '../providers/llm'
+import type { Llm } from '../providers/llm'
+import type { SessionLifecycleEvent, VajraRuntime } from '../core/vajra-runtime'
 import type { CrsiConfig, McpServerConfig, ToolDefinition } from '../shared/types'
 
 export interface DaemonEngineCapabilities {
@@ -79,6 +85,8 @@ export interface DaemonEngineCapabilities {
   crsiConfig?: Partial<CrsiConfig>
   /** `config.skills.mcpServers` —— configured MCP servers. */
   mcpServers?: McpServerConfig[]
+  /** 共享 Vajra 装配根：按会话开子 scope、挂 skills/llm 缝并走生命周期事件。 */
+  vajra?: VajraRuntime
 }
 
 /**
@@ -277,7 +285,13 @@ function connectMcpFor(
  */
 export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabilities): void {
   const skills = skillsFor(opts.cwd, opts.skillsPaths)
-  engine.setSkills(skills)
+  // daemon 以 Vajra 为装配根：每个会话一个子 scope，继承根的 credentials/constitution/tools，
+  // 再把本会话的 skills / llm 缝挂在子层。释放会话时由 runtime.releaseSession 一并撤销。
+  const sessionContext = opts.vajra?.openSession(opts.sessionId, { skills, llm: opts.registry })
+  const seamSkills = sessionContext?.get<Skills>(SKILLS_KEY) ?? skills
+  const seamLlm = sessionContext?.get<Llm>(LLM_KEY) ?? opts.registry
+  engine.setSkills(seamSkills)
+  engine.setConstitutionLoader(opts.vajra?.constitutionLoader ?? new ConstitutionLoader())
   engine.setCrsiConfig(opts.crsiConfig)
 
   // 按模型的提示/工具面：工具面每次请求解析（会话中途 `/model` 下一次就生效），
@@ -348,7 +362,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
 
   // 语义等价于不接（`llmChat` 本就是 `this.llm ?? this.registry`），接上是为了让
   // 两个入口的能力集合真的相等；D2 靠它证明「先修语义再对等」这条顺序约束。
-  engine.setLlm(opts.registry)
+  engine.setLlm(seamLlm)
   engine.setupContextSummarizer()
   connectMcpFor(opts.cwd, opts.mcpServers, engine)
 
@@ -390,16 +404,36 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // SessionStart hooks are asynchronous — never block engine construction. A hook
   // may create or edit CLAUDE.md/AGENTS.md, so refresh the instruction chain and
   // rebuild the prompt after it settles (same contract as the CLI entry point).
-  void hooks
-    .executeSessionStart(opts.sessionId)
-    .then((result) => {
+  // With the Vajra runtime the dispatch goes through its serial event contract,
+  // exactly like the CLI; the direct path remains for callers without a runtime.
+  if (sessionContext) {
+    sessionContext.on('session/start', async (raw) => {
+      const { sessionId } = raw as SessionLifecycleEvent
+      const result = await hooks.executeSessionStart(sessionId)
       if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
       instructions.refresh()
       context.refreshSystemPrompt()
+      return result
     })
-    .catch(() => {
+    sessionContext.on('session/end', async (raw) => {
+      const { sessionId } = raw as SessionLifecycleEvent
+      return hooks.executeSessionEnd(sessionId)
+    })
+    void sessionContext.serial('session/start', { sessionId: opts.sessionId }).catch(() => {
       // Hook failures never block session startup.
     })
+  } else {
+    void hooks
+      .executeSessionStart(opts.sessionId)
+      .then((result) => {
+        if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
+        instructions.refresh()
+        context.refreshSystemPrompt()
+      })
+      .catch(() => {
+        // Hook failures never block session startup.
+      })
+  }
 }
 
 /**

@@ -131,6 +131,15 @@ export class Context {
     return child
   }
 
+  /** 释放并移除一个作用域：先摘掉缓存再 dispose，使释放后的同 key scope 拿到全新子层。 */
+  releaseScope(key: unknown): boolean {
+    const child = this.scopes.get(key)
+    if (!child) return false
+    this.scopes.delete(key)
+    child.dispose()
+    return true
+  }
+
   effect(fn: () => Disposer | void): Disposer {
     const d = fn() ?? (() => {})
     let disposed = false

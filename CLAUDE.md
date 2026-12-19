@@ -106,7 +106,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **建议性评审轮次** — `core/crsi-advisory.ts`：`/crsi review --advisory [<targetId> <note...>]` 记录/列出按 targetId 自动递增轮次的 advisory 评审（`~/.mipham/crsi/advisory-reviews.jsonl`，0600 append-only）；批准回执与 `/crsi stats` 只读展示，**不参与**批准/拒绝/任何闸门
 - **激活行为闸** — `core/crsi-activation.ts`：每条受管理规则必须有一份真实工具参数样本能在 `match` 上命中；缺样本（新增规则忘配）、样本不命中（规则事实休眠）、样本指向不存在的规则（改名孤儿）都由 `test/integrity/crsi-activation.test.ts` 判红。只回答「会不会被选中」，不改规则行为
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,016 测试（8,011 passed + 5 skipped，577 文件）
+  测试：8,029 测试（8,024 passed + 5 skipped，578 文件）
 
 ---
 
@@ -144,7 +144,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 577 个测试文件，8016 个测试
+│   │   ├── test/               # 578 个测试文件，8029 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -170,7 +170,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8016 个测试）
+pnpm test         # vitest run（8029 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -337,20 +337,21 @@ ClientHello 时定死，**早于** nginx 的 SNI 回调；官方 wontfix 到 1.2
 
 Vajra-Hṛdaya（金刚·心）是 Mipham Code **自建的可组合服务内核**，概念对标 Cordis「心」（借概念不借代码，机制自造、词汇自立）。把 CLI 的「能力」（工具、LLM、skills、编排）统一抽象为可挂载的 `Service`，用作用域 + 事件 + 依赖注入组合，收三条 harness 旧账（测试可观测性 / 编排边界 / 版本依赖治理）。
 
-| 原语       | 模块                        | 说明                                                                                                                                                                            |
-| ---------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Context    | `vajra/context.ts`          | 作用域（`scope` keyed 缓存 + 局部遮蔽）+ 依赖注入（`provide`/`get`/`inject`）+ 事件派发（`emit`/`waterfall`/`parallel`/`serial`）+ 生命周期（`effect`/`dispose`）               |
-| Service    | `vajra/service.ts`          | `Service`（`inject?` + `apply(ctx)`）+ `ServiceStatus` 状态机（inactive/loading/active/unloading/failed）                                                                       |
-| 事件契约   | `vajra/events.ts`           | `DispatchMode`（emit/waterfall/parallel/serial）+ `EventMap`（declaration merging 扩展，不改内核）                                                                              |
-| 声明式组合 | `vajra/compose/`            | `BundleLine`/`Bundle`/`Profile` 类型 + `assemble`（concat + patch 按 id 整行替换）+ `mountProfile` + `dumpConfig`                                                               |
-| 真叶子     | `vajra/leaf/plan-runner.ts` | SDD 编排作为内核 Service（逐任务 `ctx.scope` + `ctx.llm` 一击 + `ctx.emit` 进度事件）；**内核能力证明，仅测试覆盖 —— profile-driven live startup 按 M3 决策未接，生产无调用者** |
+| 原语       | 模块                        | 说明                                                                                                                                                                               |
+| ---------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Context    | `vajra/context.ts`          | 作用域（`scope` keyed 缓存 + 局部遮蔽 + `releaseScope`）+ 依赖注入（`provide`/`get`/`inject`）+ 事件派发（`emit`/`waterfall`/`parallel`/`serial`）+ 生命周期（`effect`/`dispose`） |
+| Service    | `vajra/service.ts`          | `Service`（`inject?` + `apply(ctx)`）+ `ServiceStatus` 状态机（inactive/loading/active/unloading/failed）                                                                          |
+| 事件契约   | `vajra/events.ts`           | `DispatchMode`（emit/waterfall/parallel/serial）+ `EventMap`（declaration merging 扩展，不改内核）                                                                                 |
+| 声明式组合 | `vajra/compose/`            | `BundleLine`/`Bundle`/`Profile` 类型 + `assemble`（concat + patch 按 id 整行替换）+ `mountProfile` + `dumpConfig`                                                                  |
+| 真叶子     | `vajra/leaf/plan-runner.ts` | SDD 编排作为内核 Service（逐任务 `ctx.scope` + `ctx.llm` 一击 + `ctx.emit` 进度事件）；**内核能力证明，仅测试覆盖 —— profile-driven live startup 按 M3 决策未接，生产无调用者**    |
 
-四缝（把 harness 旧能力升为 Service，strangler fig 收账）：
+四缝（把 harness 旧能力升为 Service，strangler fig 收账）与统一装配根：
 
-- **工具缝** `tools/seam.ts` — `createToolRegistry(ctx)` 挂工具为 Service，`credentialConfig` 全局走私改 `inject:['credentials']`
+- **工具缝** `tools/seam.ts` — `createToolRegistry(ctx)` 挂工具为 Service，`credentialConfig` 全局走私改 `inject:['credentials']`；工具 Service 声明 `align`（通用基线 + 读写/执行类按能力追加原则，插件工具拿基线）
 - **LLM 缝** `ctx.llm` — `Llm` 接口（chat）+ `ProviderRegistry`/`llm-replay` 回放器，engine `setLlm` + 默认回退 registry
 - **skills 缝** `ctx.skills` — `Skills` 接口 + `mountSkills` + `SkillsLoader implements Skills`
-- **对齐缝** `ctx.constitution` — `Constitution` 接口 + `CONSTITUTION_KEY` + `createConstitution(loader)` 桥接 `ConstitutionLoader`；`Service.align?` 声明原则 id，`mount()` 在 apply 前过对齐门（声明未知 id 拒绝挂载）。宪法原则本体见 `apps/cli/src/core/alignment-vocabulary.json`（与 megasystem/ontology 对齐本体共享单一真源，8 原则含 `facet` 归属悲/智/金刚）
+- **对齐缝** `ctx.constitution` — `Constitution` 接口 + `CONSTITUTION_KEY` + `createConstitution(loader)` 桥接 `ConstitutionLoader`（内置基线原则恒已知，自定义文件可增补）；`Service.align?` 声明原则 id，`mount()` 在 apply 前过对齐门（声明未知 id 拒绝挂载）。宪法原则本体见 `apps/cli/src/core/alignment-vocabulary.json`（与 megasystem/ontology 对齐本体共享单一真源，8 原则含 `facet` 归属悲/智/金刚）
+- **统一装配根** `core/vajra-runtime.ts` — CLI 与 daemon 共用 `createVajraRuntime`：根上下文提供 credentials + constitution（同一只 loader 也交给 `engine.setConstitutionLoader`，对齐门与工具闸门读同一份）+ 工具 Service；根上挂 skills/llm 缝（CLI 单会话），daemon 按会话 `openSession` 开子 scope 并挂会话级 skills/llm，释放时 `releaseSession`（`releaseScope` + effect 撤销）；`session/start` / `session/end` 经内核 serial 事件契约派发（CLI 与 daemon 的 SessionStart/End hooks 都从事件监听者执行）
 - **愿力层** — 宪法 `preamble` 序言（悲/智/金刚 正向誓愿，非禁令）从词汇表 values 派生，注入 `self-critique` 审计提示词：先对齐愿力（是否体现悲与智、维护结构稳定）再核查禁令
 
 会话日志（M1）：`core/session-log.ts` — `SessionEvent` 十变体 + `messageToEvents`/`deriveMessages` 字节级互逆 + append-only JSONL（「model-visible means logged」）。
@@ -381,9 +382,9 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 215     | 3784     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 45      | 845      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
-| daemon          | 45      | 375      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
+| core            | 216     | 3790     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 45      | 847      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 68      | 841      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 193      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 16      | 149      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
@@ -391,7 +392,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | mcp             | 17      | 244      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | lsp             | 4       | 21       | protocol / config / client / auto（`Diagnostics` 工具 + 写后自动注入）                                                                                                                                                               |
-| vajra           | 6       | 53       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
+| vajra           | 6       | 55       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
 | shared          | 12      | 200      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 21      | 176      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags / **print-mode（非交互）** / **stream-json 多轮** / **CI flag 接线** / **audit-export**                                   |
 | skills          | 17      | 141      | sanitizer / marketplace / provenance / upstream / fork-executor / skill-assets                                                                                                                                                       |
@@ -404,7 +405,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 191      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **577** | **8016** | 0 失败（8,011 passed + 5 skipped，577 文件）                                                                                                                                                                                         |
+| **合计**        | **578** | **8029** | 0 失败（8,024 passed + 5 skipped，578 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

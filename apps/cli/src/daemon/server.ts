@@ -18,9 +18,9 @@ import type { SessionWorker } from './session-worker'
 import type { ClientMessage } from './attach-protocol'
 import { QueryEngine } from '../core/engine'
 import { ContextManager } from '../core/context'
-import { loadConfig } from '../config/loader'
+import { loadConfig, loadUserCredentialMaskingConfig } from '../config/loader'
 import { bootstrapProviders } from '../providers/bootstrap'
-import { createToolRegistry } from '../tools'
+import { createVajraRuntime, type VajraRuntime } from '../core/vajra-runtime'
 import { PermissionSystem } from '../core/permission'
 import type { ProviderRegistry } from '../providers/registry'
 import type { ToolDefinition, PermissionMode, PermissionRestrictions } from '../shared/types'
@@ -183,7 +183,11 @@ export function resolveContextWindow(
  * session's engine in memory for the daemon's lifetime, and the stale handler
  * meant a due wakeup went to an engine nothing else could reach.
  */
-export function releaseSessionEngine(sessionId: string, engines: Map<string, unknown>): void {
+export function releaseSessionEngine(
+  sessionId: string,
+  engines: Map<string, unknown>,
+  onRelease?: (sessionId: string) => void,
+): void {
   const engine = engines.get(sessionId)
   engines.delete(sessionId)
   unregisterWakeupHandler(sessionId)
@@ -194,6 +198,11 @@ export function releaseSessionEngine(sessionId: string, engines: Map<string, unk
     autoMemory?.finalizeSession?.()
   } catch {
     // Best-effort closeout — releasing the engine must not throw.
+  }
+  try {
+    onRelease?.(sessionId)
+  } catch {
+    // A broken session scope must not block release either.
   }
 }
 
@@ -210,9 +219,10 @@ export function releaseSessionEngine(sessionId: string, engines: Map<string, unk
 export function makeSessionClosedHandler(
   engines: Map<string, unknown>,
   spawnWorker: (sessionId: string) => WakeupTarget | null,
+  onRelease?: (sessionId: string) => void,
 ): (sessionId: string) => void {
   return (sessionId) => {
-    releaseSessionEngine(sessionId, engines)
+    releaseSessionEngine(sessionId, engines, onRelease)
     registerWakeupHandler(sessionId, wakeupHandlerFor(spawnWorker))
   }
 }
@@ -274,9 +284,19 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // ── Lazy engine & worker initialization ──────────────────────────────
   // Shared across all sessions — lazily initialized on first prompt.
   const engineCache = new Map<string, QueryEngine>()
+  // daemon 的 Vajra 装配根（延迟到首个会话时建）：credentials（用户级）+ constitution +
+  // 共享工具服务。每会话在子 scope 上挂 skills/llm；释放引擎时一并释放该 scope。
+  let vajraRuntime: VajraRuntime | null = null
+  const releaseVajraSession = (sessionId: string): void => {
+    vajraRuntime?.releaseSession(sessionId)
+  }
   // Idle eviction stops the worker but owns no cache entry — without this the
   // engine (with its context and log buffer) outlives every eviction.
-  pool.onSessionClosed = makeSessionClosedHandler(engineCache, getOrCreateWorker)
+  pool.onSessionClosed = makeSessionClosedHandler(
+    engineCache,
+    getOrCreateWorker,
+    releaseVajraSession,
+  )
   let templateRegistry: ProviderRegistry | null = null
   let sharedTools: Map<string, ToolDefinition> | null = null
 
@@ -316,9 +336,12 @@ export function createServer(config: ServerConfig): Server<WsData> {
       templateRegistry = bootstrapProviders(config.providers, provider, model)
     }
 
-    // Lazy-init shared tool registry
+    // Lazy-init shared Vajra runtime (credentials + constitution + tool services)
     if (!sharedTools) {
-      sharedTools = createToolRegistry()
+      vajraRuntime = createVajraRuntime({
+        credentials: loadUserCredentialMaskingConfig(),
+      })
+      sharedTools = vajraRuntime.tools
     }
 
     // Create per-session context, restoring previous messages from DB.
@@ -378,6 +401,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
       completionEvidence: daemonConfig.harness?.completionEvidence,
       crsiConfig: daemonConfig.crsi,
       mcpServers: daemonConfig.skills?.mcpServers,
+      vajra: vajraRuntime ?? undefined,
     })
     const activeGoal = goalManager.getGoals(sessionId).find((g) => g.status === 'active')
     if (activeGoal) engine.setGoal(activeGoal.description)
@@ -751,18 +775,27 @@ export function createServer(config: ServerConfig): Server<WsData> {
         // SessionEnd hooks are bounded and best-effort; the session is ending for
         // real here (idle eviction is not an end and deliberately does not run them).
         if (closingEngine) {
-          const hooks = closingEngine.getHookEngine()
-          if (hooks) {
-            const endResult = await withTimeout(
-              hooks.executeSessionEnd(sessionId).catch(() => undefined),
+          let endResult: { systemMessage?: string } | undefined
+          if (vajraRuntime) {
+            const results = await withTimeout(
+              vajraRuntime.emitSessionEnd(sessionId).catch(() => undefined),
               SESSION_END_HOOK_TIMEOUT_MS,
             )
-            if (endResult?.systemMessage) {
-              logger.warn('SessionEnd hook message', {
-                sessionId,
-                message: endResult.systemMessage,
-              })
+            endResult = results?.[0] as { systemMessage?: string } | undefined
+          } else {
+            const hooks = closingEngine.getHookEngine()
+            if (hooks) {
+              endResult = await withTimeout(
+                hooks.executeSessionEnd(sessionId).catch(() => undefined),
+                SESSION_END_HOOK_TIMEOUT_MS,
+              )
             }
+          }
+          if (endResult?.systemMessage) {
+            logger.warn('SessionEnd hook message', {
+              sessionId,
+              message: endResult.systemMessage,
+            })
           }
         }
         // Stop worker (interrupt, persist, mark idle) before closing session
@@ -772,7 +805,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         // Remove engine from cache. A closed session must not keep receiving
         // wakeups: release the engine and its handler, and any timer still
         // armed for it, plus the persisted intent.
-        releaseSessionEngine(sessionId, engineCache)
+        releaseSessionEngine(sessionId, engineCache, releaseVajraSession)
         cancelAllSessionTimers(sessionId)
         sm.closeSession(sessionId)
         return json({ ok: true })

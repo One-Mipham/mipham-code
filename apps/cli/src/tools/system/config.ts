@@ -8,7 +8,7 @@ import { maskOutput } from '../../core/credential-masker'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import type { Service } from '../../vajra'
 import { withValidation } from '../validation'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { miphamHome } from '../../core/paths.ts'
 
 const MIPHAM_HOME = miphamHome()
@@ -133,6 +133,7 @@ export function createConfigTool(
 
 export const configToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Config'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Config'), withValidation(createConfigTool(credentialConfig)))

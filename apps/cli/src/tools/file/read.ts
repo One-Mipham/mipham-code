@@ -3,7 +3,7 @@ import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index
 import { resolveSafe } from '../../security/path'
 import { openNoFollow, isSymlinkLoop } from '../../security/fd'
 import type { Service } from '../../vajra'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
 
 /** Lines returned when the caller passes no `limit`. */
@@ -529,6 +529,7 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
 
 export const readToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Read'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Read'), withValidation(createReadTool(credentialConfig)))

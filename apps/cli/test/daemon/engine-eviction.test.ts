@@ -86,6 +86,27 @@ describe('releaseSessionEngine — CRSI closeout', () => {
     expect(() => releaseSessionEngine('s1', engines)).not.toThrow()
     expect(engines.has('s1')).toBe(false)
   })
+
+  it('releases the Vajra session scope after finalizing CRSI closeout', () => {
+    const order: string[] = []
+    const engines = new Map<string, unknown>()
+    engines.set('s1', {
+      getAutoMemory: () => ({ finalizeSession: () => order.push('finalize') }),
+    })
+    releaseSessionEngine('s1', engines, (id) => order.push(`release:${id}`))
+    expect(order).toEqual(['finalize', 'release:s1'])
+  })
+
+  it('still releases the engine when the Vajra release callback throws', () => {
+    const engines = new Map<string, unknown>()
+    engines.set('s1', {})
+    expect(() =>
+      releaseSessionEngine('s1', engines, () => {
+        throw new Error('scope boom')
+      }),
+    ).not.toThrow()
+    expect(engines.has('s1')).toBe(false)
+  })
 })
 
 describe('空闲驱逐的释放范围', () => {

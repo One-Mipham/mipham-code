@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import type { Service } from '../../vajra'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
 import { maskGlobOutput } from '../../core/credential-masker'
 
@@ -157,6 +157,7 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
 
 export const globToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Glob'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Glob'), withValidation(createGlobTool(credentialConfig)))

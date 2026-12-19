@@ -141,3 +141,25 @@ describe('Context reversible effects', () => {
     expect(again).not.toBe(child) // dispose 后重开，非缓存旧 child
   })
 })
+
+describe('Context.releaseScope', () => {
+  it('disposes the child effects and lets the same key open a fresh scope', () => {
+    const root = new Context()
+    const child = root.scope('s1')
+    const log: string[] = []
+    child.effect(() => () => log.push('down'))
+    child.provide('seam', 1)
+
+    expect(root.releaseScope('s1')).toBe(true)
+    expect(log).toEqual(['down'])
+    // 释放后从根不可见旧服务，同 key 重开是新的子上下文。
+    expect(root.get('seam')).toBeUndefined()
+    const fresh = root.scope('s1')
+    expect(fresh).not.toBe(child)
+    expect(root.get('seam')).toBeUndefined()
+  })
+
+  it('returns false for an unknown scope', () => {
+    expect(new Context().releaseScope('missing')).toBe(false)
+  })
+})

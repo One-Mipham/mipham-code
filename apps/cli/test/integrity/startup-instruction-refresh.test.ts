@@ -16,13 +16,16 @@ const INDEX_SRC = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'ind
 
 describe('SessionStart → 指令链重读（345-024）', () => {
   it('钩子完成后重新 loadAll 并重建系统提示', () => {
-    const at = INDEX_SRC.indexOf('executeSessionStart(sessionName)')
-    expect(at, 'SessionStart 的触发点还在').toBeGreaterThan(-1)
+    // SessionStart 经 Vajra serial 事件契约派发：监听者在 'session/start' 上执行
+    // 钩子并重建提示，派发以 .catch 收尾；把监听者里的重读/重建删掉即红。
+    const at = INDEX_SRC.indexOf("on('session/start'")
+    expect(at, 'SessionStart 的事件监听还在').toBeGreaterThan(-1)
 
     const catchAt = INDEX_SRC.indexOf('.catch(', at)
-    expect(catchAt, '钩子链以 .catch 收尾').toBeGreaterThan(at)
+    expect(catchAt, '事件派发以 .catch 收尾').toBeGreaterThan(at)
     const block = INDEX_SRC.slice(at, catchAt)
 
+    expect(block).toContain('executeSessionStart(')
     expect(block).toContain('instructions.loadAll(process.cwd())')
     expect(block).toContain('context.refreshSystemPrompt()')
   })

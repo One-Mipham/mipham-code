@@ -3284,6 +3284,15 @@ export class QueryEngine {
     return this._constitutionLoader
   }
 
+  /**
+   * 共用同一只宪法 loader：Vajra 挂载前的对齐门与工具执行时的宪法审计读同一份
+   * 原则表。各建一只时两处读到的是不同缓存，调整文件后会出现「一个说已更新、
+   * 另一个仍是旧原则」的分叉。
+   */
+  setConstitutionLoader(loader: ConstitutionLoader): void {
+    this._constitutionLoader = loader
+  }
+
   /** Self-Critique: Lazily-initialized RLAIF-style tool-call safety verification. */
   getSelfCritique(): SelfCritique {
     if (!this._selfCritique) {

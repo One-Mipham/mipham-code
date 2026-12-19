@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import type { Service } from '../../vajra'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
 import { maskSearchOutput } from '../../core/credential-masker'
 import { matchPath } from '../../core/credential-masker/matcher'
@@ -439,6 +439,7 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
 
 export const grepToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Grep'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Grep'), withValidation(createGrepTool(credentialConfig)))

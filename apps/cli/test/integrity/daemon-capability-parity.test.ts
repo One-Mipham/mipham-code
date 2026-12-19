@@ -348,6 +348,10 @@ describe('daemon 与 CLI 的能力对等', () => {
     expect(cliEntry).toContain('executeSessionEnd(')
     expect(cliEntry).toContain('finalizeSession()')
     expect(cliApp).toContain('startCronPoller(')
+    // Vajra 统一装配根：两个入口都经同一 createVajraRuntime，不再各建各的 Context。
+    expect(cliEntry).toContain('createVajraRuntime(')
+    expect(daemonServer).toContain('createVajraRuntime(')
+    expect(daemonServer).toContain('emitSessionEnd(')
   })
 
   it('daemon 真的调用了接线入口，且在进缓存之前', () => {

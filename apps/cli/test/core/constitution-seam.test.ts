@@ -26,6 +26,15 @@ describe('constitution-seam', () => {
     expect(seam.check(['never-fabricate', 'made-up'])).toEqual({ violations: ['made-up'] })
   })
 
+  it('keeps the built-in baseline valid when a custom file lists only its own principles', () => {
+    // 用户自定义 ai-guardrails.yml 可以只写自己的原则：内置基线契约不消失，
+    // 否则所有声明 align 的工具都会在挂载前被拒，系统看似启动成功却没有工具。
+    const seam = createConstitution(stubLoader(['honor-scope']))
+    expect(seam.check(['never-fabricate', 'respect-permissions', 'honor-scope'])).toEqual({
+      violations: [],
+    })
+  })
+
   it('mountConstitution provides the seam under CONSTITUTION_KEY', () => {
     const ctx = new Context()
     const seam = createConstitution(stubLoader(['never-fabricate']))

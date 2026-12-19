@@ -50,6 +50,11 @@ import { QueryEngine } from '../../src/core/engine'
 import { ContextManager } from '../../src/core/context'
 import { createToolRegistry } from '../../src/tools'
 import { ProviderRegistry } from '../../src/providers/registry'
+import { createVajraRuntime } from '../../src/core/vajra-runtime'
+import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../src/config/defaults'
+import type { ConstitutionLoader } from '../../src/core/constitution-loader'
+import { SKILLS_KEY } from '../../src/skills/seam'
+import { LLM_KEY } from '../../src/providers/llm'
 import type { StreamChunk, ToolDefinition } from '../../src/shared'
 
 // ── Helpers ──
@@ -913,6 +918,53 @@ describe('wireDaemonEngine — CRSI / context / hook lifecycle parity', () => {
       expect(spy).toHaveBeenCalledWith('session-start-probe')
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('shares the Vajra runtime: session scope inherits tools, mounts seams, and dispatches lifecycle events', async () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const engine = newEngine(registry)
+    const loader = {
+      load: () => ({ version: 'test', last_modified: '', principles: [] }),
+    } as unknown as ConstitutionLoader
+    const vajra = createVajraRuntime({
+      credentials: DEFAULT_CREDENTIAL_MASKING_CONFIG,
+      constitutionLoader: loader,
+    })
+    const start = vi
+      .spyOn(HookEngine.prototype, 'executeSessionStart')
+      .mockResolvedValue({ allowed: true })
+    const end = vi
+      .spyOn(HookEngine.prototype, 'executeSessionEnd')
+      .mockResolvedValue({ allowed: true })
+    try {
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'vajra-session', vajra })
+
+      const session = vajra.getSession('vajra-session')
+      expect(session).toBeDefined()
+      expect(session!.get('credentials')).toBeDefined()
+      expect(session!.get('tool:Read')).toBeDefined()
+      expect(session!.get(SKILLS_KEY)).toBeDefined()
+      expect(session!.get(LLM_KEY)).toBeDefined()
+      // Vajra align gate and engine constitution audit read the same loader.
+      expect(engine.getConstitutionLoader()).toBe(loader)
+      // SessionStart is dispatched through the Vajra serial event contract.
+      expect(start).toHaveBeenCalledWith('vajra-session')
+
+      await expect(vajra.emitSessionEnd('vajra-session')).resolves.toEqual([{ allowed: true }])
+      expect(end).toHaveBeenCalledWith('vajra-session')
+
+      expect(vajra.releaseSession('vajra-session')).toBe(true)
+      expect(vajra.getSession('vajra-session')).toBeUndefined()
+    } finally {
+      start.mockRestore()
+      end.mockRestore()
+      vajra.dispose()
     }
   })
 

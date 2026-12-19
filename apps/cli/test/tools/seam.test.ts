@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Context } from '../../src/vajra'
 import type { ToolDefinition } from '../../src/shared'
-import { toolKey, toolService, collectTools } from '../../src/tools/seam'
+import { toolKey, toolService, collectTools, alignmentForTool } from '../../src/tools/seam'
 import { withValidation } from '../../src/tools/validation'
 
 const readTool: ToolDefinition = {
@@ -86,5 +86,30 @@ describe('tool seam', () => {
     const child = root.scope('agent-x')
     // child 未挂任何工具 → collectTools(child) 应继承 root 的 readTool
     expect(collectTools(child).get('Read')!.name).toBe('Read')
+  })
+
+  it('toolService declares alignment and refuses to mount under a rejecting constitution', () => {
+    const svc = toolService(withValidation(readTool))
+    expect(svc.align).toEqual(expect.arrayContaining(['never-fabricate', 'respect-permissions']))
+
+    const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: ['policy-refusal'] }) })
+    ctx.mount(svc)
+    expect(collectTools(ctx).has('Read')).toBe(false)
+  })
+
+  it('per-tool alignment adds capability-specific principles, unknowns get the baseline', () => {
+    expect(alignmentForTool('Bash')).toEqual(
+      expect.arrayContaining([
+        'never-fabricate',
+        'respect-permissions',
+        'no-credential-leak',
+        'no-destructive-without-confirmation',
+      ]),
+    )
+    expect(alignmentForTool('Write')).toEqual(
+      expect.arrayContaining(['no-credential-leak', 'minimal-change', 'simplicity-first']),
+    )
+    expect(alignmentForTool('CustomPluginTool')).toEqual(['never-fabricate', 'respect-permissions'])
   })
 })

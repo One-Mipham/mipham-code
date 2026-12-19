@@ -5,7 +5,7 @@ import { findWorktreeMarker } from '../../core/paths.ts'
 import { isWithin } from '../../security/path.ts'
 import { getSandboxCommand } from '../../security/sandbox'
 import type { Service } from '../../vajra'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
 
 /** Generous enough for a clone or fetch, short enough to bound a hung git. */
@@ -426,6 +426,7 @@ export function createGitTool(
 /** Registry entry with credential masking, handed in the same way as Bash's. */
 export const gitToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Git'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Git'), withValidation(createGitTool(credentialConfig)))

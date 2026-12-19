@@ -49,13 +49,10 @@ import { resolveHarnessProfile } from './core/harness-profile'
 import { quarantinedNames } from './skills/quarantine'
 import { PluginManager } from './plugin/plugin-manager'
 import { loadPlugins } from './plugin/plugin-loader'
-import { createToolRegistry } from './tools'
 import { createReviewRunner } from './core/review-gate'
-import { Context } from './vajra'
-import { mountSkills, SKILLS_KEY } from './skills/seam'
-import { mountLlm, LLM_KEY } from './providers/llm'
-import { mountConstitution, createConstitution } from './core/constitution-seam'
-import { ConstitutionLoader } from './core/constitution-loader'
+import { createVajraRuntime, type SessionLifecycleEvent } from './core/vajra-runtime'
+import { SKILLS_KEY } from './skills/seam'
+import { LLM_KEY } from './providers/llm'
 import { McpClient } from './mcp/client'
 import { buildMcpInstructionsBlock } from './mcp/instructions'
 import { formatMcpConnectFailures } from './mcp/connect-failures'
@@ -808,18 +805,15 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Load credential masking config and inject it into the tool seam
   const credentialMaskingConfig = loadCredentialMaskingConfig()
-  const vajraContext = new Context()
-  vajraContext.provide('credentials', credentialMaskingConfig)
-
-  // 对齐缝：宪法先就位，后续每个 Service 挂载（含工具）都在挂载前过对齐门。
-  mountConstitution(vajraContext, createConstitution(new ConstitutionLoader()))
-
-  // Create tool registry with all built-in tools (mounted as Vajra services)
-  const tools = createToolRegistry(vajraContext)
+  // 统一装配根：credentials + constitution + tools（Service align 在挂载前过对齐门）。
+  // 同一只 ConstitutionLoader 稍后交给引擎，工具闸门与对齐门读同一份原则。
+  const vajraRuntime = createVajraRuntime({ credentials: credentialMaskingConfig })
+  const vajraContext = vajraRuntime.context
+  const tools = vajraRuntime.tools
 
   // 绞杀收官：skills + llm 也挂载到同一 Vajra Context（tools 已接）
-  mountSkills(vajraContext, skillsLoader)
-  mountLlm(vajraContext, registry)
+  vajraRuntime.mountSkills(skillsLoader)
+  vajraRuntime.mountLlm(registry)
 
   // Connect MCP servers lazily in the background: the UI renders immediately,
   // and each server's tools register into the shared registry as it connects.
@@ -887,6 +881,7 @@ export async function runApp(options: RunOptions): Promise<void> {
   engine.setAgentViewManager(agentViewManager)
   engine.setSkills(vajraContext.get(SKILLS_KEY)!)
   engine.setLlm(vajraContext.get(LLM_KEY)!)
+  engine.setConstitutionLoader(vajraRuntime.constitutionLoader)
 
   // Path-scoped rules (.mipham/rules/*.md) — injected when the AI touches a
   // matching file. Loaded once at startup; setRulesLoader performs the load.
@@ -1079,23 +1074,29 @@ export async function runApp(options: RunOptions): Promise<void> {
     heartbeatInterval.unref()
   }
 
-  // P2-1: Trigger SessionStart hooks after full initialization
-  hookEngine
-    .executeSessionStart(sessionName)
-    .then((result) => {
-      // No live stream exists yet at startup, so a user-facing `systemMessage`
-      // goes to stderr — the same channel the hook's other startup warnings use.
-      if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
-      // A `SessionStart` hook may just have created or edited CLAUDE.md /
-      // AGENTS.md (a common onboarding pattern). The chain was read before the
-      // hooks ran, so re-walk it once and rebuild the prompt; otherwise the file
-      // the hook wrote is invisible for the whole session (CC 2.1.345-024).
-      instructions.loadAll(process.cwd())
-      context.refreshSystemPrompt()
-    })
-    .catch(() => {
-      // Hook failures never block session startup
-    })
+  // P2-1: Trigger SessionStart hooks after full initialization — through the Vajra
+  // serial event contract, so CLI and daemon share one lifecycle dispatch path.
+  vajraContext.on('session/start', async (raw) => {
+    const { sessionId } = raw as SessionLifecycleEvent
+    const result = await hookEngine.executeSessionStart(sessionId)
+    // No live stream exists yet at startup, so a user-facing `systemMessage`
+    // goes to stderr — the same channel the hook's other startup warnings use.
+    if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
+    // A `SessionStart` hook may just have created or edited CLAUDE.md /
+    // AGENTS.md (a common onboarding pattern). The chain was read before the
+    // hooks ran, so re-walk it once and rebuild the prompt; otherwise the file
+    // the hook wrote is invisible for the whole session (CC 2.1.345-024).
+    instructions.loadAll(process.cwd())
+    context.refreshSystemPrompt()
+    return result
+  })
+  vajraContext.on('session/end', async (raw) => {
+    const { sessionId } = raw as SessionLifecycleEvent
+    return hookEngine.executeSessionEnd(sessionId)
+  })
+  void vajraContext.serial('session/start', { sessionId: sessionName }).catch(() => {
+    // Hook failures never block session startup
+  })
 
   // Auto-save session on exit
   let saved = false
@@ -1131,10 +1132,11 @@ export async function runApp(options: RunOptions): Promise<void> {
     // hooks and exiting in the same tick meant they never ran — the await is
     // the difference between "best effort" and "never". Bounded, because a
     // hook waiting on an unreachable server must not hold the terminal open.
-    const endResult = await withTimeout(
-      hookEngine.executeSessionEnd(sessionName).catch(() => undefined),
+    const endResults = await withTimeout(
+      vajraContext.serial('session/end', { sessionId: sessionName }).catch(() => undefined),
       SESSION_END_HOOK_TIMEOUT_MS,
     )
+    const endResult = endResults?.[0] as { systemMessage?: string } | undefined
     // The Ink tree is being torn down; stderr is the only channel left that the
     // operator will still see.
     if (endResult?.systemMessage) process.stderr.write(`⚠ ${endResult.systemMessage}\n`)

@@ -12,7 +12,7 @@ import { startBackgroundShell } from './background-shells'
 import { resolveShellCommand } from './shell'
 import { splitShellSegments, expandKnownPathVars } from '../../core/permission-rules'
 import type { Service } from '../../vajra'
-import { toolKey } from '../seam'
+import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
 
 // ── Dangerous command patterns ──
@@ -1389,6 +1389,7 @@ async function settlePipe<T>(read: Promise<T>, release: () => void): Promise<T> 
 
 export const bashToolService: Service = {
   inject: ['credentials'],
+  align: alignmentForTool('Bash'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
     ctx.provide(toolKey('Bash'), withValidation(createBashTool(credentialConfig)))
