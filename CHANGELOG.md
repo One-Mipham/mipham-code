@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.84] — 2026-12-19
+
+### Added
+
+- **daemon 与 CLI 能力对等收口** —— daemon 引擎接入 CRSI 规则引擎与 `config.crsi` 开关（规则注入、工具前置钩子、自动模式分析、自动规则管理）；补齐 MCP 连接与指令投影、插件加载、上下文摘要器、前缀缓存跟踪、CRSI pending lessons 刷新与会话收尾；派发 SessionStart / SessionEnd 钩子；cron 按 `sessionId` 路由到会话 FIFO 队列；Goal REST 与引擎目标循环同步。
+- **Vajra-Hṛdaya 统一装配根** —— CLI 与 daemon 共用 `createVajraRuntime`：根上下文提供 credentials、constitution 与工具服务；daemon 每会话在独立子 scope 上挂 skills / llm 并在释放时撤销；Vajra 对齐门与引擎工具闸门共用同一只 `ConstitutionLoader`；工具 Service 声明对齐原则；`session/start` / `session/end` 经类型化 serial 事件契约派发。
+
+### Fixed
+
+- **`/crsi review` 在 lessons 文件缺失时不再清空常驻教训** —— 文件不存在时返回未找到错误，而不是把所有常驻教训写入撤销台账并写出空的常驻快照。
+- **`/compact` 走统一压缩入口** —— 手动压缩与自动压缩共用 PreCompact / PostCompact 钩子及系统提示刷新；被钩子阻止时返回明确原因。
+
+### Tests
+
+- 套件 7,308 → 8,029（8,024 passed + 5 skipped / 578 文件）；补齐 CRSI、权限与 daemon 接线回归覆盖，并加强低分文件的变异覆盖。
+
 ## [0.85.83] — 2026-12-19
 
 ### Added

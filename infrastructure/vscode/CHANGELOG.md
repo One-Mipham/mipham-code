@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.84 (2026-12-19)
+
+- Version sync with Mipham Code CLI 0.85.84
+- Added: daemon parity with the interactive CLI — CRSI rule engine and `config.crsi` flags, MCP server connection/instructions, plugin loading, context summarizer, prefix cache tracker, CRSI pending-lesson refresh and session closeout, SessionStart/SessionEnd hooks, session-scoped cron routing and goal sync; unified Vajra runtime with per-session scopes, shared constitution loader, service alignment declarations and lifecycle events.
+- Fixed: `/crsi review` refuses to sync revocations when the lessons file is missing instead of treating every resident lesson as deleted; `/compact` now honors Pre/PostCompact hooks through the engine compaction wrapper.
+
 ## 0.85.83 (2026-12-19)
 
 - Version sync with Mipham Code CLI 0.85.83
