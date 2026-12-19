@@ -5,6 +5,9 @@
  * 序号怎么取、越界怎么办、没有到期项时 `--confirm` 不许写。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const state = vi.hoisted(() => ({
   due: [] as Array<{ key: string; title: string; firstSeenAt: string; ageDays: number }>,
@@ -56,6 +59,20 @@ beforeEach(() => {
 })
 
 describe('/crsi review', () => {
+  it('仓库外找不到 lessons 文件：不同步撤回台账、不把存量教训记成撤回', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crsi-review-'))
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    try {
+      const result = await review({}, [])
+
+      expect(state.synced).toEqual([])
+      expect(result.content).toMatch(/找不到/)
+    } finally {
+      cwdSpy.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('不带 --confirm：同步后出报表，不写复核台账', async () => {
     withDue()
     const result = await review({}, [])

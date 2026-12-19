@@ -130,6 +130,9 @@ export interface SyncResult {
  *
  * 第一次运行只种快照、不撤回（没有「上次」可比）。之后每次启动/提议前跑一次，
  * 就能把「人删掉了」变成一份持久的、可执行的记录。
+ *
+ * 调用方必须先确认 lessons 文件**存在**再传内容：文件缺失不是「删光了」，
+ * 把空串传进来会把快照里的存量教训全部记为撤回并清空快照。
  */
 export function syncRevocations(
   currentLessons: string,

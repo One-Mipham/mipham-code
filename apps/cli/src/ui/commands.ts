@@ -4147,7 +4147,14 @@ const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
   }
   const { readFileSync } = await import('node:fs')
   const lessonsPath = findLessonsFile(process.cwd())
-  const lessons = lessonsPath ? readFileSync(lessonsPath, 'utf-8') : ''
+  if (!lessonsPath) {
+    // 文件不存在 ≠ 教训被删光：空串喂给 syncRevocations 会把快照里的存量教训
+    // 全部记成「用户撤回」并清空快照。与 `/crsi propose --pending` 同一口径。
+    return {
+      content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。未同步撤回台账。`,
+    }
+  }
+  const lessons = readFileSync(lessonsPath, 'utf-8')
 
   syncRevocations(lessons)
   const result = dueLessons(lessons)
