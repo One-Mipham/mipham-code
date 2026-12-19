@@ -1670,6 +1670,16 @@ const h = vi.hoisted(() => ({
   appendGeneralization: vi.fn(),
   recordPendingFreshConfirmation: vi.fn(() => true),
   appendFreshConfirmation: vi.fn(),
+  resolveBranchBase: vi.fn(),
+  loadFrozenPromptSamples: vi.fn((): unknown[] => []),
+  countUnfrozenPromptRecords: vi.fn(() => 0),
+  freezePromptSamples: vi.fn((): { added: number; total: number; addedIds: string[] } => ({
+    added: 0,
+    total: 0,
+    addedIds: [],
+  })),
+  loadAdvisoryReviews: vi.fn((): unknown[] => []),
+  recordAdvisoryReview: vi.fn(),
 }))
 
 vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
@@ -1739,6 +1749,24 @@ vi.mock('../../src/core/crsi-handoff', async (importOriginal) => ({
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/proposal-guard')>()),
   prefilterProposal: h.prefilterProposal,
+}))
+
+vi.mock('../../src/core/crsi-branch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-branch')>()),
+  resolveBranchBase: h.resolveBranchBase,
+}))
+
+vi.mock('../../src/core/crsi-prompt-eval', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-prompt-eval')>()),
+  loadFrozenPromptSamples: h.loadFrozenPromptSamples,
+  countUnfrozenPromptRecords: h.countUnfrozenPromptRecords,
+  freezePromptSamples: h.freezePromptSamples,
+}))
+
+vi.mock('../../src/core/crsi-advisory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-advisory')>()),
+  loadAdvisoryReviews: h.loadAdvisoryReviews,
+  recordAdvisoryReview: h.recordAdvisoryReview,
 }))
 
 vi.mock('../../src/core/task-performance', async (importOriginal) => ({
@@ -1860,6 +1888,12 @@ beforeEach(() => {
   h.getPendingMeasurement.mockReturnValue(null)
   h.getPendingModification.mockReturnValue(null)
   h.getPendingDecisionTarget.mockReturnValue(null)
+  h.resolveBranchBase.mockReset()
+  h.loadFrozenPromptSamples.mockReturnValue([])
+  h.countUnfrozenPromptRecords.mockReturnValue(0)
+  h.freezePromptSamples.mockReturnValue({ added: 0, total: 0, addedIds: [] })
+  h.loadAdvisoryReviews.mockReturnValue([])
+  h.recordAdvisoryReview.mockReset()
 })
 
 describe('/crsi propose --prose 把 ε 送进判定侧', () => {
@@ -2151,7 +2185,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.13.0')
+      expect(record.promptVersion).toBe('1.14.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -6058,5 +6092,152 @@ describe('新鲜确认命令（E4 /crsi modify --fresh）', () => {
     const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
     expect(result.content).toContain('🔁 新鲜确认（一次性 · 只读）')
     expect(result.content).toContain('初始 inconclusive（delta 7.0，阈值 20.0）')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// E7 / A6 / E3 / --from / N5 落地接线
+// ═══════════════════════════════════════════════════════════════
+
+describe('E3 prose 预筛透传 scaffoldChange 声明', () => {
+  it('produceProseProposal 返回 scaffoldChange ⇒ prefilterProposal 收到 scaffoldDeclaration', async () => {
+    h.produceProseProposal.mockResolvedValueOnce({
+      ...PROSE_PROPOSAL,
+      scaffoldChange: '新增 Verification 小节',
+    })
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    expect(h.prefilterProposal).toHaveBeenCalled()
+    const arg = (h.prefilterProposal.mock.calls.at(-1) as unknown[])[0] as Record<string, unknown>
+    expect(arg.scaffoldDeclaration).toBe('新增 Verification 小节')
+  })
+})
+
+describe('/crsi modify --from（归档版本分支）', () => {
+  it('从 decisionId 解析归档内容：测量基线=归档内容、lineage.parentId=基点、回执说明分支', async () => {
+    h.resolveBranchBase.mockReturnValueOnce({
+      ok: true,
+      commit: 'abcdef1234567',
+      parentId: 'dec-1',
+      decisionId: 'dec-1',
+      content: '---\nname: research\n---\n\nARCHIVED BASE\n',
+    })
+    h.readDecisions.mockReturnValue([])
+    const result = await getCommand('/crsi modify')!(mkProseCtx(), [
+      '--from',
+      'dec-1',
+      'branch',
+      PROSE_FILE,
+      'BRANCHED',
+    ])
+    expect(result.content).toContain('分支基点: dec-1 → commit abcdef1234567（parentId dec-1）')
+    expect(result.content).toContain('测量基线=归档版本内容')
+    // 闸门路径也带显式分支父节点（拒绝决定沿用同一谱系基点）
+    const gateProposal = (h.runCrsiModification.mock.calls.at(-1) as unknown[])[0] as Record<
+      string,
+      unknown
+    >
+    expect(gateProposal.branchParentId).toBe('dec-1')
+    // 测量收到的 originalContent 是归档内容，不是 HEAD
+    const measured = (h.measure.mock.calls.at(-1) as unknown[])[1] as Record<string, unknown>
+    expect(measured.originalContent).toBe('---\nname: research\n---\n\nARCHIVED BASE\n')
+    expect(measured.newContent).toBe('BRANCHED')
+    // 待决定目标带显式父节点
+    const calls = h.setPendingDecisionTarget.mock.calls as unknown as Array<
+      [Record<string, unknown>]
+    >
+    expect(calls.at(-1)![0].parentId).toBe('dec-1')
+  })
+
+  it('解析失败 / 缺参数 ⇒ fail-closed 给出原因，不跑沙箱', async () => {
+    h.resolveBranchBase.mockReturnValueOnce({ ok: false, error: 'bad ref' })
+    const bad = await getCommand('/crsi modify')!(mkProseCtx(), [
+      '--from',
+      'bad-ref',
+      'd',
+      PROSE_FILE,
+      'X',
+    ])
+    expect(bad.content).toContain('无法从归档分支：bad ref')
+    expect(h.runCrsiModification).not.toHaveBeenCalled()
+
+    const usage = await getCommand('/crsi modify')!(mkProseCtx(), ['--from', 'dec-1'])
+    expect(usage.content).toContain('Usage: /crsi modify --from')
+  })
+})
+
+describe('A6 离线 producer 提示词评估（冻结样本）', () => {
+  it('/crsi eval --freeze-prose-samples 冻结并展示确定性报告', async () => {
+    h.readImprovements.mockReturnValue([])
+    h.freezePromptSamples.mockReturnValueOnce({ added: 2, total: 3, addedIds: ['a', 'b'] })
+    h.loadFrozenPromptSamples.mockReturnValueOnce([
+      { id: 'a', promptVersion: '1.14.0', verdict: 'improved', deltaMean: 5 },
+      { id: 'b', promptVersion: '1.14.0', verdict: 'regressed', deltaMean: -1 },
+    ])
+    h.countUnfrozenPromptRecords.mockReturnValueOnce(1)
+    const result = await getCommand('/crsi eval')!(mkProseCtx(), ['--freeze-prose-samples'])
+    expect(result.content).toContain('新增 2 条，共 3 条')
+    expect(result.content).toContain('v1.14.0: n=2 · improved/regressed/inconclusive=1/1/0')
+    expect(result.content).toContain('另有 1 条实时 prose 记录未冻结')
+  })
+
+  it('/crsi stats 含提示词离线评估段与建议性评审段（只读）', async () => {
+    h.readImprovements.mockReturnValue([])
+    const content = await runCrsiStats()
+    expect(content).toContain(
+      '### producer 提示词离线评估（A6 / InBand 式 · 冻结样本 · 确定性评分 · 只读）',
+    )
+    expect(content).toContain('### 建议性评审轮次（N5 · advisory · 非闸门 · 只读）')
+  })
+})
+
+describe('N5 建议性评审轮次（advisory · 非闸门）', () => {
+  it('/crsi review --advisory 记录/列出轮次，失败与缺参给用法', async () => {
+    h.loadAdvisoryReviews.mockReturnValue([])
+    const list = await getCommand('/crsi review')!(mkProseCtx(), ['--advisory'])
+    expect(list.content).toContain('暂无建议性评审记录')
+
+    const usage = await getCommand('/crsi review')!(mkProseCtx(), ['--advisory', 't'])
+    expect(usage.content).toContain('用法：/crsi review --advisory')
+
+    h.recordAdvisoryReview.mockReturnValueOnce({
+      id: 't#1',
+      targetId: 't',
+      round: 1,
+      note: 'looks ok',
+      reviewer: 'advisory',
+      at: '2026-01-01',
+    })
+    const recorded = await getCommand('/crsi review')!(mkProseCtx(), [
+      '--advisory',
+      't',
+      'looks',
+      'ok',
+    ])
+    expect(h.recordAdvisoryReview).toHaveBeenCalledWith({ targetId: 't', note: 'looks ok' })
+    expect(recorded.content).toContain('已记录建议性评审第 1 轮（t）')
+    expect(recorded.content).toContain('不进闸门')
+  })
+
+  it('批准回执展示待批准目标的 advisory 记录（只读，不参与放行）', async () => {
+    h.getPendingDecisionTarget.mockReturnValue({
+      id: 'rec-1',
+      filePath: PROSE_FILE,
+      description: 'd',
+    })
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'inconclusive', deltaMean: 0 })
+    h.loadAdvisoryReviews.mockReturnValueOnce([
+      {
+        id: 'rec-1#1',
+        targetId: 'rec-1',
+        round: 1,
+        note: '边界可接受',
+        reviewer: 'advisory',
+        at: '2026-01-01',
+      },
+    ])
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('建议性评审（advisory · 不进闸门）: 1 轮')
+    expect(result.content).toContain('边界可接受')
   })
 })

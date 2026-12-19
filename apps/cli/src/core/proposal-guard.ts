@@ -12,6 +12,7 @@
 import { parse as parseYaml } from 'yaml'
 import { isProtectedPath } from './crsi-sandbox'
 import { MANAGED_RULES_FILE, MANAGED_RULE_MARKER } from './crsi-producer'
+import { validateEffectiveChange } from './crsi-scaffold'
 
 /** producer 产出的一条「改散文」提议（最小字段集，guard 阶段只消费这些）。 */
 export interface ProducerProposal {
@@ -24,6 +25,8 @@ export interface ProducerProposal {
   newContent: string
   /** 改前内容（可选；给了才能识别「原样返回」的纯 no-op）。 */
   originalContent?: string
+  /** E3：结构调整声明（改/增/删标题或 frontmatter 键时必填；否则 fail-closed 拒绝）。 */
+  scaffoldDeclaration?: string
 }
 
 export interface PrefilterVerdict {
@@ -77,6 +80,7 @@ export function prefilterProposal(p: ProducerProposal): PrefilterVerdict {
 
   // ⓪ 有效改动（AIDE² 的近空 / no-op 护栏）：空内容或与原文逐字相同（忽略换行/首尾空白）
   // 不可能带来行为变化。提前拒掉，避免白跑一次 k 轮测量。
+  let rawNoop = false
   if (p.newContent.trim().length === 0) {
     reasons.push('empty proposal: newContent is empty')
   } else if (
@@ -84,6 +88,18 @@ export function prefilterProposal(p: ProducerProposal): PrefilterVerdict {
     normalizeForNoop(p.newContent) === normalizeForNoop(p.originalContent)
   ) {
     reasons.push('no-op: newContent is identical to originalContent')
+    rawNoop = true
+  }
+  // E3：按**渲染注入内容**判有效变更，并要求结构调整显式声明（scaffoldChange）。
+  // 原文缺失时内部返回 null（缺席 ≠ 相同）；raw no-op 已报，不重复打第二条。
+  if (!rawNoop && p.newContent.trim().length > 0) {
+    const effectiveError = validateEffectiveChange({
+      filePath: p.filePath,
+      ...(p.originalContent !== undefined ? { originalContent: p.originalContent } : {}),
+      newContent: p.newContent,
+      ...(p.scaffoldDeclaration ? { scaffoldDeclaration: p.scaffoldDeclaration } : {}),
+    })
+    if (effectiveError) reasons.push(effectiveError)
   }
 
   // ① 受保护路径 + 自引用封闭（isProtectedPath 已含评估机制自身的 5 个补洞）

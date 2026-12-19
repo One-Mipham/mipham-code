@@ -84,6 +84,11 @@ export interface CrsiProposal {
    * 对新增型设非增长约束等于永久禁掉 `/crsi propose`。
    */
   merge?: boolean
+  /**
+   * 归档分支（`--from`）：闸门拒绝决定也把 parentId 记到这个显式基点
+   * （缺席 = 按同文件上一条已合并决定解析）。
+   */
+  branchParentId?: string | null
 }
 
 // ── Pending proposal registry (两阶段闸门) ──
@@ -206,10 +211,14 @@ function recordGateDecision(
   proposalTokens?: number,
 ): void {
   let parentId: string | null | undefined
-  try {
-    parentId = resolveParentDecisionId(readDecisions(), proposal.filePath)
-  } catch {
-    parentId = undefined
+  if (proposal.branchParentId !== undefined) {
+    parentId = proposal.branchParentId
+  } else {
+    try {
+      parentId = resolveParentDecisionId(readDecisions(), proposal.filePath)
+    } catch {
+      parentId = undefined
+    }
   }
   const evalQueries = currentEvalQueries()
   const target = targetFromProposal(proposal)

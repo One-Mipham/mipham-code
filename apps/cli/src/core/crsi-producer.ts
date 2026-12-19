@@ -813,7 +813,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.13.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.14.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -886,11 +886,12 @@ function buildGenerateProsePrompt(
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',
     taskIds.length > 0
-      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "expectedFixes": ["<题 id>"], "contrastTaskIds": ["<题 id>"], "mechanismChecks": [{"taskId": "<题 id>", "metric": "basePassRate|postPassRate|delta", "op": ">=|<=|==|>|<", "value": <number>}]}'
-      : '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>"}',
+      ? '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "expectedFixes": ["<题 id>"], "contrastTaskIds": ["<题 id>"], "mechanismChecks": [{"taskId": "<题 id>", "metric": "basePassRate|postPassRate|delta", "op": ">=|<=|==|>|<", "value": <number>}], "scaffoldChange": "<字符串，可选>"}'
+      : '{"expectedDelta": <number 或 null>, "risk": "<字符串>", "generalizationPlan": "<字符串>", "scaffoldChange": "<字符串，可选>"}',
     '- expectedDelta 是预期该 skill 的任务表现提升**点数**（可正可负；无法预测写 null）。',
     '- risk 是这次改动可能在哪方面变差（一句话）。',
     `- generalizationPlan 是必写的泛化声明（只记录、不进任何判定）：(i) 留出/重复检查计划（如何确认改进不只在当前选材池上成立）；(ii) ${taskIds.length > 0 ? '预期修好的题（与 expectedFixes 一致）' : '预期改善的行为'}；(iii) 若增益只在可见/选择池出现、留出未复现就拒绝或回退的规则。`,
+    '- scaffoldChange（可选，E3）：仅当改动增/删/改名了章节标题或 frontmatter 键时填写结构调整说明；未改结构可省略。未声明的结构调整会在预筛阶段被拒绝。',
     ...(taskIds.length > 0
       ? [
           '- expectedFixes 是你预测这次改动会**修好**的题 id 列表（从上面清单里选；没把握写 []）。',
@@ -958,6 +959,8 @@ export interface ProsePrediction {
   contrastTaskIds?: string[]
   /** E4：事前机制读数预期（已按目标 skill 题清单过滤）；缺席 = 未声明。 */
   mechanismChecks?: MechanismCheck[]
+  /** E3：结构调整声明（有界文本）；缺席 = 未声明结构变化。 */
+  scaffoldChange?: string
 }
 
 /**
@@ -1047,11 +1050,14 @@ export function parseProsePrediction(raw: string): ProsePrediction {
     expectedFixes?: unknown
     contrastTaskIds?: unknown
     mechanismChecks?: unknown
+    scaffoldChange?: unknown
   }
   if (!('expectedDelta' in rec)) return { body: stripped } // 不带 ε 的 JSON 不吃
 
   const expectedEffect = typeof rec.expectedDelta === 'number' ? rec.expectedDelta : undefined
   const risk = typeof rec.risk === 'string' ? rec.risk : undefined
+  const rawScaffold = typeof rec.scaffoldChange === 'string' ? rec.scaffoldChange.trim() : ''
+  const scaffoldChange = rawScaffold ? rawScaffold.slice(0, 400) : undefined
   const rawPlan =
     typeof rec.generalizationPlan === 'string'
       ? boundGeneralizationPlan(rec.generalizationPlan)
@@ -1080,6 +1086,7 @@ export function parseProsePrediction(raw: string): ProsePrediction {
     ...(expectedFixes !== undefined ? { expectedFixes } : {}),
     ...(contrastTaskIds !== undefined ? { contrastTaskIds } : {}),
     ...(mechanismChecks !== undefined ? { mechanismChecks } : {}),
+    ...(scaffoldChange !== undefined ? { scaffoldChange } : {}),
   }
 }
 
@@ -1107,6 +1114,7 @@ async function generateProseContentResult(
     if (parsed.generalizationPlan !== undefined) {
       answer.generalizationPlan = parsed.generalizationPlan
     }
+    if (parsed.scaffoldChange !== undefined) answer.scaffoldChange = parsed.scaffoldChange
     return wrap(answer)
   }
   // fail-closed：只认目标 skill 真的有的题 id，编造的丢弃。
@@ -1123,6 +1131,7 @@ async function generateProseContentResult(
     ...(parsed.generalizationPlan !== undefined
       ? { generalizationPlan: parsed.generalizationPlan }
       : {}),
+    ...(parsed.scaffoldChange !== undefined ? { scaffoldChange: parsed.scaffoldChange } : {}),
     ...(parsed.expectedFixes !== undefined
       ? { expectedFixes: parsed.expectedFixes.filter((id) => allowed.has(id)) }
       : {}),
@@ -1171,6 +1180,8 @@ export interface ProseProposalResult {
   contrastTaskIds?: string[]
   /** E4：事前机制读数预期（已按目标 skill 的题清单过滤）。 */
   mechanismChecks?: MechanismCheck[]
+  /** E3：结构调整声明（有界文本）；缺席 = 未声明。 */
+  scaffoldChange?: string
   /**
    * 提案侧生成成本（S1-4）：选目标 + 生成的 token 合计。
    * 缺席 = 某次 LLM 调用未报 usage（部分和会低估 ⇒ 宁缺不假）。
@@ -1242,6 +1253,9 @@ export async function produceProseProposal(
       : {}),
     ...(prediction.mechanismChecks !== undefined
       ? { mechanismChecks: prediction.mechanismChecks }
+      : {}),
+    ...(prediction.scaffoldChange !== undefined
+      ? { scaffoldChange: prediction.scaffoldChange }
       : {}),
     ...(proposalTokens !== undefined ? { proposalTokens } : {}),
   }

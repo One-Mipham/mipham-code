@@ -174,6 +174,19 @@ import {
   renderGeneralizationReport,
 } from '../core/crsi-generalization'
 import { prefilterProposal } from '../core/proposal-guard'
+import { resolveBranchBase } from '../core/crsi-branch'
+import {
+  countUnfrozenPromptRecords,
+  freezePromptSamples,
+  loadFrozenPromptSamples,
+  renderPromptEvalReport,
+} from '../core/crsi-prompt-eval'
+import {
+  formatAdvisorySummaryLine,
+  loadAdvisoryReviews,
+  recordAdvisoryReview,
+  renderAdvisoryReport,
+} from '../core/crsi-advisory'
 import { integrateProposals, formatIntegrationSummary } from '../core/proposal-integration'
 import {
   runEval,
@@ -1777,6 +1790,18 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     renderPrescriptiveLoadReport(readPrescriptiveLoadAudit(), summarizeTierOutcomes(records)),
   )
 
+  // ── producer 提示词离线评估（A6 / InBand 式，只读 · 冻结样本 · 确定性评分） ──
+  const frozenPromptSamples = loadFrozenPromptSamples()
+  lines.push(
+    '',
+    renderPromptEvalReport(frozenPromptSamples, {
+      unfrozenCount: countUnfrozenPromptRecords(records, frozenPromptSamples),
+    }),
+  )
+
+  // ── 建议性评审轮次（N5，advisory · 非闸门 · 只读） ──
+  lines.push('', renderAdvisoryReport(loadAdvisoryReviews()))
+
   return { content: lines.join('\n') }
 }
 
@@ -2067,12 +2092,17 @@ async function measureModification(
     origin: CrsiProposalOrigin
     /** 提案侧生成 token（S1-4）；模板/手工路径记 0，未报 usage 缺席。 */
     proposalTokens?: number
+    /** 归档分支（DGM 非贪心）：显式父节点覆盖（--from 用）；缺席 = 按同文件上一条已合并决定。 */
+    lineageParentId?: string | null
   },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
   // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）。
   const lineage = {
-    parentId: resolveParentDecisionId(readDecisions(), params.filePath),
+    parentId:
+      params.lineageParentId !== undefined
+        ? params.lineageParentId
+        : resolveParentDecisionId(readDecisions(), params.filePath),
     baseContentHash: contentHash(params.originalContent),
     candidateContentHash: contentHash(params.newContent),
   }
@@ -2323,6 +2353,16 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       measurement?.freshConfirmation !== undefined
         ? formatFreshConfirmationLine(measurement.freshConfirmation)
         : null
+    // N5 建议性评审：advisory 只展示、绝不进放行判断；目标 id 与决定目标一致。
+    let advisoryLine: string | null = null
+    const advisoryTarget = getPendingDecisionTarget()
+    if (advisoryTarget) {
+      try {
+        advisoryLine = formatAdvisorySummaryLine(loadAdvisoryReviews(), advisoryTarget.id)
+      } catch {
+        advisoryLine = null
+      }
+    }
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
@@ -2356,6 +2396,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (proposalChecksLine ? `\n${proposalChecksLine}` : '') +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
+        (advisoryLine ? `\n${advisoryLine}` : '') +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
     }
   }
@@ -2462,11 +2503,104 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     }
   }
 
+  if (args[0] === '--from') {
+    if (hasPending()) {
+      return { content: '⚠️ 已有待批准的修改。先 /crsi modify --approve 或 --reject。' }
+    }
+    const ref = (args[1] ?? '').trim()
+    const rest = args.slice(2)
+    if (!ref || rest.length < 3) {
+      return {
+        content:
+          'Usage: /crsi modify --from <decisionId|commit> <description> <filePath> <newContent>\n' +
+          '- 从归档版本（已合并决定或 commit）分叉：测量基线=归档内容，lineage.parentId=该分支基点\n' +
+          '- newContent 用 \\n 表示换行（按归档版本改好后的完整文件内容）',
+      }
+    }
+    const description = rest[0]!
+    const filePath = rest[1]!
+    const newContent = rest.slice(2).join(' ').replace(/\\n/g, '\n')
+    let root = process.cwd()
+    try {
+      root = execSync('git rev-parse --show-toplevel', {
+        timeout: 5000,
+        encoding: 'utf-8',
+      }).trim()
+    } catch {
+      // 非 git 目录 → 回退 cwd
+    }
+    const { execFileSync } = await import('node:child_process')
+    const showFile = (commit: string, p: string): string | null => {
+      try {
+        return execFileSync('git', ['-C', root, 'show', `${commit}:${p}`], {
+          encoding: 'utf-8',
+          timeout: 5000,
+        })
+      } catch {
+        return null
+      }
+    }
+    const base = resolveBranchBase(ref, filePath, readDecisions(), showFile)
+    if (!base.ok) {
+      return { content: `❌ 无法从归档分支：${base.error}` }
+    }
+    // 沙箱在 HEAD 的 worktree 上应用：originalContent 必须对应当前 HEAD 的文件（若存在）。
+    let headContent = ''
+    try {
+      const { readFileSync } = await import('node:fs')
+      const { join } = await import('node:path')
+      headContent = readFileSync(join(process.cwd(), filePath), 'utf-8')
+    } catch {
+      headContent = ''
+    }
+    const result = await runCrsiModification(
+      {
+        description,
+        filePath,
+        newContent,
+        originalContent: headContent,
+        blastRadius: [filePath],
+        branchParentId: base.parentId,
+      },
+      undefined,
+      { origin: 'manual', proposalTokens: 0 },
+    )
+    if (!result.applied || result.phase === 'failed') {
+      return { content: `❌ 修改未通过（phase: ${result.phase}）。\n${result.error ?? ''}` }
+    }
+    // 测量与谱系基线都取归档版本内容（而不是当前 HEAD）——这才是「从该版本分支」。
+    const improvementLine = await measureModification(ctx, {
+      description,
+      filePath,
+      originalContent: base.content,
+      newContent,
+      origin: 'manual',
+      proposalTokens: 0,
+      lineageParentId: base.parentId,
+      ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
+    })
+    const branchNote =
+      `🌿 分支基点: ${ref} → commit ${base.commit}（parentId ${base.parentId}）；` +
+      '测量基线=归档版本内容，diff 相对当前 HEAD。'
+    const prescriptionLine = formatPrescriptionDeltaHeuristic(base.content, newContent)
+    return {
+      content:
+        `✅ 测试通过。审阅下方 diff：\n` +
+        `${branchNote}\n` +
+        renderGateNote(result) +
+        `\n${result.diff}\n` +
+        improvementLine +
+        (prescriptionLine ? `\n${prescriptionLine}` : '') +
+        '\n/crsi modify --approve  合并\n/crsi modify --reject   丢弃',
+    }
+  }
+
   if (args.length < 3) {
     return {
       content:
         'Usage: /crsi modify <description> <filePath> <newContent>\n' +
         '       /crsi modify --integrate [--drop-conflicts] <description> <filePath> <proposal1> <proposal2> [...]\n' +
+        '       /crsi modify --from <decisionId|commit> <description> <filePath> <newContent>\n' +
         '       /crsi modify --fresh  对正向 inconclusive 初始测量做一次性新鲜确认（只读）\n' +
         '- description 单 token（不含空格）\n' +
         '- newContent 用 \\n 表示换行\n' +
@@ -2932,6 +3066,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       kind: 'skill',
       newContent: proposal.newContent,
       originalContent: proposal.originalContent,
+      ...(proposal.scaffoldChange ? { scaffoldDeclaration: proposal.scaffoldChange } : {}),
     })
     if (!verdict.pass) {
       return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
@@ -3400,6 +3535,17 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
 }
 
 const crsiEvalCmd: CommandHandler = async (ctx, args) => {
+  if (args.includes('--freeze-prose-samples')) {
+    const records = readImprovements()
+    const frozen = freezePromptSamples(records)
+    const samples = loadFrozenPromptSamples()
+    const unfrozenCount = countUnfrozenPromptRecords(records, samples)
+    return {
+      content:
+        `🧊 冻结 prose 提示词样本：新增 ${frozen.added} 条，共 ${frozen.total} 条（同 id 只冻结一次，已冻结样本不变）。\n` +
+        renderPromptEvalReport(samples, { unfrozenCount }),
+    }
+  }
   const rewardIdx = args.indexOf('--reward')
   const rewardName = rewardIdx >= 0 ? args[rewardIdx + 1] : undefined
 
@@ -3975,6 +4121,30 @@ const crsiProseClearCmd: CommandHandler = () => {
  * 快照是首见时间的唯一来源，同时把「人删掉的教训」记进撤回台账（与 propose 同路径）。
  */
 const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
+  // N5 建议性评审轮次（advisory · 非闸门）：优先处理，不依赖 lessons 文件。
+  const advisoryIdx = args.indexOf('--advisory')
+  if (advisoryIdx >= 0) {
+    const rest = args.slice(advisoryIdx + 1)
+    if (rest.length === 0) {
+      return { content: renderAdvisoryReport(loadAdvisoryReviews()) }
+    }
+    const targetId = rest[0]!
+    const note = rest.slice(1).join(' ').trim()
+    if (!note) {
+      return {
+        content:
+          '用法：/crsi review --advisory <targetId> <note...>\n' +
+          '      /crsi review --advisory（无参数列出全部建议性评审轮次）',
+      }
+    }
+    const rec = recordAdvisoryReview({ targetId, note })
+    if (!rec) return { content: '❌ 记录失败：targetId 与 note 不能为空。' }
+    return {
+      content:
+        `✅ 已记录建议性评审第 ${rec.round} 轮（${rec.targetId}）——advisory，不进闸门。\n\n` +
+        renderAdvisoryReport(loadAdvisoryReviews()),
+    }
+  }
   const { readFileSync } = await import('node:fs')
   const lessonsPath = findLessonsFile(process.cwd())
   const lessons = lessonsPath ? readFileSync(lessonsPath, 'utf-8') : ''
@@ -10264,14 +10434,17 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi direction': 'List / end CRSI direction ledger entries (EvalOpt direction continuation)',
   '/crsi health': 'CRSI + SIS unified health dashboard with scoring',
   '/crsi inventory': 'Live capability self-report — CRSI/SIS/constitution state',
-  '/crsi modify': 'Run a code self-modification through the sandbox (worktree → tests → approve)',
+  '/crsi modify':
+    'Run a code self-modification through the sandbox (worktree → tests → approve); --from <decisionId|commit> 从归档版本分支',
   '/crsi propose':
     '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
-  '/crsi eval': 'Run the ground-truth CRSI eval harness and record the score',
+  '/crsi eval':
+    'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',
   '/crsi bench':
     'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，--ood 出跨任务族探针，均需 --skill）',
-  '/crsi review': '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时',
+  '/crsi review':
+    '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时；--advisory <targetId> <note...> 记录建议性评审轮次（advisory、非闸门）',
   '/crsi handoff':
     'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',

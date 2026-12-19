@@ -19,6 +19,7 @@
  * 不是「合并」—— 后者是 CRSI 的受约束自改进边界，不在这里让渡。
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, parse as parsePath } from 'node:path'
 import {
@@ -240,10 +241,113 @@ export function appendSignals(signals: CrsiSignal[], path = signalInboxPath()): 
 }
 
 /**
+ * E7 分歧/熵感知的信号优先级 + 20% 哈希随机锚（只读排序，不改门槛）。
+ *
+ * 排序是确定性启发式（不是统计结论）：
+ *   - 严重度（逐字 critical > warning > 其余）；
+ *   - 复现次数（log2(1+occurrences)）；
+ *   - 独立事故熵 `log2(distinctTasks)`（缺席 = 未测得，不贡献熵分，不补成高熵）；
+ *   - 证据分歧度（去重证据行数，最多 +2）。
+ * 20% 选择槽位留给「哈希锚」：`sha256(category::title)` 前 8 hex mod 5 === 0，
+ * 按哈希序确定性挑选 —— 低优先级信号也有机会被排进来，且同一批输入每次结果相同。
+ */
+export const HASH_ANCHOR_DENOMINATOR = 5
+
+export function signalPriorityHash(signal: CrsiSignal): string {
+  return createHash('sha256').update(signalKey(signal)).digest('hex')
+}
+
+export function isHashAnchor(signal: CrsiSignal): boolean {
+  return parseInt(signalPriorityHash(signal).slice(0, 8), 16) % HASH_ANCHOR_DENOMINATOR === 0
+}
+
+/** 独立事故熵（bits）：distinctTasks 缺席 ⇒ null（未测得，不是 0）。 */
+export function signalSpreadEntropy(signal: CrsiSignal): number | null {
+  if (signal.distinctTasks === undefined) return null
+  const n = new Set(signal.distinctTasks.map((t) => t.trim()).filter(Boolean)).size
+  return n > 0 ? Math.log2(n) : 0
+}
+
+export function signalPriorityScore(signal: CrsiSignal): number {
+  const severityWeight = isDeclaredCritical(signal) ? 3 : signal.severity === 'warning' ? 2 : 1
+  const occurrenceWeight = Math.log2(1 + signalOccurrences(signal))
+  const entropy = signalSpreadEntropy(signal) ?? 0
+  const evidenceLines = dedupeStrings(signal.evidence.map((e) => e.trim()).filter(Boolean)).length
+  const evidenceWeight = Math.min(2, evidenceLines * 0.5)
+  return severityWeight * 3 + occurrenceWeight + entropy + evidenceWeight
+}
+
+export interface RankedSignal {
+  signal: CrsiSignal
+  score: number
+  anchor: boolean
+  entropyBits: number | null
+}
+
+/**
+ * 取前 `max` 条并按优先级排序：先按分数取 `max − floor(selected×20%)` 条，
+ * 再按哈希序补入最多 `floor(selected×20%)` 条哈希锚（未被选过的），最后不足则按分数补满。
+ */
+export function rankPendingSignals(
+  signals: CrsiSignal[],
+  max: number = MAX_PENDING_LESSONS,
+): RankedSignal[] {
+  const candidates = signals.map((signal) => ({
+    signal,
+    score: signalPriorityScore(signal),
+    anchor: isHashAnchor(signal),
+    entropyBits: signalSpreadEntropy(signal),
+    hash: signalPriorityHash(signal),
+  }))
+  const compare = (a: (typeof candidates)[number], b: (typeof candidates)[number]): number =>
+    b.score - a.score ||
+    a.signal.category.localeCompare(b.signal.category) ||
+    a.signal.title.localeCompare(b.signal.title)
+
+  candidates.sort(compare)
+  const selectedCount = Math.min(Math.max(0, max), candidates.length)
+  if (selectedCount === 0) return []
+  const anchorSlots = Math.floor(selectedCount * 0.2)
+  const baseSlots = selectedCount - anchorSlots
+  const picked: typeof candidates = []
+  const pickedKeys = new Set<string>()
+  for (const c of candidates) {
+    if (picked.length >= baseSlots) break
+    picked.push(c)
+    pickedKeys.add(signalKey(c.signal))
+  }
+  if (anchorSlots > 0) {
+    const anchorPool = candidates
+      .filter((c) => c.anchor && !pickedKeys.has(signalKey(c.signal)))
+      .sort((a, b) => a.hash.localeCompare(b.hash))
+    for (const c of anchorPool) {
+      if (picked.length >= selectedCount) break
+      picked.push(c)
+      pickedKeys.add(signalKey(c.signal))
+    }
+  }
+  for (const c of candidates) {
+    if (picked.length >= selectedCount) break
+    const key = signalKey(c.signal)
+    if (pickedKeys.has(key)) continue
+    picked.push(c)
+    pickedKeys.add(key)
+  }
+  picked.sort(compare)
+  return picked.map(({ signal, score, anchor, entropyBits }) => ({
+    signal,
+    score,
+    anchor,
+    entropyBits,
+  }))
+}
+
+/**
  * 把收件箱渲染成教训 markdown（派生视图）。
  *
  * `mergedLessons` 是 `crsi-lessons.md` 的现状：标题已在里面的信号不再出现。
  * 只有达到 `minOccurrences`（默认 2）的信号才渲染 —— 单次观测留在收件箱等复现。
+ * 达到门槛的信号按 E7 分歧/熵感知优先级排序（含 20% 哈希锚，只读排序，不改门槛）。
  * 返回空串表示「没有该产出的东西」—— 不是一段空壳。
  */
 export function pendingLessonsMarkdown(
@@ -254,7 +358,7 @@ export function pendingLessonsMarkdown(
 ): string {
   const minOccurrences = opts.minOccurrences ?? MIN_SIGNAL_OCCURRENCES
   const seen = new Set<string>()
-  const blocks: string[] = []
+  const eligible: CrsiSignal[] = []
   for (const signal of signals) {
     if (!meetsSignalThreshold(signal, minOccurrences)) continue
     // 证据门槛：没有一条可引用的证据，就不是「学到的教训」。待并入路径与
@@ -265,16 +369,16 @@ export function pendingLessonsMarkdown(
     const heading = lessonHeading(signal)
     if (mergedLessons.includes(heading) || seen.has(heading)) continue
     seen.add(heading)
-    blocks.push(
-      buildLessonContent(
-        signal,
-        timestamp,
-        normalizeLessonSeverity(signal.severity),
-        'CRSI inbox (auto-collected)',
-      ),
-    )
-    if (blocks.length >= MAX_PENDING_LESSONS) break
+    eligible.push(signal)
   }
+  const blocks = rankPendingSignals(eligible, MAX_PENDING_LESSONS).map(({ signal }) =>
+    buildLessonContent(
+      signal,
+      timestamp,
+      normalizeLessonSeverity(signal.severity),
+      'CRSI inbox (auto-collected)',
+    ),
+  )
   return blocks.join('\n')
 }
 
@@ -420,6 +524,9 @@ export function renderInboxReport(signals: CrsiSignal[]): string {
     lines.push(
       '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',
     )
+    lines.push(
+      '排序（只读）：--pending 按分歧/熵感知优先级排序，并保留 20% 哈希随机锚（门槛不变）。',
+    )
     return lines.join('\n')
   }
   const ready = readySignals(signals).length
@@ -445,5 +552,6 @@ export function renderInboxReport(signals: CrsiSignal[]): string {
   lines.push(
     '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',
   )
+  lines.push('排序（只读）：--pending 按分歧/熵感知优先级排序，并保留 20% 哈希随机锚（门槛不变）。')
   return lines.join('\n')
 }

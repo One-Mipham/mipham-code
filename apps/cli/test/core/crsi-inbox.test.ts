@@ -20,6 +20,10 @@ import {
   MAX_INBOX_STATS_ROWS,
   signalIncidentKeys,
   renderInboxReport,
+  isHashAnchor,
+  rankPendingSignals,
+  signalPriorityScore,
+  signalSpreadEntropy,
 } from '../../src/core/crsi-inbox'
 import type { CrsiSignal } from '../../src/core/crsi-producer'
 import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
@@ -562,5 +566,106 @@ describe('renderInboxReport（/crsi stats 只读段）', () => {
     expect(out).toContain('distinctTasks 4（k1, k2, k3 …）')
     expect(out).toContain(`另有 2 条信号未列出`)
     expect(out.match(/^- \[/gm)).toHaveLength(MAX_INBOX_STATS_ROWS)
+  })
+})
+
+describe('E7 分歧/熵感知的信号优先级（--pending 排序 + 20% 哈希锚；只读排序、门槛不变）', () => {
+  it('独立事故熵：distinctTasks 缺席 = null（未测得），1 个 = 0，4 个 = 2 bits', () => {
+    expect(signalSpreadEntropy(signal('timeout', 'A', 'warning', 2))).toBeNull()
+    expect(
+      signalSpreadEntropy({ ...signal('timeout', 'A', 'warning', 2), distinctTasks: [] }),
+    ).toBe(0)
+    expect(
+      signalSpreadEntropy({ ...signal('timeout', 'A', 'warning', 2), distinctTasks: ['t1'] }),
+    ).toBe(0)
+    expect(
+      signalSpreadEntropy({
+        ...signal('timeout', 'A', 'warning', 2),
+        distinctTasks: ['t1', 't2', 't3', 't4'],
+      }),
+    ).toBe(2)
+  })
+
+  it('优先级分数：严重度、复现次数、事故熵、证据分歧度都参与；缺席熵不冒充高熵', () => {
+    const base = signal('timeout', 'A', 'warning', 2)
+    const critical = { ...base, severity: 'critical' }
+    const moreOccurrences = { ...base, occurrences: 8 }
+    const spread = { ...base, distinctTasks: ['t1', 't2', 't3', 't4'] }
+    const moreEvidence = { ...base, evidence: ['e1', 'e2', 'e3'] }
+    expect(signalPriorityScore(critical)).toBeGreaterThan(signalPriorityScore(base))
+    expect(signalPriorityScore(moreOccurrences)).toBeGreaterThan(signalPriorityScore(base))
+    expect(signalPriorityScore(spread)).toBeGreaterThan(signalPriorityScore(base))
+    expect(signalPriorityScore(moreEvidence)).toBeGreaterThan(signalPriorityScore(base))
+    // 缺席 distinctTasks 不加熵分（不当作 0 已测得，也不当作高熵）
+    expect(signalPriorityScore({ ...base, distinctTasks: ['t1'] })).toBe(signalPriorityScore(base))
+  })
+
+  it('pendingLessonsMarkdown 按优先级排序（不是入箱顺序），门槛不变', () => {
+    const low = signal('search', 'low', 'warning', 2)
+    const high = { ...signal('timeout', 'high', 'critical', 5), evidence: ['e1', 'e2', 'e3'] }
+    const single = signal('tool-params', 'single', 'warning', 1)
+    const md = pendingLessonsMarkdown([low, single, high], '', 'ts')
+    expect(md.indexOf('## timeout: high')).toBeLessThan(md.indexOf('## search: low'))
+    expect(md).not.toContain('## tool-params: single')
+  })
+
+  it('hash 锚 ~20% 且确定性：同名同键结果稳定', () => {
+    const signals = Array.from({ length: 200 }, (_, i) =>
+      signal('timeout', `H${String(i).padStart(3, '0')}`, 'warning', 2),
+    )
+    const anchors = signals.filter(isHashAnchor)
+    expect(anchors.length).toBeGreaterThan(20)
+    expect(anchors.length).toBeLessThan(70)
+    // 确定性：重复调用结果逐项相同
+    expect(signals.map(isHashAnchor)).toEqual(signals.map(isHashAnchor))
+  })
+
+  it('rankPendingSignals 保留 20% 哈希锚槽位（低分锚也能进前 max 条），输出仍按分数排序', () => {
+    // 构造 15 个非锚高分信号 + 5 个锚低分信号（哈希由 category::title 决定，测试里确定性挑选）
+    const nonAnchors: Array<{ s: CrsiSignal; seed: number }> = []
+    const anchors: Array<{ s: CrsiSignal; seed: number }> = []
+    let seed = 0
+    while (nonAnchors.length < 15 || anchors.length < 5) {
+      const s = signal('e7', `K${seed}`, 'warning', 1)
+      if (isHashAnchor(s)) {
+        if (anchors.length < 5) anchors.push({ s, seed })
+      } else if (nonAnchors.length < 15) {
+        nonAnchors.push({ s, seed })
+      }
+      seed++
+    }
+    const candidates: CrsiSignal[] = [
+      ...nonAnchors.map(({ s, seed: n }) => ({
+        ...s,
+        occurrences: 20 + n,
+        evidence: ['e1', 'e2', 'e3'],
+      })),
+      ...anchors.map(({ s }) => ({ ...s, occurrences: 2 })),
+    ]
+    const ranked = rankPendingSignals(candidates, 10)
+    expect(ranked).toHaveLength(10)
+    const chosenAnchor = ranked.filter((r) => r.anchor)
+    expect(chosenAnchor).toHaveLength(2)
+    // 选中的 2 个锚来自低分锚，而 8 个非锚来自高分池
+    expect(ranked.filter((r) => !r.anchor)).toHaveLength(8)
+    expect(ranked.every((r, i) => i === 0 || ranked[i - 1]!.score >= r.score)).toBe(true)
+    // 锚标识可复核
+    for (const r of ranked) expect(r.anchor).toBe(isHashAnchor(r.signal))
+  })
+
+  it('小列表（<5）不占锚槽位；max 小于列表时仍按分数截断', () => {
+    const a = signal('timeout', 'A', 'critical', 2)
+    const b = signal('search', 'B', 'warning', 2)
+    const ranked = rankPendingSignals([b, a], 2)
+    expect(ranked.map((r) => r.signal.title)).toEqual(['A', 'B'])
+    const rankedOne = rankPendingSignals([b, a], 1)
+    expect(rankedOne.map((r) => r.signal.title)).toEqual(['A'])
+  })
+
+  it('/crsi stats 收件箱段说明排序只读且门槛不变', () => {
+    const out = renderInboxReport([signal('timeout', 'A', 'warning', 2)])
+    expect(out).toContain('排序（只读）')
+    expect(out).toContain('20% 哈希随机锚')
+    expect(out).toContain('门槛不变')
   })
 })

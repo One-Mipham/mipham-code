@@ -178,3 +178,56 @@ describe('prefilterProposal — 近空 / no-op 护栏（AIDE²）', () => {
     expect(prefilterProposal(skillProposal()).pass).toBe(true)
   })
 })
+
+describe('prefilterProposal — E3 渲染注入内容校验与 scaffold 声明', () => {
+  it('只改 frontmatter 非注入字段（version）⇒ rendered no-op 拒绝', () => {
+    const v = prefilterProposal(
+      skillProposal({
+        newContent: VALID_SKILL.replace('version: 1.0.0', 'version: 9.9.9'),
+        originalContent: VALID_SKILL,
+      }),
+    )
+    expect(v.pass).toBe(false)
+    expect(v.reasons.join(' ')).toContain('no-op (rendered)')
+  })
+
+  it('只改渲染中会被 sanitizer 归一化的写法 ⇒ rendered no-op 拒绝', () => {
+    const original = '---\nname: foo\ndescription: does foo\n---\nsee @foo.md\n'
+    const v = prefilterProposal(
+      skillProposal({
+        newContent: '---\nname: foo\ndescription: does foo\n---\nsee @ foo.md\n',
+        originalContent: original,
+      }),
+    )
+    expect(v.pass).toBe(false)
+    expect(v.reasons.join(' ')).toContain('no-op (rendered)')
+  })
+
+  it('未声明的结构调整（新增/改名标题、frontmatter 键）⇒ 拒绝；声明后放行', () => {
+    const restructured = VALID_SKILL.replace('# Foo', '# Foo\n\n## New Section')
+    const withoutDecl = prefilterProposal(
+      skillProposal({ newContent: restructured, originalContent: VALID_SKILL }),
+    )
+    expect(withoutDecl.pass).toBe(false)
+    expect(withoutDecl.reasons.join(' ')).toContain('undeclared scaffold change')
+
+    const withDecl = prefilterProposal(
+      skillProposal({
+        newContent: restructured,
+        originalContent: VALID_SKILL,
+        scaffoldDeclaration: '新增 New Section 小节',
+      }),
+    )
+    expect(withDecl.pass).toBe(true)
+  })
+
+  it('同一结构下的正文改动不被 scaffold 闸拦', () => {
+    const v = prefilterProposal(
+      skillProposal({
+        newContent: VALID_SKILL.replace('body', 'body\n\nmore detail'),
+        originalContent: VALID_SKILL,
+      }),
+    )
+    expect(v.pass).toBe(true)
+  })
+})

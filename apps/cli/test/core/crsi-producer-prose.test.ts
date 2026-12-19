@@ -385,7 +385,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.13.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.14.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -849,7 +849,7 @@ describe('E4 提案声明（contrastTaskIds / mechanismChecks）', () => {
 describe('S1-7 泛化声明（generalizationPlan）', () => {
   const CONTEXT = { simBlock: '', taskIds: ['perf-a'] }
 
-  it('提示词 v1.13.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
+  it('提示词 v1.14.0 要求必写泛化声明（留出/重复检查 + 预期修好 + 仅可见增益拒绝规则）', async () => {
     const seen: string[] = []
     await generateProseContent(
       SIGNAL,
@@ -859,7 +859,7 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.13.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.14.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')
@@ -1007,5 +1007,42 @@ describe('A5 同伴记忆块：非空才注入提示词', () => {
       EMPTY_TARGET,
     )
     expect(seen[0]).not.toContain('同伴记忆')
+  })
+})
+
+describe('E3 scaffoldChange 声明（prompt v1.14.0）', () => {
+  it('提示词要求可选的 scaffoldChange 声明', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).toContain('scaffoldChange')
+    expect(seen[0]).toContain('预筛阶段被拒绝')
+    expect(seen[0]).toContain('未声明的结构调整')
+  })
+
+  it('解析：接受字符串并 trim/截断；空串/非字符串/缺失 ⇒ 不写键', () => {
+    const r = parseProsePrediction(
+      '{"expectedDelta": 5, "scaffoldChange": "  把 Steps 改名为 Procedure  "}\n# Body\n',
+    )
+    expect(r.scaffoldChange).toBe('把 Steps 改名为 Procedure')
+    const long = parseProsePrediction(
+      `{"expectedDelta": 5, "scaffoldChange": "${'x'.repeat(500)}"}\n# Body\n`,
+    )
+    expect(long.scaffoldChange).toHaveLength(400)
+    expect(
+      'scaffoldChange' in
+        parseProsePrediction('{"expectedDelta": 5, "scaffoldChange": "  "}\n# Body\n'),
+    ).toBe(false)
+    expect(
+      'scaffoldChange' in
+        parseProsePrediction('{"expectedDelta": 5, "scaffoldChange": 7}\n# Body\n'),
+    ).toBe(false)
+    expect('scaffoldChange' in parseProsePrediction('{"expectedDelta": 5}\n# Body\n')).toBe(false)
   })
 })
