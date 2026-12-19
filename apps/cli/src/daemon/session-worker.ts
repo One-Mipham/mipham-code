@@ -82,6 +82,8 @@ export class SessionWorker {
    * first rather than piling up.
    */
   private pendingWakePrompt: string | null = null
+  /** Durable cron prompts routed here while a turn is in flight — FIFO. */
+  private pendingCronPrompts: string[] = []
 
   constructor(engine: QueryEngine, db: DaemonDatabase, session: DaemonSession) {
     this.engine = engine
@@ -112,25 +114,43 @@ export class SessionWorker {
   }
 
   /**
-   * Run the next pending wakeup if the worker is idle.
+   * Hand a due durable cron prompt to this worker. Queued FIFO so every due
+   * occurrence runs even if one arrives while a turn is in flight.
+   */
+  requestCron(prompt: string): void {
+    this.pendingCronPrompts.push(prompt)
+    this.pumpWakeups()
+  }
+
+  /**
+   * Run the next pending wakeup / cron prompt if the worker is idle.
    *
-   * Two sources, one at a time: a prompt handed straight to the worker
-   * (`requestWake`, used after an engine was evicted) or one the engine queued
-   * (`ScheduleWakeup` while this engine is live). A running turn returns early —
-   * `processPrompt` calls this again when it finishes.
+   * Four sources, drained one at a time: a wakeup handed straight to the worker
+   * (`requestWake`, used after an engine was evicted), a wakeup the engine queued
+   * (`ScheduleWakeup`), a durable cron prompt routed to this worker (`requestCron`),
+   * or one the engine queued itself. Only the selected source is dequeued — pulling
+   * both up front would drop whichever queue lost the race. A running turn returns
+   * early; `processPrompt` calls this again when it finishes.
    */
   private pumpWakeups(): void {
     if (this.processing) return
     const engine = this.engine as QueryEngine & {
       hasPendingWakeup?: () => boolean
       dequeueWakeup?: () => { prompt: string } | null
+      hasPendingCron?: () => boolean
+      dequeueCronPrompt?: () => string | null
     }
-    const queued =
-      typeof engine.hasPendingWakeup === 'function' && engine.hasPendingWakeup()
-        ? (engine.dequeueWakeup?.() ?? null)
-        : null
-    const prompt = this.pendingWakePrompt ?? queued?.prompt ?? null
-    this.pendingWakePrompt = null
+    let prompt: string | null = null
+    if (this.pendingWakePrompt !== null) {
+      prompt = this.pendingWakePrompt
+      this.pendingWakePrompt = null
+    } else if (typeof engine.hasPendingWakeup === 'function' && engine.hasPendingWakeup()) {
+      prompt = engine.dequeueWakeup?.()?.prompt ?? null
+    } else if (this.pendingCronPrompts.length > 0) {
+      prompt = this.pendingCronPrompts.shift() ?? null
+    } else if (typeof engine.hasPendingCron === 'function' && engine.hasPendingCron()) {
+      prompt = engine.dequeueCronPrompt?.() ?? null
+    }
     if (prompt === null) return
 
     void this.processPrompt(prompt).catch((err: unknown) => {
@@ -207,7 +227,17 @@ export class SessionWorker {
     let truncated = false
 
     try {
-      for await (const chunk of this.engine.process(prompt, signal)) {
+      // Goal mode is a property of the session: when a goal is active, route the
+      // turn through the same execute→verify loop the interactive CLI uses.
+      const goalEngine = this.engine as QueryEngine & {
+        getGoalState?: () => { goal?: string }
+        processWithGoal?: (input: string, signal?: AbortSignal) => AsyncGenerator<StreamChunk>
+      }
+      const stream =
+        goalEngine.getGoalState?.().goal && goalEngine.processWithGoal
+          ? goalEngine.processWithGoal(prompt, signal)
+          : this.engine.process(prompt, signal)
+      for await (const chunk of stream) {
         // Check for abort between chunks
         if (signal.aborted) {
           stopReason = 'interrupted'

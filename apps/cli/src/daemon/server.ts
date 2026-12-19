@@ -47,6 +47,9 @@ import {
   registerWakeupHandler,
   unregisterWakeupHandler,
 } from '../tools/scheduling/schedule-wakeup'
+import { withTimeout, SESSION_END_HOOK_TIMEOUT_MS } from '../core/session-exit'
+import { startCronPoller } from '../core/cron-poller'
+import type { CronJob } from '../tools/scheduling/cron'
 
 interface ServerConfig {
   db: DaemonDatabase
@@ -181,8 +184,17 @@ export function resolveContextWindow(
  * meant a due wakeup went to an engine nothing else could reach.
  */
 export function releaseSessionEngine(sessionId: string, engines: Map<string, unknown>): void {
+  const engine = engines.get(sessionId)
   engines.delete(sessionId)
   unregisterWakeupHandler(sessionId)
+  try {
+    const autoMemory = (
+      engine as { getAutoMemory?: () => { finalizeSession?: () => void } } | undefined
+    )?.getAutoMemory?.()
+    autoMemory?.finalizeSession?.()
+  } catch {
+    // Best-effort closeout — releasing the engine must not throw.
+  }
 }
 
 /**
@@ -364,7 +376,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
       skillsReminder: daemonConfig.skills?.reminder,
       harnessProfiles: daemonConfig.harness?.profiles,
       completionEvidence: daemonConfig.harness?.completionEvidence,
+      crsiConfig: daemonConfig.crsi,
+      mcpServers: daemonConfig.skills?.mcpServers,
     })
+    const activeGoal = goalManager.getGoals(sessionId).find((g) => g.status === 'active')
+    if (activeGoal) engine.setGoal(activeGoal.description)
 
     // 审计日志必须在上面那次 DB 回灌**之后**挂 —— 它只记本进程窗口内发生的事，
     // 镜像历史会在引擎重建时重复追加（WorkerPool 会驱逐空闲 worker）。
@@ -413,11 +429,26 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // makes a due schedule able to bring its own worker up.
   scheduleManager.setWorkerSpawner((sessionId) => getOrCreateWorker(sessionId))
 
+  // Durable CronCreate jobs are owned per session (`job.sessionId`). Route them
+  // to that session's worker (spawning it if needed); jobs with no session id
+  // (created by an interactive CLI) are left for their CLI poller.
+  const routeDaemonCron = (prompt: string, job: CronJob): boolean => {
+    if (!job.sessionId) return false
+    const session = db.getSession(job.sessionId)
+    if (!session || session.status === 'closed') return false
+    const worker = pool.getWorker(job.sessionId) ?? getOrCreateWorker(job.sessionId)
+    if (!worker) return false
+    worker.requestCron(prompt)
+    return true
+  }
+
   // Timers died with the previous process; the entries did not. Re-arm them for
   // this one — a session that never gets touched again would otherwise leave the
   // model believing an iteration is coming. Off unless the daemon entry asks for
   // it: a test server must not touch the real wakeup store.
   if (config.resumeWakeupsOnBoot) {
+    // Daemon scans every cwd (null = unscoped); routing is by job.sessionId.
+    startCronPoller(routeDaemonCron, 60_000, null)
     try {
       const resumed = resumeDaemonWakeups({
         sessionExists: (sessionId) => {
@@ -716,6 +747,24 @@ export function createServer(config: ServerConfig): Server<WsData> {
 
       if (sessionMatch && method === 'DELETE') {
         const sessionId = sessionMatch[1]!
+        const closingEngine = engineCache.get(sessionId)
+        // SessionEnd hooks are bounded and best-effort; the session is ending for
+        // real here (idle eviction is not an end and deliberately does not run them).
+        if (closingEngine) {
+          const hooks = closingEngine.getHookEngine()
+          if (hooks) {
+            const endResult = await withTimeout(
+              hooks.executeSessionEnd(sessionId).catch(() => undefined),
+              SESSION_END_HOOK_TIMEOUT_MS,
+            )
+            if (endResult?.systemMessage) {
+              logger.warn('SessionEnd hook message', {
+                sessionId,
+                message: endResult.systemMessage,
+              })
+            }
+          }
+        }
         // Stop worker (interrupt, persist, mark idle) before closing session
         pool.stopWorker(sessionId).catch((err: unknown) => {
           logger.error('error stopping worker', { sessionId, error: err })
@@ -889,6 +938,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
 
         const progress = body.progress as { current: number; total: number } | undefined
         const goalId = goalManager.createGoal(sessionId, description, progress)
+        engineCache.get(sessionId)?.setGoal(description)
         return json({ ok: true, data: { id: goalId } }, { status: 201 })
       }
 
@@ -900,6 +950,14 @@ export function createServer(config: ServerConfig): Server<WsData> {
           id,
           body as Partial<Pick<DaemonGoal, 'status' | 'description' | 'progress'>>,
         )
+        const goal = goalManager.getGoal(id)
+        if (goal) {
+          const engine = engineCache.get(goal.sessionId)
+          if (engine) {
+            if (goal.status === 'active') engine.setGoal(goal.description)
+            else engine.setGoal('')
+          }
+        }
         return json({ ok: true })
       }
 

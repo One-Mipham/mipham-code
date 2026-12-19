@@ -565,3 +565,69 @@ describe('SessionWorker — 调度唤醒', () => {
     await vi.waitFor(() => expect(engine.calls).toEqual(['user-turn', 'loop-1']))
   })
 })
+
+describe('SessionWorker — goal routing and cron queue', () => {
+  it('routes turns through processWithGoal when a goal is active', async () => {
+    const calls: string[] = []
+    const permission = new PermissionSystem('default')
+    const engine = {
+      async *process() {
+        calls.push('process')
+        yield { type: 'text', content: 'plain' } as StreamChunk
+        yield { type: 'stop' } as StreamChunk
+      },
+      async *processWithGoal() {
+        calls.push('processWithGoal')
+        yield { type: 'text', content: 'goal' } as StreamChunk
+        yield { type: 'stop' } as StreamChunk
+      },
+      getGoalState: () => ({ goal: 'make green' }),
+      getLastAssistantContent: () => undefined,
+      getContext: () => ({ getMessages: () => [] }),
+      getPermission: () => permission,
+    } as any
+    const db = makeDb()
+    const worker = new SessionWorker(engine, db as any, { ...SESSION })
+
+    expect(await worker.processPrompt('next')).toEqual({ ok: true })
+    expect(calls).toEqual(['processWithGoal'])
+  })
+
+  it('queues requestCron prompts FIFO and drains them across turns', async () => {
+    const prompts: string[] = []
+    const permission = new PermissionSystem('default')
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    let first = true
+    const engine = {
+      async *process(prompt: string) {
+        prompts.push(prompt)
+        if (first) {
+          first = false
+          await gate
+        }
+        yield { type: 'text', content: 'ok' } as StreamChunk
+        yield { type: 'stop' } as StreamChunk
+      },
+      getLastAssistantContent: () => undefined,
+      getContext: () => ({ getMessages: () => [] }),
+      getPermission: () => permission,
+    } as any
+    const db = makeDb()
+    const worker = new SessionWorker(engine, db as any, { ...SESSION })
+
+    const turn = worker.processPrompt('manual')
+    worker.requestCron('cron-1')
+    worker.requestCron('cron-2')
+    release()
+    expect(await turn).toEqual({ ok: true })
+
+    // Let the queued turns drain.
+    for (let i = 0; i < 20 && worker.isProcessing(); i++) await Promise.resolve()
+    for (let i = 0; i < 20 && prompts.length < 3; i++) await Promise.resolve()
+
+    expect(prompts).toEqual(['manual', 'cron-1', 'cron-2'])
+  })
+})

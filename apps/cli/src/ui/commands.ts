@@ -649,7 +649,11 @@ const compactCmd: CommandHandler = async (ctx) => {
   )
 
   const startTime = Date.now()
-  const result = await context.compact('user requested compaction')
+  const compacted = await ctx.engine.compactConversation('user requested compaction')
+  if (compacted.blocked) {
+    return { content: `Compaction skipped: ${compacted.reason ?? 'blocked by PreCompact hook'}` }
+  }
+  const result = compacted.result
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1)
   const msgsAfter = context.getMessageCount()
   const saved = result.before > 0 ? ((1 - result.after / result.before) * 100).toFixed(0) : '0'

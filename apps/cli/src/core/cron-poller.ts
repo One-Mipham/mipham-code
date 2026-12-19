@@ -105,18 +105,22 @@ function releaseClaim(id: string): void {
  * window — the prompt has already been handed to the session by then.
  */
 export function checkCronJobs(
-  enqueue: (prompt: string) => void,
+  enqueue: (prompt: string, job: CronJob) => void | boolean,
   now = new Date(),
-  cwd = process.cwd(),
+  cwd: string | null = process.cwd(),
 ): number {
-  const due = findDueJobs(readAllJobs(), now, cwd)
+  const scopeCwd = cwd === null ? undefined : cwd
+  const due = findDueJobs(readAllJobs(), now, scopeCwd)
   let fired = 0
   for (const job of due) {
     if (!tryClaim(job.id)) continue
     try {
       const current = readAllJobs().find((j) => j.id === job.id)
-      if (!current || findDueJobs([current], now, cwd).length === 0) continue
-      enqueue(current.prompt)
+      if (!current || findDueJobs([current], now, scopeCwd).length === 0) continue
+      // A callback that returns `false` could not deliver the prompt (e.g. the
+      // daemon's session is gone) — leave the job due for the next tick instead
+      // of advancing it and silently skipping this occurrence.
+      if (enqueue(current.prompt, current) === false) continue
       const next = advanceJob(current, now)
       if (next) writeJob(next)
       else deleteJobFile(current.id)
@@ -133,11 +137,12 @@ export function checkCronJobs(
  * it never keeps the process alive on its own.
  */
 export function startCronPoller(
-  enqueue: (prompt: string) => void,
+  enqueue: (prompt: string, job: CronJob) => void | boolean,
   intervalMs = 60_000,
+  cwd: string | null = process.cwd(),
 ): () => void {
   const timer = setInterval(() => {
-    checkCronJobs(enqueue)
+    checkCronJobs(enqueue, new Date(), cwd)
   }, intervalMs)
   timer.unref()
   return () => clearInterval(timer)

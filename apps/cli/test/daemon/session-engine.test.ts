@@ -103,3 +103,15 @@ describe('createDaemonEngine', () => {
     expect(betaCalls.n).toBe(1)
   })
 })
+
+describe('createDaemonEngine — CRSI rule engine', () => {
+  it('constructs an ExperienceRuleEngine so CRSI rules intercept daemon tool params', () => {
+    const { template } = makeTemplate()
+    const engine = build(template, 'alpha')
+    const ruleEngine = engine.getRuleEngine()
+    expect(ruleEngine).toBeDefined()
+    const result = ruleEngine!.intercept('Bash', { command: 'npm install' })
+    expect(result.modified.timeout).toBe(300_000)
+    expect(result.warnings.length).toBeGreaterThan(0)
+  })
+})

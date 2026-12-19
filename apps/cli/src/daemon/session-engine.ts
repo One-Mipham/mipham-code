@@ -16,6 +16,7 @@
  */
 
 import { QueryEngine } from '../core/engine'
+import { ExperienceRuleEngine } from '../core/rule-engine.js'
 import type { ContextManager } from '../core/context'
 import type { PermissionSystem } from '../core/permission'
 import type { ProviderRegistry } from '../providers/registry'
@@ -30,9 +31,12 @@ export interface DaemonSessionEngineOptions {
   context: ContextManager
   tools: Map<string, ToolDefinition>
   permission: PermissionSystem
+  /** Shared rule engine for this engine generation; omitted in tests. */
+  ruleEngine?: ExperienceRuleEngine
 }
 
 export function createDaemonEngine(opts: DaemonSessionEngineOptions): QueryEngine {
   const registry = opts.template.fork(opts.provider, opts.model)
-  return new QueryEngine(registry, opts.context, opts.tools, opts.permission)
+  const ruleEngine = opts.ruleEngine ?? new ExperienceRuleEngine()
+  return new QueryEngine(registry, opts.context, opts.tools, opts.permission, ruleEngine)
 }

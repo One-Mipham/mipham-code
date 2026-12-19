@@ -216,20 +216,10 @@ const EXEMPT: Record<string, Exemption> = {
       '接上用户那份更宽松的入站策略会在一个没有审批 UI 的入口扩大跨会话接受面：引擎默认 crossSessionInbound 是 ask 且 fail-closed，daemon 现在跑的正是这个默认值',
     anchor: { file: 'src/core/engine.ts', contains: "crossSessionInbound: 'ask'" },
   },
-  'daemon:setCrsiConfig': {
-    reason:
-      '全仓库零调用点（CLI 侧同样没接），不是 daemon 特有缺口；属既有欠账，已另记 ROADMAP，不靠本守卫假装已决',
-    anchor: { file: 'src/core/engine.ts', contains: 'private crsiConfig?: Partial<CrsiConfig>' },
-  },
   'daemon:setEffort': {
     reason:
       'effort 是会话级 UI 选择（Ctrl+P 同层的模型选择器），由 TUI 设置；daemon 的会话元数据里没有这一维，接上只能给个常量，等于假的「对等」',
     anchor: { file: 'src/ui/app.tsx', contains: 'engine.setEffort(' },
-  },
-  'daemon:setGoal': {
-    reason:
-      'daemon 走自己的 goal-manager.ts（createGoal/getGoals 按 sessionId 落库），不经 engine.setGoal 的内存态分解；两套并存是 daemon 持久化设计的一部分',
-    anchor: { file: 'src/daemon/server.ts', contains: 'goalManager.createGoal(' },
   },
   'daemon:setOnWakeupEnqueued': {
     reason:
@@ -247,14 +237,6 @@ const EXEMPT: Record<string, Exemption> = {
     anchor: {
       file: 'src/agent/sub-agent.ts',
       contains: 'Cannot execute in non-interactive sub-agent context',
-    },
-  },
-  'cli:setCrsiConfig': {
-    reason:
-      '与 daemon 侧同一件事：全仓库零调用点。缺的不是「daemon 没接」，是「谁都没接」，两条入口各记一条以免其中一条被误当成已决',
-    anchor: {
-      file: 'src/core/engine.ts',
-      contains: 'setCrsiConfig(config: Partial<CrsiConfig> | undefined)',
     },
   },
   'cli:setSessionBudget': {
@@ -336,6 +318,36 @@ describe('daemon 与 CLI 的能力对等', () => {
         `${key} 的锚点字面量已不在 ${ex.anchor.file} 里：${ex.anchor.contains}`,
       ).toBe(true)
     }
+  })
+
+  it('非 setter 的装配面也对等：CRSI 配置、摘要器、缓存/ MCP 指令、钩子与生命周期', () => {
+    const daemonCaps = stripNonCode(readFileSync(CAPABILITIES_SRC, 'utf-8'))
+    const daemonServer = stripNonCode(readFileSync(SERVER_SRC, 'utf-8'))
+    const cliEntry = stripNonCode(readFileSync(join(CLI_DIR, 'src', 'index.tsx'), 'utf-8'))
+    const cliApp = stripNonCode(readFileSync(join(CLI_DIR, 'src', 'ui', 'app.tsx'), 'utf-8'))
+    // Engine setters only cover one shape; these are the load-bearing calls that
+    // used to exist only in index.tsx. Keep both entry points mechanically tied.
+    for (const marker of [
+      'engine.setCrsiConfig(',
+      'context.setCacheTracker(',
+      'context.setMcpInstructionsSource(',
+      'engine.setupContextSummarizer(',
+      'executeSessionStart(',
+      'refreshPendingLessons(',
+      'loadPlugins(',
+      'connectMcpServers(',
+    ]) {
+      expect(daemonCaps, `daemon engine wiring missing ${marker}`).toContain(marker)
+      expect(cliEntry, `CLI entry missing ${marker}`).toContain(marker)
+    }
+    expect(daemonServer).toContain('executeSessionEnd(')
+    expect(daemonServer).toContain('finalizeSession')
+    expect(daemonServer).toContain('startCronPoller(')
+    expect(daemonServer).toContain('worker.requestCron(')
+    expect(daemonServer).toContain('.setGoal(')
+    expect(cliEntry).toContain('executeSessionEnd(')
+    expect(cliEntry).toContain('finalizeSession()')
+    expect(cliApp).toContain('startCronPoller(')
   })
 
   it('daemon 真的调用了接线入口，且在进缓存之前', () => {

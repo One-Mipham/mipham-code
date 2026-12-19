@@ -9,7 +9,7 @@ vi.mock('node:os', async (importOriginal) => {
 import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { WorkerPool } from '../../src/daemon/worker-pool'
-import { makeSessionClosedHandler } from '../../src/daemon/server'
+import { makeSessionClosedHandler, releaseSessionEngine } from '../../src/daemon/server'
 import {
   cancelAllSessionTimers,
   registerWakeupHandler,
@@ -66,6 +66,26 @@ afterEach(() => {
   cancelAllSessionTimers('s1')
   unregisterWakeupHandler('s1')
   rmSync(homedir(), { recursive: true, force: true })
+})
+
+describe('releaseSessionEngine — CRSI closeout', () => {
+  it('finalizes auto-memory once when the engine is released', () => {
+    const finalize = vi.fn()
+    const engines = new Map<string, unknown>()
+    engines.set('s1', { getAutoMemory: () => ({ finalizeSession: finalize }) })
+
+    releaseSessionEngine('s1', engines)
+
+    expect(engines.has('s1')).toBe(false)
+    expect(finalize).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps releasing when a stub engine has no auto-memory', () => {
+    const engines = new Map<string, unknown>()
+    engines.set('s1', { getContext: () => ({ getMessages: () => [] }) })
+    expect(() => releaseSessionEngine('s1', engines)).not.toThrow()
+    expect(engines.has('s1')).toBe(false)
+  })
 })
 
 describe('空闲驱逐的释放范围', () => {

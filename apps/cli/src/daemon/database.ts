@@ -256,11 +256,8 @@ export class DaemonDatabase {
     return Number(result.lastInsertRowid)
   }
 
-  getGoals(sessionId: string): DaemonGoal[] {
-    const rows = this.db
-      .query('SELECT * FROM goals WHERE session_id = ? ORDER BY id')
-      .all(sessionId) as Record<string, unknown>[]
-    return rows.map((r) => ({
+  private rowToGoal(r: Record<string, unknown>): DaemonGoal {
+    return {
       id: r.id as number,
       sessionId: r.session_id as string,
       description: r.description as string,
@@ -268,7 +265,20 @@ export class DaemonDatabase {
       progress: typeof r.progress === 'string' ? JSON.parse(r.progress as string) : null,
       createdAt: r.created_at as string,
       updatedAt: r.updated_at as string,
-    }))
+    }
+  }
+
+  getGoals(sessionId: string): DaemonGoal[] {
+    const rows = this.db
+      .query('SELECT * FROM goals WHERE session_id = ? ORDER BY id')
+      .all(sessionId) as Record<string, unknown>[]
+    return rows.map((r) => this.rowToGoal(r))
+  }
+
+  getGoal(id: number): DaemonGoal | undefined {
+    const row = this.db.query('SELECT * FROM goals WHERE id = ?').get(id) as
+      Record<string, unknown> | undefined
+    return row ? this.rowToGoal(row) : undefined
   }
 
   updateGoal(id: number, updates: Partial<DaemonGoal>): void {

@@ -46,6 +46,16 @@ import { miphamHome } from '../core/paths'
 import { spentBeforeThisProcess } from './session-budget'
 import { CostBudget } from '../core/budget'
 import { loadPriceBook } from '../providers/pricing'
+import { refreshPendingLessons } from '../core/crsi-inbox'
+import { PrefixCacheTracker } from '../core/context-token'
+import { buildMcpInstructionsBlock } from '../mcp/instructions'
+import { McpClient } from '../mcp/client'
+import { connectMcpServers } from '../mcp/connect-servers'
+import { resolveMcpTrustPolicy } from '../mcp/trust'
+import { formatMcpConnectFailures } from '../mcp/connect-failures'
+import { PluginManager } from '../plugin/plugin-manager'
+import { loadPlugins } from '../plugin/plugin-loader'
+import type { CrsiConfig, McpServerConfig, ToolDefinition } from '../shared/types'
 
 export interface DaemonEngineCapabilities {
   /** 会话工作目录 —— 三者的派生源（外部 skill 路径 / hooks / agents 都从它算）。 */
@@ -65,6 +75,10 @@ export interface DaemonEngineCapabilities {
   harnessProfiles?: Record<string, { prompt?: 'full' | 'compact'; tools?: string[] }>
   /** `config.harness.completionEvidence` —— Task 完成证据闸；省略即 `warn`。 */
   completionEvidence?: 'off' | 'warn' | 'block'
+  /** `config.crsi` —— CRSI feature flags (CLI parity). */
+  crsiConfig?: Partial<CrsiConfig>
+  /** `config.skills.mcpServers` —— configured MCP servers. */
+  mcpServers?: McpServerConfig[]
 }
 
 /**
@@ -84,6 +98,8 @@ export interface DaemonEngineCapabilities {
 const skillsCache = new Map<string, SkillsLoader>()
 const hookCache = new Map<string, HookEngine>()
 const agentCache = new Map<string, AgentRegistry>()
+const pluginLoadedCwds = new Set<string>()
+const mcpConnectCwds = new Set<string>()
 
 /**
  * 会话费用账（按 session id）。
@@ -216,6 +232,43 @@ function loadInstructionsFor(cwd: string): InstructionsLoader {
   return loader
 }
 
+function loadPluginsFor(
+  cwd: string,
+  skills: SkillsLoader,
+  hooks: HookEngine,
+  agents: AgentRegistry,
+  tools: Map<string, ToolDefinition>,
+): void {
+  if (isSafeMode() || pluginLoadedCwds.has(cwd)) return
+  pluginLoadedCwds.add(cwd)
+  try {
+    const pluginManager = new PluginManager()
+    const warning = pluginManager.getLoadWarning()
+    if (warning) console.error(`⚠ ${warning}`)
+    loadPlugins(pluginManager, agents, skills, hooks, McpClient.getInstance(), tools)
+  } catch (err) {
+    console.error(`[plugin] Failed to load plugins for "${cwd}": ${String(err)}`)
+  }
+}
+
+function connectMcpFor(
+  cwd: string,
+  servers: McpServerConfig[] | undefined,
+  engine: QueryEngine,
+): void {
+  if (!servers || servers.length === 0 || mcpConnectCwds.has(cwd)) return
+  mcpConnectCwds.add(cwd)
+  const policy = resolveMcpTrustPolicy(isSafeMode(), getWorkspaceTrust().isTrusted(cwd))
+  void connectMcpServers(servers, engine.getTools(), policy)
+    .then((failures) => {
+      const notice = formatMcpConnectFailures(failures)
+      if (notice) engine.getContext().addMessage({ role: 'user', content: notice })
+    })
+    .catch((err: unknown) => {
+      console.error(`[mcp] Failed to connect session MCP servers: ${String(err)}`)
+    })
+}
+
 /**
  * 把一个 daemon 引擎接成「和交互式 CLI 同等能干活」的样子。
  *
@@ -225,6 +278,7 @@ function loadInstructionsFor(cwd: string): InstructionsLoader {
 export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabilities): void {
   const skills = skillsFor(opts.cwd, opts.skillsPaths)
   engine.setSkills(skills)
+  engine.setCrsiConfig(opts.crsiConfig)
 
   // 按模型的提示/工具面：工具面每次请求解析（会话中途 `/model` 下一次就生效），
   // 提示密度在构建与重建时读取。与 CLI 同一个 resolver。
@@ -239,8 +293,11 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // 期间新增的规则；不共享的代价只是每次建引擎多读一次目录。
   engine.setRulesLoader(new RulesLoader(opts.cwd))
 
-  engine.setHookEngine(hooksFor(opts.cwd, skills))
-  engine.setAgentRegistry(agentsFor(opts.cwd))
+  const hooks = hooksFor(opts.cwd, skills)
+  const agents = agentsFor(opts.cwd)
+  engine.setHookEngine(hooks)
+  engine.setAgentRegistry(agents)
+  loadPluginsFor(opts.cwd, skills, hooks, agents, engine.getTools())
 
   // ── 系统提示：daemon 此前**一条都没有** ──────────────────────────────
   // 后果不是「提示朴素一点」，而是整条 headless 路径上模型不知道自己是谁：
@@ -255,6 +312,10 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   engine.setInstructions(instructions)
 
   const context = engine.getContext()
+  context.setCacheTracker(new PrefixCacheTracker())
+  context.setMcpInstructionsSource(() =>
+    buildMcpInstructionsBlock(McpClient.getInstance().listConnections()),
+  )
   // 权限段**读时派生**。烘进去的会是模式的一份拷贝，而 daemon 的档位会经 `set_mode`
   // 在会话中途变（`server.ts` 的 `sessionModes`）：往窄切是自纠正的，**往宽切**则让
   // 模型拿着旧指令拒绝做它已被允许做的事。接的是 live 的 `permission`，同一实例也交给
@@ -288,6 +349,15 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   // 语义等价于不接（`llmChat` 本就是 `this.llm ?? this.registry`），接上是为了让
   // 两个入口的能力集合真的相等；D2 靠它证明「先修语义再对等」这条顺序约束。
   engine.setLlm(opts.registry)
+  engine.setupContextSummarizer()
+  connectMcpFor(opts.cwd, opts.mcpServers, engine)
+
+  // CRSI 收件箱产出（与 CLI 启动路径同一件事）：把攒下的失败信号渲染成待并入教训。
+  try {
+    refreshPendingLessons(opts.cwd)
+  } catch {
+    // Non-critical: an unreadable inbox must not block engine wiring.
+  }
 
   // 会话费用账：与 CLI 不同，daemon 的 registry 是共享的 —— 帽子必须按会话记，
   // 否则要么是整机总额、要么在引擎重建（WorkerPool 驱逐）时清零。未配置
@@ -316,6 +386,20 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
     ...loadVerificationConfig(),
     cwd: opts.cwd,
   })
+
+  // SessionStart hooks are asynchronous — never block engine construction. A hook
+  // may create or edit CLAUDE.md/AGENTS.md, so refresh the instruction chain and
+  // rebuild the prompt after it settles (same contract as the CLI entry point).
+  void hooks
+    .executeSessionStart(opts.sessionId)
+    .then((result) => {
+      if (result.systemMessage) process.stderr.write(`⚠ ${result.systemMessage}\n`)
+      instructions.refresh()
+      context.refreshSystemPrompt()
+    })
+    .catch(() => {
+      // Hook failures never block session startup.
+    })
 }
 
 /**

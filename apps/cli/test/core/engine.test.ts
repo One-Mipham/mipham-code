@@ -3016,8 +3016,61 @@ describe('QueryEngine — a blocking PreCompact hook stops compaction', () => {
       stillOverBudget: false,
     })
 
-    await expect(run(engine)).resolves.toEqual({ blocked: false })
+    await expect(run(engine)).resolves.toEqual({
+      blocked: false,
+      result: { before: 0, after: 0, stillOverBudget: false },
+    })
     expect(compact).toHaveBeenCalledTimes(1)
+  })
+
+  it('compactConversation (manual /compact path) applies the same hooks', async () => {
+    const context = mockContext()
+    const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+    const hooks = new HookEngine()
+    const calls: string[] = []
+    hooks.register({
+      event: 'PreCompact',
+      handler: async () => {
+        calls.push('pre')
+        return { allowed: true }
+      },
+    })
+    hooks.register({
+      event: 'PostCompact',
+      handler: async () => {
+        calls.push('post')
+        return { allowed: true }
+      },
+    })
+    engine.setHookEngine(hooks)
+    vi.spyOn(context, 'compact').mockResolvedValue({
+      before: 10,
+      after: 2,
+      stillOverBudget: false,
+    })
+
+    const result = await engine.compactConversation()
+
+    expect(result).toEqual({
+      blocked: false,
+      result: { before: 10, after: 2, stillOverBudget: false },
+    })
+    expect(calls).toEqual(['pre', 'post'])
+  })
+
+  it('compactConversation blocks when PreCompact blocks', async () => {
+    const engine = new QueryEngine(mockProviderRegistry(), mockContext(), makeToolMap([]))
+    const hooks = new HookEngine()
+    hooks.register({
+      event: 'PreCompact',
+      handler: async () => ({ allowed: false, reason: 'manual keep' }),
+    })
+    engine.setHookEngine(hooks)
+
+    await expect(engine.compactConversation()).resolves.toEqual({
+      blocked: true,
+      reason: 'manual keep',
+    })
   })
 })
 

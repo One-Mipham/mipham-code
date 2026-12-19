@@ -20,6 +20,7 @@ import type { CrsiProvenanceBridge } from '../agent/crsi-provenance-bridge.js'
 import { getMetrics } from './metrics'
 import { miphamHome } from './paths.ts'
 import { appendSignals, insightsToSignals } from './crsi-inbox'
+import type { CrsiConfig } from '../shared/types'
 
 // ── Types ──
 
@@ -95,6 +96,7 @@ export class AutoMemoryEngine {
   private effectivenessTracker?: EffectivenessTracker
   private errorSignatureDB?: ErrorSignatureDB
   private provenanceBridge?: CrsiProvenanceBridge
+  private autoRuleManagement = true
 
   /** Accumulated reflections for the current session (not yet persisted to disk). */
   private sessionReflections: TurnReflection[] = []
@@ -135,6 +137,11 @@ export class AutoMemoryEngine {
    */
   setProvenanceBridge(bridge: CrsiProvenanceBridge): void {
     this.provenanceBridge = bridge
+  }
+
+  /** CRSI feature flags — currently gates automatic rule management. */
+  setCrsiConfig(config: Partial<CrsiConfig> | undefined): void {
+    this.autoRuleManagement = config?.autoRuleManagement !== false
   }
 
   // ── Core API ──
@@ -257,7 +264,7 @@ export class AutoMemoryEngine {
   flushEffectiveness(): void {
     if (!this.effectivenessTracker) return
 
-    const { upgrades, disables } = this.effectivenessTracker.evaluate()
+    const { upgrades, disables } = this.effectivenessTracker.evaluate(this.autoRuleManagement)
     this.effectivenessTracker.persist()
 
     if (this.ruleEngine) {

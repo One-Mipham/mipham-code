@@ -78,7 +78,7 @@ describe('cron-poller — checkCronJobs', () => {
 
     expect(fired).toBe(2)
     expect(enqueue).toHaveBeenCalledTimes(2)
-    expect(enqueue).toHaveBeenCalledWith('p')
+    expect(enqueue).toHaveBeenCalledWith('p', expect.objectContaining({ id: 'once' }))
 
     // recurring advanced, one-shot deleted, future untouched
     const remaining = readAllJobs()
@@ -116,7 +116,7 @@ describe('cron-poller — 目录归属', () => {
 
     expect(fired).toBe(1)
     expect(enqueue).toHaveBeenCalledTimes(1)
-    expect(enqueue).toHaveBeenCalledWith('alpha-work')
+    expect(enqueue).toHaveBeenCalledWith('alpha-work', expect.objectContaining({ id: 'in-alpha' }))
 
     const remaining = readAllJobs()
     const beta = remaining.find((j) => j.id === 'in-beta')!
@@ -134,7 +134,7 @@ describe('cron-poller — 目录归属', () => {
     const fired = checkCronJobs(enqueue, now, '/proj/alpha')
 
     expect(fired).toBe(1)
-    expect(enqueue).toHaveBeenCalledWith('legacy-work')
+    expect(enqueue).toHaveBeenCalledWith('legacy-work', expect.objectContaining({ id: 'legacy' }))
   })
 })
 
@@ -196,6 +196,37 @@ describe('cron-poller — 同一任务只有一个轮询者能触发', () => {
     const fired = checkCronJobs(enqueue, now, '/proj/lock-stale')
 
     expect(fired).toBe(1)
-    expect(enqueue).toHaveBeenCalledWith('stale-work')
+    expect(enqueue).toHaveBeenCalledWith('stale-work', expect.objectContaining({ id: 'stale' }))
+  })
+})
+
+describe('cron-poller — 投递失败不推进 / 全目录扫描（daemon）', () => {
+  it('callback 返回 false ⇒ 任务保持到期，下一次 tick 还能投递', () => {
+    writeJob(makeJob({ id: 'deferred', cwd: '/proj/deferred', prompt: 'retry-me', nextFire: past }))
+    const enqueue = vi.fn(() => false)
+
+    const fired = checkCronJobs(enqueue, now, '/proj/deferred')
+
+    expect(fired).toBe(0)
+    const job = readAllJobs().find((j) => j.id === 'deferred')
+    expect(job?.nextFire).toBe(past)
+    expect(job?.lastFired).toBeNull()
+
+    enqueue.mockReturnValue(true)
+    expect(checkCronJobs(enqueue, now, '/proj/deferred')).toBe(1)
+    const advanced = readAllJobs().find((j) => j.id === 'deferred')
+    expect(advanced?.lastFired).toBe(now.toISOString())
+  })
+
+  it('cwd 传 null ⇒ 不按目录过滤（daemon 按 job.sessionId 路由）', () => {
+    writeJob(makeJob({ id: 'daemon-a', cwd: '/proj/a', prompt: 'a', nextFire: past }))
+    writeJob(makeJob({ id: 'daemon-b', cwd: '/proj/b', prompt: 'b', nextFire: past }))
+    const enqueue = vi.fn()
+
+    const fired = checkCronJobs(enqueue, now, null)
+
+    expect(fired).toBeGreaterThanOrEqual(2)
+    expect(enqueue).toHaveBeenCalledWith('a', expect.objectContaining({ id: 'daemon-a' }))
+    expect(enqueue).toHaveBeenCalledWith('b', expect.objectContaining({ id: 'daemon-b' }))
   })
 })

@@ -32,6 +32,10 @@ export class GoalManager {
     return this.db.getGoals(sessionId)
   }
 
+  getGoal(id: number): DaemonGoal | undefined {
+    return this.db.getGoal(id)
+  }
+
   updateGoal(
     id: number,
     updates: Partial<Pick<DaemonGoal, 'status' | 'description' | 'progress'>>,

@@ -676,6 +676,12 @@ export class QueryEngine {
   /** Register CRSI feature flags. */
   setCrsiConfig(config: Partial<CrsiConfig> | undefined): void {
     this.crsiConfig = config
+    this._autoMemory?.setCrsiConfig(config)
+  }
+
+  /** The CRSI feature flags currently in effect (undefined = all defaults on). */
+  getCrsiConfig(): Partial<CrsiConfig> | undefined {
+    return this.crsiConfig
   }
 
   /** Pending task notifications from background agents (cleared after draining). */
@@ -3115,6 +3121,7 @@ export class QueryEngine {
         this.getRuleEngine() || new ExperienceRuleEngine(),
         this.getEffectivenessTracker(),
       )
+      this._autoMemory.setCrsiConfig(this.crsiConfig)
       // Wire SIS error signature DB for cross-session immunity
       this._autoMemory.setErrorSignatureDB(this.getErrorSignatureDB())
 
@@ -3171,6 +3178,7 @@ export class QueryEngine {
     return {
       gate: this.getToolGateDeps(),
       inferenceHook: this.inferenceHookConfig,
+      crsiConfig: this.crsiConfig,
       // Same resolver as the engine's own surface, parameterized by the model
       // the child resolved — a small child must not inherit the parent's set.
       harnessProfileFor: (modelId: string) => this.harnessProfileFor(modelId),
@@ -3375,7 +3383,10 @@ export class QueryEngine {
   private async compactWithHooks(
     heading: string,
     signal?: AbortSignal,
-  ): Promise<{ blocked: boolean; reason?: string }> {
+  ): Promise<
+    | { blocked: true; reason?: string }
+    | { blocked: false; result: { before: number; after: number; stillOverBudget: boolean } }
+  > {
     if (this.hookEngine) {
       const preResult = await this.hookEngine.executePreCompact(this.sessionId)
       if (!preResult.allowed) {
@@ -3392,7 +3403,7 @@ export class QueryEngine {
       }
     }
 
-    await this.context.compact(heading, signal)
+    const result = await this.context.compact(heading, signal)
 
     // 规则那一段是启动那一刻的拷贝。会话中被改过的 `CLAUDE.md` / `AGENTS.md` /
     // `USER.md` 若不重读，压缩换掉的只是对话，规则还是旧的 —— 而压缩正是「对话刚
@@ -3409,7 +3420,21 @@ export class QueryEngine {
         )
       }
     }
-    return { blocked: false }
+    return { blocked: false, result }
+  }
+
+  /**
+   * Manual compaction entry point (`/compact`): uses the same PreCompact /
+   * PostCompact hooks and system-prompt refresh as automatic compaction.
+   */
+  async compactConversation(
+    heading = 'user requested compaction',
+    signal?: AbortSignal,
+  ): Promise<
+    | { blocked: true; reason?: string }
+    | { blocked: false; result: { before: number; after: number; stillOverBudget: boolean } }
+  > {
+    return this.compactWithHooks(heading, signal)
   }
 
   /** Fire Stop hook. If blocked, feed the reason back to the AI and continue. */

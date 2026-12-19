@@ -134,6 +134,8 @@ export class SubAgent {
     options: SubAgentOptions = {},
   ): Promise<string> {
     const agentType = options.type || 'general'
+    const autoPatternAnalysis =
+      options.autoPatternAnalysis ?? this.services?.crsiConfig?.autoPatternAnalysis !== false
 
     // ── Fire SubagentStart hook ──
     if (this.hooks) {
@@ -179,7 +181,7 @@ export class SubAgent {
 
         // CRSI: trigger pattern analysis after each agent execution
         // Gated by crsi.autoPatternAnalysis feature flag
-        if (options.autoPatternAnalysis !== false) {
+        if (autoPatternAnalysis) {
           try {
             const analyzer = getPatternAnalyzer()
             const agentName = options.agentDef?.name || agentType
@@ -212,7 +214,7 @@ export class SubAgent {
 
       // CRSI: trigger pattern analysis after successful sync execution
       // Gated by crsi.autoPatternAnalysis feature flag
-      if (options.autoPatternAnalysis !== false) {
+      if (autoPatternAnalysis) {
         try {
           const analyzer = getPatternAnalyzer()
           const agentName = options.agentDef?.name || agentType
@@ -243,7 +245,7 @@ export class SubAgent {
 
       // CRSI: trigger pattern analysis after failed sync execution (failures produce patterns too)
       // Gated by crsi.autoPatternAnalysis feature flag
-      if (options.autoPatternAnalysis !== false) {
+      if (autoPatternAnalysis) {
         try {
           const analyzer = getPatternAnalyzer()
           const agentName = options.agentDef?.name || agentType
@@ -440,7 +442,7 @@ export class SubAgent {
       resolvedDef,
       this.toolRegistry,
       compactWindow ?? contextWindow,
-      undefined,
+      this.services?.crsiConfig,
       // `skills:` in agent frontmatter is applied here — the loader is already
       // inherited through `options.toolContext` (it is how the Skill tool works
       // one level down), so the declared skills resolve against the same set.

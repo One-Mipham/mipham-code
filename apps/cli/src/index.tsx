@@ -14,7 +14,6 @@ import {
   loadReviewGateConfig,
   loadVerificationConfig,
   settingsPathFor,
-  loadDisabledMcpServers,
 } from './config/loader'
 import { getPreference } from './config/preferences'
 import {
@@ -41,13 +40,7 @@ import { generateSessionName } from './core/session-name'
 import { ExperienceRuleEngine } from './core/rule-engine.js'
 import { SessionLog } from './core/session-log'
 import { SessionStore } from './core/session-store'
-import type {
-  PermissionLevel,
-  PermissionMode,
-  SandboxMode,
-  MiphamConfig,
-  McpServerConfig,
-} from './shared/types'
+import type { PermissionLevel, PermissionMode, SandboxMode, MiphamConfig } from './shared/types'
 import { setSandboxMode } from './security/sandbox'
 import { PermissionSystem } from './core/permission'
 import { LlmPermissionClassifier } from './core/permission-classifier'
@@ -63,11 +56,11 @@ import { mountSkills, SKILLS_KEY } from './skills/seam'
 import { mountLlm, LLM_KEY } from './providers/llm'
 import { mountConstitution, createConstitution } from './core/constitution-seam'
 import { ConstitutionLoader } from './core/constitution-loader'
-import { McpClient, describeNpxCacheNotice, describeSlowConnect } from './mcp/client'
+import { McpClient } from './mcp/client'
 import { buildMcpInstructionsBlock } from './mcp/instructions'
-import { registerMcpServerTools, syncMcpToolsOnChange } from './mcp/registry'
-import { formatMcpConnectFailures, type McpConnectFailure } from './mcp/connect-failures'
-import { resolveMcpTrustPolicy, selectMcpServersForTrust, type McpTrustPolicy } from './mcp/trust'
+import { formatMcpConnectFailures } from './mcp/connect-failures'
+import { connectMcpServers } from './mcp/connect-servers'
+import { resolveMcpTrustPolicy } from './mcp/trust'
 import { AgentRegistry } from './agent/agent-registry'
 import { HookEngine } from './core/hooks'
 import { registerBuiltinHooks } from './core/merge-gate'
@@ -346,74 +339,6 @@ function SetupGate(props: SetupGateProps) {
     agentViewManager: props.agentViewManager,
     reloadPlugins: props.reloadPlugins,
   })
-}
-
-/**
- * Connect all MCP servers in parallel and register their tools into the shared
- * registry. Runs lazily in the background so a slow or dead server (e.g. a 15s
- * connect timeout) never blocks first paint. Failures are non-fatal.
- */
-async function connectMcpServers(
-  mcpServers: McpServerConfig[],
-  tools: ReturnType<typeof createToolRegistry>,
-  trustPolicy: McpTrustPolicy = 'all',
-): Promise<McpConnectFailure[]> {
-  // `/mcp disable` is a gate on *starting* a server, not just on its tools:
-  // disabled entries are filtered before any process is spawned. The filter
-  // lives here (the single startup path) so a future caller cannot connect a
-  // disabled server by forgetting a check of its own.
-  const disabled = loadDisabledMcpServers()
-  const enabled = mcpServers.filter((s) => !disabled.has(s.name))
-  // Same reasoning for provenance: a repository's `.mcp.json` is executable
-  // content, so it is started only when the workspace is trusted (and never in
-  // safe mode). Filtering here keeps every spawn behind one check.
-  const { active: activeServers, skipped } = selectMcpServersForTrust(enabled, trustPolicy)
-  if (skipped.length > 0) {
-    const reason =
-      trustPolicy === 'none'
-        ? 'safe mode'
-        : 'untrusted workspace — project-level MCP servers are not started'
-    console.error(
-      `[mcp] skipped ${skipped.length} server(s) (${reason}): ${skipped.map((s) => s.name).join(', ')}`,
-    )
-  }
-  if (activeServers.length === 0) return []
-  const mcp = McpClient.getInstance()
-  // A server that dies mid-session should come back on its own; the retry is
-  // bounded and stops early on a definitive refusal. `MIPHAM_MCP_AUTO_RECONNECT=0`
-  // turns it off (e.g. for a scripted session that must not spawn processes).
-  mcp.setAutoReconnect(process.env.MIPHAM_MCP_AUTO_RECONNECT !== '0')
-  // A package-manager launch can spend the whole budget inside npx. Say which
-  // package is being resolved instead of staying silent until the timeout.
-  mcp.setSlowConnectReporter((notice) => console.error(describeSlowConnect(notice)))
-  mcp.setNpxCacheReporter((notice) => console.error(describeNpxCacheNotice(notice)))
-  // Wire runtime tool-list changes before connect so mid-connect updates land.
-  syncMcpToolsOnChange(mcp, tools)
-  const results = await Promise.allSettled(
-    activeServers.map(async (server) => {
-      await mcp.connect(server)
-      registerMcpServerTools(server.name, tools)
-    }),
-  )
-  const failures: McpConnectFailure[] = []
-  for (let i = 0; i < results.length; i++) {
-    const result = results[i]!
-    if (result.status === 'rejected') {
-      const name = activeServers[i]!.name
-      const reason = String(result.reason)
-      failures.push({ name, reason })
-      // Say the retry out loud when there is one: the client is already trying
-      // again in the background, and a bare "failed" reads as a final verdict.
-      const retrying = mcp.isRetrying(name)
-        ? ' — retrying in the background; /mcp shows the current state'
-        : ''
-      console.error(`[mcp] Failed to connect "${name}": ${reason}${retrying}`)
-    }
-  }
-  // No success line before the TUI: with five configured servers this was a line
-  // of scrollback before first paint, and it told the user nothing they act on.
-  // Failures still speak for themselves, above.
-  return failures
 }
 
 export async function runApp(options: RunOptions): Promise<void> {
@@ -949,6 +874,7 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   engine.setHarnessProfileSource(harnessProfile)
   engine.setCompletionEvidenceGate(config.harness?.completionEvidence ?? 'warn')
+  engine.setCrsiConfig(config.crsi)
 
   // `/autocompact` persists a user override; apply it before the first turn.
   const savedAutocompact = Number.parseFloat(getPreference('autocompactThreshold', ''))

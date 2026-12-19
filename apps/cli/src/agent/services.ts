@@ -1,4 +1,4 @@
-import type { InferenceHookConfig } from '../shared/index.ts'
+import type { InferenceHookConfig, CrsiConfig } from '../shared/index.ts'
 import type { ToolGateDeps } from '../core/tool-gate'
 import type { HarnessProfile } from '../core/harness-profile'
 import type { SessionLog } from '../core/session-log'
@@ -20,6 +20,8 @@ export interface SubAgentServices {
   gate: ToolGateDeps
   /** PreInference DLP config. Absent means the organization did not enable it. */
   inferenceHook?: InferenceHookConfig
+  /** CRSI feature flags from the parent engine (rule injection, pattern analysis). */
+  crsiConfig?: Partial<CrsiConfig>
   /**
    * Per-model harness profile from the parent engine (config overrides
    * included). Absent in hand-built runtimes — the sub-agent then falls back

@@ -30,7 +30,7 @@ export interface CronJob {
    * the poller treats a missing `cwd` as "any directory" so those keep firing.
    */
   cwd?: string
-  /** Session that created the job. Informational — the poller keys on `cwd`. */
+  /** Session that created the job. Daemon cron routing targets this session; the CLI poller keys on `cwd`. */
   sessionId?: string
 }
 

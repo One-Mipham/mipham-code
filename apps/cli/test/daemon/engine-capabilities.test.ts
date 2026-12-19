@@ -45,6 +45,7 @@ import {
 } from '../../src/daemon/engine-capabilities'
 import { setAssertModelVisibleDebug } from '../../src/core/session-log'
 import { getWorkspaceTrust, resetWorkspaceTrust } from '../../src/core/workspace-trust'
+import { HookEngine } from '../../src/core/hooks'
 import { QueryEngine } from '../../src/core/engine'
 import { ContextManager } from '../../src/core/context'
 import { createToolRegistry } from '../../src/tools'
@@ -849,6 +850,140 @@ function usageTurn(): () => AsyncGenerator<StreamChunk> {
     yield { type: 'stop' } as StreamChunk
   }
 }
+
+describe('wireDaemonEngine — CRSI / context / hook lifecycle parity', () => {
+  it('CRSI flags reach the tool gate and sub-agent services', () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const engine = newEngine(registry)
+    const crsiConfig = {
+      preToolHook: false,
+      ruleInjection: false,
+      autoPatternAnalysis: false,
+      autoRuleManagement: false,
+    }
+    wireDaemonEngine(engine, { cwd, registry, sessionId: 'test', crsiConfig })
+
+    expect(engine.getCrsiConfig()).toEqual(crsiConfig)
+    expect(engine.getToolGateDeps().crsiPreToolHook).toBe(false)
+    expect(engine.getSubAgentServices().crsiConfig).toEqual(crsiConfig)
+  })
+
+  it('registers a cache tracker and a context summarizer', () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const engine = newEngine(registry)
+    const summarizerSpy = vi.spyOn(ContextManager.prototype, 'setSummarizer')
+    try {
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
+
+      // PrefixCacheTracker reports cached messages; the default no-op tracker
+      // always reports zero. This is the observable difference the wiring buys.
+      const context = engine.getContext()
+      context.markCached([{ role: 'user', content: 'cached' }])
+      expect(context.getCacheStatus().cachedMessages).toBe(1)
+      expect(summarizerSpy).toHaveBeenCalledTimes(1)
+      expect(typeof summarizerSpy.mock.calls[0]?.[0]).toBe('function')
+    } finally {
+      summarizerSpy.mockRestore()
+    }
+  })
+
+  it('dispatches SessionStart for the session id, async and non-blocking', () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const engine = newEngine(registry)
+    const spy = vi
+      .spyOn(HookEngine.prototype, 'executeSessionStart')
+      .mockResolvedValue({ allowed: true })
+    try {
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'session-start-probe' })
+      expect(spy).toHaveBeenCalledWith('session-start-probe')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('loads enabled plugins into the daemon hook engine (skill/agent/hook parity)', () => {
+    const cwd = makeWorkspace()
+    const pluginDir = join(homedir(), '.mipham', 'plugins', 'probe-plugin')
+    mkdirSync(pluginDir, { recursive: true })
+    writeFileSync(
+      join(pluginDir, 'plugin.json'),
+      JSON.stringify({
+        name: 'probe-plugin',
+        version: '1.0.0',
+        hooks: [
+          {
+            type: 'command',
+            event: 'Notification',
+            command: 'sh',
+            args: ['-c', 'true'],
+          },
+        ],
+      }),
+    )
+    writeFileSync(
+      join(homedir(), '.mipham', 'plugins', 'state.json'),
+      JSON.stringify([
+        {
+          name: 'probe-plugin',
+          version: '1.0.0',
+          path: pluginDir,
+          enabled: true,
+          installedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ]),
+    )
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const engine = newEngine(registry)
+    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    try {
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
+      const events = engine
+        .getHookEngine()!
+        .listHooks()
+        .map((h) => `${h.event}:${h.toolName ?? '*'}`)
+      expect(events).toContain('Notification:*')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('refreshes pending CRSI lessons during wiring', async () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' }
+      },
+    ])
+    const inbox = await import('../../src/core/crsi-inbox')
+    const spy = vi.spyOn(inbox, 'refreshPendingLessons')
+    try {
+      const engine = newEngine(registry)
+      wireDaemonEngine(engine, { cwd, registry, sessionId: 'test' })
+      expect(spy).toHaveBeenCalledWith(cwd)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
 
 describe('daemon 会话费用帽（共享 registry 下的按会话账）', () => {
   it('用户级 limits.maxCost → 装上会话预算；引擎重建后已花金额不重置', async () => {
