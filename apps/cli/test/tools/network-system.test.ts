@@ -961,3 +961,101 @@ describe('Config tool — 读路径不把凭据原样送出', () => {
     expect(result.content).toContain(CREDENTIAL_SENTINEL)
   })
 })
+
+describe('WebSearch domain rules accept the forms models actually write', () => {
+  const prevKey = process.env.BRAVE_API_KEY
+  const realFetch = globalThis.fetch
+  function mockBrave(): void {
+    process.env.BRAVE_API_KEY = 'test-key'
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Map(),
+      json: () =>
+        Promise.resolve({
+          web: {
+            results: [
+              { title: 'Apex', url: 'https://example.com/a', description: 'a' },
+              { title: 'Sub', url: 'https://docs.example.com/b', description: 'b' },
+              { title: 'Other', url: 'https://other.test/c', description: 'c' },
+            ],
+          },
+        }),
+    }) as unknown as typeof fetch
+  }
+  afterEach(() => {
+    if (prevKey === undefined) delete process.env.BRAVE_API_KEY
+    else process.env.BRAVE_API_KEY = prevKey
+    globalThis.fetch = realFetch
+  })
+
+  it('allowed_domains given as a full URL still keeps that domain', async () => {
+    mockBrave()
+    const result = await webSearchTool.execute(
+      { query: 'acme', allowed_domains: ['https://example.com/docs'] },
+      ctx,
+    )
+    expect(result.content).toContain('Apex')
+    expect(result.content).toContain('Sub')
+    expect(result.content).not.toContain('Other')
+  })
+
+  it('allowed_domains with a leading wildcard still keeps that domain', async () => {
+    mockBrave()
+    const result = await webSearchTool.execute(
+      { query: 'acme', allowed_domains: ['*.example.com'] },
+      ctx,
+    )
+    expect(result.content).toContain('Apex')
+    expect(result.content).toContain('Sub')
+    expect(result.content).not.toContain('Other')
+  })
+
+  it('blocked_domains with a leading wildcard blocks the domain', async () => {
+    mockBrave()
+    const result = await webSearchTool.execute(
+      { query: 'acme', blocked_domains: ['*.example.com'] },
+      ctx,
+    )
+    expect(result.content).not.toContain('Apex')
+    expect(result.content).not.toContain('Sub')
+    expect(result.content).toContain('Other')
+  })
+
+  it('plain domain rules keep their existing behavior', async () => {
+    mockBrave()
+    const result = await webSearchTool.execute(
+      { query: 'acme', allowed_domains: ['example.com'] },
+      ctx,
+    )
+    expect(result.content).toContain('Apex')
+    expect(result.content).toContain('Sub')
+    expect(result.content).not.toContain('Other')
+  })
+})
+
+describe('WebFetch says when http:// was upgraded to https:// and the site refused', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  it('adds the upgrade note to the failure for an http:// URL', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValue(new Error('connect ECONNREFUSED')) as unknown as typeof fetch
+    const result = await webFetchTool.execute({ url: 'http://only-http.example.com/page' }, ctx)
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/upgraded to https:\/\//)
+  })
+
+  it('does not add the note for an https:// URL', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValue(new Error('connect ECONNREFUSED')) as unknown as typeof fetch
+    const result = await webFetchTool.execute({ url: 'https://only-https.example.com/page' }, ctx)
+    expect(result.success).toBe(false)
+    expect(result.error).not.toMatch(/upgraded to https:\/\//)
+  })
+})

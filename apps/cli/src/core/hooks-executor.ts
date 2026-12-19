@@ -22,6 +22,22 @@ export function hookFailureBlocks(
 }
 
 /**
+ * Resolve a hook's failure policy from either spelling.
+ *
+ * `failureMode: 'open'` is this repo's original setting; Claude Code settings
+ * say `"onFailure": "continue"` for the same thing (CC 2.1.353-109). The
+ * explicit `failureMode` wins when both are present, so an operator can
+ * override a migrated file without removing the old key.
+ */
+export function effectiveFailureMode(cfg: {
+  failureMode?: 'open' | 'closed'
+  onFailure?: unknown
+}): 'open' | 'closed' | undefined {
+  if (cfg.failureMode === 'open' || cfg.failureMode === 'closed') return cfg.failureMode
+  return cfg.onFailure === 'continue' ? 'open' : undefined
+}
+
+/**
  * The result for a hook that could not run.
  *
  * Blocking and non-blocking results carry the same message in `reason` /
@@ -29,12 +45,12 @@ export function hookFailureBlocks(
  * context is shown as a warning, so neither may lose the diagnosis.
  */
 function failureResult(cfg: HookConfig, ctx: HookContext, text: string, error: string): HookResult {
-  if (hookFailureBlocks(ctx.event, cfg.failureMode)) {
+  if (hookFailureBlocks(ctx.event, effectiveFailureMode(cfg))) {
     return {
       allowed: false,
       reason:
         `${text} — the ${ctx.event} hook could not run, so the call was blocked ` +
-        `(set "failureMode": "open" on this hook to allow instead).`,
+        `(set "failureMode": "open" or "onFailure": "continue" on this hook to allow instead).`,
       additionalContext: text,
       hookError: error,
     }

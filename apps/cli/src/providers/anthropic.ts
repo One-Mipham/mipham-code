@@ -125,6 +125,11 @@ export class AnthropicProvider implements ProviderInstance {
     let currentToolName = ''
     let currentToolId = ''
     let accumulatedToolInput = ''
+    // Some gateways put the whole tool input on `content_block_start` and send
+    // no `input_json_delta` at all. Keeping it separate from the delta buffer
+    // means a standard `input: {}` start still pairs with deltas unchanged,
+    // while a non-empty start input can stand on its own at block stop.
+    let startedToolInput: Record<string, unknown> | null = null
 
     // Set when the provider reports `stop_reason: 'max_tokens'` — the turn was cut
     // off at the output ceiling rather than ended by the model.
@@ -309,6 +314,14 @@ export class AnthropicProvider implements ProviderInstance {
                   currentToolName = cb.name || ''
                   currentToolId = cb.id || ''
                   accumulatedToolInput = ''
+                  const input = cb.input
+                  startedToolInput =
+                    input &&
+                    typeof input === 'object' &&
+                    !Array.isArray(input) &&
+                    Object.keys(input).length > 0
+                      ? input
+                      : null
                 }
                 break
               }
@@ -344,38 +357,44 @@ export class AnthropicProvider implements ProviderInstance {
                 // whether any input arrived: dropping it left the turn as a silent
                 // short answer with nothing for the model to correct (331-038).
                 const nameless = !!currentToolId && !currentToolName
-                if ((currentToolId && currentToolName && accumulatedToolInput) || nameless) {
+                const hasInput = accumulatedToolInput !== '' || startedToolInput !== null
+                if ((currentToolId && currentToolName && hasInput) || nameless) {
                   // A replayed block carries the id it was first sent with, so the
                   // id is what tells a second call apart from the same call twice.
                   if (!emittedToolIds.has(currentToolId)) {
                     emittedToolIds.add(currentToolId)
 
                     let parsedInput: Record<string, unknown> = {}
-                    try {
-                      const parsed: unknown = accumulatedToolInput
-                        ? JSON.parse(accumulatedToolInput)
-                        : {}
-                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                        parsedInput = parsed as Record<string, unknown>
-                      } else {
-                        // `null`, a number, a string or an array is not a tool
-                        // input. Storing it verbatim poisoned the session: every
-                        // later request re-serialized it as this call's
-                        // `arguments` (CC 2.1.334-017).
+                    if (accumulatedToolInput === '' && startedToolInput !== null) {
+                      // Gateway sent the whole input at once with no deltas.
+                      parsedInput = startedToolInput
+                    } else {
+                      try {
+                        const parsed: unknown = accumulatedToolInput
+                          ? JSON.parse(accumulatedToolInput)
+                          : {}
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                          parsedInput = parsed as Record<string, unknown>
+                        } else {
+                          // `null`, a number, a string or an array is not a tool
+                          // input. Storing it verbatim poisoned the session: every
+                          // later request re-serialized it as this call's
+                          // `arguments` (CC 2.1.334-017).
+                          parsedInput = {
+                            _parseError:
+                              `tool input must be a JSON object; received ` +
+                              `${JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed)}`,
+                            _raw: accumulatedToolInput,
+                          }
+                        }
+                      } catch (err) {
+                        // Same tag as the OpenAI-compatible path: a bare fragment
+                        // reaches the validator as "missing required parameter",
+                        // which sends the model looking for the wrong mistake.
                         parsedInput = {
-                          _parseError:
-                            `tool input must be a JSON object; received ` +
-                            `${JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed)}`,
+                          _parseError: `${err instanceof Error ? err.message : String(err)}; received ${accumulatedToolInput.length} characters`,
                           _raw: accumulatedToolInput,
                         }
-                      }
-                    } catch (err) {
-                      // Same tag as the OpenAI-compatible path: a bare fragment
-                      // reaches the validator as "missing required parameter",
-                      // which sends the model looking for the wrong mistake.
-                      parsedInput = {
-                        _parseError: `${err instanceof Error ? err.message : String(err)}; received ${accumulatedToolInput.length} characters`,
-                        _raw: accumulatedToolInput,
                       }
                     }
 
@@ -394,6 +413,7 @@ export class AnthropicProvider implements ProviderInstance {
                   currentToolName = ''
                   currentToolId = ''
                   accumulatedToolInput = ''
+                  startedToolInput = null
                 }
                 break
               }

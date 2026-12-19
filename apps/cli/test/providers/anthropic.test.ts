@@ -325,6 +325,57 @@ describe('AnthropicProvider', () => {
     expect(toolUses[0]!.toolUse!.input).toEqual({ file: 'test.ts' })
   })
 
+  it('emits a tool call whose whole input arrived on content_block_start', async () => {
+    // Gateways that send a call's whole input at once put it in the start
+    // block and send no input_json_delta. Ignoring start.input dropped the
+    // call (or its parameters) — the exact breakage behind missing arguments.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse([
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_whole","name":"read","input":{"file":"whole.ts"}}}',
+          'data: {"type":"content_block_stop","index":0}',
+          'data: {"type":"message_stop"}',
+        ]),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig())
+    const chunks = await collectChunks(
+      provider.chat({
+        model: 'claude-sonnet-4-6',
+        messages: [{ role: 'user', content: 'read whole.ts' }],
+      }),
+    )
+
+    const toolUses = chunks.filter((c) => c.type === 'tool_use')
+    expect(toolUses).toHaveLength(1)
+    expect(toolUses[0]!.toolUse!.id).toBe('toolu_whole')
+    expect(toolUses[0]!.toolUse!.name).toBe('read')
+    expect(toolUses[0]!.toolUse!.input).toEqual({ file: 'whole.ts' })
+  })
+
+  it('keeps the delta path when content_block_start carries the usual empty input', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse([
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_empty_start","name":"read","input":{}}}',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"file\\":\\"delta.ts\\"}"}}',
+          'data: {"type":"content_block_stop","index":0}',
+          'data: {"type":"message_stop"}',
+        ]),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    const toolUses = chunks.filter((c) => c.type === 'tool_use')
+    expect(toolUses).toHaveLength(1)
+    expect(toolUses[0]!.toolUse!.input).toEqual({ file: 'delta.ts' })
+  })
+
   it('should handle malformed JSON in tool input gracefully', async () => {
     const fetchMock = vi
       .fn()

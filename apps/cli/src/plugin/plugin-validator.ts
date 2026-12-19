@@ -259,6 +259,24 @@ export function validatePlugin(dir: string): PluginValidation {
           '(matcher semantics differ)',
       )
     }
+    if (resolved.format === 'claude') {
+      // Claude plugin manifests can point at command, output-style and workflow
+      // files. This loader maps none of those fields, whatever extension the
+      // path has — so a declaration here is a declaration that never reaches
+      // the model, and `--strict` must not pass it in silence (CC 2.1.353-050).
+      for (const key of ['commands', 'outputStyles', 'workflows'] as const) {
+        const declared = manifest[key]
+        if (declared === undefined || declared === null) continue
+        const paths = (Array.isArray(declared) ? declared : [declared]).filter(
+          (entry): entry is string => typeof entry === 'string' && entry.trim() !== '',
+        )
+        const listed = paths.length > 0 ? ` (${paths.join(', ')})` : ''
+        warnings.push(
+          `\`${key}\` in plugin.json${listed} is not loaded by this build — only skills/, ` +
+            `agents/ and MCP declarations are mapped`,
+        )
+      }
+    }
     // `args` array or a header value is caught wherever it appears.
     const texts: string[] = [raw]
     if (resolved.format === 'claude') {

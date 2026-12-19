@@ -373,6 +373,7 @@ export const webFetchTool: ToolDefinition = {
       }
     }
     const url = upgradeToHttps(rawUrl)
+    const upgradedFromHttp = url !== rawUrl
 
     // Check cache — an incomplete entry (first 100k only) cannot answer a
     // request that starts past what it holds.
@@ -504,7 +505,16 @@ export const webFetchTool: ToolDefinition = {
         err instanceof Error && err.name === 'AbortError'
           ? 'Request timed out (30s)'
           : describeFetchFailure(err)
-      return { success: false, content: '', error: message }
+      return {
+        success: false,
+        content: '',
+        // A site that only serves http:// refuses the https:// connection
+        // outright; without saying the upgrade happened, the failure reads as
+        // "the site is down" and the model retries the same URL (CC 2.1.353-059).
+        error: upgradedFromHttp
+          ? `${message} (${rawUrl} was upgraded to https:// before fetching; the site may only serve http://)`
+          : message,
+      }
     } finally {
       clearTimeout(timer)
     }

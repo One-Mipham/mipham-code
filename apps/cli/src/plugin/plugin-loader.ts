@@ -6,7 +6,7 @@ import type { SkillsLoader } from '../skills/loader'
 import type { HookEngine } from '../core/hooks'
 import type { McpClient } from '../mcp/client'
 import { registerMcpServerTools, unregisterMcpServerTools } from '../mcp/registry'
-import { executeHook } from '../core/hooks-executor'
+import { executeHook, effectiveFailureMode } from '../core/hooks-executor'
 import { detectPluginFormat, isLoadableMcpConfig } from './plugin-validator'
 import { loadClaudePlugin } from './claude-plugin'
 import type { McpServerConfig, ToolDefinition, HookConfig, HookEvent } from '../shared/types'
@@ -152,7 +152,7 @@ export function loadPlugins(
                   // Same reason as `loadHookConfigs`: the engine's own failure
                   // paths read the definition, and an opted-open guard must stay
                   // open when its handler throws or it is auto-disabled.
-                  failureMode: hookCfg.failureMode,
+                  failureMode: effectiveFailureMode(hookCfg),
                   handler: async (ctx) => executeHook(hookCfg, ctx, plugin.name),
                 })
               }

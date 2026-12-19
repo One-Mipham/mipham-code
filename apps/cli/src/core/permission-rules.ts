@@ -1534,6 +1534,64 @@ function tokenMatches(patternChar: string, inputChar: string): boolean {
  *
  * Returns null when the pattern is valid, or a reason string when malformed.
  */
+/**
+ * An MCP tool rule narrowed to one parameter: `mcp__server__tool(repo:acme*)`.
+ *
+ * Deny and ask rules use it to guard a single action on one MCP tool without
+ * blocking the rest of the tool's calls (CC 2.1.352-002). The pattern is a
+ * wildcard over the parameter's value, matched with the same non-backtracking
+ * matcher Bash rules use. Returns null when the shape is not this form.
+ */
+export interface McpParameterRule {
+  /** Normalized registered tool name (`mcp__<lowercased server>__<lowercased tool>`). */
+  toolName: string
+  param: string
+  pattern: string
+}
+
+export function parseMcpParameterRule(pattern: string): McpParameterRule | null {
+  const trimmed = pattern.trim()
+  const open = trimmed.indexOf('(')
+  if (open <= 0 || !trimmed.endsWith(')')) return null
+  const head = trimmed.slice(0, open)
+  if (!head.startsWith('mcp__')) return null
+  const rest = head.slice('mcp__'.length)
+  const sep = rest.indexOf('__')
+  if (sep <= 0) return null
+  const server = rest.slice(0, sep)
+  const tool = rest.slice(sep + 2)
+  if (!/^[A-Za-z0-9_-]+$/.test(server) || !/^[A-Za-z0-9_-]+$/.test(tool)) return null
+  const inner = trimmed.slice(open + 1, -1)
+  const colon = inner.indexOf(':')
+  if (colon <= 0) return null
+  const param = inner.slice(0, colon)
+  const valuePattern = inner.slice(colon + 1)
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(param) || valuePattern === '') return null
+  return {
+    toolName: `mcp__${server.toLowerCase()}__${tool.toLowerCase()}`,
+    param,
+    pattern: valuePattern,
+  }
+}
+
+export function matchMcpParameterRule(
+  pattern: string,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+): boolean {
+  const rule = parseMcpParameterRule(pattern)
+  if (!rule || rule.toolName !== toolName.toLowerCase()) return false
+  const raw = toolInput[rule.param]
+  if (raw === undefined || raw === null) return false
+  const value =
+    typeof raw === 'string'
+      ? raw
+      : typeof raw === 'number' || typeof raw === 'boolean'
+        ? String(raw)
+        : JSON.stringify(raw)
+  return typeof value === 'string' && wildcardMatch(rule.pattern, value)
+}
+
 export function validateRulePattern(
   pattern: string,
   knownTools?: ReadonlySet<string>,
@@ -1544,6 +1602,11 @@ export function validateRulePattern(
     if (!pattern.includes(')')) return 'unclosed parenthesis'
     // Empty parameter: `Bash()` or `Bash( )`
     if (/\(\s*\)$/.test(pattern)) return 'empty parameter'
+    // MCP parameterised rules have their own shape and matcher.
+    if (pattern.startsWith('mcp__')) {
+      if (parseMcpParameterRule(pattern)) return null
+      return 'MCP parameterised rules must have the form mcp__server__tool(param:value*)'
+    }
     // Must be exactly `ToolName(param)` with nothing before or after.
     const shape = pattern.match(/^(\w+)\((.+)\)$/)
     if (!shape) {
@@ -1690,7 +1753,8 @@ export function compileRule(
 ): PermissionRuleEntry {
   const invalid = validateRulePattern(pattern, knownTools)
   const serverPrefix = mcpServerPrefix(pattern)
-  const source = serverPrefix ? `${serverPrefix}*` : pattern
+  const mcpParam = !serverPrefix && pattern.includes('(') ? parseMcpParameterRule(pattern) : null
+  const source = serverPrefix ? `${serverPrefix}*` : mcpParam ? mcpParam.toolName : pattern
   const regexStr =
     '^' +
     source

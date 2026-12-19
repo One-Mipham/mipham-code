@@ -1,5 +1,5 @@
 import type { HookConfig, HookEvent, HookDefinition, HookContext } from '../shared/index.ts'
-import { executeHook } from './hooks-executor'
+import { executeHook, effectiveFailureMode } from './hooks-executor'
 
 export interface HookConfigEntry {
   matcher: string
@@ -104,7 +104,7 @@ export function loadHookConfigs(configs: SettingsHooks): HookDefinition[] {
           // The engine's own failure paths (a handler that throws, a hook
           // auto-disabled for repeated failures) see the definition, not the
           // config, and an opted-open guard must stay open there too.
-          failureMode: hookCfg.failureMode,
+          failureMode: effectiveFailureMode(hookCfg),
           handler: async (ctx: HookContext) => {
             // Check matcher if tool-specific
             if (matcherRegex && ctx.toolName && !matcherRegex.test(ctx.toolName)) {

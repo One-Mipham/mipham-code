@@ -336,3 +336,46 @@ describe('pluginValidationExitCode — warnings fail only under --strict', () =>
     expect(run(false, [], true)).toBe(1)
   })
 })
+
+describe('validatePlugin — manifest path fields the loader never reads', () => {
+  it.each(['commands', 'outputStyles', 'workflows'])(
+    'warns when a Claude plugin.json declares %s, so --strict cannot pass it',
+    (field) => {
+      const dir = makeClaudePlugin((d) => {
+        writeFileSync(
+          join(d, '.claude-plugin', 'plugin.json'),
+          JSON.stringify({ name: `decl-${field}`, [field]: './thing.txt' }),
+          'utf-8',
+        )
+      })
+      const result = validatePlugin(dir)
+      expect(result.warnings.join('\n')).toContain(field)
+      expect(pluginValidationExitCode(result, true)).toBe(1)
+    },
+  )
+
+  it('lists every declared path and stays a warning (not an error)', () => {
+    const dir = makeClaudePlugin((d) => {
+      writeFileSync(
+        join(d, '.claude-plugin', 'plugin.json'),
+        JSON.stringify({
+          name: 'decl-many',
+          commands: ['./a.md', './b.txt'],
+          workflows: './wf.js',
+        }),
+        'utf-8',
+      )
+    })
+    const result = validatePlugin(dir)
+    expect(result.valid).toBe(true)
+    const joined = result.warnings.join('\n')
+    expect(joined).toContain('./a.md')
+    expect(joined).toContain('./b.txt')
+    expect(joined).toContain('./wf.js')
+  })
+
+  it('stays quiet when those fields are absent', () => {
+    const dir = makeClaudePlugin()
+    expect(validatePlugin(dir).warnings).toEqual([])
+  })
+})

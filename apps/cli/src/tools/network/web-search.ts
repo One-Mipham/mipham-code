@@ -31,29 +31,63 @@ function getApiKey(): string | undefined {
   return process.env.BRAVE_API_KEY || undefined
 }
 
+/**
+ * Normalize one allowed/blocked domain entry to a bare hostname.
+ *
+ * Models routinely pass the site the way they saw it in a result: a full URL
+ * (`https://example.com/path`) or a wildcard (`*.example.com`). Compared
+ * verbatim, neither ever equals the result's hostname — an `allowed_domains`
+ * entry silently filtered out **every** result, and a `blocked_domains` entry
+ * silently matched none (CC 2.1.353-058). Strip the scheme/path/port and any
+ * leading wildcard or dot so the comparison is against the hostname itself.
+ */
+export function normalizeDomainRule(rule: string): string {
+  let value = rule.trim().toLowerCase()
+  if (!value) return ''
+  if (value.includes('://')) {
+    try {
+      value = new URL(value).hostname
+    } catch {
+      // An unparseable URL is not a domain pattern; let the stripping below
+      // decide whether anything usable remains.
+    }
+  } else {
+    const slash = value.indexOf('/')
+    if (slash >= 0) value = value.slice(0, slash)
+    value = value.replace(/:\d+$/, '')
+  }
+  return value.replace(/^\*\./, '').replace(/^\.+/, '')
+}
+
+function hostMatchesRule(host: string, normalizedRules: string[]): boolean {
+  return normalizedRules.some(
+    (domain) => domain !== '' && (host === domain || host.endsWith('.' + domain)),
+  )
+}
+
 function filterByDomains(
   results: BraveWebResult[],
   allowed?: string[],
   blocked?: string[],
 ): BraveWebResult[] {
+  const allowedRules = (allowed ?? []).map(normalizeDomainRule).filter(Boolean)
+  const blockedRules = (blocked ?? []).map(normalizeDomainRule).filter(Boolean)
   let filtered = results
 
-  if (allowed && allowed.length > 0) {
+  if (allowedRules.length > 0) {
     filtered = filtered.filter((r) => {
       try {
-        const host = new URL(r.url).hostname
-        return allowed.some((d) => host === d || host.endsWith('.' + d))
+        return hostMatchesRule(new URL(r.url).hostname.toLowerCase(), allowedRules)
       } catch {
         return false
       }
     })
   }
 
-  if (blocked && blocked.length > 0) {
+  if (blockedRules.length > 0) {
     filtered = filtered.filter((r) => {
       try {
-        const host = new URL(r.url).hostname
-        return !blocked.some((d) => host === d || host.endsWith('.' + d))
+        return !hostMatchesRule(new URL(r.url).hostname.toLowerCase(), blockedRules)
       } catch {
         return true
       }

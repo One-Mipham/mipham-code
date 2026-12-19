@@ -156,3 +156,56 @@ describe('a server that is still connecting', () => {
     expect(client.callTool).not.toHaveBeenCalled()
   })
 })
+
+describe('onFailure: "continue" — the Claude Code spelling of fail-open', () => {
+  it('opts a PreToolUse mcp_tool guard out of blocking when its server is lost', async () => {
+    spyClient(text('boom', true))
+    const result = await executeHook(
+      { type: 'mcp_tool', mcpServer: 'guard', mcpTool: 'check', onFailure: 'continue' },
+      ctx(),
+    )
+    expect(result.allowed).toBe(true)
+    expect(result.additionalContext).toContain('boom')
+  })
+
+  it('carries the alias through loadHookConfigs into the definition the engine reads', async () => {
+    const { loadHookConfigs } = await import('../../src/core/hooks-config')
+    const defs = loadHookConfigs({
+      PreToolUse: [
+        {
+          matcher: 'Bash',
+          hooks: [
+            {
+              type: 'mcp_tool',
+              mcpServer: 'guard',
+              mcpTool: 'check',
+              onFailure: 'continue',
+            },
+          ],
+        },
+      ],
+    })
+    expect(defs[0]!.failureMode).toBe('open')
+  })
+
+  it('an explicit failureMode still wins over the alias', async () => {
+    const { loadHookConfigs } = await import('../../src/core/hooks-config')
+    const defs = loadHookConfigs({
+      PreToolUse: [
+        {
+          matcher: 'Bash',
+          hooks: [
+            {
+              type: 'mcp_tool',
+              mcpServer: 'guard',
+              mcpTool: 'check',
+              failureMode: 'closed',
+              onFailure: 'continue',
+            },
+          ],
+        },
+      ],
+    })
+    expect(defs[0]!.failureMode).toBe('closed')
+  })
+})

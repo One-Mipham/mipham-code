@@ -8,6 +8,7 @@ import type {
 import type { PermissionRuleEntry } from '../shared/index.ts'
 import {
   matchBashRule,
+  matchMcpParameterRule,
   compileRule,
   variableWildcardWarning,
   isUnboundedBashAllowRule,
@@ -975,6 +976,11 @@ export class PermissionSystem {
     // matches only if *every* part does. Without that, `Bash(git:*)` grants
     // `git status && rm -rf ./src` outright — see matchBashRule's `segmentMode`.
     if (rule.pattern.includes('(')) {
+      // MCP rules narrow a single parameter; everything else with parentheses
+      // is a shell/file parameter matcher.
+      if (rule.pattern.startsWith('mcp__')) {
+        return matchMcpParameterRule(rule.pattern, tool.name, input)
+      }
       return matchBashRule(rule.pattern, tool.name, input, rule.level === 'allow' ? 'all' : 'any')
     }
     // Simple tool name match

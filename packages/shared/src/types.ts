@@ -420,6 +420,12 @@ export interface HookConfig {
    * behaviour.
    */
   failureMode?: 'open' | 'closed'
+  /**
+   * Claude Code's spelling for the same policy: `"continue"` lets the guarded
+   * action go ahead when the hook's server or session is lost, equivalent to
+   * `failureMode: "open"` for a PreToolUse guard (CC 2.1.353-109).
+   */
+  onFailure?: 'continue'
 }
 
 export interface HookDefinition {

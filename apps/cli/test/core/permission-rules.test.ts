@@ -1028,8 +1028,8 @@ describe('validateRulePattern 拒绝永不匹配的参数化规则', () => {
     },
   )
 
-  it('mcp__ 工具的参数化规则同样被拒（matchBashRule 的 baseTool 集合里没有它）', () => {
-    expect(validateRulePattern('mcp__srv__tool(*)')).toMatch(/not supported/i)
+  it('mcp__ 工具的参数化规则须写成 mcp__server__tool(param:value*)', () => {
+    expect(validateRulePattern('mcp__srv__tool(*)')).toMatch(/mcp__server__tool\(param:value\*\)/i)
   })
 
   it.each([
