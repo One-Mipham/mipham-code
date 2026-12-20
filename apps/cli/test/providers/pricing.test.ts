@@ -9,9 +9,9 @@ import {
   type TokenBuckets,
 } from '../../src/providers/pricing'
 
-// `vitest.setup.ts` 把 homedir 全局 mock 到 `${tmpdir()}/mipham-test-home` ——
-// 价格文件就落在那里的 `.mipham/pricing.json`。只删这一个文件：那个目录是
-// 多个测试文件共用的 home，整目录 rm 会顺带删掉别的用例的记忆文件。
+// `vitest.setup.ts` 把 homedir 全局 mock 到每个 vitest worker 自己的
+// `mipham-test-home-<pid>` —— 价格文件就落在那里的 `.mipham/pricing.json`。
+// 只删这一个文件：那个目录是同一文件内各用例共用的 home，整目录 rm 会顺带删掉别的用例的记忆文件。
 const PRICING_FILE = join(homedir(), '.mipham', 'pricing.json')
 
 beforeEach(() => {

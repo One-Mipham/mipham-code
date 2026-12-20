@@ -31,9 +31,10 @@ describe.skipIf(!canRun)('sandbox-exec 集成', () => {
 
   it('工作区外（家目录）不可写', () => {
     const ws = realpathSync(mkdtempSync(join(tmpdir(), 'mipham-sbx-int-')))
-    // `os.homedir()` is globally mocked to `${tmpdir()}/mipham-test-home` in
-    // vitest.setup.ts, and tmpdir is a writable root — so homedir() would land
-    // *inside* the sandbox. The real HOME is what is outside every allowed root.
+    // `os.homedir()` is globally mocked to a per-worker dir under `${tmpdir()}`
+    // (`mipham-test-home-<pid>`) in vitest.setup.ts, and tmpdir is a writable
+    // root — so homedir() would land *inside* the sandbox. The real HOME is
+    // what is outside every allowed root.
     const realHome = process.env.HOME
     if (!realHome) throw new Error('HOME is required for this test')
     const outside = join(realHome, `.mipham-sbx-outside-${process.pid}`)

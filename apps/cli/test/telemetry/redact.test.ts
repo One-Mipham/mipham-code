@@ -2,8 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 
 // Override the global homedir() mock from vitest.setup.ts with a home that
 // contains a *user name*, so "the user name never reaches the payload" is a
-// real assertion rather than a vacuous one. The global mock points at
-// `${tmpdir()}/mipham-test-home`, which has no user name to leak.
+// real assertion rather than a vacuous one. The global mock points at a
+// per-worker dir under `${tmpdir()}` (`mipham-test-home-<pid>`), which has no
+// user name to leak.
 // Mutable so the Windows-separator case can be driven from the same file —
 // `vi.hoisted` lifts the holder above the imports that trigger the factory.
 const homeRef = vi.hoisted(() => ({ value: '/Users/zqxuser' }))

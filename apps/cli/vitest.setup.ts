@@ -19,11 +19,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 // loader). Mock homedir globally to a temp dir so tests never touch — or
 // delete — the developer's live ~/.mipham/. Individual tests can still
 // override with their own vi.mock('node:os').
+//
+// Per-worker (pid) dir: each test file runs in its own worker process. A
+// single shared dir let one file's writes (e.g. auto-memory's fixture
+// signal-inbox.jsonl) leak into another file's default reads — crsi-handoff's
+// "deps 省略" test reads the default inbox and saw those fixtures — and made
+// the leak persist across separate runs.
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   return {
     ...actual,
-    homedir: () => `${actual.tmpdir()}/mipham-test-home`,
+    homedir: () => `${actual.tmpdir()}/mipham-test-home-${process.pid}`,
   }
 })
 

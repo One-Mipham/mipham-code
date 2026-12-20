@@ -18,8 +18,8 @@ import type { ToolContext } from '../../src/shared'
 import { clearTasks, getTasks, setActiveTaskSession, taskTool } from '../../src/tools/exec/task'
 
 // 落盘是真的写 —— 压在 tmpdir 里，别碰用户的 ~/.mipham。
-// 全局 setup 的 homedir 是 `mipham-test-home`，那份目录**跨运行保留**：不换成
-// 自己的目录，上一趟留下的任务会让这一趟的「第一次」读到一个非空的清单。
+// 全局 setup 的 homedir 是每个 vitest worker 自己的 `mipham-test-home-<pid>`；
+// 仍换成自己的目录，免得同一文件内其它用例写下的任务让这里的「第一次」读到非空清单。
 const HOME = `${(await import('node:os')).tmpdir()}/mipham-test-task-store`
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()

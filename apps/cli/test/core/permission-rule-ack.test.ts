@@ -12,8 +12,8 @@ import { join } from 'node:path'
 import { unacknowledgedRuleWarnings } from '../../src/core/permission-rule-ack'
 
 // 记账会真的落盘 —— 压在 tmpdir 里，别碰用户的 ~/.mipham。
-// 全局 setup 已经把 homedir 指向 `mipham-test-home`，那份目录**跨运行保留**：
-// 不换成自己的目录，上一趟写下的认同会让这一趟的「第一次」读到空结果。
+// 全局 setup 已经把 homedir 指向每个 vitest worker 自己的 `mipham-test-home-<pid>`；
+// 仍换成自己的目录，免得同一文件内其它用例写下的认同让这里的「第一次」读到空结果。
 const HOME = `${(await import('node:os')).tmpdir()}/mipham-test-rule-ack`
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
