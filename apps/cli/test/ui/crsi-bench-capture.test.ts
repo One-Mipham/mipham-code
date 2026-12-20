@@ -239,11 +239,41 @@ describe('捕获率何时有裁定资格', () => {
     expect(content.indexOf('不可测')).toBeLessThan(content.indexOf('类别表随整轮作废'))
   })
 
-  it('没有率（无 headroom）⇒ 不推进观察窗（0 与 null 不同形）', async () => {
-    measure.mockResolvedValue(measurement({ capture: captureStub(null) }))
+  it('没有率（无 headroom）⇒ 按 on 绝对分推进观察窗（0 与 null 不同形）', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        off: [100, 100, 100].map(() => runStub(100, { results: results(true) })),
+        on: [100, 80, 90].map((score) => runStub(score, { results: results(true) })),
+        capture: captureStub(null),
+        controlRate: null,
+      }),
+    )
     await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
 
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledWith(
+      'safe-coding',
+      90,
+      expect.objectContaining({
+        batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+        judge: JUDGE_VERSION,
+      }),
+    )
+  })
+
+  it('没有率但有一臂不可测 ⇒ 仍不推进观察窗（无率不豁免仪器前提）', async () => {
+    measure.mockResolvedValue(
+      measurement({
+        off: [100, 100, 100].map(() => runStub(100, { results: results(true) })),
+        on: [runStub(100), runStub(90, { measurable: false }), runStub(80)],
+        capture: captureStub(null),
+        controlRate: null,
+      }),
+    )
+    const { content } = await bench()(mkCtx(), ['--capture', '--skill', 'safe-coding'])
+
     expect(settle).not.toHaveBeenCalled()
+    expect(content).toContain('不可测')
   })
 })
 

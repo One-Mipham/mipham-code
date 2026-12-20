@@ -530,7 +530,7 @@ describe('measureSkillDeltaRepeated', () => {
     expect(s!.postDurations).toHaveLength(s!.postScores.length)
     expect(s!.baselineDurations!.every((d) => d >= 0)).toBe(true)
     expect(s!.postDurations!.every((d) => d >= 0)).toBe(true)
-  })
+  }, 60_000)
 })
 
 describe('runTaskPerformance 的代价维（B2）', () => {

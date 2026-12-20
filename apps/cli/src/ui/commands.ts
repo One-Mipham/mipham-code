@@ -3989,15 +3989,11 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     )
 
     // 只有 k≥3 才算一次合格重测；k=1 的冒烟永不进观察窗（设计 §4.4）。
-    // 且必须**三项前提同时成立**：参考解可信 · 正对照为 0 · 每轮都可测。否则这一轮
-    // 读数是真的、但描述的不是被测 skill —— 拿它推进观察窗，等于往窗口里掺沙子。
+    // 且必须**前提同时成立**：参考解可信 · 正对照不为非零 · 每轮都可测 · 两臂仪器一致。
+    // 捕获率 null（off 臂饱和、无 headroom）不阻塞观察窗：观察窗记的是 on 臂绝对分，
+    // 不是捕获率 —— 率不可读不等于 on 臂未测得。
     const canSettle =
-      k >= 3 &&
-      m.oraclePassed &&
-      !controlBroken &&
-      unmeasurable === 0 &&
-      c.rate !== null &&
-      !armIdentityInvalid
+      k >= 3 && m.oraclePassed && !controlBroken && unmeasurable === 0 && !armIdentityInvalid
     if (canSettle) {
       // 仪器身份取实测两臂观测到的模型，其次回退注册表当前模型。
       const model =
