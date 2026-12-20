@@ -110,6 +110,106 @@ export function computeArchiveWeights(records: ImprovementRecord[]): ArchiveWeig
   })
 }
 
+/** GEA 新颖度默认近邻数（论文 M=4）。 */
+export const ARCHIVE_NOVELTY_NEIGHBORS = 4
+
+export interface ArchiveNoveltyRow {
+  id: string
+  skillName?: string
+  score: number | null
+  /** k 近邻平均余弦距离（同 skill、共享题 id）；无可比邻居 ⇒ null（未测得 ≠ 0）。 */
+  novelty: number | null
+  compared: number
+  nearestId?: string
+  nearestDistance?: number
+  /** 性能 × √新颖度；任一缺席 ⇒ null。 */
+  weight: number | null
+}
+
+/** 逐题 post 通过率向量；无 taskEvidence 或全题 postSeen=0 ⇒ null（不补 0）。 */
+function taskPassVector(r: ImprovementRecord): Map<string, number> | null {
+  const ev = r.taskEvidence
+  if (!Array.isArray(ev) || ev.length === 0) return null
+  const vec = new Map<string, number>()
+  for (const e of ev) {
+    if (!e || typeof e.id !== 'string' || !(e.postSeen > 0)) continue
+    const rate = e.postPass / e.postSeen
+    if (!Number.isFinite(rate)) continue
+    vec.set(e.id, Math.min(1, Math.max(0, rate)))
+  }
+  return vec.size > 0 ? vec : null
+}
+
+function cosineDistance(
+  a: Map<string, number>,
+  b: Map<string, number>,
+  shared: string[],
+): number | null {
+  if (shared.length === 0) return null
+  let dot = 0
+  let na = 0
+  let nb = 0
+  for (const id of shared) {
+    const x = a.get(id)!
+    const y = b.get(id)!
+    dot += x * y
+    na += x * x
+    nb += y * y
+  }
+  // 零向量没有方向 ⇒ 不可比（不冒充距离 1）。
+  if (na === 0 || nb === 0) return null
+  const d = 1 - dot / Math.sqrt(na * nb)
+  return Math.min(1, Math.max(0, d))
+}
+
+/**
+ * GEA（arXiv 2602.04837，只读）性能 × 新颖度：同 skill 记录按逐题 post 通过率向量
+ * 的余弦距离取 k 近邻平均距离；仅比较共享题 id。缺席一律 null，不补 0。
+ */
+export function computeArchiveNovelty(
+  records: ImprovementRecord[],
+  k: number = ARCHIVE_NOVELTY_NEIGHBORS,
+): ArchiveNoveltyRow[] {
+  const eligible = records
+    .map((r) => ({ r, vec: taskPassVector(r) }))
+    .filter(
+      (x): x is { r: ImprovementRecord; vec: Map<string, number> } =>
+        x.vec !== null && typeof x.r.skillName === 'string' && x.r.skillName.length > 0,
+    )
+
+  const rows: ArchiveNoveltyRow[] = eligible.map(({ r, vec }) => {
+    const distances: Array<{ id: string; distance: number }> = []
+    for (const other of eligible) {
+      if (other.r.id === r.id || other.r.skillName !== r.skillName) continue
+      const shared = [...vec.keys()].filter((id) => other.vec.has(id))
+      const distance = cosineDistance(vec, other.vec, shared)
+      if (distance === null) continue
+      distances.push({ id: other.r.id, distance })
+    }
+    distances.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
+    const nearest = distances[0]
+    const near = distances.slice(0, Math.max(1, k))
+    const novelty = near.length > 0 ? near.reduce((a, x) => a + x.distance, 0) / near.length : null
+    const score = postScore(r)
+    const weight = score !== null && novelty !== null ? score * Math.sqrt(novelty) : null
+    return {
+      id: r.id,
+      ...(r.skillName ? { skillName: r.skillName } : {}),
+      score,
+      novelty,
+      compared: distances.length,
+      ...(nearest ? { nearestId: nearest.id, nearestDistance: nearest.distance } : {}),
+      weight,
+    }
+  })
+  return rows.sort((a, b) => {
+    if (a.weight === null && b.weight === null) return a.id.localeCompare(b.id)
+    if (a.weight === null) return 1
+    if (b.weight === null) return -1
+    return b.weight - a.weight || a.id.localeCompare(b.id)
+  })
+}
+
 /**
  * 踏脚石候选：某条**无收益**（verdict !== 'improved'）的测量记录，
  * 要么在谱系上是后续 improved 记录的祖先（parentId 链），
@@ -423,6 +523,19 @@ export function renderArchiveReport(
         `- ${w.id}${w.skillName ? ` · ${w.skillName}` : ''} · post 均分 ${w.score === null ? '未测得' : w.score.toFixed(1)} · 子代 ${w.children} · 权重 ${w.weight === null ? '未测得' : w.weight.toFixed(2)}`,
       )
     }
+  }
+
+  const noveltyRows = computeArchiveNovelty(records).filter((n) => n.novelty !== null)
+  lines.push('', '**性能 × 新颖度（GEA，只读；同 skill 逐题通过向量的 k 近邻平均距离）**')
+  if (noveltyRows.length === 0) {
+    lines.push('- 暂无（需同 skill ≥2 条带 taskEvidence 的记录；缺席 = 未测得，不补 0）')
+  } else {
+    for (const n of noveltyRows.slice(0, 5)) {
+      lines.push(
+        `- ${n.id}${n.skillName ? ` · ${n.skillName}` : ''} · post 均分 ${n.score === null ? '未测得' : n.score.toFixed(1)} · 新颖度 ${n.novelty!.toFixed(3)}（比较 ${n.compared}${n.nearestId ? `，最近 ${n.nearestId} ${n.nearestDistance!.toFixed(2)}` : ''}）· 性能×√新颖度 ${n.weight === null ? '未测得' : n.weight.toFixed(2)}`,
+      )
+    }
+    if (noveltyRows.length > 5) lines.push(`… 另有 ${noveltyRows.length - 5} 条未列出`)
   }
   return lines.join('\n')
 }

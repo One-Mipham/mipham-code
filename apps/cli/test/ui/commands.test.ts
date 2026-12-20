@@ -4262,6 +4262,83 @@ describe('/crsi stats 的 Archive 段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 安全锚审计 / 提案多样性 / 性能×新颖度（只读 · Misevolve / Execution-Grounded / GEA）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的安全锚、提案多样性与 Archive 新颖度段', () => {
+  it('三个只读段都接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-12-20T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        taskEvidence: [
+          { id: 't1', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+          { id: 't2', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+        ],
+      },
+      {
+        id: 'r2',
+        timestamp: '2026-12-20T01:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [50],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        taskEvidence: [
+          { id: 't1', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+          { id: 't2', basePass: 0, baseSeen: 1, postPass: 0, postSeen: 1 },
+        ],
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'r1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        description: 'read back the produced artifact before declaring done',
+        timestamp: '2026-12-20T00:30:00Z',
+      },
+      {
+        id: 'r2',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        description: 'read back the produced artifact before declaring done',
+        timestamp: '2026-12-20T01:30:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 安全锚审计（只读 · Misevolve 启发式）')
+      expect(content).toContain('受管理行为锚')
+      expect(content).toContain(
+        '### 提案多样性与饱和读数（只读 · Execution-Grounded / Agent0 启发式）',
+      )
+      expect(content).toContain('近重复对')
+      expect(content).toContain('性能 × 新颖度（GEA，只读')
+      expect(content).toContain('性能×√新颖度')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // /crsi stats —— 泛化落差台账（只读 · RSI-Exam）
 // ═══════════════════════════════════════════════════════════════
 

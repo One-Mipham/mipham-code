@@ -115,6 +115,11 @@ import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-revie
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
+import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
+import {
+  computeProposalDiversity,
+  renderProposalDiversityReport,
+} from '../core/crsi-proposal-diversity'
 import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
 import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
 import { auditBatteryHealth, renderBatteryHealthReport } from '../core/crsi-battery-health'
@@ -1786,6 +1791,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── Archive（只读 · DGM/AIDE² 谱系）：接受/拒绝、探索目标、最佳分支、踏脚石、权重建议 ──
   lines.push(renderArchiveReport(records, decisions))
+
+  // ── 安全锚审计（只读 · Misevolve 启发式）：写入面绕过安全控制的行 + 受管理行为锚 ──
+  lines.push(renderSafetyAnchorReport(collectSafetyAnchorAudit()))
+
+  // ── 提案多样性与饱和读数（只读 · Execution-Grounded / Agent0 启发式）──
+  lines.push(renderProposalDiversityReport(computeProposalDiversity(decisions, records)))
 
   // ── 泛化落差台账（只读 · RSI-Exam）：gate vs sealed 增益差；selectionUse 来自改进台账 ──
   const selectionUseBySkill: Record<string, number> = {}
