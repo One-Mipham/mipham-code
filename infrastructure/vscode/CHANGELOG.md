@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.85 (2026-12-20)
+
+- Version sync with Mipham Code CLI 0.85.85
+- Added: MCP `envPassthrough` allowlist to re-admit named parent environment variables (e.g. `TUSHARE_TOKEN`) into stdio MCP servers without storing secret values in config files.
+
 ## 0.85.84 (2026-12-19)
 
 - Version sync with Mipham Code CLI 0.85.84

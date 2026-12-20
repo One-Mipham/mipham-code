@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.85] — 2026-12-20
+
+### Added
+
+- **MCP `envPassthrough`** —— MCP server 配置新增按名透传父进程环境变量的白名单；命中 `*_TOKEN` 等敏感规则的变量（如 `TUSHARE_TOKEN`）可在受信任服务器上显式放行，值只从父进程读取、不写入配置文件；显式 `env` 覆盖仍优先。
+
+### Tests
+
+- 套件 8,029 → 8,033（8,028 passed + 5 skipped / 578 文件）；新增 `envPassthrough` 透传、非名单仍剥离、显式覆盖优先与未设置不凭空出现的用例。
+
 ## [0.85.84] — 2026-12-19
 
 ### Added
