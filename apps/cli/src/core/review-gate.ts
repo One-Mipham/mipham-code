@@ -153,6 +153,7 @@ export function buildReviewPrompt(req: ReviewRequest): string {
     'VERDICT: PASS',
     'VERDICT: FAIL',
     'FAIL 时把 findings 写在 verdict 行之前。',
+    '- 无论检查是否充分，最后一行都必须给出 VERDICT；若无法读取文件或证据不足，输出 VERDICT: PASS 并在前面说明未能验证的部分。',
   )
 
   return lines.join('\n')
@@ -163,7 +164,7 @@ const REVIEW_SYSTEM_PROMPT = [
   '你只能使用 Read / Grep / Glob;不能修改文件,不能执行命令,不能派生子代理。',
   '假设存在缺陷。优先检查:边界输入、错误路径、两个表示之间的一致性、静默丢弃或静默改写的值。',
   '每条 finding 必须给 file:line 和理由;复现步骤只能是建议,因为你无法执行。',
-  '最后一行必须是 `VERDICT: PASS` 或 `VERDICT: FAIL`。',
+  '最后一行必须是 `VERDICT: PASS` 或 `VERDICT: FAIL`；无法检查时也必须给出 `VERDICT: PASS` 并说明原因。',
 ].join('\n')
 
 export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {

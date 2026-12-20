@@ -466,9 +466,9 @@ export function InputBar({
   tRef.current = t
 
   // ── Slash command hints ──
-  const allCommands = useMemo(() => getCommandList(), [])
   const slashHints = useMemo(() => {
     if (!value.startsWith('/')) return []
+    const allCommands = getCommandList()
     const filter = value.slice(1).toLowerCase()
     if (!filter) return allCommands.slice(0, 12) // show first 12 when just "/"
     // Match name OR description — the same rule the CommandPicker uses. A name-only
@@ -476,8 +476,8 @@ export function InputBar({
     // command described as "fork the conversation"), so the two slash surfaces now
     // agree on one semantic.
     return rankCommandMatches(allCommands, filter).slice(0, 8)
-  }, [value, allCommands])
-
+  }, [value])
+  const commandTotal = getCommandList().length
   // ── @mention hints (cross-session recipients) ──
   const mentionHints = useMemo(() => {
     if (!value.startsWith('@')) return []
@@ -767,11 +767,11 @@ export function InputBar({
           ))}
           <Text dimColor>
             (
-            {slashHints.length === allCommands.length
+            {slashHints.length === commandTotal
               ? t('ui.slash_hints.all')
               : t('ui.slash_hints.count', {
                   shown: String(slashHints.length),
-                  total: String(allCommands.length),
+                  total: String(commandTotal),
                 })}
             )
           </Text>

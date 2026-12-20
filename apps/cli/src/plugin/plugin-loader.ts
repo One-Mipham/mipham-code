@@ -9,6 +9,7 @@ import { registerMcpServerTools, unregisterMcpServerTools } from '../mcp/registr
 import { executeHook, effectiveFailureMode } from '../core/hooks-executor'
 import { detectPluginFormat, isLoadableMcpConfig } from './plugin-validator'
 import { loadClaudePlugin } from './claude-plugin'
+import { unregisterClaudeCommands } from './claude-commands'
 import type { McpServerConfig, ToolDefinition, HookConfig, HookEvent } from '../shared/types'
 
 /**
@@ -35,6 +36,11 @@ export function loadPlugins(
         toolsMap,
       })
       pluginManager.onRemove(plugin.name, () => {
+        try {
+          unregisterClaudeCommands(plugin.name)
+        } catch {
+          /* best effort */
+        }
         for (const serverName of claudeMcpServers) {
           try {
             mcpClient.disconnect(serverName)
@@ -166,6 +172,11 @@ export function loadPlugins(
 
     // ── Register cleanup callback ──
     pluginManager.onRemove(plugin.name, () => {
+      try {
+        unregisterClaudeCommands(plugin.name)
+      } catch {
+        /* best effort */
+      }
       // Disconnect MCP servers and unregister their tools
       for (const serverName of mcpServers) {
         try {

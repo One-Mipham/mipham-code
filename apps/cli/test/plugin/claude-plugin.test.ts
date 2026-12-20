@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { detectPluginFormat, validatePlugin } from '../../src/plugin/plugin-validator'
 import { readClaudeManifest, loadClaudePlugin } from '../../src/plugin/claude-plugin'
+import { clearClaudeCommands, getClaudeCommand } from '../../src/plugin/claude-commands'
 import { SkillsLoader } from '../../src/skills/loader'
 import { AgentRegistry } from '../../src/agent/agent-registry'
 import type { McpServerConfig, ToolDefinition } from '../../src/shared/types'
@@ -23,6 +24,7 @@ function createClaudePlugin(name: string, extra?: (dir: string) => void): string
 }
 
 afterEach(() => {
+  clearClaudeCommands()
   rmSync(TEST_HOME, { recursive: true, force: true })
 })
 
@@ -212,5 +214,24 @@ describe('loadClaudePlugin', () => {
     const dir = createClaudePlugin('no-mcp')
     const deps = stubDeps()
     expect(loadClaudePlugin(dir, deps)).toEqual([])
+  })
+
+  it('loads commands/*.md into the dynamic slash-command registry', () => {
+    const dir = createClaudePlugin('with-commands', (d) => {
+      const commandsDir = join(d, 'commands')
+      mkdirSync(commandsDir, { recursive: true })
+      writeFileSync(
+        join(commandsDir, 'china-comps.md'),
+        '---\ndescription: comps\n---\n\nRun china-comps.\n',
+        'utf-8',
+      )
+    })
+    const deps = stubDeps()
+    loadClaudePlugin(dir, deps)
+
+    const command = getClaudeCommand('/china-comps')
+    expect(command?.plugin).toBe('with-commands')
+    expect(command?.description).toBe('comps')
+    expect(command?.content).toBe('Run china-comps.')
   })
 })

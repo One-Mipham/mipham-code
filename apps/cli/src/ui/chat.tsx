@@ -132,7 +132,15 @@ function toolColor(name: string): string {
  * state are identical to the previous render.
  */
 const MessageRow = React.memo(
-  function MessageRow({ msg }: { msg: ChatMessage; isLast: boolean }) {
+  function MessageRow({
+    msg,
+    streaming,
+  }: {
+    msg: ChatMessage
+    isLast: boolean
+    /** True only for the message currently being streamed. */
+    streaming?: boolean
+  }) {
     const { t } = useI18n()
     return (
       <Box
@@ -202,7 +210,11 @@ const MessageRow = React.memo(
                 ⚠ {t('ui.system.role_label')}:
               </Text>
             ) : null}
-            <Text>{capRenderedLines(display(decodeDisplayEntities(msg.content)))}</Text>
+            <Text>
+              {streaming
+                ? capRenderedLines(display(decodeDisplayEntities(msg.content)))
+                : display(decodeDisplayEntities(msg.content))}
+            </Text>
           </>
         )}
       </Box>
@@ -211,7 +223,8 @@ const MessageRow = React.memo(
   (prev, next) =>
     prev.msg.content === next.msg.content &&
     prev.msg.role === next.msg.role &&
-    prev.msg.toolMeta?.collapsed === next.msg.toolMeta?.collapsed,
+    prev.msg.toolMeta?.collapsed === next.msg.toolMeta?.collapsed &&
+    prev.streaming === next.streaming,
 )
 
 export function ChatPanel({
@@ -288,6 +301,7 @@ export function ChatPanel({
           key={`${i}-${msg.role}-${typeof msg.content === 'string' ? msg.content.length : 0}`}
           msg={msg}
           isLast={i === displayMessages.length - 1}
+          streaming={Boolean(turnActive) && i === displayMessages.length - 1}
         />
       ))}
     </Box>

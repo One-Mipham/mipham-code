@@ -13,6 +13,12 @@ import { truncateSkillDescription, type SkillsLoader } from '../skills/loader'
 import { loadSkillUsage } from '../skills/usage'
 import type { PluginManager } from '../plugin/plugin-manager'
 import { renderReviewCard } from '../plugin/plugin-review'
+import {
+  expandClaudeCommand,
+  getClaudeCommand,
+  listClaudeCommands,
+  setReservedCommandNames,
+} from '../plugin/claude-commands'
 import type { Message, ModelTier, PermissionMode } from '../shared/types.js'
 import type { CopyPickerItem } from './copy-picker'
 import type { InstallState, UpdateStatus } from '../shared/update'
@@ -375,7 +381,7 @@ export interface CommandContext {
   /** Live footer-mode change; absent on surfaces that cannot repaint the App. */
   setStatuslineMode?: (mode: StatuslineMode) => void
   /** Re-run plugin loading; absent under `--safe-mode` / `disableAllHooks`. */
-  reloadPlugins?: () => { plugins: number; skills: number }
+  reloadPlugins?: () => { plugins: number; skills: number; commands?: number }
   /** Request a permission-mode change and let the App read back the mode that
    *  actually took effect (org limits can clamp it). Absent on surfaces that
    *  cannot switch modes (e.g. a remote attach stub). */
@@ -5738,7 +5744,7 @@ const reloadPluginsCmd: CommandHandler = (ctx) => {
     const r = ctx.reloadPlugins()
     return {
       content:
-        `✓ Reloaded ${r.plugins} enabled plugin(s); ${r.skills} skills loaded.\n\n` +
+        `✓ Reloaded ${r.plugins} enabled plugin(s); ${r.skills} skills loaded; ${r.commands ?? 0} plugin commands.\n\n` +
         'Boundaries: already-connected MCP servers stay connected; skills/agents loaded from plugins that are now disabled remain until restart.',
     }
   } catch (err) {
@@ -10054,7 +10060,15 @@ const commandsListCmd: CommandHandler = () => {
     lines.push('')
   }
 
-  lines.push('Type /help for details, or /<command> to run.')
+  const pluginCommands = listClaudeCommands().filter((cmd) => !names.includes(`/${cmd.name}`))
+  if (pluginCommands.length > 0) {
+    lines.push('', `── Plugin Commands (${pluginCommands.length}) ──`)
+    for (const cmd of pluginCommands) {
+      lines.push(`  /${cmd.name}${cmd.description ? ` — ${cmd.description}` : ''}`)
+    }
+  }
+
+  lines.push('', 'Type /help for details, or /<command> to run.')
 
   return { content: lines.join('\n') }
 }
@@ -10304,12 +10318,22 @@ registry.set('/hooks enable', hooksEnableCmd)
 registry.set('/telemetry', telemetryCmd)
 registry.set('/batch', batchCmd)
 
+// Plugin commands must not shadow the built-ins above.
+setReservedCommandNames(registry.keys())
+
 // ═══════════════════════════════════════════════════════════════
 // Public API
 // ═══════════════════════════════════════════════════════════════
 
 export function getCommand(name: string): CommandHandler | undefined {
-  return registry.get(name)
+  const builtin = registry.get(name)
+  if (builtin) return builtin
+  const pluginCommand = getClaudeCommand(name)
+  if (!pluginCommand) return undefined
+  return (_ctx, args) => ({
+    content: '',
+    forwardToAI: expandClaudeCommand(pluginCommand, args),
+  })
 }
 
 /**
@@ -10535,10 +10559,20 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 }
 
 export function getCommandList(): CommandEntry[] {
-  return getCommandNames().map((name) => ({
+  const entries = getCommandNames().map((name) => ({
     name,
     description: COMMAND_DESCRIPTIONS[name] ?? '',
   }))
+  const builtinNames = new Set(entries.map((entry) => entry.name))
+  for (const cmd of listClaudeCommands()) {
+    const name = `/${cmd.name}`
+    if (builtinNames.has(name)) continue
+    entries.push({
+      name,
+      description: cmd.description || cmd.argumentHint || `Plugin command (${cmd.plugin})`,
+    })
+  }
+  return entries.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /**

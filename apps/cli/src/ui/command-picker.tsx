@@ -58,7 +58,8 @@ export function CommandPicker({
   maxVisible = PAGE_SIZE,
 }: CommandPickerProps) {
   const { t } = useI18n()
-  const allCommands = useMemo(() => getCommandList(), [])
+  // Read per render so `/reload-plugins` command additions appear without a remount.
+  const allCommands = getCommandList()
   const [filter, setFilter] = useState(initialFilter)
   // 光标走 `useKeyState`：一组按键可能在同一拍里到达（↓ 之后紧跟 Enter），确认时
   // 必须读得到本次按键刚写下的那个索引，而不是上一张闭包里的。

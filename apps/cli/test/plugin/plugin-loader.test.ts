@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { loadPlugins } from '../../src/plugin/plugin-loader'
+import { clearClaudeCommands, getClaudeCommand } from '../../src/plugin/claude-commands'
 import { HookEngine } from '../../src/core/hooks'
 import type { PluginManager } from '../../src/plugin/plugin-manager'
 import { McpClient } from '../../src/mcp/client'
@@ -285,5 +286,46 @@ describe('loadPlugins — 卸载时按注册时的（已净化的）键把 MCP �
     remove()
 
     expect(toolsMap.has('mcp__other__echo' as never)).toBe(true)
+  })
+})
+
+describe('loadPlugins — Claude plugin commands follow the plugin lifecycle', () => {
+  afterEach(() => {
+    clearClaudeCommands()
+  })
+
+  it('registers commands on load and unregisters them when the plugin is removed', () => {
+    const dir = join(ROOT, 'claude-cmd-plugin')
+    mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
+    mkdirSync(join(dir, 'commands'), { recursive: true })
+    writeFileSync(
+      join(dir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'claude-cmd-plugin' }),
+      'utf-8',
+    )
+    writeFileSync(
+      join(dir, 'commands', 'china-comps.md'),
+      '---\ndescription: comps\n---\n\nRun china-comps.\n',
+      'utf-8',
+    )
+    const removals = new Map<string, () => void>()
+
+    loadPlugins(
+      {
+        getEnabled: () => [{ name: 'claude-cmd-plugin', path: dir, enabled: true }],
+        onRemove: (name: string, cb: () => void) => void removals.set(name, cb),
+      } as unknown as PluginManager,
+      {} as never,
+      {} as never,
+      { register: () => {}, unregister: () => {} } as never,
+      { connect: async () => {}, disconnect: () => [] } as unknown as McpClient,
+      new Map(),
+    )
+
+    expect(getClaudeCommand('/china-comps')?.plugin).toBe('claude-cmd-plugin')
+
+    removals.get('claude-cmd-plugin')!()
+
+    expect(getClaudeCommand('/china-comps')).toBeUndefined()
   })
 })

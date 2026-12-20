@@ -149,7 +149,7 @@ describe('能力清单 —— 只报会被加载的东西', () => {
     expect(review.warnings.join('\n')).toContain('broken')
   })
 
-  it('Claude 格式：skills/<name>/SKILL.md 计数，未映射的 commands/hooks 明说不会加载', () => {
+  it('Claude 格式：skills/commands 计数，hooks 仍明说不会加载', () => {
     const dir = join(root, 'claude-plugin')
     mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
     writeFileSync(
@@ -175,9 +175,10 @@ describe('能力清单 —— 只报会被加载的东西', () => {
     expect(review.format).toBe('claude')
     expect(review.capabilities.skills).toBe(2)
     expect(review.capabilities.agents).toBe(1)
+    expect(review.capabilities.commands).toBe(1)
     expect(review.capabilities.mcpServers).toEqual(['remote'])
     const unmapped = review.capabilities.unmapped.join('\n')
-    expect(unmapped).toMatch(/commands/)
+    expect(unmapped).not.toMatch(/commands/)
     expect(unmapped).toMatch(/hooks/)
   })
 })

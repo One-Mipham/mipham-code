@@ -338,7 +338,7 @@ describe('pluginValidationExitCode — warnings fail only under --strict', () =>
 })
 
 describe('validatePlugin — manifest path fields the loader never reads', () => {
-  it.each(['commands', 'outputStyles', 'workflows'])(
+  it.each(['outputStyles', 'workflows'])(
     'warns when a Claude plugin.json declares %s, so --strict cannot pass it',
     (field) => {
       const dir = makeClaudePlugin((d) => {
@@ -354,13 +354,41 @@ describe('validatePlugin — manifest path fields the loader never reads', () =>
     },
   )
 
-  it('lists every declared path and stays a warning (not an error)', () => {
+  it('maps a `commands` path that exists without warning', () => {
+    const dir = makeClaudePlugin((d) => {
+      writeFileSync(
+        join(d, '.claude-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'decl-commands', commands: './commands/a.md' }),
+        'utf-8',
+      )
+      mkdirSync(join(d, 'commands'), { recursive: true })
+      writeFileSync(join(d, 'commands', 'a.md'), '---\ndescription: a\n---\nbody\n', 'utf-8')
+    })
+    const result = validatePlugin(dir)
+    expect(result.valid).toBe(true)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('warns when a `commands` path does not exist (it would be skipped at load)', () => {
+    const dir = makeClaudePlugin((d) => {
+      writeFileSync(
+        join(d, '.claude-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'decl-missing', commands: ['./missing.md'] }),
+        'utf-8',
+      )
+    })
+    const result = validatePlugin(dir)
+    expect(result.valid).toBe(true)
+    expect(result.warnings.join('\n')).toContain('./missing.md')
+  })
+
+  it('lists every declared outputStyles/workflows path and stays a warning (not an error)', () => {
     const dir = makeClaudePlugin((d) => {
       writeFileSync(
         join(d, '.claude-plugin', 'plugin.json'),
         JSON.stringify({
           name: 'decl-many',
-          commands: ['./a.md', './b.txt'],
+          outputStyles: ['./a.md', './b.txt'],
           workflows: './wf.js',
         }),
         'utf-8',

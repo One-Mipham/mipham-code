@@ -49,6 +49,7 @@ import { resolveHarnessProfile } from './core/harness-profile'
 import { quarantinedNames } from './skills/quarantine'
 import { PluginManager } from './plugin/plugin-manager'
 import { loadPlugins } from './plugin/plugin-loader'
+import { clearClaudeCommands, listClaudeCommands } from './plugin/claude-commands'
 import { createReviewRunner } from './core/review-gate'
 import { createVajraRuntime, type SessionLifecycleEvent } from './core/vajra-runtime'
 import { SKILLS_KEY } from './skills/seam'
@@ -286,7 +287,7 @@ interface SetupGateProps {
   version?: string
   sessionId: string
   agentViewManager?: AgentViewManager
-  reloadPlugins?: () => { plugins: number; skills: number }
+  reloadPlugins?: () => { plugins: number; skills: number; commands?: number }
   locale: string
   t: (key: string) => string
 }
@@ -1014,6 +1015,7 @@ export async function runApp(options: RunOptions): Promise<void> {
     safeMode || settingsJson.disableAllHooks
       ? undefined
       : () => {
+          clearClaudeCommands()
           for (const plugin of pluginManager.list()) {
             hookEngine.unregisterSource(plugin.name)
           }
@@ -1028,6 +1030,7 @@ export async function runApp(options: RunOptions): Promise<void> {
           return {
             plugins: pluginManager.getEnabled().length,
             skills: skillsLoader.countByType().total,
+            commands: listClaudeCommands().length,
           }
         }
 

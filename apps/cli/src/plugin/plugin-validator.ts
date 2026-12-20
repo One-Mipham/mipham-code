@@ -1,6 +1,7 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { toMcpServerConfig } from './claude-plugin'
+import { expandPluginRoot } from './claude-commands'
 
 export interface PluginManifest {
   name: string
@@ -261,10 +262,10 @@ export function validatePlugin(dir: string): PluginValidation {
     }
     if (resolved.format === 'claude') {
       // Claude plugin manifests can point at command, output-style and workflow
-      // files. This loader maps none of those fields, whatever extension the
-      // path has — so a declaration here is a declaration that never reaches
-      // the model, and `--strict` must not pass it in silence (CC 2.1.353-050).
-      for (const key of ['commands', 'outputStyles', 'workflows'] as const) {
+      // files. Commands are mapped; output styles and workflows are not, so a
+      // declaration for those is a declaration that never reaches the model and
+      // `--strict` must not pass it in silence (CC 2.1.353-050).
+      for (const key of ['outputStyles', 'workflows'] as const) {
         const declared = manifest[key]
         if (declared === undefined || declared === null) continue
         const paths = (Array.isArray(declared) ? declared : [declared]).filter(
@@ -273,8 +274,24 @@ export function validatePlugin(dir: string): PluginValidation {
         const listed = paths.length > 0 ? ` (${paths.join(', ')})` : ''
         warnings.push(
           `\`${key}\` in plugin.json${listed} is not loaded by this build — only skills/, ` +
-            `agents/ and MCP declarations are mapped`,
+            `agents/, commands/ and MCP declarations are mapped`,
         )
+      }
+      if (manifest.commands !== undefined && manifest.commands !== null) {
+        const declared = manifest.commands
+        if (typeof declared !== 'string' && !Array.isArray(declared)) {
+          warnings.push('`commands` is neither a path nor a list of paths — ignored at load')
+        } else {
+          const paths = (Array.isArray(declared) ? declared : [declared]).filter(
+            (entry): entry is string => typeof entry === 'string' && entry.trim() !== '',
+          )
+          for (const entry of paths) {
+            const expanded = expandPluginRoot(entry.trim(), dir)
+            if (!existsSync(resolve(dir, expanded))) {
+              warnings.push(`\`commands\` path "${entry}" does not exist — skipped at load`)
+            }
+          }
+        }
       }
     }
     // `args` array or a header value is caught wherever it appears.

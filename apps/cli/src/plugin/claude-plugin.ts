@@ -5,13 +5,13 @@ import type { AgentRegistry } from '../agent/agent-registry'
 import type { McpClient } from '../mcp/client'
 import type { McpServerConfig, ToolDefinition } from '../shared/types'
 import { registerMcpServerTools } from '../mcp/registry'
+import { expandPluginRoot, loadClaudeCommands, registerClaudeCommands } from './claude-commands'
 
 /**
  * Claude marketplace plugin adapter — loads the portable content of a Claude
- * plugin (`.claude-plugin/plugin.json` + skills/agents/MCP) into Mipham Code's
- * own subsystems. Commands (`commands/*.md`) and hooks (`hooks/hooks.json`) are
- * not mapped here: Mipham Code has no file-based slash-command system, and the
- * hook matcher semantics differ.
+ * plugin (`.claude-plugin/plugin.json` + skills/agents/commands/MCP) into
+ * Mipham Code's own subsystems. Hooks (`hooks/hooks.json`) are not mapped here:
+ * the hook matcher semantics differ.
  */
 
 interface ClaudeManifest {
@@ -30,11 +30,6 @@ export function readClaudeManifest(dir: string): ClaudeManifest | null {
   } catch {
     return null
   }
-}
-
-/** Expand `${CLAUDE_PLUGIN_ROOT}` (Claude's plugin-root placeholder). */
-function expandPluginRoot(value: string, pluginRoot: string): string {
-  return value.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, pluginRoot)
 }
 
 /** Load Claude skills — `skills/<name>/SKILL.md` (no leading dot on SKILL.md). */
@@ -157,8 +152,9 @@ function loadClaudeMcp(
   return servers.map((s) => s.name)
 }
 
-/** Load a Claude plugin's portable content (skills + agents + MCP) into Mipham Code.
- *  Returns the names of the connected MCP servers so the caller can wire cleanup. */
+/** Load a Claude plugin's portable content (skills + agents + commands + MCP)
+ *  into Mipham Code. Returns the names of the connected MCP servers so the
+ *  caller can wire cleanup. */
 export function loadClaudePlugin(
   dir: string,
   deps: {
@@ -172,6 +168,7 @@ export function loadClaudePlugin(
   if (!manifest) return []
 
   loadClaudeSkills(dir, deps.skillsLoader)
+  registerClaudeCommands(manifest.name, loadClaudeCommands(dir, manifest.name, manifest))
 
   // Claude agents use `.md` + frontmatter; largely compatible with Mipham's AgentDefinition.
   const agentsDir = join(dir, 'agents')

@@ -101,7 +101,7 @@ interface AppProps {
   version?: string
   sessionId?: string
   agentViewManager?: AgentViewManager
-  reloadPlugins?: () => { plugins: number; skills: number }
+  reloadPlugins?: () => { plugins: number; skills: number; commands?: number }
 }
 
 export interface ToolMeta {

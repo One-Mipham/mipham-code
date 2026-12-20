@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { toMcpServerConfig } from './claude-plugin'
+import { resolveClaudeCommandFiles } from './claude-commands'
 import {
   isLoadableMcpConfig,
   validatePlugin,
@@ -26,10 +27,12 @@ export interface PluginCapabilities {
   hooks: string[]
   skills: number
   agents: number
+  /** Claude `commands/` markdown files mapped to slash commands. */
+  commands: number
   /**
    * Declarations that exist in the plugin but that this build never loads
-   * (Claude `commands/` and hooks, a `bin/` folder). Listed so "it has a
-   * command" doesn't quietly mean "nothing happened".
+   * (Claude hooks, a `bin/` folder). Listed so "it has a hook" doesn't quietly
+   * mean "nothing happened".
    */
   unmapped: string[]
 }
@@ -224,21 +227,13 @@ function miphamCapabilities(dir: string, manifest: PluginManifest): PluginCapabi
     hooks: listMiphamHooks(manifest),
     skills: countMiphamSkills(dir),
     agents: countAgents(dir),
+    commands: 0,
     unmapped: [],
   }
 }
 
 function claudeCapabilities(dir: string, manifest: PluginManifest): PluginCapabilities {
   const unmapped: string[] = []
-  const commandsDir = join(dir, 'commands')
-  if (existsSync(commandsDir)) {
-    try {
-      const count = readdirSync(commandsDir).filter((entry) => extname(entry) === '.md').length
-      if (count > 0) unmapped.push(`commands/ (${count} file(s)) — not loaded by this build`)
-    } catch {
-      // Unreadable commands load nothing either.
-    }
-  }
   if (manifest.hooks || existsSync(join(dir, 'hooks', 'hooks.json'))) {
     unmapped.push('hooks — not loaded by this build (matcher semantics differ)')
   }
@@ -247,6 +242,7 @@ function claudeCapabilities(dir: string, manifest: PluginManifest): PluginCapabi
     hooks: [],
     skills: countClaudeSkills(dir),
     agents: countAgents(dir),
+    commands: resolveClaudeCommandFiles(dir, manifest).length,
     unmapped,
   }
 }
@@ -256,6 +252,7 @@ const EMPTY_CAPABILITIES: PluginCapabilities = {
   hooks: [],
   skills: 0,
   agents: 0,
+  commands: 0,
   unmapped: [],
 }
 
@@ -324,6 +321,7 @@ function capabilityLines(capabilities: PluginCapabilities): string[] {
   }
   if (capabilities.skills > 0) lines.push(`skills: ${capabilities.skills}`)
   if (capabilities.agents > 0) lines.push(`agents: ${capabilities.agents}`)
+  if (capabilities.commands > 0) lines.push(`commands: ${capabilities.commands}`)
   for (const unmapped of capabilities.unmapped) lines.push(`not loaded: ${unmapped}`)
   if (lines.length === 0) lines.push('none — this plugin only adds files')
   return lines

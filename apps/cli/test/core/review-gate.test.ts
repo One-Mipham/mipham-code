@@ -105,6 +105,18 @@ describe('buildReviewPrompt', () => {
     expect(prompt).toContain('交叉一致')
     expect(prompt).toContain('静默修正')
   })
+
+  it('requires a VERDICT line even when the reviewer cannot verify', () => {
+    const prompt = buildReviewPrompt({
+      cwd: '/r',
+      userPrompt: 'x',
+      changedFiles: [],
+      round: 1,
+      maxRounds: 2,
+    })
+    expect(prompt).toContain('最后一行都必须给出 VERDICT')
+    expect(prompt).toContain('无法读取文件或证据不足')
+  })
 })
 
 function runnerRegistry(provider: ProviderInstance): ProviderRegistry {
