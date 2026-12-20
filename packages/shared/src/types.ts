@@ -365,6 +365,12 @@ export interface McpServerConfig {
   /** HTTP: extra request headers (e.g. Authorization). */
   headers?: Record<string, string>
   env?: Record<string, string>
+  /**
+   * Parent environment variable names to pass through to a stdio server even
+   * when they match the sensitive-var filter (e.g. `TUSHARE_TOKEN`). Only the
+   * names are declared here; values are read from the parent process at spawn.
+   */
+  envPassthrough?: string[]
   /** Per-server tool-call request timeout (ms). Overrides the 60s default. */
   request_timeout_ms?: number
   auth?: {

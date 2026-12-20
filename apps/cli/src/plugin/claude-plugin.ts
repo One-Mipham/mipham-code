@@ -90,6 +90,11 @@ export function toMcpServerConfig(
   if (raw.env && typeof raw.env === 'object') {
     cfg.env = raw.env as Record<string, string>
   }
+  if (Array.isArray(raw.envPassthrough)) {
+    cfg.envPassthrough = raw.envPassthrough.filter(
+      (name): name is string => typeof name === 'string',
+    )
+  }
   if (raw.headers && typeof raw.headers === 'object') {
     cfg.headers = raw.headers as Record<string, string>
   }

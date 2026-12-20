@@ -179,7 +179,9 @@ export function requestTimeoutError(method: string, ms: number): Error {
 // to prevent data exfiltration by third-party MCP plugins.
 //
 // The `env` parameter on `start()` allows explicit overrides — use it to
-// intentionally pass specific values to a trusted MCP server.
+// intentionally pass specific values to a trusted MCP server. The
+// `envPassthrough` list on an MCP server config names parent variables to
+// re-admit by name without copying their values into the config file.
 const SENSITIVE_ENV_PATTERNS = [
   /_API_KEY$/i, // ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.
   /_SECRET$/i, // STRIPE_SECRET, etc.
@@ -198,15 +200,29 @@ const SENSITIVE_ENV_PATTERNS = [
 
 /**
  * Build a sanitised environment for MCP subprocesses.
- * Strips sensitive vars; allows explicit overrides via `extra`.
+ * Strips sensitive vars; re-admits names listed in `passthrough` from the
+ * parent environment; allows explicit overrides via `extra`.
  */
-export function buildProcEnv(extra?: Record<string, string>): Record<string, string> {
+export function buildProcEnv(
+  extra?: Record<string, string>,
+  passthrough?: readonly string[],
+): Record<string, string> {
   const sanitized: Record<string, string> = {}
 
   for (const [key, value] of Object.entries(process.env as Record<string, string>)) {
     if (value === undefined) continue
     if (SENSITIVE_ENV_PATTERNS.some((p) => p.test(key))) continue
     sanitized[key] = value
+  }
+
+  // Named passthrough vars come from the parent environment. Empty or unset
+  // values are skipped so the child sees the variable as absent, matching the
+  // explicit-override rule below.
+  if (passthrough) {
+    for (const key of passthrough) {
+      const value = process.env[key]
+      if (value !== undefined && value !== '') sanitized[key] = value
+    }
   }
 
   // Explicit overrides take precedence (for intentionally shared secrets).
@@ -253,10 +269,15 @@ export class StdioTransport implements Transport {
   private oversizeWarned = false
   private closed = false
 
-  async start(command: string, args: string[], env?: Record<string, string>): Promise<void> {
+  async start(
+    command: string,
+    args: string[],
+    env?: Record<string, string>,
+    passthrough?: readonly string[],
+  ): Promise<void> {
     this.closed = false
 
-    const procEnv = buildProcEnv(env)
+    const procEnv = buildProcEnv(env, passthrough)
 
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {

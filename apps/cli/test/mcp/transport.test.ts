@@ -55,6 +55,32 @@ describe('buildProcEnv', () => {
       expect(Object.prototype.hasOwnProperty.call(env, PLAIN)).toBe(false)
     })
   })
+
+  it('透传名单里的敏感变量从父进程放行', () => {
+    withEnv(SENSITIVE, 'parent-secret', () => {
+      expect(buildProcEnv(undefined, [SENSITIVE])[SENSITIVE]).toBe('parent-secret')
+    })
+  })
+
+  it('不在透传名单里的敏感变量仍被摘掉', () => {
+    withEnv(SENSITIVE, 'parent-secret', () => {
+      expect(buildProcEnv(undefined, [])).not.toHaveProperty(SENSITIVE)
+      expect(buildProcEnv(undefined, [PLAIN])).not.toHaveProperty(SENSITIVE)
+    })
+  })
+
+  it('显式覆盖优先于透传', () => {
+    withEnv(SENSITIVE, 'parent-secret', () => {
+      expect(buildProcEnv({ [SENSITIVE]: 'explicit' }, [SENSITIVE])[SENSITIVE]).toBe('explicit')
+    })
+  })
+
+  it('透传名单里父进程未设置的变量不会凭空出现', () => {
+    withEnv(PLAIN, undefined, () => {
+      const env = buildProcEnv(undefined, [PLAIN])
+      expect(Object.prototype.hasOwnProperty.call(env, PLAIN)).toBe(false)
+    })
+  })
 })
 
 describe('StdioTransport', () => {

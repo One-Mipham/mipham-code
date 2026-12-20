@@ -653,7 +653,7 @@ export class McpClient {
         if (transport instanceof HttpTransport) {
           await transport.start(config.url ?? '', config.headers, env)
         } else {
-          await transport.start(launch.command ?? '', launch.args ?? [], env)
+          await transport.start(launch.command ?? '', launch.args ?? [], env, config.envPassthrough)
         }
         const initResult: InitializeResult = await protocol.initialize()
 
