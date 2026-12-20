@@ -586,3 +586,15 @@
 - 重名表头 `['a','a_2','a']`:改名结果 `a_2` 撞上真实列名,输出两列同名
 - 同一张表的文本视图与 JSON 视图列号不一致(一个 0-based、一个 1-based)
 - 对应 ground-truth: `perf-safe-unique-rename` / `perf-safe-dual-render`(gate 池);评审提示词三条不变量
+
+## measurement: gate 池饱和时 before/after 差恒为 0，先查 headroom 再改
+
+- 建议: 在做 skill 散文改动与 before/after 测量之前，先跑一次现状基线确认 gate 池还有 headroom（存在当前会失败的题）。若基础臂与候选臂都能全过，deltaMean 必然落进噪声为 0 的 inconclusive，无法区分「改动无效」与「题太简单」。此时应先扩充或加难任务池、补人写基线，而不是把 inconclusive 当成改动无效的证据。
+- 严重度: warning
+- 生成时间: 2026-12-20
+- 来源: 会话复盘（human + Claude Code，P0 闭环实测）
+
+### 证据
+
+- 2026-12-20 实测 `/crsi bench --skill safe-coding` 100/100（8/8）、`/crsi bench --skill tdd` 100/100（5/5）：两池均已饱和、无 headroom
+- 在饱和池上做 modify 测量时，基础臂与候选臂同分 ⇒ delta 0、噪声 0、minEffect 20 ⇒ 判定 inconclusive；这只说明量具没有余量，不说明改动有效或无效
