@@ -2,6 +2,7 @@ import React from 'react'
 import { Box, Text, useInput } from 'ink'
 import { useI18n } from '../i18n-context'
 import { useKeyState } from './use-key-state'
+import { isRelativeRecursiveRm } from '../core/approval-prompt'
 import type { ApprovalChoice, ApprovalRequest } from '../core/approval-prompt'
 
 const wrap = (i: number, len: number) => ((i % len) + len) % len
@@ -77,6 +78,8 @@ export function ApprovalPrompt({
   }
 
   const selected = Math.min(idx.value, options.length - 1)
+  const command = typeof request.input.command === 'string' ? request.input.command : null
+  const showCwd = command !== null && request.cwd !== undefined && isRelativeRecursiveRm(command)
 
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" padding={1}>
@@ -89,6 +92,7 @@ export function ApprovalPrompt({
       <Box marginBottom={1} flexDirection="column">
         <Text bold>{request.tool}</Text>
         <Text dimColor>{truncate(detailFor(request))}</Text>
+        {showCwd && <Text dimColor> {t('ui.approval.runs_in', { cwd: request.cwd ?? '' })}</Text>}
       </Box>
       {options.map((choice, i) => {
         const isSelected = i === selected

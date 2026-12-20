@@ -796,6 +796,13 @@ export interface ToolContext {
    */
   readFilesComplete?: Set<string>
   /**
+   * SHA-256 of the bytes last read (or written) for fully-read files. Write
+   * compares the current file against this before overwriting, refusing when
+   * an external edit landed after the read (e.g. the user saved in their
+   * editor). Absent in hand-built contexts means no snapshot tracking.
+   */
+  readFileDigests?: Map<string, string>
+  /**
    * The live conversation this tool call belongs to.
    *
    * Set by `Engine.executeTool` on the context it hands every tool. The Agent

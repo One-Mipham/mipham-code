@@ -4,6 +4,7 @@ import type { ToolDefinition } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import { writeFileNoFollow, isSymlinkLoop, isValidUtf8 } from '../../security/fd'
 import { isRegularFile } from '../../shared/regular-file'
+import { digestBytes, MAX_SNAPSHOT_DIGEST_BYTES } from './snapshot-digest'
 
 export const writeTool: ToolDefinition = {
   name: 'Write',
@@ -88,6 +89,22 @@ export const writeTool: ToolDefinition = {
     if (fileExists) {
       try {
         const raw = readFileSync(filePath)
+        // External-edit guard: the model's `content` was composed against the
+        // snapshot it read. If the file changed on disk since then, writing
+        // would clobber edits the model never saw — refuse and ask for a fresh
+        // Read instead.
+        const recordedDigest = ctx.readFileDigests?.get(filePath)
+        if (recordedDigest && raw.length <= MAX_SNAPSHOT_DIGEST_BYTES) {
+          if (digestBytes(raw) !== recordedDigest) {
+            return {
+              success: false,
+              content: '',
+              error:
+                `File "${filePath}" was modified on disk after it was read in this session. ` +
+                'Read it again before overwriting so the other changes are not lost.',
+            }
+          }
+        }
         if (!isValidUtf8(raw)) {
           return {
             success: false,
@@ -131,6 +148,7 @@ export const writeTool: ToolDefinition = {
     // authored every byte of the new content, so this is a whole-file read too.
     ctx.readFiles?.add(filePath)
     ctx.readFilesComplete?.add(filePath)
+    ctx.readFileDigests?.set(filePath, digestBytes(Buffer.from(content, 'utf8')))
 
     // File-level checkpoint: `before` is the pre-overwrite content, or null for
     // a file this write created (a rewind deletes it).

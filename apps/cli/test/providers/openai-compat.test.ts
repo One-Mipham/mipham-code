@@ -399,6 +399,38 @@ describe('OpenAICompatProvider', () => {
     expect(toolUses[0]!.toolUse!.input).toEqual({ file: 'a.ts' })
   })
 
+  it('rejects deeply nested tool arguments as a parse error instead of poisoning history', async () => {
+    const deep = (() => {
+      let v: unknown = 'leaf'
+      for (let i = 0; i < 80; i++) v = { a: v }
+      return v
+    })()
+    const event = {
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { id: 'call_1', function: { name: 'write', arguments: JSON.stringify(deep) } },
+            ],
+          },
+          index: 0,
+        },
+      ],
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(makeSSEResponse([`data: ${JSON.stringify(event)}`, 'data: [DONE]']))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new OpenAICompatProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'gpt-5', messages: [] }))
+    const toolUses = chunks.filter((c) => c.type === 'tool_use')
+    expect(toolUses).toHaveLength(1)
+    expect(toolUses[0]!.toolUse!.input).toMatchObject({
+      _parseError: expect.stringContaining('nested too deeply'),
+    })
+  })
+
   it('assigns a fallback id to a tool call missing an id', async () => {
     const fetchMock = vi
       .fn()
@@ -978,5 +1010,12 @@ describe('serializeToolArguments', () => {
 
   it('正对照：成对代理项（真 emoji）原样保留', () => {
     expect(JSON.parse(serializeToolArguments({ k: '😀' }))).toEqual({ k: '😀' })
+  })
+
+  it('replaces an over-deep input from a saved transcript with a flat marker', () => {
+    let deep: unknown = 'leaf'
+    for (let i = 0; i < 80; i++) deep = [deep]
+    const out = JSON.parse(serializeToolArguments(deep)) as Record<string, unknown>
+    expect(out._parseError).toContain('nested too deeply')
   })
 })

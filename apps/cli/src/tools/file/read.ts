@@ -2,6 +2,7 @@ import { readFileSync, readSync, fstatSync, closeSync, constants } from 'node:fs
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import { openNoFollow, isSymlinkLoop } from '../../security/fd'
+import { digestSmallFd } from './snapshot-digest'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -518,7 +519,16 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
 
         // ── Read tracking: mark file as read for Write tool safety ──
         ctx.readFiles?.add(filePath)
-        if (complete) ctx.readFilesComplete?.add(filePath)
+        if (complete) {
+          ctx.readFilesComplete?.add(filePath)
+          // Snapshot the bytes the model actually saw: if the user or another
+          // process edits the file before Write, the mismatch is caught rather
+          // than silently overwritten.
+          if (ctx.readFileDigests) {
+            const digest = digestSmallFd(fd, stat.size)
+            if (digest) ctx.readFileDigests.set(filePath, digest)
+          }
+        }
         return { success: true, content: result }
       } finally {
         closeSync(fd)

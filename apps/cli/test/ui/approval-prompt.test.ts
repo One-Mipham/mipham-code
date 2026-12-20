@@ -90,6 +90,28 @@ describe('ApprovalPrompt', () => {
     expect(chosen).toEqual(['deny'])
   })
 
+  it('shows the working directory for a standalone relative `rm -r`', async () => {
+    const { lastFrame } = mount(
+      request({ input: { command: 'rm -rf build' }, cwd: '/repo/project' }),
+    )
+    await settle()
+    const frame = lastFrame() ?? ''
+    expect(frame).toContain('rm -rf build')
+    expect(frame).toContain('/repo/project')
+  })
+
+  it('does not show the directory for ordinary or absolute commands', async () => {
+    const ordinary = mount(request({ cwd: '/repo/project' }))
+    await settle()
+    expect(ordinary.lastFrame() ?? '').not.toContain('/repo/project')
+
+    const absolute = mount(
+      request({ input: { command: 'rm -rf /tmp/build' }, cwd: '/repo/project' }),
+    )
+    await settle()
+    expect(absolute.lastFrame() ?? '').not.toContain('/repo/project')
+  })
+
   it('no derivable rule ⇒ no "always" row, and ↓ lands on Deny', async () => {
     const { lastFrame, stdin, chosen } = mount(request({ rule: undefined }))
     await settle()

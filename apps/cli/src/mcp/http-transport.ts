@@ -173,6 +173,22 @@ async function readBodyCapped(
 }
 
 /**
+ * Does this failed response mean the server no longer knows our session?
+ *
+ * A 404 is the Streamable HTTP spec's "that session is gone"; some servers
+ * answer 400/403 with a message such as "Invalid session ID" instead. Only
+ * consulted when a session id had been issued — a 404 before any session is an
+ * unknown endpoint, not a lost session.
+ */
+function isInvalidSession(status: number, detail: string): boolean {
+  if (status === 404) return true
+  if (status !== 400 && status !== 403) return false
+  return /invalid\s*session|session\s*(?:id\s*)?(?:not\s*found|expired|invalid|terminated|does not exist)/i.test(
+    detail,
+  )
+}
+
+/**
  * MCP Streamable HTTP transport — speaks JSON-RPC 2.0 to an HTTP endpoint
  * (e.g. Forge's `POST /mcp`), returning plain JSON or reassembled SSE streams.
  *
@@ -185,6 +201,15 @@ export class HttpTransport implements Transport {
   private msgId = 0
   private closed = false
   private notificationHandlers: NotificationHandler[] = []
+  /**
+   * Session id the server handed back (`Mcp-Session-Id`), echoed on every
+   * follow-up request. Streamable HTTP servers that keep per-session state
+   * (initialization, subscriptions) reject requests without it — or after a
+   * restart, reject the stale id as "Invalid session ID". Dropping that header
+   * made a stateful server look broken from the second request onward and made
+   * a restarted server look unrecoverable.
+   */
+  private sessionId: string | null = null
 
   constructor(
     private fetchImpl: FetchFn = fetch as unknown as FetchFn,
@@ -198,6 +223,7 @@ export class HttpTransport implements Transport {
   ): Promise<void> {
     this.url = url
     this.closed = false
+    this.sessionId = null
 
     // Build base headers: explicit headers override, then auto-derive a
     // Bearer token from the env so the secret stays out of the config file.
@@ -252,6 +278,7 @@ export class HttpTransport implements Transport {
           'Content-Type': 'application/json',
           Accept: 'application/json, text/event-stream',
           ...this.headers,
+          ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
         },
         body: JSON.stringify(request),
         signal: controller.signal,
@@ -266,6 +293,14 @@ export class HttpTransport implements Transport {
         } catch {
           /* keep status-only detail */
         }
+        // A server that forgot our session (restart, expired state) answers
+        // 404 or an error mentioning the session. The transport is unusable
+        // until re-initialized, so mark it closed — `McpClient` then treats the
+        // loss like any other and reconnects, starting a fresh session.
+        if (this.sessionId && isInvalidSession(response.status, detail)) {
+          this.sessionId = null
+          this.closed = true
+        }
         // The challenge is the server telling us *how* to authenticate. Keep it
         // — dropping it leaves "403 {…}" as the only clue the user gets.
         const challenge = response.headers.get('www-authenticate') ?? ''
@@ -278,6 +313,11 @@ export class HttpTransport implements Transport {
           needsAuth ? challengeScopes(challenge) : [],
         )
       }
+
+      // The server names the session it created (usually on the initialize
+      // response). Remember it for every follow-up request.
+      const issuedSessionId = response.headers.get('mcp-session-id')
+      if (issuedSessionId) this.sessionId = issuedSessionId
 
       const contentType = response.headers.get('content-type') || ''
       if (contentType.includes('text/event-stream')) {
@@ -336,6 +376,7 @@ export class HttpTransport implements Transport {
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
         ...this.headers,
+        ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
       },
       body: JSON.stringify(notification),
       redirect: 'manual',
@@ -366,6 +407,7 @@ export class HttpTransport implements Transport {
   async close(): Promise<void> {
     this.closed = true
     this.url = null
+    this.sessionId = null
     this.notificationHandlers = []
   }
 

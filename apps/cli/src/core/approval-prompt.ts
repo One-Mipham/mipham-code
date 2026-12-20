@@ -12,7 +12,7 @@
  *
  * Only an ordinary `ask` in a prompting mode. A decision a human already wrote
  * down (`deny-rule`) is never negotiable, the structural gates
- * (`dangerous-rm`, `world-writable-chmod`) refuse an *outcome* no allow rule can
+ * (`dangerous-rm`, `dangerous-find`, `world-writable-chmod`) refuse an *outcome* no allow rule can
  * bound, and `plan` / `auto` / `bypassPermissions` keep their existing meaning.
  * The allowlist lives here so the engine and any future caller cannot drift.
  *
@@ -38,6 +38,48 @@ export interface ApprovalRequest {
   reason: PermissionDenialReason
   /** The exact user-level rule "always allow" would persist, when one can be derived. */
   rule?: string
+  /** Directory the command runs in — shown for cwd-relative destructive commands. */
+  cwd?: string
+}
+
+/**
+ * A plain recursive `rm` whose targets are all relative paths, e.g. `rm -rf build`.
+ *
+ * The command text alone does not say what `build` refers to; the prompt shows
+ * the directory it will run in so the user can judge the deletion. Anything
+ * compound, substituted, variable-led, absolute or home-anchored already names
+ * (or hides) its own target and is left to the existing structural guards.
+ */
+export function isRelativeRecursiveRm(command: string): boolean {
+  const trimmed = command.trim()
+  if (!trimmed) return false
+  if (/[;&|<>`\n\r$()]/.test(trimmed)) return false
+  const tokens = trimmed.split(/\s+/)
+  if (tokens[0] !== 'rm') return false
+  let recursive = false
+  let endOfOpts = false
+  const targets: string[] = []
+  for (const token of tokens.slice(1)) {
+    if (!endOfOpts && token === '--') {
+      endOfOpts = true
+      continue
+    }
+    if (!endOfOpts && token.startsWith('-') && token.length > 1) {
+      if (token === '--recursive' || /^-[A-Za-z]*[rR]/.test(token)) recursive = true
+      continue
+    }
+    targets.push(token)
+  }
+  if (!recursive || targets.length === 0) return false
+  return targets.every((target) => {
+    const unquoted = target.replace(/^['"]|['"]$/g, '')
+    return (
+      unquoted.length > 0 &&
+      !unquoted.startsWith('/') &&
+      !unquoted.startsWith('~') &&
+      !unquoted.startsWith('$')
+    )
+  })
 }
 
 export type ApprovalPrompter = (request: ApprovalRequest) => Promise<ApprovalChoice>
@@ -47,13 +89,14 @@ export type ApprovalPrompter = (request: ApprovalRequest) => Promise<ApprovalCho
  *
  * `deny-rule` — a human wrote it; overriding it from a prompt would make the
  * one rule that outranks every mode negotiable.
- * `dangerous-rm` / `world-writable-chmod` — the call does not name what it will
+ * `dangerous-rm` / `dangerous-find` / `world-writable-chmod` — the call does not name what it will
  * affect, so no allow rule can bound the outcome.
  * `classifier-deny` — `auto` mode's ruling; `auto` never prompts.
  */
 const NON_PROMPTABLE: ReadonlySet<PermissionDenialReason> = new Set<PermissionDenialReason>([
   'deny-rule',
   'dangerous-rm',
+  'dangerous-find',
   'world-writable-chmod',
   'classifier-deny',
 ])

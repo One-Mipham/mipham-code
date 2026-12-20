@@ -10,7 +10,7 @@ import {
   readErrorBody,
 } from './fetch-utils'
 import { OLLAMA_PRESET_MODELS, UNNAMED_TOOL_CALL } from '../shared/constants'
-import { toWellFormed } from '../shared/sanitize'
+import { deepToolInputError, exceedsMaxDepth, toWellFormed } from '../shared/sanitize'
 
 /**
  * `JSON.stringify` a tool call's input with lone surrogates made well-formed.
@@ -22,6 +22,12 @@ import { toWellFormed } from '../shared/sanitize'
  * tool as the model wrote it, and the transcript on disk keeps what happened.
  */
 export function serializeToolArguments(input: unknown): string {
+  if (exceedsMaxDepth(input)) {
+    // History loaded from an old transcript can still hold an over-deep call;
+    // replaying it verbatim would make every request fail. Replace only the
+    // arguments with a flat marker so the turn can still be sent.
+    return JSON.stringify(deepToolInputError(0))
+  }
   const walk = (value: unknown): unknown => {
     if (typeof value === 'string') return toWellFormed(value)
     if (Array.isArray(value)) return value.map(walk)
@@ -613,6 +619,7 @@ export class OpenAICompatProvider implements ProviderInstance {
     try {
       const parsed: unknown = JSON.parse(raw)
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (exceedsMaxDepth(parsed)) return deepToolInputError(raw.length, raw)
         return parsed as Record<string, unknown>
       }
       // A non-object (`null`, `5`, `"x"`, `[]`) must not reach history: it is

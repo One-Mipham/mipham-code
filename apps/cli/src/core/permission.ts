@@ -15,6 +15,8 @@ import {
 } from './permission-rules'
 import { detectDangerousRm } from '../security/dangerous-rm'
 import type { DangerousRm } from '../security/dangerous-rm'
+import { detectDangerousFind } from '../security/dangerous-find'
+import type { DangerousFind } from '../security/dangerous-find'
 import { detectWorldWritableChmod } from '../security/world-writable-chmod'
 import type { WorldWritableChmod } from '../security/world-writable-chmod'
 import {
@@ -153,6 +155,7 @@ export type PermissionDenialReason =
   | 'system-default' // no rule, no tool permission → fallback ask
   | 'classifier-deny' // `auto` mode's classifier ruled against the call
   | 'dangerous-rm' // recursive rm whose target is not a path in the command text
+  | 'dangerous-find' // find combining -prune with -delete (contradictory traversal/deletion)
   | 'world-writable-chmod' // recursive chmod granting world-write to an unbounded target
   // 一条同名同参的非幂等调用结果未知，模型又要原样再发一次。这不是权限问题，
   // 是「上次到底做没做」还没核对 —— 所以它由运行时强制成一次审批，而不是让
@@ -644,6 +647,13 @@ export class PermissionSystem {
       return 'ask'
     }
 
+    // ── A `find` combining `-prune` with `-delete` ──
+    // Same structural placement: the two flags contradict each other, so a
+    // second reading of the same text cannot resolve what it will delete.
+    if (this.dangerousFind(tool, input)) {
+      return 'ask'
+    }
+
     // ── A recursive `chmod` granting world-write to an unbounded target ──
     // Same placement and the same two reasons, so it is spelled once and read
     // once: it sits ahead of the allow rules and every mode baseline (including
@@ -771,6 +781,10 @@ export class PermissionSystem {
     if (dangerous) {
       return { reason: 'dangerous-rm', target: dangerous.target }
     }
+    const dangerousFind = this.dangerousFind(tool, input)
+    if (dangerousFind) {
+      return { reason: 'dangerous-find', target: dangerousFind.target }
+    }
     const worldWritable = this.worldWritableChmod(tool, input)
     if (worldWritable) {
       return { reason: 'world-writable-chmod', target: worldWritable.target }
@@ -816,6 +830,18 @@ export class PermissionSystem {
     const command = input.command
     if (typeof command !== 'string') return null
     return detectDangerousRm(command)
+  }
+
+  /** A `find` that mixes `-prune` with `-delete` — see `security/dangerous-find.ts`. */
+  private dangerousFind(
+    tool: ToolDefinition,
+    input: Record<string, unknown>,
+  ): DangerousFind | null {
+    if (tool.name !== 'Bash') return null
+    if (process.env.MIPHAM_DISABLE_DANGEROUS_FIND_PROMPT === '1') return null
+    const command = input.command
+    if (typeof command !== 'string') return null
+    return detectDangerousFind(command)
   }
 
   /**

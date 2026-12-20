@@ -136,6 +136,7 @@ describe('interactive approval prompt', () => {
     expect(asked[0]!.tool).toBe('Bash')
     expect(asked[0]!.mode).toBe('default')
     expect(asked[0]!.rule).toBe('Bash(ls)')
+    expect(asked[0]!.cwd).toBe(process.cwd())
     // "Once" must not become a standing grant.
     expect(existsSync(join(HOME, '.mipham', 'settings.json'))).toBe(false)
     expect(

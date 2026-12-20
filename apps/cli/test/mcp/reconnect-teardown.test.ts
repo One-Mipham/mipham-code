@@ -85,3 +85,82 @@ describe('McpClient —— 已拆掉的服务器不被自动重连拉回来（32
     expect(client.getConnection('gone')?.status).toBe('connected')
   })
 })
+
+/** A stateful HTTP server: session ids, and a stale session rejected with 400. */
+function sessionfulServer() {
+  let sessions = 0
+  const toolCalls: Array<string | undefined> = []
+  const fetchImpl = async (_url: string, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string }
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    const reply = (result: unknown, extra: Record<string, string> = {}): Response =>
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...extra },
+      })
+    if (body.method === 'initialize') {
+      sessions++
+      return reply(
+        {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'mock', version: '1.0.0' },
+        },
+        { 'mcp-session-id': `sess-${sessions}` },
+      )
+    }
+    if (body.method === 'tools/list') {
+      return reply({
+        tools: [{ name: 'echo', description: 'echo', inputSchema: { type: 'object' } }],
+      })
+    }
+    if (body.method === 'tools/call') {
+      toolCalls.push(headers['Mcp-Session-Id'])
+      if (headers['Mcp-Session-Id'] === 'sess-1') {
+        return new Response(JSON.stringify({ error: 'Invalid session ID' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return reply({ content: [{ type: 'text', text: 'reconnected' }] })
+    }
+    return new Response('', { status: 202 })
+  }
+  return { fetchImpl, toolCalls, sessions: () => sessions }
+}
+
+describe('McpClient —— HTTP 会话失效后自动重连（353-042）', () => {
+  afterEach(async () => {
+    await McpClient.getInstance().closeAll()
+    McpClient.resetInstance()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('an invalid session id closes the transport and auto-reconnects with a new session', async () => {
+    vi.useFakeTimers()
+    const server = sessionfulServer()
+    vi.stubGlobal('fetch', server.fetchImpl)
+
+    const client = McpClient.getInstance()
+    client.setAutoReconnect(true)
+    await client.connect({ name: 'stateful', url: 'http://localhost:8004/mcp' })
+    expect(server.sessions()).toBe(1)
+
+    const first = await client.callTool('stateful', 'echo', {})
+    expect(first.isError).toBe(true)
+    expect(server.toolCalls).toEqual(['sess-1'])
+
+    // The 400 closed the transport; markIfTransportLost scheduled the reconnect.
+    await vi.advanceTimersByTimeAsync(1_000)
+    await settle()
+
+    expect(server.sessions()).toBe(2)
+    expect(client.getConnection('stateful')?.status).toBe('connected')
+
+    const second = await client.callTool('stateful', 'echo', {})
+    expect(second.isError).not.toBe(true)
+    expect(server.toolCalls).toEqual(['sess-1', 'sess-2'])
+    expect(second.content[0]?.text).toContain('reconnected')
+  })
+})

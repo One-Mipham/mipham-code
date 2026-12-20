@@ -62,6 +62,46 @@ export function stripDangerousUnicode(input: string): string {
 }
 
 /**
+ * Maximum nesting depth accepted for a tool call's input.
+ *
+ * A model can emit a tool call whose JSON recurses hundreds of levels. Keeping
+ * it verbatim poisons the whole conversation: the arguments are re-serialized
+ * and re-sent on every later request, and the API rejects the request with a
+ * nesting/depth error — so every turn after that one fails. Rejecting at ingest
+ * (and again before replaying history) keeps the transcript valid.
+ */
+export const MAX_TOOL_INPUT_DEPTH = 64
+
+/**
+ * Iterative depth check — recursion here would itself overflow on exactly the
+ * input this guard exists to catch.
+ */
+export function exceedsMaxDepth(value: unknown, maxDepth = MAX_TOOL_INPUT_DEPTH): boolean {
+  const stack: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }]
+  while (stack.length > 0) {
+    const { value: current, depth } = stack.pop()!
+    if (current === null || typeof current !== 'object') continue
+    if (depth >= maxDepth) return true
+    if (Array.isArray(current)) {
+      for (const item of current) stack.push({ value: item, depth: depth + 1 })
+    } else {
+      for (const item of Object.values(current as Record<string, unknown>)) {
+        stack.push({ value: item, depth: depth + 1 })
+      }
+    }
+  }
+  return false
+}
+
+/** Error object used in place of an over-deep tool input. */
+export function deepToolInputError(rawLength: number, raw = ''): Record<string, unknown> {
+  return {
+    _parseError: `tool input is nested too deeply (max ${MAX_TOOL_INPUT_DEPTH} levels); received ${rawLength} characters`,
+    _raw: raw,
+  }
+}
+
+/**
  * Recursively sanitize all string values in a params object.
  */
 export function sanitizeParams(params: Record<string, unknown>): Record<string, unknown> {

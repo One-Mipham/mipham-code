@@ -243,6 +243,8 @@ export class QueryEngine {
   private readFiles = new Set<string>()
   /** Subset of `readFiles` whose reads covered the whole file (no window) */
   private readFilesComplete = new Set<string>()
+  /** Content digest at read/write time — Write refuses if the file changed since. */
+  private readFileDigests = new Map<string, string>()
   private goal?: string
   private maxGoalLoops = 20
   private lastAssistantContent?: string
@@ -409,6 +411,7 @@ export class QueryEngine {
   resetFileTracking(): void {
     this.readFiles.clear()
     this.readFilesComplete.clear()
+    this.readFileDigests.clear()
   }
 
   /** Set the session identifier (called from index.tsx at startup with the actual session name). */
@@ -2300,6 +2303,7 @@ export class QueryEngine {
         llm: this.getChatSeam(),
         readFiles: this.readFiles,
         readFilesComplete: this.readFilesComplete,
+        readFileDigests: this.readFileDigests,
         // A copy: the sub-agent seeds its own context from this prefix while the
         // parent turn keeps appending to its list.
         parentMessages: this.context.getMessages().slice(),
@@ -2953,12 +2957,14 @@ export class QueryEngine {
     // `isPromptable` guarantees a reason; an `'ask'` decision always carries one.
     const reason = decision.denialReason!
     const rule = deriveAllowRule(tool, params, this.permission.getKnownTools())
+    const cwd = resolveExistingCwd()
     const request: ApprovalRequest = {
       tool: tool.name,
       input: params,
       mode,
       reason,
       ...(rule ? { rule } : {}),
+      ...(cwd ? { cwd } : {}),
     }
 
     let choice: ApprovalChoice
@@ -3079,6 +3085,8 @@ export class QueryEngine {
         return t('errors.tool_denied_ask_rule', { name, pattern: rulePattern ?? '?' })
       case 'dangerous-rm':
         return t('errors.tool_denied_dangerous_rm', { name, target: target ?? '?' })
+      case 'dangerous-find':
+        return t('errors.tool_denied_dangerous_find', { name, target: target ?? '?' })
       case 'world-writable-chmod':
         return t('errors.tool_denied_world_writable_chmod', { name, target: target ?? '?' })
       default:

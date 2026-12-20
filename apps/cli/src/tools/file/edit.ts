@@ -2,6 +2,7 @@ import { readFileSync, closeSync, constants, fstatSync } from 'node:fs'
 import type { ToolDefinition } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
 import { openNoFollow, writeFileNoFollow, isSymlinkLoop, isValidUtf8 } from '../../security/fd'
+import { digestBytes } from './snapshot-digest'
 
 /**
  * Characters considered part of an identifier in source code.
@@ -217,6 +218,10 @@ export const editTool: ToolDefinition = {
       }
       throw err
     }
+    // The whole file was read and rewritten, so keep the overwrite snapshot in
+    // step: Read → Edit → Write is a legitimate sequence and must not look like
+    // an external change.
+    ctx.readFileDigests?.set(filePath, digestBytes(Buffer.from(result, 'utf8')))
     // File-level checkpoint: `content` is the pre-edit file, `result` the new one.
     ctx.onFileSnapshot?.(filePath, content, result)
     return {

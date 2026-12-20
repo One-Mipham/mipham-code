@@ -7,6 +7,7 @@ import type {
 } from '../shared/index.ts'
 import type { ProviderInstance, ChatRequest, ConnectivityProbe } from './registry'
 import { UNNAMED_TOOL_CALL } from '../shared/constants'
+import { deepToolInputError, exceedsMaxDepth } from '../shared/sanitize'
 import {
   fetchWithRetry,
   streamIdleTimeoutMs,
@@ -95,7 +96,8 @@ export class AnthropicProvider implements ProviderInstance {
    * on. `baseURL` is accepted too — the same common typo `openai-compat` allows.
    */
   private get baseUrl(): string {
-    const raw = this.config.baseUrl ?? (this.config as { baseURL?: string }).baseURL
+    const configured = this.config.baseUrl ?? (this.config as { baseURL?: string }).baseURL
+    const raw = configured?.trim() || process.env.ANTHROPIC_BASE_URL?.trim()
     return raw?.replace(/\/+$/, '') || 'https://api.anthropic.com/v1'
   }
 
@@ -119,7 +121,7 @@ export class AnthropicProvider implements ProviderInstance {
   }
 
   async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
-    const apiKey = this.resolveApiKey(this.config.apiKey)
+    const auth = this.requestAuthHeaders()
 
     // Collect accumulated tool use input (Anthropic streams tool input as partial JSON deltas)
     let currentToolName = ''
@@ -206,7 +208,7 @@ export class AnthropicProvider implements ProviderInstance {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': apiKey,
+        ...auth,
         'anthropic-version': this.anthropicVersion,
         ...(this.isDefaultApiHost ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
       },
@@ -367,14 +369,18 @@ export class AnthropicProvider implements ProviderInstance {
                     let parsedInput: Record<string, unknown> = {}
                     if (accumulatedToolInput === '' && startedToolInput !== null) {
                       // Gateway sent the whole input at once with no deltas.
-                      parsedInput = startedToolInput
+                      parsedInput = exceedsMaxDepth(startedToolInput)
+                        ? deepToolInputError(0)
+                        : startedToolInput
                     } else {
                       try {
                         const parsed: unknown = accumulatedToolInput
                           ? JSON.parse(accumulatedToolInput)
                           : {}
                         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                          parsedInput = parsed as Record<string, unknown>
+                          parsedInput = exceedsMaxDepth(parsed)
+                            ? deepToolInputError(accumulatedToolInput.length, accumulatedToolInput)
+                            : (parsed as Record<string, unknown>)
                         } else {
                           // `null`, a number, a string or an array is not a tool
                           // input. Storing it verbatim poisoned the session: every
@@ -504,7 +510,10 @@ export class AnthropicProvider implements ProviderInstance {
   async healthCheck(): Promise<boolean> {
     // Anthropic doesn't have a public models list endpoint
     // Use a lightweight check — verify API key format exists
-    const apiKey = this.resolveApiKey(this.config.apiKey)
+    const { apiKey, authToken } = this.resolveCredentials()
+    // A Bearer token (ANTHROPIC_AUTH_TOKEN / gateway token) need not carry the
+    // `sk-ant-` prefix — proxying gateways mint their own spellings.
+    if (authToken) return true
     return apiKey.length > 0 && apiKey.startsWith('sk-ant-')
   }
 
@@ -517,15 +526,17 @@ export class AnthropicProvider implements ProviderInstance {
    * and the status tells the user which problem they have.
    */
   async probeConnectivity(): Promise<ConnectivityProbe> {
-    const apiKey = this.resolveApiKey(this.config.apiKey)
-    if (!apiKey) return { tested: false, ok: false, detail: 'no API key configured' }
+    const auth = this.requestAuthHeaders()
+    if (!auth['x-api-key'] && !auth.Authorization) {
+      return { tested: false, ok: false, detail: 'no API key configured' }
+    }
     const url = `${this.baseUrl}/models`
     try {
       const res = await fetchWithRetry(
         url,
         {
           headers: {
-            'x-api-key': apiKey,
+            ...auth,
             'anthropic-version': '2023-06-01',
           },
         },
@@ -633,7 +644,9 @@ export class AnthropicProvider implements ProviderInstance {
                 type: 'tool_use',
                 id: block.id,
                 name: block.name,
-                input: block.input,
+                // Replaying an over-deep input makes every later request fail;
+                // a transcript loaded from disk may predate the ingest guard.
+                input: exceedsMaxDepth(block.input) ? deepToolInputError(0) : block.input,
               }
 
             case 'tool_result': {
@@ -696,6 +709,38 @@ export class AnthropicProvider implements ProviderInstance {
     return result
   }
 
+  /**
+   * Credentials a request carries, separating the two auth schemes:
+   * `ANTHROPIC_API_KEY` (or a config key) becomes `x-api-key`, while
+   * `ANTHROPIC_AUTH_TOKEN` becomes `Authorization: Bearer`. They are not
+   * interchangeable: a gateway that expects the Bearer token answers 401 when a
+   * prefixed `x-api-key` is sent instead, and an upstream Anthropic endpoint
+   * expects `x-api-key`.
+   *
+   * `ANTHROPIC_AUTH_TOKEN` is the only credential sent when no API key is
+   * configured; when both are present, both headers are sent (matching the
+   * provider's own routing rules — `ANTHROPIC_API_KEY` sets `x-api-key`).
+   */
+  private resolveCredentials(): { apiKey: string; authToken: string } {
+    const raw = this.config.apiKey ?? ''
+    if (/^\$\{?ANTHROPIC_AUTH_TOKEN\}?$/.test(raw.trim())) {
+      return { apiKey: '', authToken: this.resolveApiKey(raw).trim() }
+    }
+    return {
+      apiKey: this.resolveApiKey(raw),
+      authToken: process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? '',
+    }
+  }
+
+  /** Request auth headers for the resolved credentials (never empty values). */
+  private requestAuthHeaders(): Record<string, string> {
+    const { apiKey, authToken } = this.resolveCredentials()
+    const headers: Record<string, string> = {}
+    if (apiKey) headers['x-api-key'] = apiKey
+    if (authToken) headers.Authorization = `Bearer ${authToken}`
+    return headers
+  }
+
   private resolveApiKey(keyTemplate: string): string {
     // Accept both ${VAR} and $VAR syntax
     let match = keyTemplate.match(/^\$\{(.+)\}$/)
@@ -704,6 +749,10 @@ export class AnthropicProvider implements ProviderInstance {
       const varName = match[1]
       const value = process.env[varName]
       if (!value) {
+        // A gateway configured with only ANTHROPIC_AUTH_TOKEN legitimately has
+        // no ANTHROPIC_API_KEY; warning about the missing one every request is
+        // noise, not a misconfiguration.
+        if (varName === 'ANTHROPIC_API_KEY' && process.env.ANTHROPIC_AUTH_TOKEN) return ''
         process.stderr.write(
           `⚠ Anthropic provider: apiKey references $${varName} but that environment variable is not set\n`,
         )

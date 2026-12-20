@@ -293,6 +293,112 @@ describe('HttpTransport', () => {
     })
   })
 
+  describe('Mcp-Session-Id', () => {
+    function sessionResponse(body: unknown, sessionId: string, status = 200): Response {
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json', 'mcp-session-id': sessionId },
+      })
+    }
+
+    it('captures the session id and echoes it on follow-up requests', async () => {
+      let call = 0
+      fetchImpl = async (url, init) => {
+        calls.push({ url, init: init ?? {} })
+        call++
+        if (call === 1) {
+          return sessionResponse({ jsonrpc: '2.0', id: 1, result: {} }, 'sess-abc')
+        }
+        return jsonResponse({ jsonrpc: '2.0', id: 2, result: { ok: true } })
+      }
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+
+      await transport.sendRequest('initialize', {})
+      await transport.sendRequest('tools/list')
+
+      expect(calls[0]!.init.headers).not.toHaveProperty('Mcp-Session-Id')
+      expect((calls[1]!.init.headers as Record<string, string>)['Mcp-Session-Id']).toBe('sess-abc')
+    })
+
+    it('includes the session id on notifications', async () => {
+      fetchImpl = async (url, init) => {
+        calls.push({ url, init: init ?? {} })
+        return sessionResponse({ jsonrpc: '2.0', id: 1, result: {} }, 'sess-abc')
+      }
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      await transport.sendRequest('initialize', {})
+      transport.sendNotification('notifications/initialized')
+      await new Promise((r) => setTimeout(r, 10))
+      expect((calls[1]!.init.headers as Record<string, string>)['Mcp-Session-Id']).toBe('sess-abc')
+    })
+
+    it('marks the transport closed when the server rejects a stale session (404)', async () => {
+      let call = 0
+      fetchImpl = async () => {
+        call++
+        if (call === 1) {
+          return sessionResponse({ jsonrpc: '2.0', id: 1, result: {} }, 'sess-old')
+        }
+        return jsonResponse({ error: 'Session not found' }, 404)
+      }
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      await transport.sendRequest('initialize', {})
+
+      await expect(transport.sendRequest('tools/list')).rejects.toThrow(/404/)
+      expect(transport.isConnected()).toBe(false)
+
+      // Once closed, no request goes out with the stale session header.
+      const before = calls.length
+      await expect(transport.sendRequest('tools/list')).rejects.toThrow(/not connected/)
+      expect(calls.length).toBe(before)
+    })
+
+    it('marks the transport closed on a 400 "Invalid session ID"', async () => {
+      let call = 0
+      fetchImpl = async () => {
+        call++
+        if (call === 1) {
+          return sessionResponse({ jsonrpc: '2.0', id: 1, result: {} }, 'sess-old')
+        }
+        return jsonResponse({ error: 'Invalid session ID' }, 400)
+      }
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      await transport.sendRequest('initialize', {})
+
+      await expect(transport.sendRequest('tools/list')).rejects.toThrow(/Invalid session ID/)
+      expect(transport.isConnected()).toBe(false)
+    })
+
+    it('stays connected on an unrelated 400 when a session is active', async () => {
+      let call = 0
+      fetchImpl = async () => {
+        call++
+        if (call === 1) {
+          return sessionResponse({ jsonrpc: '2.0', id: 1, result: {} }, 'sess-1')
+        }
+        return jsonResponse({ error: 'Bad arguments' }, 400)
+      }
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      await transport.sendRequest('initialize', {})
+
+      await expect(transport.sendRequest('tools/call')).rejects.toThrow(/Bad arguments/)
+      expect(transport.isConnected()).toBe(true)
+    })
+
+    it('does not treat a 404 before any session was issued as session loss', async () => {
+      fetchImpl = async () => jsonResponse({ detail: 'gone' }, 404)
+      transport = new HttpTransport(fetchImpl)
+      await transport.start('http://localhost:8004/mcp')
+      await expect(transport.sendRequest('initialize', {})).rejects.toThrow()
+      expect(transport.isConnected()).toBe(true)
+    })
+  })
+
   describe('onNotification', () => {
     it('dispatches a notification interleaved with the response', async () => {
       // Streamable HTTP carries server-initiated notifications on the same SSE

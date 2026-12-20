@@ -68,6 +68,10 @@ describe('AnthropicProvider', () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv }
+    // The provider now honours these (Bearer token / base URL via env), so keep every
+    // test hermetic regardless of the developer's shell.
+    delete process.env.ANTHROPIC_AUTH_TOKEN
+    delete process.env.ANTHROPIC_BASE_URL
   })
 
   afterEach(() => {
@@ -402,6 +406,40 @@ describe('AnthropicProvider', () => {
     })
   })
 
+  it('rejects a deeply nested tool input as a parse error', async () => {
+    let deep: unknown = 'leaf'
+    for (let i = 0; i < 80; i++) deep = { a: deep }
+    const start = {
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'tool_use', id: 't1', name: 'bash' },
+    }
+    const delta = {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify(deep) },
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        makeSSEResponse([
+          `data: ${JSON.stringify(start)}`,
+          `data: ${JSON.stringify(delta)}`,
+          'data: {"type":"content_block_stop","index":0}',
+          'data: {"type":"message_stop"}',
+        ]),
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig())
+    const chunks = await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+    const toolUses = chunks.filter((c) => c.type === 'tool_use')
+    expect(toolUses).toHaveLength(1)
+    expect(toolUses[0]!.toolUse!.input).toMatchObject({
+      _parseError: expect.stringContaining('nested too deeply'),
+    })
+  })
+
   it('surfaces a tool_use block that carries no name', async () => {
     const fetchMock = vi
       .fn()
@@ -709,6 +747,136 @@ describe('AnthropicProvider', () => {
     await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
 
     expect(capturedHeaders['x-api-key']).toBe('sk-ant-direct')
+  })
+
+  it('sends Authorization Bearer (not x-api-key) with only ANTHROPIC_AUTH_TOKEN', async () => {
+    delete process.env.ANTHROPIC_API_KEY
+    process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'
+    let capturedHeaders: Record<string, string> = {}
+    const fetchMock = vi.fn().mockImplementation(async (_url, opts) => {
+      capturedHeaders = (opts.headers || {}) as Record<string, string>
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_API_KEY}' }))
+    await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    expect(capturedHeaders.Authorization).toBe('Bearer gateway-token')
+    expect(capturedHeaders['x-api-key']).toBeUndefined()
+  })
+
+  it('sends both headers when ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-explicit'
+    process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'
+    let capturedHeaders: Record<string, string> = {}
+    const fetchMock = vi.fn().mockImplementation(async (_url, opts) => {
+      capturedHeaders = (opts.headers || {}) as Record<string, string>
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_API_KEY}' }))
+    await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    expect(capturedHeaders['x-api-key']).toBe('sk-ant-explicit')
+    expect(capturedHeaders.Authorization).toBe('Bearer gateway-token')
+  })
+
+  it('uses ANTHROPIC_AUTH_TOKEN as Bearer when named in apiKey', async () => {
+    process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'
+    let capturedHeaders: Record<string, string> = {}
+    const fetchMock = vi.fn().mockImplementation(async (_url, opts) => {
+      capturedHeaders = (opts.headers || {}) as Record<string, string>
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_AUTH_TOKEN}' }))
+    await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    expect(capturedHeaders.Authorization).toBe('Bearer gateway-token')
+    expect(capturedHeaders['x-api-key']).toBeUndefined()
+  })
+
+  it('honours ANTHROPIC_BASE_URL when the provider config sets none', async () => {
+    process.env.ANTHROPIC_BASE_URL = 'https://gateway.example/v1/'
+    process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'
+    let capturedUrl = ''
+    const fetchMock = vi.fn().mockImplementation(async (url, _opts) => {
+      capturedUrl = String(url)
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_AUTH_TOKEN}' }))
+    await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    expect(capturedUrl).toBe('https://gateway.example/v1/messages')
+  })
+
+  it('prefers an explicit config baseUrl over ANTHROPIC_BASE_URL', async () => {
+    process.env.ANTHROPIC_BASE_URL = 'https://gateway.example/v1'
+    let capturedUrl = ''
+    const fetchMock = vi.fn().mockImplementation(async (url, _opts) => {
+      capturedUrl = String(url)
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(
+      makeConfig({ baseUrl: 'https://configured.example/v1', apiKey: 'sk-ant-direct' }),
+    )
+    await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+    expect(capturedUrl).toBe('https://configured.example/v1/messages')
+  })
+
+  it('healthCheck accepts a non-sk-ant Bearer token', async () => {
+    delete process.env.ANTHROPIC_API_KEY
+    process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'
+    const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_API_KEY}' }))
+    expect(await provider.healthCheck()).toBe(true)
+  })
+
+  it('sanitizes an over-deep tool_use input replayed from history', async () => {
+    let deep: unknown = 'leaf'
+    for (let i = 0; i < 80; i++) deep = { a: deep }
+    let capturedBody: {
+      messages: Array<{ content: Array<{ type?: string; input?: Record<string, unknown> }> }>
+    } = {
+      messages: [],
+    }
+    const fetchMock = vi.fn().mockImplementation(async (_url, opts) => {
+      capturedBody = JSON.parse(String(opts.body))
+      return makeSSEResponse(['data: {"type":"message_stop"}'])
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const provider = new AnthropicProvider(makeConfig())
+    await collectChunks(
+      provider.chat({
+        model: 'claude-sonnet-4-6',
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'bash',
+                input: deep as Record<string, unknown>,
+              },
+            ],
+          },
+        ],
+      }),
+    )
+
+    const toolBlock = capturedBody.messages[0]!.content.find(
+      (b) => (b as { type?: string }).type === 'tool_use',
+    )
+    expect(toolBlock?.input?._parseError).toContain('nested too deeply')
   })
 
   it('should send anthropic-version header', async () => {

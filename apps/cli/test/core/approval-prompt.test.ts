@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import type { ToolDefinition } from '../../src/shared/index.ts'
-import { deriveAllowRule, isPromptable } from '../../src/core/approval-prompt'
+import {
+  deriveAllowRule,
+  isPromptable,
+  isRelativeRecursiveRm,
+} from '../../src/core/approval-prompt'
 
 /**
  * The interactive approval prompt is the missing half of CC parity: Mipham's
@@ -35,6 +39,7 @@ describe('isPromptable — which asks may become a prompt', () => {
     // These two are refusals of the *outcome*: no allow rule can bound them,
     // and the classifier already may not rule on them.
     expect(isPromptable('default', 'dangerous-rm')).toBe(false)
+    expect(isPromptable('default', 'dangerous-find')).toBe(false)
     expect(isPromptable('default', 'world-writable-chmod')).toBe(false)
     expect(isPromptable('default', 'classifier-deny')).toBe(false)
     expect(isPromptable('default', undefined)).toBe(false)
@@ -100,5 +105,39 @@ describe('deriveAllowRule — what "always allow" would actually write', () => {
     // An unknown name would be accepted only because the caller withheld the
     // known-tools set; the prompt must not write a rule that can never match.
     expect(deriveAllowRule(tool('MadeUp'), {}, KNOWN)).toBeUndefined()
+  })
+})
+
+describe('isRelativeRecursiveRm — when the prompt shows the working directory', () => {
+  it('flags a standalone recursive rm on relative paths', () => {
+    for (const cmd of [
+      'rm -rf build',
+      'rm -r build',
+      'rm -fr ./dist',
+      'rm --recursive src/tmp',
+      'rm -rf build/ cache',
+      'rm -R build',
+      '  rm -rf "my dir"  ',
+    ]) {
+      expect(isRelativeRecursiveRm(cmd), cmd).toBe(true)
+    }
+  })
+
+  it('stays quiet for non-rm, non-recursive, absolute or compound commands', () => {
+    for (const cmd of [
+      'npm install',
+      'rm build',
+      'rm -f build',
+      'rm -rf /tmp/build',
+      'rm -rf ~/build',
+      'rm -rf $DIR/build',
+      'rm -rf "$(pwd)/build"',
+      'rm -rf build && npm test',
+      'rm -rf build | cat',
+      'echo x; rm -rf build',
+      'sudo rm -rf build',
+    ]) {
+      expect(isRelativeRecursiveRm(cmd), cmd).toBe(false)
+    }
   })
 })
