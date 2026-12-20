@@ -456,6 +456,77 @@ describe('SubAgent', () => {
     expect(receivedTools![0]!.name).toBe('Read')
   })
 
+  it('refuses to execute a tool the agent definition does not allow', async () => {
+    let ran = false
+    const bashTool: ToolDefinition = {
+      name: 'Bash',
+      description: 'bash',
+      category: 'exec',
+      permission: 'self',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => {
+        ran = true
+        return { success: true, content: 'ran' }
+      },
+    }
+    const readTool: ToolDefinition = {
+      name: 'Read',
+      description: 'read',
+      category: 'file',
+      permission: 'self',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ success: true, content: '' }),
+    }
+    const tools = new Map([
+      ['Bash', bashTool],
+      ['Read', readTool],
+    ])
+
+    let turn = 0
+    let secondTurnMessages: Message[] = []
+    const provider: ProviderInstance = {
+      config: { id: 'mock', name: 'Mock', protocol: 'openai-compatible', apiKey: '', models: [] },
+      async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
+        turn += 1
+        if (turn === 1) {
+          yield {
+            type: 'tool_use',
+            toolUse: { type: 'tool_use', id: '1', name: 'Bash', input: { command: 'ls' } },
+          }
+          yield { type: 'stop' }
+        } else {
+          secondTurnMessages = req.messages
+          yield { type: 'text', content: 'done' }
+          yield { type: 'stop' }
+        }
+      },
+      async listModels() {
+        return []
+      },
+      async healthCheck() {
+        return true
+      },
+    }
+    const registry = createMockRegistry(provider)
+    const agentDef: AgentDefinition = {
+      name: 'reader',
+      description: 'read only',
+      systemPrompt: 'Read only.',
+      tools: 'Read',
+      model: 'inherit',
+      permissionMode: 'inherit',
+      background: false,
+      source: 'project',
+    }
+
+    const sub = new SubAgent(registry, tools)
+    const result = await sub.execute('test', 'test task', { agentDef })
+
+    expect(ran).toBe(false)
+    expect(result).toContain('done')
+    expect(JSON.stringify(secondTurnMessages)).toContain('is not allowed for this agent')
+  })
+
   it('advertises a tool that registered after the run began（晚连上的 MCP server）', async () => {
     // MCP server 是启动后在后台连的。子代理若只在开跑那一刻采一次工具表，晚一秒
     // 连上的 server 的工具就永远进不了它的声明 —— 而按名字执行本来就是通的。

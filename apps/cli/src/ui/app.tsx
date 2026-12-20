@@ -280,6 +280,28 @@ export function truncateForDisplay(text: string, max: number): string {
   return safeSlice(text, max)
 }
 
+/**
+ * Collapse a tool result to the one-line preview shown under its call row.
+ *
+ * Shared with the stream handler so a short result (≤ 20 chars) is still
+ * displayed as output instead of falling into the "no result recorded" row.
+ */
+export function formatToolResultPreview(
+  toolName: string | undefined,
+  input: Record<string, unknown> | undefined,
+  output: string,
+): string {
+  const isFileOp = toolName === 'Write' || toolName === 'Edit'
+  if (isFileOp && input?.file_path) {
+    const filePath = String(input.file_path)
+    const newContent = String(input.content || input.new_string || '')
+    const lineCount = newContent.split('\n').length
+    return `Updated ${filePath} · ${lineCount} lines`
+  }
+  const firstLine = safeSlice(output.split('\n')[0]!, 200)
+  return firstLine.length < output.length ? `${firstLine}...` : firstLine
+}
+
 /** Format a tool's input parameters into a compact one-line detail string.
  *  Tool display names follow Claude Code convention: Write/Edit → Update. */
 export function formatToolDetail(name: string, input: Record<string, unknown>): string {
@@ -939,22 +961,13 @@ export function App({
                   },
                 },
               ])
-            } else if (output && output !== '(no matches)' && output.length > 20) {
+            } else if (output) {
               // Generate diff-style summary for file operations (Claude Code parity)
-              let preview: string
-              const isFileOp = chunk.toolUse?.name === 'Write' || chunk.toolUse?.name === 'Edit'
-              if (isFileOp && chunk.toolUse?.input?.file_path) {
-                const filePath = String(chunk.toolUse.input.file_path)
-                const newContent = String(
-                  chunk.toolUse.input.content || chunk.toolUse.input.new_string || '',
-                )
-                // Count lines added/removed for Write operations
-                const lineCount = newContent.split('\n').length
-                preview = `Updated ${filePath} · ${lineCount} lines`
-              } else {
-                const firstLine = safeSlice(output.split('\n')[0]!, 200)
-                preview = firstLine.length < output.length ? `${firstLine}...` : firstLine
-              }
+              const preview = formatToolResultPreview(
+                chunk.toolUse?.name,
+                chunk.toolUse?.input,
+                output,
+              )
               setMessages((prev) => [
                 ...prev,
                 {

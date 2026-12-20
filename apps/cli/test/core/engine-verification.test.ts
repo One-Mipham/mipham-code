@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { ContextManager } from '../../src/core/context'
 import { QueryEngine } from '../../src/core/engine'
 import type { ReviewRunner } from '../../src/core/review-gate'
@@ -34,7 +34,16 @@ function writeTool(): ToolDefinition {
     category: 'file',
     permission: 'self',
     parameters: { type: 'object', properties: {} },
-    execute: async () => ({ success: true, content: 'ok' }),
+    // Materialize the target so the review gate's existence filter sees the
+    // file a real Write would have produced.
+    execute: async (params) => {
+      const filePath = typeof params.file_path === 'string' ? params.file_path : ''
+      if (filePath) {
+        mkdirSync(dirname(filePath), { recursive: true })
+        writeFileSync(filePath, '')
+      }
+      return { success: true, content: 'ok' }
+    },
   }
 }
 

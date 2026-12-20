@@ -787,6 +787,26 @@ export class SubAgent {
             continue
           }
 
+          // The agent definition's `tools` / `disallowedTools` is a boundary,
+          // not just an advertisement. `allowedNow` only shapes the request; a
+          // model that emits a call for a tool it was never handed still names
+          // a tool the registry can resolve — the review gate's reviewer
+          // (`Read,Grep,Glob`, plan mode) called Bash six times that way and
+          // every call ran. Check the live registry per call so a late-connecting
+          // MCP tool the definition allows still passes.
+          const definitionTools = selectAgentTools(resolvedDef, this.toolRegistry, false)
+          if (!definitionTools.some((t) => t.name === tu.name)) {
+            const allowed = definitionTools.map((t) => t.name)
+            currentMessages.push({
+              role: 'user' as const,
+              content:
+                `Tool "${tu.name}" is not allowed for this agent` +
+                (allowed.length > 0 ? ` (allowed: ${allowed.join(', ')})` : '') +
+                '. Use an allowed tool or answer with what you have.',
+            })
+            continue
+          }
+
           // ── Pre-execution gates (before the permission check) ──
           //
           // Same chain `Engine.executeTool` runs, from the same definition

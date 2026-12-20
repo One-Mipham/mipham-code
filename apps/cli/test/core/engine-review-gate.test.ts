@@ -1,9 +1,16 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterAll } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { ContextManager } from '../../src/core/context'
 import { QueryEngine } from '../../src/core/engine'
 import type { ReviewRunner } from '../../src/core/review-gate'
 import { ProviderRegistry } from '../../src/providers/registry'
 import type { StreamChunk, ToolDefinition } from '../../src/shared/index.ts'
+
+const TMP_DIR = mkdtempSync(join(tmpdir(), 'mipham-review-gate-'))
+const TEST_FILE = join(TMP_DIR, 'a.ts')
+writeFileSync(TEST_FILE, 'export const a = 1\n')
 
 const CONFIG = {
   id: 'test',
@@ -34,7 +41,7 @@ function writeTurnChats(): StreamChunk[][] {
     [
       {
         type: 'tool_use',
-        toolUse: { type: 'tool_use', id: 'c1', name: 'Write', input: { file_path: '/repo/a.ts' } },
+        toolUse: { type: 'tool_use', id: 'c1', name: 'Write', input: { file_path: TEST_FILE } },
       },
       { type: 'stop' },
     ],
@@ -91,6 +98,10 @@ async function collect(gen: AsyncGenerator<StreamChunk>): Promise<StreamChunk[]>
 }
 
 describe('engine review gate', () => {
+  afterAll(() => {
+    rmSync(TMP_DIR, { recursive: true, force: true })
+  })
+
   it('does not call the runner when disabled', async () => {
     const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
     const { engine } = buildEngine(writeTurnChats(), runner, { enabled: false })
@@ -113,7 +124,7 @@ describe('engine review gate', () => {
     expect(runner).toHaveBeenCalledTimes(1)
     expect(chats()).toBe(2) // tool round + final answer, no continuation
     expect(chunks.filter((c) => c.type === 'warning')).toHaveLength(0)
-    expect(runner.mock.calls[0]![0].changedFiles).toEqual(['/repo/a.ts'])
+    expect(runner.mock.calls[0]![0].changedFiles).toEqual([TEST_FILE])
     expect(runner.mock.calls[0]![0].userPrompt).toBe('build it')
   })
 
@@ -173,7 +184,7 @@ describe('engine review gate', () => {
       ) => Promise<{ block: unknown; systemMessage?: string }>
     }
     state.reviewWriteOps = 1
-    state.turnWrites.add('/repo/a.ts')
+    state.turnWrites.add(TEST_FILE)
     state.turnPrompt = 'build it'
 
     const controller = new AbortController()
@@ -205,7 +216,7 @@ describe('engine review gate', () => {
       ) => Promise<{ block: unknown; systemMessage?: string }>
     }
     state.reviewWriteOps = 1
-    state.turnWrites.add('/repo/a.ts')
+    state.turnWrites.add(TEST_FILE)
     state.turnPrompt = 'build it'
 
     const result = await state.stopCheck(1, controller.signal)
@@ -255,7 +266,7 @@ describe('engine review gate', () => {
       ) => Promise<{ block: unknown; systemMessage?: string }>
     }
     state.reviewWriteOps = 1
-    state.turnWrites.add('/repo/a.ts')
+    state.turnWrites.add(TEST_FILE)
     state.turnPrompt = 'build it'
 
     const result = await state.stopCheck(0)
@@ -280,7 +291,7 @@ describe('engine review gate', () => {
       stopCheck: (roundsLeft: number, signal?: AbortSignal) => Promise<unknown>
     }
     state.reviewWriteOps = 1
-    state.turnWrites.add('/a.ts')
+    state.turnWrites.add(TEST_FILE)
     state.turnPrompt = 'x'
 
     await state.stopCheck(1)
@@ -344,5 +355,29 @@ describe('engine review gate', () => {
     const { engine } = buildEngine(writeTurnChats(), runner)
     await collect(engine.process('build it', controller.signal))
     expect(seen).toBe(controller.signal)
+  })
+
+  it('skips the reviewer when every written file was removed before the turn ended', async () => {
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine(writeTurnChats(), runner)
+
+    const state = engine as unknown as {
+      reviewWriteOps: number
+      turnWrites: Set<string>
+      turnPrompt: string
+      stopCheck: (
+        roundsLeft: number,
+        signal?: AbortSignal,
+      ) => Promise<{ block: unknown; systemMessage?: string }>
+    }
+    state.reviewWriteOps = 1
+    state.turnWrites.add(join(TMP_DIR, 'scratch-removed.ts'))
+    state.turnPrompt = 'x'
+
+    const result = await state.stopCheck(1)
+
+    expect(runner).not.toHaveBeenCalled()
+    expect(result.block).toBeNull()
+    expect(result.systemMessage).toBeUndefined()
   })
 })

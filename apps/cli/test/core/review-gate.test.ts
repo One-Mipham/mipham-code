@@ -43,6 +43,19 @@ describe('parseReviewVerdict', () => {
   it('returns null without a verdict', () => {
     expect(parseReviewVerdict('looks fine')).toBeNull()
   })
+
+  it('tolerates Markdown decoration and a full-width colon', () => {
+    expect(parseReviewVerdict('**VERDICT: PASS**')?.verdict).toBe('pass')
+    expect(parseReviewVerdict('- **VERDICT：PASS**')?.verdict).toBe('pass')
+    const v = parseReviewVerdict('**发现:** a.ts:1 问题\n\n**VERDICT：FAIL**')
+    expect(v?.verdict).toBe('fail')
+    expect(v && v.verdict === 'fail' ? v.findings : '').toContain('a.ts:1')
+  })
+
+  it('uses the last VERDICT line when the review mentions one earlier', () => {
+    const v = parseReviewVerdict('VERDICT: PASS\nsome notes\nVERDICT: FAIL\n- bug')
+    expect(v?.verdict).toBe('fail')
+  })
 })
 
 describe('buildReviewPrompt', () => {
@@ -181,5 +194,25 @@ describe('createReviewRunner', () => {
       toolRegistry: new Map(),
     })
     await expect(runner(request)).resolves.toMatchObject({ status: 'error' })
+  })
+
+  it('names a turn-limit partial result instead of the generic missing-verdict error', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([
+          {
+            type: 'text',
+            content:
+              '[partial result — sub-agent reached its 8-turn limit; task may be incomplete.]\n\nlooked around',
+          },
+          { type: 'stop' },
+        ]),
+      ),
+      toolRegistry: new Map(),
+    })
+    await expect(runner(request)).resolves.toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('8-turn limit'),
+    })
   })
 })

@@ -75,7 +75,17 @@ export interface ReviewRunnerDeps {
 export function parseReviewVerdict(
   text: string,
 ): { verdict: 'pass' | 'fail'; findings: string } | null {
-  const match = /^\s*VERDICT:\s*(PASS|FAIL)\b/im.exec(text)
+  // The prompt asks for a bare line, but models wrap it in Markdown
+  // (`**VERDICT: PASS**`, `- VERDICT: FAIL`) and Chinese replies use a
+  // full-width colon. Rejecting those turned a usable review into
+  // "reviewer produced no VERDICT line". Normalize the colon (same length, so
+  // the offsets still address the original text) and tolerate the decoration.
+  const normalized = text.replace(/：/g, ':')
+  const pattern = /^[\s>*_`~-]*VERDICT[*_`]*\s*:\s*[*_`]*\s*(PASS|FAIL)\b[*_`]*/gim
+  let match: RegExpExecArray | null = null
+  for (let m = pattern.exec(normalized); m !== null; m = pattern.exec(normalized)) {
+    match = m
+  }
   if (!match) return null
   const verdict = match[1]!.toLowerCase() === 'pass' ? 'pass' : 'fail'
   if (verdict === 'pass') return { verdict, findings: '' }
@@ -188,6 +198,13 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       })
       const parsed = parseReviewVerdict(out)
       if (!parsed) {
+        if (out.startsWith('[partial result —')) {
+          const firstLine = out.split('\n', 1)[0] ?? ''
+          return {
+            status: 'error',
+            message: `reviewer produced no VERDICT line (${firstLine.replace(/^\[|\]$/g, '')})`,
+          }
+        }
         return { status: 'error', message: 'reviewer produced no VERDICT line' }
       }
       return parsed.verdict === 'pass'

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatToolDetail } from '../../src/ui/app'
+import { formatToolDetail, formatToolResultPreview } from '../../src/ui/app'
 
 /** 孤立代理码元：高代理后面没跟低代理，或低代理前面没有高代理。
  *  终端把这种半个码元渲染成 U+FFFD —— 正是「末尾半个 emoji」的形态。 */
@@ -46,5 +46,28 @@ describe('formatToolDetail — 审批预览的截断必须落在码点边界', (
 
     expect(detail).not.toMatch(LONE_HIGH)
     expect(detail).not.toMatch(LONE_LOW)
+  })
+})
+
+describe('formatToolResultPreview — short output is output, not "no result"', () => {
+  it('keeps a short non-empty result verbatim', () => {
+    expect(
+      formatToolResultPreview('Bash', { command: 'rm -f x && echo done' }, 'probe file removed'),
+    ).toBe('probe file removed')
+  })
+
+  it('keeps "(no matches)" visible', () => {
+    expect(formatToolResultPreview('Grep', { pattern: 'x' }, '(no matches)')).toBe('(no matches)')
+  })
+
+  it('collapses file writes to the line-count summary', () => {
+    expect(formatToolResultPreview('Write', { file_path: '/f.ts', content: 'a\nb' }, 'ok')).toBe(
+      'Updated /f.ts · 2 lines',
+    )
+  })
+
+  it('truncates a long multi-line result to its first line', () => {
+    const out = 'first\nsecond\nthird'
+    expect(formatToolResultPreview('Bash', { command: 'x' }, out)).toBe('first...')
   })
 })

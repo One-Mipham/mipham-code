@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import type {
   StreamChunk,
   ToolDefinition,
@@ -3630,6 +3632,20 @@ export class QueryEngine {
       }
     }
 
+    // Only files that still exist are reviewable. A turn that wrote a scratch
+    // script and removed it before answering leaves nothing to inspect — the
+    // reviewer was handed a dangling path, wandered around with tools it was
+    // not supposed to use, and ended without a VERDICT. Skip instead of
+    // spending a review round on a file that is not there.
+    const reviewCwd = typeof gate.cwd === 'function' ? gate.cwd() : gate.cwd
+    const changedFiles = [...this.turnWrites].filter((p) =>
+      existsSync(isAbsolute(p) ? p : resolve(reviewCwd, p)),
+    )
+    if (changedFiles.length === 0) {
+      this.reviewedAtOps = this.reviewWriteOps
+      return { block: null }
+    }
+
     this.reviewRounds++
     // Announce the review: the answer is already on screen, and the reviewer's
     // sub-agent has its own round trips, so without this the turn looks finished
@@ -3638,9 +3654,9 @@ export class QueryEngine {
     let result
     try {
       result = await gate.runner({
-        cwd: typeof gate.cwd === 'function' ? gate.cwd() : gate.cwd,
+        cwd: reviewCwd,
         userPrompt: this.turnPrompt,
-        changedFiles: [...this.turnWrites],
+        changedFiles,
         round: this.reviewRounds,
         maxRounds: gate.maxRounds,
         previousFindings: this.lastReviewFindings,
