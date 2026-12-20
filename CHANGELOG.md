@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.86] — 2026-12-20
+
+### Added
+
+- **Claude 插件命令映射** —— 读取插件 `commands/*.md` 并注册为斜杠命令（如 `/china-comps`、`/china-dcf`、`/china-earnings`、`/china-screen`）；`plugin validate` / `plugin review` 与 TUI 命令选择器同步识别；已完成的输出不再折叠，显示完整内容。
+- **Anthropic 网关认证** —— 支持 `ANTHROPIC_AUTH_TOKEN`（`Authorization: Bearer`，与 `x-api-key` 分离）与 `ANTHROPIC_BASE_URL` 环境变量回退；显式配置的 base URL 优先。
+- **MCP Streamable HTTP 会话** —— 捕获并回送 `Mcp-Session-Id`；404 / invalid-session 响应视为传输丢失，客户端以全新 initialize 自动重连。
+- **外部编辑保护** —— Read 记录文件内容摘要（≤5 MB 完整读取）；Write 发现磁盘内容已在读取后变化时拒绝覆盖并提示重新读取；Edit/Write 成功后刷新摘要。
+- **工具输入嵌套上限** —— Anthropic/OpenAI 入口与历史重放、序列化统一限制 64 层；过深调用替换为 `{ _parseError, _raw }`，避免一次深层调用影响后续轮次。
+- **命令审批目录提示** —— 审批弹窗携带工作目录，对独立相对路径递归 `rm` 显示 `runs_in` 所在目录。
+
+### Fixed
+
+- **子代理工具白名单执行期强制** —— agent 定义的 `tools` / `disallowedTools` 不再只影响请求中展示的工具列表；模型发出未授权工具调用时在执行期明确拒绝。
+- **评审门禁加固** —— 跳过所写文件均已不存在的评审、过滤不存在的 `changedFiles`、容忍 Markdown 装饰与全角冒号 verdict 并取最后一条，轮次耗尽错误说明部分结果。
+- **TUI 短输出渲染** —— 非空且 ≤20 字符的工具结果（如 `(no matches)`）不再显示为「No result recorded」。
+- **危险 find 结构拒绝** —— 同时组合 `-prune` 与 `-delete` 的 `find` 命令在 allow 规则、bypassPermissions 与 auto 分类器之前即被拒绝；`MIPHAM_DISABLE_DANGEROUS_FIND_PROMPT=1` 可退出该提示。
+
+### Tests
+
+- 套件 8,033 → 8,101（8,096 passed + 5 skipped / 582 文件）；新增插件命令映射、子代理白名单、评审门禁、MCP 会话重连、Anthropic 网关认证、工具输入深度、外部编辑保护与危险 find 等覆盖。
+
 ## [0.85.85] — 2026-12-20
 
 ### Added

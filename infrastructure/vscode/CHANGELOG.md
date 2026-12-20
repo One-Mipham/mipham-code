@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.86 (2026-12-20)
+
+- Version sync with Mipham Code CLI 0.85.86
+- Added: Claude plugin `commands/*.md` slash-command mapping and full completed output; Anthropic `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` gateway auth; MCP Streamable HTTP session id tracking with auto-reconnect; file snapshot digests that refuse overwriting externally edited files; 64-level tool-input depth bound; working-directory hint in approval prompts for relative recursive `rm`.
+- Fixed: sub-agent tool allowlist enforced at execution time; hardened review gate (missing files, decorated verdicts, turn-limit message); short non-empty tool output rendering; structural refusal of `find -prune -delete`.
+
 ## 0.85.85 (2026-12-20)
 
 - Version sync with Mipham Code CLI 0.85.85
