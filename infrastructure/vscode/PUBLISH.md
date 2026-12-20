@@ -149,6 +149,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.69 实测（2026-12-12）：`.vsix` **101,048 B** / sha256 `8775bead…` / **10** 文件 / 包内 `0.85.69`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。网页上传经 CDP（用户 Chrome）于 `04:10:19Z`；初读形态②（`Version` 仍 `0.85.68`、`LastUpdatedDateString` = `Sat, 12 Dec 2026 04:10:06 GMT`）；`04:16:53Z` 转**形态③** —— 公开页 `Version` = `0.85.69`、命中 `0.85.69` **6** 次、内嵌 `"version":"0.85.69"`、`PublisherName` = `miphamai`；同刻 API `versions[]` 120 → **121 条**、`versions[0].version` = `0.85.69`、`flags` = `validated`、`lastUpdated` = `2026-12-12T04:16:53.827Z`。校验窗口 ≈6 分 34 秒。
 
+0.85.85 实测（2026-12-20）：`.vsix` **106,400 B** / sha256 `aa1ecb3a…` / **10** 文件 / 包内 `0.85.85`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 MCP `envPassthrough`（按名透传 `TUSHARE_TOKEN` 等敏感父进程环境变量到受信任 stdio MCP server），扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`06:58:25Z` 首个探针即**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.85`、`LastUpdatedDateString` = `Sun, 20 Dec 2026 06:58:25 GMT`、`0.85.85` 命中 **6** 次、内嵌 `"version":"0.85.85"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 136 → **137 条**、`versions[0].version` = `0.85.85`、`flags` = `validated`、`lastUpdated` = `2026-12-20T06:58:25.637Z`。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
