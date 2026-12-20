@@ -151,6 +151,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.85 实测（2026-12-20）：`.vsix` **106,400 B** / sha256 `aa1ecb3a…` / **10** 文件 / 包内 `0.85.85`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 MCP `envPassthrough`（按名透传 `TUSHARE_TOKEN` 等敏感父进程环境变量到受信任 stdio MCP server），扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`06:58:25Z` 首个探针即**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.85`、`LastUpdatedDateString` = `Sun, 20 Dec 2026 06:58:25 GMT`、`0.85.85` 命中 **6** 次、内嵌 `"version":"0.85.85"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 136 → **137 条**、`versions[0].version` = `0.85.85`、`flags` = `validated`、`lastUpdated` = `2026-12-20T06:58:25.637Z`。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
 
+0.85.86 实测（2026-12-20）：`.vsix` **106,847 B** / sha256 `2de85baf…` / **10** 文件 / 包内 `0.85.86`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 Claude 插件命令映射、子代理白名单、MCP 会话重连、Anthropic 网关认证与文件安全加固，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：`09:29:44Z` 探针为**形态③（两读同刻一致）** —— 公开页（cache-bust）`Version` = `0.85.86`、`LastUpdatedDateString` = `Sun, 20 Dec 2026 09:29:44 GMT`、`0.85.86` 命中 **6** 次、内嵌 `"version":"0.85.86"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 137 → **138 条**、`versions[0].version` = `0.85.86`、`flags` = `validated`、`lastUpdated` = `2026-12-20T09:29:44.813Z`。上传登记于 `09:23:30Z`（公开页 `LastUpdatedDateString` 首次翻到 `Sun, 20 Dec 2026 09:23:30 GMT`、`Version` 仍 `0.85.85`、API 仍 137 条）→ 校验窗口 ≈ **6 分 14 秒**。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
