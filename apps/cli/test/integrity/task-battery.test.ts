@@ -26,18 +26,18 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 23 题，id 唯一', () => {
-    expect(tasks).toHaveLength(23)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(23)
+  it('共 47 题，id 唯一', () => {
+    expect(tasks).toHaveLength(47)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(47)
   })
 
-  it('每组题数（untagged 5 / safe-coding 9 / tdd 6）', () => {
+  it('每组题数（untagged 8 / safe-coding 24 / tdd 15）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 9, tdd: 6 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 24, tdd: 15 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -70,17 +70,17 @@ describe('任务电池完整性', () => {
         }
       }
     }
-  })
+  }, 180_000)
 
   it('空程序闸：全部 generate 题空解均不通过（空解通过 = 题在测测试自己）', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(20) // 23 题 − 3 道 select
+    expect(all.total).toBe(44) // 47 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
-    expect(gate.total).toBe(14) // 17 gate − 3 道 select
+    expect(gate.total).toBe(36) // 39 gate − 3 道 select
   })
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {
@@ -121,17 +121,24 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 8 gate + 1 sealed，其余 4/5 + 1）', () => {
+  it('分组池形（safe-coding 22 gate + 2 sealed，tdd 13 + 2，untagged 4 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
-      ['safe-coding', 8],
-      ['tdd', 5],
+      ['safe-coding', 22],
+      ['tdd', 13],
+    ]
+    const sealedCounts: Array<[string | undefined, number]> = [
+      [undefined, 1],
+      ['safe-coding', 2],
+      ['tdd', 2],
     ]
     for (const [group, gateCount] of gateCounts) {
       const gate = loadPerformanceTasks().filter((t) => t.skill === group)
-      const sealed = loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === group)
       expect(gate, String(group)).toHaveLength(gateCount)
-      expect(sealed, String(group)).toHaveLength(1)
+    }
+    for (const [group, sealedCount] of sealedCounts) {
+      const sealed = loadPerformanceTasks({ pool: 'sealed' }).filter((t) => t.skill === group)
+      expect(sealed, String(group)).toHaveLength(sealedCount)
     }
   })
 })

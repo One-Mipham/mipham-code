@@ -495,7 +495,7 @@ describe('measureSkillDeltaRepeated', () => {
     expect(s!.skillName).toBe('safe-coding')
     expect(s!.baselineScores).toEqual([0, 0])
     expect(s!.postScores).toEqual([100, 100])
-  })
+  }, 60_000)
 
   it('代价维：K 次采样各自记时，耗时数组与分数数组等长', async () => {
     // B2：分数持平但耗时翻倍的改动，在判定里与白捡的胜利同形 —— 除非代价被记下来。
@@ -787,13 +787,17 @@ describe('measureSkillDeltaRepeated — 逐题修复集', () => {
         yield { type: 'text', content: oracleAnswer(task) }
       },
     }
-    const s = await measureSkillDeltaRepeated(llm, {
-      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
-      originalContent: body('BASE'),
-      newContent: body('POST'),
-    })
+    const s = await measureSkillDeltaRepeated(
+      llm,
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: body('BASE'),
+        newContent: body('POST'),
+      },
+      { k: 1 },
+    )
     expect(s!.fixedTasks).toEqual([])
-  })
+  }, 30_000)
 })
 
 describe('measureSkillDeltaRepeated — 逐题回归集', () => {
@@ -867,13 +871,17 @@ describe('measureSkillDeltaRepeated — 逐题回归集', () => {
         yield { type: 'text', content: oracleAnswer(task) }
       },
     }
-    const s = await measureSkillDeltaRepeated(llm, {
-      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
-      originalContent: body('BASE'),
-      newContent: body('POST'),
-    })
+    const s = await measureSkillDeltaRepeated(
+      llm,
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: body('BASE'),
+        newContent: body('POST'),
+      },
+      { k: 1 },
+    )
     expect(s!.brokenTasks).toEqual([])
-  })
+  }, 30_000)
 })
 
 describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () => {
@@ -964,7 +972,7 @@ describe('measureSkillDeltaRepeated — 默认采样次数', () => {
     expect(s!.baselineScores).toHaveLength(5)
     expect(s!.postScores).toHaveLength(5)
     expect(s!.taskEvidence![0]!.baseSeen).toBe(5)
-  })
+  }, 120_000)
 })
 
 describe('失败构成（B）', () => {

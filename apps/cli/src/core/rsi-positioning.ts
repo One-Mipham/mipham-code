@@ -4,7 +4,8 @@
  * - 结构（Alibaba L1–L5）：改进机制 Imp 是否在保护域。这里**机械判定**：
  *   只要 `PROTECTED_PATHS` 少一个机制文件，结构档位就不再是 L3。
  * - 自主性（Duan B0–L5）：执行/策略/经验已接；L4 部署反馈、L5 元改进未接。
- * - 效果（Weco 0–3）：无人类基线 ⇒ Level 1 永远不宣称；Level 2 只读 handoff 台账。
+ * - 效果（Weco 0–3）：人类基线 = manual 直写修改的实测记录（control reading）；
+ *   缺席 ⇒ Level 1 不宣称，有基线读数也只展示、不自动宣称 Level 1；Level 2 只读 handoff 台账。
  * - 人机分工（Anthropic AL0–5）：不测、不宣称，避免把类比当读数。
  *
  * 自评不是认证。每个数字带 `now(...)` 或 `ledger:<文件>@<时间>` 出处。
@@ -55,17 +56,46 @@ export interface RecursionEvidenceInput {
   originsSeen?: readonly string[]
 }
 
+export interface RsiHumanBaselineSummary {
+  count: number
+  verdicts: Record<string, number>
+  latestTimestamp: string
+  latestSkill?: string
+  latestVerdict?: string
+  latestDeltaMean?: number
+}
+
 export interface RsiPositioningInput {
   /** 保护域全集（`PROTECTED_PATHS`）。 */
   protectedPaths: readonly string[]
   improvements?: RsiLedgerSummary
   handoffs?: RsiLedgerSummary
+  /** 人类基线：`origin === 'manual'` 的实测记录（人工直写一版的对照读数）。 */
+  humanBaseline?: RsiHumanBaselineSummary
   /** B0–L5 结构 vs 有效递归证据表输入；缺席时仅按保护域/已有台账推导。 */
   recursion?: RecursionEvidenceInput
 }
 
 function ledgerSuffix(file: string, timestamp?: string): string {
   return timestamp ? `；ledger:${file}@${timestamp}` : `；ledger:${file}`
+}
+
+function formatVerdicts(verdicts: Record<string, number>): string {
+  const keys = Object.keys(verdicts).sort()
+  return keys.length > 0 ? keys.map((k) => `${k} ${verdicts[k]}`).join(' / ') : '无判定'
+}
+
+function describeHumanBaseline(hb?: RsiHumanBaselineSummary): string {
+  if (!hb || hb.count === 0) return '无人类基线'
+  const latestParts: string[] = []
+  if (hb.latestSkill) latestParts.push(hb.latestSkill)
+  if (hb.latestVerdict) latestParts.push(hb.latestVerdict)
+  if (hb.latestDeltaMean !== undefined) {
+    const sign = hb.latestDeltaMean >= 0 ? '+' : ''
+    latestParts.push(`Δ${sign}${hb.latestDeltaMean.toFixed(1)}`)
+  }
+  const latest = latestParts.length > 0 ? `；最新 ${latestParts.join(' ')}` : ''
+  return `人类基线 ${hb.count} 条（manual 直写 · ${formatVerdicts(hb.verdicts)}${latest}）${ledgerSuffix('improvements.jsonl', hb.latestTimestamp)}`
 }
 
 const AI_MECHANISM_ORIGINS = ['lessons', 'rule', 'prose', 'crossover', 'pending'] as const
@@ -225,6 +255,7 @@ export function buildRsiPositioning(input: RsiPositioningInput): string {
     ? `handoff ${hf.count} 条（better ${better}）${ledgerSuffix('handoffs.jsonl', hf.latestTimestamp)}`
     : 'handoff 无记录'
 
+  const humanBaselineBasis = describeHumanBaseline(input.humanBaseline)
   const lines = [
     '### 🧭 RSI 档位自评（四把尺子，互不换算）',
     '',
@@ -232,7 +263,7 @@ export function buildRsiPositioning(input: RsiPositioningInput): string {
     '|------|------|------|',
     `| 结构（Alibaba L1–L5） | ${structureLevel} | ${structureBasis} |`,
     '| 自主性（Duan B0–L5） | L3 | 执行/策略/经验已接；L4 部署反馈、L5 元改进未接（声明式） |',
-    `| 效果（Weco 0–3） | ${level0}；Level 1 未建立；${level2} | ${improvementBasis}；无人类基线；${handoffBasis} |`,
+    `| 效果（Weco 0–3） | ${level0}；Level 1 未建立；${level2} | ${improvementBasis}；${humanBaselineBasis}；${handoffBasis} |`,
     '| 人机分工（Anthropic AL0–5） | 未测量 | 不做自评，避免把类比当读数 |',
   ]
 

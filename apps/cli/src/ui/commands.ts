@@ -109,7 +109,7 @@ import {
   runHandoff,
 } from '../core/crsi-handoff'
 import { PROTECTED_PATHS } from '../core/crsi-sandbox'
-import { buildRsiPositioning } from '../core/rsi-positioning'
+import { buildRsiPositioning, type RsiHumanBaselineSummary } from '../core/rsi-positioning'
 import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
 import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-review'
 import { revocationKey } from '../core/crsi-lesson-key'
@@ -1886,6 +1886,25 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
     }
   }
 
+  // 人类基线（Weco Level 1 对照）：人工直写修改（origin=manual）的实测记录。
+  const manualById = new Map<string, (typeof improvements)[number]>()
+  for (const r of improvements) if (r.origin === 'manual') manualById.set(r.id, r)
+  const manualRows = [...manualById.values()]
+  let humanBaselineLedger: RsiHumanBaselineSummary | undefined
+  if (manualRows.length > 0) {
+    const verdicts: Record<string, number> = {}
+    for (const r of manualRows) verdicts[r.verdict] = (verdicts[r.verdict] ?? 0) + 1
+    const latest = manualRows.reduce((a, b) => (a.timestamp >= b.timestamp ? a : b))
+    humanBaselineLedger = {
+      count: manualRows.length,
+      verdicts,
+      latestTimestamp: latest.timestamp,
+      latestSkill: latest.skillName,
+      latestVerdict: latest.verdict,
+      latestDeltaMean: latest.deltaMean,
+    }
+  }
+
   // B0–L5 递归证据表（RSI-Exam S1-9）：结构列按接线/保护域/激活样本，有效列只读 handoff/试用期。
   const directions = readDirections()
   const directionsLedger =
@@ -1916,6 +1935,7 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
     protectedPaths: PROTECTED_PATHS,
     improvements: ledgers.improvements,
     handoffs: handoffLedger,
+    ...(humanBaselineLedger ? { humanBaseline: humanBaselineLedger } : {}),
     recursion: {
       wiring: {
         execution: typeof runCrsiModification === 'function' && typeof hasPending === 'function',

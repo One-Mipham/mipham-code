@@ -384,7 +384,7 @@ describe('sealed/ood 暴露记账', () => {
       skillName: 'safe-coding',
       pool: 'sealed',
       source: 'bench-sealed',
-      taskIds: ['perf-safe-divide'],
+      taskIds: ['perf-safe-divide', 'perf-safe-parse-percent'],
       k: 2,
       disclosed: true,
       returnedToProposer: false,
@@ -416,7 +416,7 @@ describe('sealed/ood 暴露记账', () => {
       skillName: 'safe-coding',
       pool: 'sealed',
       source: 'bench-capture',
-      taskIds: ['perf-safe-divide'],
+      taskIds: ['perf-safe-divide', 'perf-safe-parse-percent'],
       k: 3,
     })
   })

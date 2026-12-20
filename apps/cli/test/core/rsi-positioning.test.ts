@@ -38,6 +38,32 @@ describe('buildRsiPositioning：四把尺子互不换算', () => {
     expect(s).toContain('改进台账 无记录')
   })
 
+  it('humanBaseline 缺席 ⇒ 无人类基线（不伪造对照读数）', () => {
+    const s = buildRsiPositioning(input())
+    expect(s).toContain('无人类基线')
+    expect(s).not.toContain('人类基线 1 条')
+  })
+
+  it('humanBaseline 有 manual 读数 ⇒ 展示基线计数/verdict/最新 Δ/台账出处；不自动宣称 Level 1', () => {
+    const s = buildRsiPositioning(
+      input({
+        humanBaseline: {
+          count: 2,
+          verdicts: { inconclusive: 2 },
+          latestTimestamp: '2026-12-20T10:45:16.457Z',
+          latestSkill: 'tdd',
+          latestVerdict: 'inconclusive',
+          latestDeltaMean: 4,
+        },
+      }),
+    )
+    expect(s).toContain(
+      '人类基线 2 条（manual 直写 · inconclusive 2；最新 tdd inconclusive Δ+4.0）',
+    )
+    expect(s).toContain('ledger:improvements.jsonl@2026-12-20T10:45:16.457Z')
+    expect(s).toContain('Level 1 未建立')
+  })
+
   it('handoff 有 better ⇒ Level 2 有正读数，并带台账出处', () => {
     const s = buildRsiPositioning(
       input({
