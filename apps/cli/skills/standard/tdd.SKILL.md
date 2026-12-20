@@ -1,7 +1,7 @@
 ---
 name: tdd
 description: Test-Driven Development — red-green-refactor cycle with language-specific guidance and test design rules
-version: 2.0.0
+version: 2.1.0
 ---
 
 # Test-Driven Development (TDD)
@@ -44,6 +44,9 @@ Improve the code while tests stay green:
 - **Isolated**: Each test sets up its own state; no test-order dependency
 - **Fast**: Unit tests should run in milliseconds, not seconds
 - **Readable**: Test output should explain what broke without reading source
+- **Contract-aware**: derive the function's contract from the task first; invalid sizes or zero steps throw `RangeError` rather than being silently corrected
+- **Empty and boundary inputs**: empty or single-element inputs return the documented empty result (`[]`, `null`, `0`); cover zero, negative, non-integer, and duplicate inputs
+- **Stateful lifecycles**: test empty state, insertion, peek/get, removal order (LIFO/FIFO/LRU), and `size()` after each mutation
 
 ## Language-Specific Guidance
 
