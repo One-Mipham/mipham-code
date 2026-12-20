@@ -34,7 +34,7 @@ export interface CaptureMeasurement {
    * 不为 0 ⇒ 分子/分母/臂映射至少有一处接错了，整轮的其它读数都不可信。
    */
   controlRate: number | null
-  /** sealed 池的同一套测量。每组只有 1 题，故它只是过拟合旁证，不是第二读数。 */
+  /** sealed 池的同一套测量（每组 5 题；仍是过拟合旁证，不是第二读数）。 */
   sealed: { capture: CaptureResult; oraclePassed: boolean }
   /** RSI-Exam 泛化落差（只读旁证）：gate 与 sealed 的 on−off 配对增益差。 */
   generalization: GeneralizationGap
