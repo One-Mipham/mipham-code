@@ -123,6 +123,27 @@ describe('a keep-alive-fed stream still stalls', () => {
     expect(chunks.map((c) => c.type)).toContain('error')
   })
 
+  it('openai-compat: empty-delta choice heartbeats do not keep a silent answer alive', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'],
+    })
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        tickingSSE('data: {"choices":[{"index":0,"delta":{}}]}\n\n'),
+      ) as unknown as typeof fetch
+
+    const chunks = await collectFor(
+      new OpenAICompatProvider(openaiConfig()).chat({
+        model: 'gpt-5',
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+      WINDOW,
+    )
+
+    expect(chunks.map((c) => c.type)).toContain('error')
+  })
+
   it('anthropic: ping frames do not keep a silent answer alive', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'],

@@ -240,13 +240,20 @@ export class OpenAICompatProvider implements ProviderInstance {
               return
             }
 
-            // Progress = a frame the answer can use: `choices` carries text /
-            // tool-call deltas / finish_reason, and `usage` only arrives from a
-            // server that is answering. Everything else is liveness, not progress.
-            if (choice || parsed.usage) lastProgress = performance.now()
+            // Progress = a frame the answer can actually use: content / reasoning /
+            // tool-call deltas, finish_reason, or usage. An empty `delta: {}` choice
+            // is liveness (some gateways heartbeat choices), not progress — treating
+            // it as progress let a silent upstream keep the stall guard alive forever.
+            const delta = choice?.delta
+            const hasProgress = Boolean(
+              parsed.usage ||
+              choice?.finish_reason ||
+              delta?.content ||
+              delta?.reasoning_content ||
+              (delta?.tool_calls?.length ?? 0) > 0,
+            )
+            if (hasProgress) lastProgress = performance.now()
             if (!choice) continue
-
-            const delta = choice.delta
 
             if (delta?.tool_calls) {
               for (const tc of delta.tool_calls) {
