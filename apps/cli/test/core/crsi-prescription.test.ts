@@ -105,6 +105,24 @@ describe('renderPrescriptiveLoadReport', () => {
     const text = renderPrescriptiveLoadReport(assessPrescriptiveLoad('', ''))
     expect(text).toContain('尚无改进记录（未测得）')
   })
+
+  it('可选常驻教训块单独审计并标注每请求实际注入', () => {
+    const audit = assessPrescriptiveLoad('', '', '- must stay\n')
+    expect(audit.residentLessons).toMatchObject({
+      chars: 12,
+      instructionLines: 1,
+      imperativeLines: 1,
+      prohibitiveLines: 0,
+    })
+    const text = renderPrescriptiveLoadReport(audit)
+    expect(text).toContain('| 常驻教训块（实际注入） | 12 | ≈3 | 1 | 1 | 0 |')
+    expect(text).toContain('教训全文含元数据/证据')
+  })
+
+  it('未提供常驻块时不出现该行（缺席不是 0）', () => {
+    const text = renderPrescriptiveLoadReport(assessPrescriptiveLoad('', ''))
+    expect(text).not.toContain('| 常驻教训块（实际注入） |')
+  })
 })
 
 describe('assessPrescriptionDelta / formatPrescriptionDeltaHeuristic', () => {

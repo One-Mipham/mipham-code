@@ -42,6 +42,8 @@ export interface PrescriptiveLoadAudit {
   skill: TextPrescriptionAudit
   lessons: TextPrescriptionAudit
   combined: TextPrescriptionAudit
+  /** 实际注入每请求的常驻教训块（仅 resident 条）；缺席 = 未提供渲染输入，不是 0。 */
+  residentLessons?: TextPrescriptionAudit
 }
 
 export interface TierOutcome {
@@ -252,11 +254,19 @@ export function auditTextPrescription(text: string): TextPrescriptionAudit {
 export function assessPrescriptiveLoad(
   skillText: string,
   lessonsText: string,
+  residentLessonsText?: string,
 ): PrescriptiveLoadAudit {
   const skill = auditTextPrescription(skillText)
   const lessons = auditTextPrescription(lessonsText)
   const combined = auditTextPrescription(`${skillText}\n${lessonsText}`)
-  return { skill, lessons, combined }
+  return {
+    skill,
+    lessons,
+    combined,
+    ...(residentLessonsText !== undefined
+      ? { residentLessons: auditTextPrescription(residentLessonsText) }
+      : {}),
+  }
 }
 
 /** 按模型档位汇总改进台账；缺席档位归入 `unknown`（不是 `standard`）。 */
@@ -425,14 +435,22 @@ export function renderPrescriptiveLoadReport(
   const lines: string[] = [
     '### 预设负担审计（只读 · 未判定）',
     '',
-    '说明: 统计 skill 与常驻教训文本里的祈使/禁止措辞、重复指令与按档位产出；只读，不影响任何判定、闸门或合并（缺席档位记为未知，不冒充 standard）。',
+    '说明: 统计 skill、教训全文与常驻教训块（每请求实际注入）里的祈使/禁止措辞、重复指令与按档位产出；只读，不影响任何判定、闸门或合并（缺席档位记为未知，不冒充 standard）。',
     '',
     '| 文本 | 字符 | ≈tokens | 指令行 | 祈使行 | 禁止行 |',
     '|------|------|---------|--------|--------|--------|',
     formatTextAudit('skill', audit.skill),
     formatTextAudit('教训', audit.lessons),
-    formatTextAudit('合计', audit.combined),
   ]
+  if (audit.residentLessons) {
+    lines.push(formatTextAudit('常驻教训块（实际注入）', audit.residentLessons))
+  }
+  lines.push(formatTextAudit('合计', audit.combined))
+  if (audit.residentLessons) {
+    lines.push(
+      '注: 教训全文含元数据/证据（按需读取）；常驻教训块才是每请求实际注入的 critical 选择。',
+    )
+  }
 
   const dup = audit.combined.duplicates
   lines.push(

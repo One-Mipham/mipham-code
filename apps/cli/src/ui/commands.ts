@@ -2020,12 +2020,14 @@ function readPrescriptiveLoadAudit(): PrescriptiveLoadAudit {
   const lessonsPath = findLessonsFile(process.cwd())
   let lessonsText = ''
   let skillText = ''
+  let residentLessonsText: string | undefined
   if (lessonsPath) {
     try {
       lessonsText = readFileSync(lessonsPath, 'utf-8')
     } catch {
       lessonsText = ''
     }
+    residentLessonsText = loadAlwaysOnLessonsBlock(lessonsPath)
     const root = dirname(dirname(dirname(lessonsPath)))
     for (const rel of collectSkillFiles(root)) {
       try {
@@ -2035,7 +2037,7 @@ function readPrescriptiveLoadAudit(): PrescriptiveLoadAudit {
       }
     }
   }
-  return assessPrescriptiveLoad(skillText, lessonsText)
+  return assessPrescriptiveLoad(skillText, lessonsText, residentLessonsText)
 }
 
 /**
