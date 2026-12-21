@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.87 (2026-12-22)
+
+- Version sync with Mipham Code CLI 0.85.87
+- Added: CRSI task battery expanded to 65 tasks with skill-convention tasks and sealed holdout pools; human baseline surfaced in `/crsi inventory`; read-only safety-anchor, proposal-diversity and archive-novelty diagnostics; prescription audit shows the resident lessons block; updated `tdd` 2.2.0 and `safe-coding` 1.2.0 skills.
+- Fixed: judge `judge/3` retries one transient empty generation before scoring (still-empty keeps original wrong/uncertain semantics); OpenAI-compatible stream idle timeout only resets on real content, reasoning, tool calls, finish reason or usage; `/crsi handoff` filters signals by target skill; per-worker mocked homedir isolation.
+
 ## 0.85.86 (2026-12-20)
 
 - Version sync with Mipham Code CLI 0.85.86

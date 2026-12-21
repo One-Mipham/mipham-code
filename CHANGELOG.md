@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.87] — 2026-12-22
+
+### Added
+
+- **CRSI 任务电池扩容** —— 任务电池扩至 65 题（gate 46：safe-coding 29 / tdd 13 / 未绑定 4；sealed 16；ood 3），新增安全编码约定题与 sealed 留出池（每 skill 5 题）；`/crsi inventory` 展示人工基线（`origin: 'manual'` 的实测记录，缺席时不会自动宣称 Weco Level 1）。
+- **CRSI 只读诊断** —— 安全锚审计（扫描常驻教训 / skill / 记忆面中指令式绕过安全控制的启发式）、提案多样性（近重复 Jaccard 与窗口饱和读数）、Archive 性能 × 新颖度（按逐题通过率向量计算近邻新颖度）。
+- **试用期 / 处方审计读数** —— 捕获率因 off 臂饱和而为 `null` 时，试用期按 on 臂绝对分推进；prose 合并后同样开启试用期观察窗；`/crsi stats` 处方负担审计单独显示常驻教训块（实际注入）行。
+- **技能更新** —— `tdd` 2.2.0 补充契约检查、空值与边界输入、状态生命周期及交付物形态规则；`safe-coding` 1.2.0 明确先读题面契约再校验，不因空输入无条件抛错。
+
+### Fixed
+
+- **CRSI 空输出瞬时空回答** —— 判题器 `judge/3`：生成空且未截断时重试一次再判定，首次瞬时空回答不再直接记为答错；重试仍空时保留原语义（有 usage = 答错 / 无 usage = uncertain）；`emptyRetries` 只记录、不参与判定。
+- **流式空闲超时** —— OpenAI 兼容流只有内容、`reasoning_content`、`tool_calls`、`finish_reason` 或 `usage` 才重置空闲计时；空 delta 心跳不再让 25–30 分钟无输出的挂起连接保持存活。
+- **handoff 信号归属** —— `/crsi handoff` 按任务电池的 taskIds → skill 映射过滤信号，避免 safe-coding 运行消费 tdd 信号；未知 / 合成 id 保留。
+- **测试 homedir 隔离** —— mock 的 homedir 按 Vitest worker 隔离，避免并行测试相互干扰。
+
+### Tests
+
+- 套件 8,101 → 8,145（8,140 passed + 5 skipped / 585 文件）；新增空输出重试、流式心跳停滞、handoff 信号过滤、prose 试用期与处方常驻块等覆盖。
+
 ## [0.85.86] — 2026-12-20
 
 ### Added
