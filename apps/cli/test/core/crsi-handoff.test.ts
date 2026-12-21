@@ -97,6 +97,25 @@ describe('selectEligibleSignals', () => {
   it('不足 N 条就返回现有的，不重复也不补', () => {
     expect(selectEligibleSignals([sig('x', 'one')], '', '', 3)).toHaveLength(1)
   })
+
+  it('按目标 skill 过滤已知任务信号；未知/合成 taskIds 保守保留', () => {
+    const taskSkills = new Map<string, string | undefined>([
+      ['perf-safe-conv-amount', 'safe-coding'],
+      ['perf-tdd-range', 'tdd'],
+      ['perf-tdd-merge-config', 'tdd'],
+    ])
+    const signals = [
+      { ...sig('validation', 'safe task'), taskIds: ['perf-safe-conv-amount'] },
+      { ...sig('skill-output', 'tdd task'), taskIds: ['perf-tdd-range'] },
+      { ...sig('validation', 'synthetic id'), taskIds: ['validation: custom'] },
+      { ...sig('validation', 'mixed tasks'), taskIds: ['perf-tdd-range', 'perf-safe-conv-amount'] },
+    ]
+    const got = selectEligibleSignals(signals, '', '', 10, {
+      skillName: 'safe-coding',
+      taskSkills,
+    })
+    expect(got.map((s) => s.title)).toEqual(['mixed tasks', 'synthetic id', 'safe task'])
+  })
 })
 
 describe('renderLessonsBlock', () => {
@@ -981,6 +1000,29 @@ describe('prepareHandoff 补强', () => {
       expect(got.prepared.eligible.map((s) => s.title)).toEqual(['never-seen'])
       expect(got.prepared.requested).toBe(3)
       expect(got.prepared.tasks.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('prepareHandoff 用电池 taskIds 的 skill 归属排除其它 skill 的信号', () => {
+    const got = prepareHandoff({
+      ...base,
+      root: tempRoot('## warning: b\n- 严重度: warning\n- 建议: y\n'),
+      deps: {
+        readLessonsAt: () => ({ content: '' }),
+        readSignals: () => [
+          { ...sig('validation', 'safe signal'), taskIds: ['perf-safe-conv-amount'] },
+          {
+            ...sig('skill-output', 'tdd signal'),
+            taskIds: ['perf-tdd-range', 'perf-tdd-merge-config'],
+          },
+          { ...sig('validation', 'synthetic signal'), taskIds: ['validation: custom'] },
+        ],
+        isDirty: () => false,
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) {
+      expect(got.prepared.eligible.map((s) => s.title)).toEqual(['synthetic signal', 'safe signal'])
     }
   })
 

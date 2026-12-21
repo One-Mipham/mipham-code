@@ -122,20 +122,40 @@ export function renderLessonsBlock(content: string): string {
  *
  * 从文件末尾向前取（越近的失败越相关），取满 `limit` 即停；不足不补造。
  * 子串比较是保守方向：短标题可能因落在别的词里被排除，宁可少测也不让记忆泄漏。
+ * 若提供目标 `skillName` 与任务 skill 映射，带可识别 `taskIds` 的信号还必须至少有一个
+ * 任务属于目标 skill（全部指向其它 skill 的失败证据不能用来给目标 skill 生成候选；
+ * 无 `taskIds` / 合成 id 不可知的旧信号仍保守保留）。
  */
+export interface EligibleSignalOptions {
+  skillName?: string
+  taskSkills?: ReadonlyMap<string, string | undefined>
+}
+
+function signalMatchesSkill(signal: CrsiSignal, opts: EligibleSignalOptions | undefined): boolean {
+  if (!opts?.skillName || !opts.taskSkills) return true
+  const known = (signal.taskIds ?? [])
+    .map((id) => opts.taskSkills!.get(id))
+    .filter((s): s is string => typeof s === 'string')
+  if (known.length === 0) return true
+  return known.includes(opts.skillName)
+}
+
 export function selectEligibleSignals(
   signals: CrsiSignal[],
   oldLessons: string,
   newLessons: string,
   limit: number,
+  opts?: EligibleSignalOptions,
 ): CrsiSignal[] {
   const oldText = normalizeTitle(oldLessons)
   const newText = normalizeTitle(newLessons)
   const picked: CrsiSignal[] = []
   for (let i = signals.length - 1; i >= 0 && picked.length < limit; i--) {
-    const title = normalizeTitle(signals[i]!.title)
+    const signal = signals[i]!
+    const title = normalizeTitle(signal.title)
     if (title && (oldText.includes(title) || newText.includes(title))) continue
-    picked.push(signals[i]!)
+    if (!signalMatchesSkill(signal, opts)) continue
+    picked.push(signal)
   }
   return picked
 }
@@ -396,7 +416,10 @@ export function prepareHandoff(input: {
       identical: oldBlock === newBlock,
       oldLessons: ablation ? { count: 0, chars: 0 } : lessonsStats(old.content ?? ''),
       newLessons: { ...lessonsStats(newContent), dirty: isDirty(input.root, LESSONS_FILE) },
-      eligible: selectEligibleSignals(readSig(), old.content ?? '', newContent, input.requested),
+      eligible: selectEligibleSignals(readSig(), old.content ?? '', newContent, input.requested, {
+        skillName: input.skillName,
+        taskSkills: new Map(all.map((t) => [t.id, t.skill])),
+      }),
       requested: input.requested,
       tasks,
       ...(ablation ? { ablation } : {}),
