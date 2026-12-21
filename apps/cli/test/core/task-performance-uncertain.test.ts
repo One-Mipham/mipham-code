@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import type { Llm } from '../../src/providers/llm'
-import { runTaskPerformance, measureSkillDeltaRepeated } from '../../src/core/task-performance'
+import {
+  runTaskPerformance,
+  measureSkillDeltaRepeated,
+  type PerformanceTask,
+} from '../../src/core/task-performance'
 
 const silentLlm: Llm = {
   chat: async function* () {
@@ -45,5 +49,91 @@ describe('uncertain：仪器故障与答错不同形', () => {
       { k: 1 },
     )
     expect(s).toBe(null)
+  })
+})
+
+const RETRY_TASK: PerformanceTask = {
+  id: 'retry-task',
+  category: 'test-driven',
+  prompt: '实现并导出 f 函数：export function f(): number，返回 1。只输出 TypeScript 代码。',
+  testCode:
+    "import { test, expect } from 'bun:test'\nimport { f } from './solution'\ntest('f', () => expect(f()).toBe(1))\n",
+  oracleCode: 'export function f(): number { return 1 }\n',
+  split: 'gate',
+}
+
+type ScriptedCall = { text?: string; usage?: boolean; truncated?: boolean }
+
+function scriptedLlm(script: ScriptedCall[]) {
+  let i = 0
+  let calls = 0
+  const llm: Llm = {
+    chat: async function* () {
+      calls++
+      const step = script[Math.min(i, script.length - 1)] ?? {}
+      i++
+      if (step.usage !== false) yield { type: 'usage', inputTokens: 10, outputTokens: 2 }
+      if (step.text) yield { type: 'text', content: step.text }
+      yield { type: 'stop', ...(step.truncated ? { truncated: true } : {}) }
+    },
+  }
+  return { llm, calls: () => calls }
+}
+
+describe('空输出重试：一次瞬时空回答不记成答错', () => {
+  it('首个回答为空（有 usage），重试成功 ⇒ 通过，并记录重试与两次 token', async () => {
+    const l = scriptedLlm([
+      { text: '', usage: true },
+      { text: RETRY_TASK.oracleCode, usage: true },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.score).toBe(100)
+    expect(r.passed).toBe(1)
+    expect(r.results[0]!.passed).toBe(true)
+    expect(r.emptyRetries).toBe(1)
+    expect(r.tokensUsed).toBe(24)
+    expect(l.calls()).toBe(2)
+  })
+
+  it('首个回答为空且无 usage（仪器故障），重试成功 ⇒ 仍可测到', async () => {
+    const l = scriptedLlm([
+      { text: '', usage: false },
+      { text: RETRY_TASK.oracleCode, usage: true },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.score).toBe(100)
+    expect(r.uncertain).toBe(0)
+    expect(r.measurable).toBe(true)
+    expect(r.emptyRetries).toBe(1)
+    expect(l.calls()).toBe(2)
+  })
+
+  it('重试后仍为空 ⇒ 仍按原语义记空输出/答错，且只重试一次', async () => {
+    const l = scriptedLlm([
+      { text: '', usage: true },
+      { text: '', usage: true },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.score).toBe(0)
+    expect(r.results[0]!.passed).toBe(false)
+    expect(r.results[0]!.noOutput).toBe(true)
+    expect(r.emptyRetries).toBe(1)
+    expect(l.calls()).toBe(2)
+  })
+
+  it('空输出且已截断 ⇒ 不重试', async () => {
+    const l = scriptedLlm([{ text: '', usage: true, truncated: true }])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.results[0]!.truncated).toBe(true)
+    expect(r.emptyRetries).toBeUndefined()
+    expect(l.calls()).toBe(1)
+  })
+
+  it('非空答错 ⇒ 不重试', async () => {
+    const l = scriptedLlm([{ text: 'export function f() { return 2 }', usage: true }])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.score).toBe(0)
+    expect(r.emptyRetries).toBeUndefined()
+    expect(l.calls()).toBe(1)
   })
 })

@@ -157,7 +157,7 @@ describe('runCascadeScreen', () => {
     expect(screen!.seed).toBe(CASCADE_SCREEN_SEED)
     expect(screen!.taskIds).toEqual(['perf-safe-parse-positive', 'perf-safe-parse-int'])
     expect(screen!.taskOutcomes.every((t) => t.outcome === 'no-output')).toBe(true)
-    expect(screen!.tokensUsed).toBe(20) // 2 题 × 10
+    expect(screen!.tokensUsed).toBe(40) // 2 题 × 2 次尝试（空输出重试一次）× 10
   })
 
   it('全部答错（wrong）但输出可判分 ⇒ 通过（质量判据不归预筛）', async () => {
@@ -200,8 +200,8 @@ describe('measureSkillDeltaCascaded', () => {
     expect(outcome.screen.reason).toBe('all-no-output')
     expect('sample' in outcome).toBe(false)
     expect('verdict' in outcome).toBe(false)
-    // 只跑了 2 道预筛题，没有全量 k=5×2 臂
-    expect(counter.calls).toBe(2)
+    // 只跑了 2 道预筛题（每题空输出重试一次 = 4 次调用），没有全量 k=5×2 臂
+    expect(counter.calls).toBe(4)
   })
 
   it('预筛通过 ⇒ 跑全量 k 次两臂；预筛样本不复用（调用数 = 2 + 2×k×绑定题数）', async () => {

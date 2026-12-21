@@ -134,8 +134,11 @@ export function classifyJudgeExecError(error: unknown, stderr: string): JudgeFai
  *
  * **不**包括题集内容 —— 那由 `performanceBatteryDigest()` 覆盖。
  * 手工契约，不做自动检测：二进制内读自身源码不可靠，一个会骗人的哈希比一句清单更坏。
+ *
+ * `judge/2` → `judge/3`：空输出（且未截断）会重试一次再判定，首次瞬时空回答不再
+ * 直接记成内容失败；重试仍空时保持原语义（有 usage = 答错 / 无 usage = uncertain）。
  */
-export const JUDGE_VERSION = 'judge/2' as const
+export const JUDGE_VERSION = 'judge/3' as const
 
 /** 把生成代码 + 冻结测试写入临时目录，子进程跑 `bun test`，exit 0 即 pass。 */
 export function judgeGeneratedCode(
@@ -589,6 +592,11 @@ export interface TaskPerformanceReport {
   tokensUsed?: number
   /** ArtRL 失败轨迹（去重题、最多 3 题；只来自 gate 池）。缺席 = 没有可列失败。 */
   failureTraces?: FailureTrace[]
+  /**
+   * 因空输出而重试的题次（每题最多重试一次）。只记录，不参与判定；
+   * 缺席 = 本轮没有发生重试（与「重试 0 次」同形，为兼容旧形状不写 0）。
+   */
+  emptyRetries?: number
 }
 
 /**
@@ -683,16 +691,24 @@ export async function runTaskPerformance(
   const startedAt = Date.now()
   let tokensUsed = 0
   let anyUsageReported = false
+  let emptyRetries = 0
   const models: string[] = []
   for (const task of tasks) {
     // 每次请求前观测解析模型：臂内若换模型（多值）或两臂不同 ⇒ 测量仪器不一致。
     const beforeModel = resolveLlmModel(llm)
     if (beforeModel && !models.includes(beforeModel)) models.push(beforeModel)
-    const { code, truncated, tokens, usageReported } = await collectGeneratedCode(
-      llm,
-      renderTaskPrompt(task),
-      systemPrompt,
-    )
+    const prompt = renderTaskPrompt(task)
+    const first = await collectGeneratedCode(llm, prompt, systemPrompt)
+    let generation = first
+    // 一次瞬时空回答不该直接记成模型答错：为空且未截断时重试一次。重试仍空
+    // 时保留原语义（usageReported ⇒ noOutput/答错；无 usage ⇒ uncertain）。
+    if (!first.code && !first.truncated) {
+      const retry = await collectGeneratedCode(llm, prompt, systemPrompt)
+      emptyRetries++
+      anyUsageReported = anyUsageReported || first.usageReported
+      generation = { ...retry, tokens: first.tokens + retry.tokens }
+    }
+    const { code, truncated, tokens, usageReported } = generation
     tokensUsed += tokens
     anyUsageReported = anyUsageReported || usageReported
     const isGateTask = (task.split ?? 'gate') === 'gate'
@@ -761,6 +777,7 @@ export async function runTaskPerformance(
     measurable: scored.length > 0,
     durationMs: Date.now() - startedAt,
     ...(models.length > 0 ? { models } : {}),
+    ...(emptyRetries > 0 ? { emptyRetries } : {}),
     ...(anyUsageReported ? { tokensUsed } : {}),
     ...(failureTraces ? { failureTraces } : {}),
   }

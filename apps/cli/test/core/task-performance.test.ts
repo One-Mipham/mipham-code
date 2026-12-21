@@ -434,7 +434,7 @@ describe('measureSkillDeltaRepeated', () => {
     expect(s).not.toBeNull()
     expect(s!.baselineTokens).toEqual([SAFE_COUNT * 120])
     expect(s!.postTokens).toEqual([SAFE_COUNT * 120])
-  })
+  }, 30_000)
 
   it('非 skill 文件 → null', async () => {
     const mockLlm: Llm = {
@@ -922,14 +922,15 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
 
   it('仪器故障的采样不进计数（既不算 pass 也不算 seen）', async () => {
     const flaky = safeTasks[0]!.id
-    let calls = 0
+    let flakyCalls = 0
     const llm: Llm = {
       chat: async function* (req) {
         const prompt = String(req.messages[0]?.content ?? '')
         const task = findTaskByPrompt(prompt)!
         const system = (req as { systemPrompt?: string }).systemPrompt ?? ''
-        calls++
-        if (!system.includes('POST') && task.id === flaky && calls <= 1) {
+        flakyCalls++
+        // 首轮基线该题连续两次（首次 + 空输出重试）都是零文本零 usage ⇒ uncertain。
+        if (!system.includes('POST') && task.id === flaky && flakyCalls <= 2) {
           yield { type: 'text', content: '' } // 零文本零 usage ⇒ uncertain
           return
         }
@@ -947,7 +948,7 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
       { k: 3 },
     )
     const ev = s!.taskEvidence!.find((e) => e.id === flaky)!
-    expect(ev.baseSeen).toBe(2) // 3 轮里 1 轮是仪器故障，不计入
+    expect(ev.baseSeen).toBe(2) // 3 轮里 1 轮是仪器故障（含重试仍失败），不计入
     expect(ev.postSeen).toBe(3)
   }, 60_000)
 })
