@@ -1,7 +1,7 @@
 ---
 name: tdd
 description: Test-Driven Development — red-green-refactor cycle with language-specific guidance and test design rules
-version: 2.1.0
+version: 2.2.0
 ---
 
 # Test-Driven Development (TDD)
@@ -28,6 +28,7 @@ Write the **minimum** code to make the test pass:
 - Don't optimize, don't generalize, don't add features
 - A hardcoded return is fine if it passes the test
 - Run all tests — the new one should pass, old ones should still pass
+- "Minimum" means no unrequested features — it does not mean skipping contract requirements stated in the task
 
 ### 3. REFACTOR — Clean Up
 
@@ -47,6 +48,8 @@ Improve the code while tests stay green:
 - **Contract-aware**: derive the function's contract from the task first; invalid sizes or zero steps throw `RangeError` rather than being silently corrected
 - **Empty and boundary inputs**: empty or single-element inputs return the documented empty result (`[]`, `null`, `0`); cover zero, negative, non-integer, and duplicate inputs
 - **Stateful lifecycles**: test empty state, insertion, peek/get, removal order (LIFO/FIFO/LRU), and `size()` after each mutation
+- **Deliverable shape**: if the task asks for a single implementation file (e.g. “only output TypeScript code” or a single `solution.ts`), output only that self-contained module. Do not append a test file, file-path comments, `import ../src/...`, or `vitest`/`bun:test` imports. If a test was drafted, delete it before returning.
+- **Contract checklist**: after implementing, re-read the task statement and verify each explicit contract item — immutability/deep copy (e.g. arrays/objects must not share references with inputs), empty/boundary inputs, error type and error message. Do not skip an explicit contract item in the name of “minimum implementation”.
 
 ## Language-Specific Guidance
 
