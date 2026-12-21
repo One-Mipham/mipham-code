@@ -3235,6 +3235,20 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
       if (outcome.kind === 'measured') {
         const { sample, screen } = outcome
+        const model =
+          commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx)
+        // 试用期基线 = 合并后的那一臂（postScores）—— 与手工路径同一口径。
+        // prose 是唯一另一条会产出 measured skill 改动的路径；漏接会让批准合并只落
+        // `noInstrument`，Weco Level 1 的观察窗永远开不出来。
+        setPendingProbation({
+          filePath: proposal.filePath,
+          skillName: sample.skillName,
+          baselineScores: sample.postScores,
+          poolSize: loadPerformanceTasks().filter((t) => t.skill === sample.skillName).length,
+          ...(model ? { model } : {}),
+          batteryDigest: performanceBatteryDigest(),
+          judge: JUDGE_VERSION,
+        })
         const clauseEffect = computeClauseEffect({
           originalContent: proposal.originalContent,
           newContent: proposal.newContent,
@@ -3252,11 +3266,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             // 反复出现时才能看出这个环到底在修同一件事还是到处救火。
             problemKey: normalizeProblemKey(`${signal.category}: ${signal.title}`),
             rationale: proposal.description,
-            model: commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx),
-            modelTier: measurementModelTier(
-              ctx,
-              commonArmModel(sample.baselineModel, sample.postModel) ?? measurementModel(ctx),
-            ),
+            model,
+            modelTier: measurementModelTier(ctx, model),
             batteryDigest: performanceBatteryDigest(),
             judge: JUDGE_VERSION,
             origin: 'prose',
@@ -3352,6 +3363,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     } catch {
       // 测量失败（LLM 不可用等）不阻断提案流程 —— 与手工路径 :889 的处置一致。
+      setPendingProbation(null)
     }
     if (!attemptRecorded) {
       try {

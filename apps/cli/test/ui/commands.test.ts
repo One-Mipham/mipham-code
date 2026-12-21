@@ -1622,6 +1622,7 @@ const h = vi.hoisted(() => ({
   hasProposedProse: vi.fn(() => false),
   prefilterProposal: vi.fn(() => ({ pass: true, reasons: [] })),
   setPendingDecisionTarget: vi.fn(),
+  setPendingProbation: vi.fn(),
   getPendingModification: vi.fn((): unknown => null),
   getPendingDecisionTarget: vi.fn((): unknown => null),
   produceCrsiProposal: vi.fn(),
@@ -1688,6 +1689,7 @@ vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
     ...actual,
     runCrsiModification: h.runCrsiModification,
     setPendingDecisionTarget: h.setPendingDecisionTarget,
+    setPendingProbation: h.setPendingProbation,
     getPendingModification: h.getPendingModification,
     getPendingDecisionTarget: h.getPendingDecisionTarget,
     // 默认走真身（既有 --approve 用例靠「没有待批准沙箱」的真空回执驱动）；
@@ -1885,6 +1887,7 @@ beforeEach(() => {
   h.appendProseProposal.mockReturnValue(undefined)
   h.appendImprovement.mockReturnValue(undefined)
   h.setPendingVerdict.mockReturnValue(undefined)
+  h.setPendingProbation.mockClear()
   h.getPendingMeasurement.mockReturnValue(null)
   h.getPendingModification.mockReturnValue(null)
   h.getPendingDecisionTarget.mockReturnValue(null)
@@ -1915,6 +1918,38 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
 
   // 负控 N-B（第三个实参改传 undefined）：**只有**本条红 —— 这才证明「登记过的那个 ε」
   // 本身在旅行，而不只是「有东西被测量了」。
+  it('测量成功后登记试用期基线（用 post 臂分数，不用 proposal 前的 baseline）', async () => {
+    const handler = getCommand('/crsi propose')!
+    await handler(mkProseCtx(), ['--prose'])
+    expect(h.setPendingProbation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filePath: PROSE_PROPOSAL.filePath,
+        skillName: 'research',
+        baselineScores: SAMPLE.postScores,
+        poolSize: 0,
+        batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+        judge: expect.stringMatching(/^judge\//),
+      }),
+    )
+  })
+
+  it('预筛跳过（无测量）时不登记试用期', async () => {
+    h.cascadeResult = {
+      kind: 'screened',
+      screen: {
+        skillName: 'research',
+        seed: 0,
+        taskIds: ['a'],
+        passed: false,
+        taskOutcomes: [],
+        durationMs: 0,
+      },
+    }
+    const handler = getCommand('/crsi propose')!
+    await handler(mkProseCtx(), ['--prose'])
+    expect(h.setPendingProbation).not.toHaveBeenCalled()
+  })
+
   it('进台账的那条记录带的是登记过的那一个 ε，且判定已经算出', async () => {
     const handler = getCommand('/crsi propose')!
     const result = await handler(mkProseCtx(), ['--prose'])
