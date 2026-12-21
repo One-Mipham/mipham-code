@@ -918,7 +918,7 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
         { id: never, basePass: 0, baseSeen: 3, postPass: 3, postSeen: 3 },
       ]),
     )
-  })
+  }, 60_000)
 
   it('仪器故障的采样不进计数（既不算 pass 也不算 seen）', async () => {
     const flaky = safeTasks[0]!.id
@@ -949,7 +949,7 @@ describe('measureSkillDeltaRepeated — 逐题计数（供区间计算）', () =
     const ev = s!.taskEvidence!.find((e) => e.id === flaky)!
     expect(ev.baseSeen).toBe(2) // 3 轮里 1 轮是仪器故障，不计入
     expect(ev.postSeen).toBe(3)
-  })
+  }, 60_000)
 })
 
 describe('measureSkillDeltaRepeated — 默认采样次数', () => {

@@ -215,7 +215,7 @@ describe('measureSkillDeltaCascaded', () => {
     expect(outcome.screen.passed).toBe(true)
     const boundCount = loadPerformanceTasks().filter((t) => t.skill === 'safe-coding').length
     expect(counter.calls).toBe(CASCADE_SCREEN_MAX_TASKS + 2 * k * boundCount)
-  })
+  }, 60_000)
 
   it('非 skill 提案 ⇒ not-applicable（不调用 LLM）', async () => {
     const counter = { calls: 0 }

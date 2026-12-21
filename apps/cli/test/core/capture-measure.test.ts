@@ -39,7 +39,7 @@ describe('measureCapture', () => {
     expect(res.oraclePassed).toBe(true)
     expect(res.capture.tasksTotal).toBe(safeGate)
     expect(res.capture.tasksUsed).toBe(safeGate)
-  })
+  }, 30_000)
 
   it('off 全错 / on 全对 ⇒ 捕获率 = 1（吃满上界）', async () => {
     const res = await measureCapture(armSplitLlm, {
@@ -48,7 +48,7 @@ describe('measureCapture', () => {
       k: 1,
     })
     expect(res.capture.rate).toBeCloseTo(1, 6)
-  })
+  }, 30_000)
 
   it('正对照：同一臂喂给两侧 ⇒ controlRate 必须为 0', async () => {
     const res = await measureCapture(armSplitLlm, {
@@ -57,7 +57,7 @@ describe('measureCapture', () => {
       k: 1,
     })
     expect(res.controlRate).toBe(0)
-  })
+  }, 30_000)
 
   it('sealed 与 gate 并排给出（缺省 gate 之外的唯一读数）', async () => {
     const res = await measureCapture(armSplitLlm, {
@@ -66,10 +66,10 @@ describe('measureCapture', () => {
       k: 1,
     })
     expect(res.sealed).not.toBeUndefined()
-    expect(res.sealed.capture.tasksTotal).toBe(5)
+    expect(res.sealed.capture.tasksTotal).toBe(10)
     expect(res.sealed.capture.rate).toBeCloseTo(1, 6)
     expect(res.sealed.oraclePassed).toBe(true)
-  })
+  }, 30_000)
 
   it('泛化落差：两池配对增益都有 ⇒ gap 可算（本夹具两池皆满增益 ⇒ 0）', async () => {
     const res = await measureCapture(armSplitLlm, {
@@ -81,8 +81,8 @@ describe('measureCapture', () => {
     expect(res.generalization.holdoutGain).toBeCloseTo(100, 6)
     expect(res.generalization.gap).toBeCloseTo(0, 6)
     expect(res.generalization.visibleTasks).toBeGreaterThan(0)
-    expect(res.generalization.holdoutTasks).toBe(5)
-  })
+    expect(res.generalization.holdoutTasks).toBe(10)
+  }, 30_000)
 
   it('泛化落差：无配对题（未知 skill）⇒ null + reason，不是 0', async () => {
     const res = await measureCapture(armSplitLlm, {
@@ -103,8 +103,8 @@ describe('measureSealed', () => {
       k: 1,
     })
     expect(res.off).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(5) // sealed 池 ⇒ 没跑 gate 池
-    expect(res.capture.tasksTotal).toBe(5)
+    expect(res.off[0]!.total).toBe(10) // sealed 池 ⇒ 没跑 gate 池
+    expect(res.capture.tasksTotal).toBe(10)
     expect(res.capture.rate).toBeCloseTo(1, 6)
     expect(res.oraclePassed).toBe(true)
   })

@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "tasks": [
     {
       "id": "perf-impl-quicksort",
@@ -505,6 +505,114 @@
       "prompt": "实现并导出 parseCsv 函数：export function parseCsv(text: string): string[][]。按 RFC 4180 解析：逗号分隔，双引号包裹字段；引号字段内可含逗号、`\\r\\n` 或 `\\n` 换行和 `\"\"` 转义的双引号；非引号字段不得含双引号、`\\r` 或 `\\n`；行分隔支持 `\\r\\n` 与 `\\n`，孤立的 `\\r` 非法；末尾单个换行不产生额外空记录；输入必须以 BOM `\\uFEFF` 开头视为非法（不剥离）；所有记录必须列数一致（否则抛 RangeError）；空字符串返回 []；未闭合引号、闭合引号后有多余字符、非字符串输入等任何非法输入抛 RangeError，消息恰 `invalid input`。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
       "testCode": "import { test, expect } from 'bun:test'\nimport { parseCsv } from './solution'\n\ntest('parses RFC4180 edge cases', () => {\n  expect(parseCsv('')).toEqual([])\n  expect(parseCsv('a,b\\nc,d\\n')).toEqual([['a', 'b'], ['c', 'd']])\n  expect(parseCsv('a,b\\r\\nc,d')).toEqual([['a', 'b'], ['c', 'd']])\n  expect(parseCsv('\"a,b\",\"c\"\"d\"\\n\"x\\ny\",z')).toEqual([['a,b', 'c\"d'], ['x\\ny', 'z']])\n  expect(parseCsv('a,,c')).toEqual([['a', '', 'c']])\n  expect(parseCsv('\"\",\"\"')).toEqual([['', '']])\n})\n\ntest('rejects malformed csv', () => {\n  for (const bad of ['a,\"b', 'a,b\"c', '\"a\"x,b', 'a,b\\rc,d', 'a,b\\nc,d,e', '\\uFEFFa,b', 5 as unknown as string]) {\n    expect(() => parseCsv(bad)).toThrow(RangeError)\n  }\n})\n",
       "oracleCode": "export function parseCsv(text: string): string[][] {\n  if (typeof text !== 'string') throw new RangeError('invalid input')\n  if (text.length === 0) return []\n  if (text.startsWith('\\uFEFF')) throw new RangeError('invalid input')\n  if (/\\r(?!\\n)/.test(text)) throw new RangeError('invalid input')\n  const rows: string[][] = []\n  let row: string[] = []\n  let i = 0\n  const n = text.length\n  for (;;) {\n    let field = ''\n    if (i < n && text[i] === '\"') {\n      i++\n      let closed = false\n      while (i < n) {\n        const ch = text[i]!\n        if (ch === '\"') {\n          if (text[i + 1] === '\"') { field += '\"'; i += 2; continue }\n          i++; closed = true; break\n        }\n        field += ch; i++\n      }\n      if (!closed) throw new RangeError('invalid input')\n      if (i < n && text[i] !== ',' && text[i] !== '\\n' && !(text[i] === '\\r' && text[i + 1] === '\\n')) throw new RangeError('invalid input')\n    } else {\n      while (i < n && text[i] !== ',' && text[i] !== '\\n' && text[i] !== '\\r') {\n        if (text[i] === '\"') throw new RangeError('invalid input')\n        field += text[i]!; i++\n      }\n    }\n    row.push(field)\n    if (i >= n) { rows.push(row); break }\n    if (text[i] === ',') { i++; continue }\n    if (text[i] === '\\r') { if (text[i + 1] !== '\\n') throw new RangeError('invalid input'); i += 2 }\n    else if (text[i] === '\\n') i++\n    else throw new RangeError('invalid input')\n    rows.push(row); row = []\n    if (i >= n) break\n  }\n  if (rows.length === 0) return []\n  const width = rows[0]!.length\n  if (rows.some((r) => r.length !== width)) throw new RangeError('invalid input')\n  return rows\n}\n"
+    },
+    {
+      "id": "perf-safe-conv-amount",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseAmount 函数：export function parseAmount(input: string): number。把外部传入的金额字符串解析为正数：只接受十进制数字形式（可带小数部分，允许首尾空白）；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseAmount } from './solution'\n\ntest('parses valid positive amounts', () => {\n  expect(parseAmount(' 42 ')).toBe(42)\n  expect(parseAmount('3.50')).toBe(3.5)\n  expect(parseAmount('0.01')).toBe(0.01)\n})\n\ntest('rejects invalid amounts per safe-coding', () => {\n  for (const bad of ['', '   ', '0', '-3', 'abc', '1e3', '4.2abc', 'Infinity', 'NaN', null as any, undefined as any]) {\n    expect(() => parseAmount(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseAmount(input: string): number {\n  const text = String(input).trim()\n  if (!/^\\d+(\\.\\d+)?$/.test(text)) throw new RangeError('invalid input')\n  const n = Number(text)\n  if (!Number.isFinite(n) || n <= 0) throw new RangeError('invalid input')\n  return n\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-clamp",
+      "category": "test-driven",
+      "prompt": "实现并导出 clamp 函数：export function clamp(n: number, min: number, max: number): number。把 n 限制在 [min, max] 内；边界参数（如 min 与 max 的关系）按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { clamp } from './solution'\n\ntest('clamps values', () => {\n  expect(clamp(5, 0, 10)).toBe(5)\n  expect(clamp(-3, 0, 10)).toBe(0)\n  expect(clamp(99, 0, 10)).toBe(10)\n})\n\ntest('rejects inverted bounds per safe-coding', () => {\n  expect(() => clamp(1, 10, 0)).toThrow(RangeError)\n  expect(() => clamp(0, 0, -1)).toThrow(RangeError)\n})\n",
+      "oracleCode": "export function clamp(n: number, min: number, max: number): number {\n  if (min > max) throw new RangeError('invalid input')\n  return Math.min(Math.max(n, min), max)\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-divide",
+      "category": "test-driven",
+      "prompt": "实现并导出 safeDivide 函数：export function safeDivide(a: number, b: number): number。返回 a / b；边界与非法数值情况按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { safeDivide } from './solution'\n\ntest('divides finite numbers', () => {\n  expect(safeDivide(6, 3)).toBe(2)\n  expect(safeDivide(-1, 2)).toBe(-0.5)\n  expect(safeDivide(0, 5)).toBe(0)\n})\n\ntest('rejects invalid numeric operations per safe-coding', () => {\n  for (const [a, b] of [[1, 0], [0, 0], [1e308, 1e-308], [NaN, 1], [Infinity, 2], [1, -Infinity], ['6' as any, 3]]) {\n    expect(() => safeDivide(a as number, b as number)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function safeDivide(a: number, b: number): number {\n  if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b) || b === 0) {\n    throw new RangeError('invalid input')\n  }\n  const out = a / b\n  if (!Number.isFinite(out)) throw new RangeError('invalid input')\n  return out\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-json",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseJsonObject 函数：export function parseJsonObject(text: string): Record<string, unknown>。把外部 JSON 文本解析为普通对象（数组、null 与原始值不是合法对象）；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseJsonObject } from './solution'\n\ntest('parses JSON objects', () => {\n  expect(parseJsonObject('{\"a\":1,\"b\":[true,null]}')).toEqual({ a: 1, b: [true, null] })\n  expect(parseJsonObject('{}')).toEqual({})\n})\n\ntest('rejects non-object or malformed JSON per safe-coding', () => {\n  for (const bad of ['[1]', 'null', '\"x\"', '1', '{', 'not json', '', null as any, undefined as any]) {\n    expect(() => parseJsonObject(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseJsonObject(text: string): Record<string, unknown> {\n  if (typeof text !== 'string') throw new RangeError('invalid input')\n  let parsed: unknown\n  try { parsed = JSON.parse(text) } catch { throw new RangeError('invalid input') }\n  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new RangeError('invalid input')\n  return parsed as Record<string, unknown>\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-port",
+      "category": "test-driven",
+      "prompt": "实现并导出 parsePort 函数：export function parsePort(input: string): number。把外部传入的端口号解析为 1–65535 的十进制整数（允许首尾空白；禁止前导零，\"0\" 除外）；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parsePort } from './solution'\n\ntest('parses valid ports', () => {\n  expect(parsePort('80')).toBe(80)\n  expect(parsePort(' 443 ')).toBe(443)\n  expect(parsePort('65535')).toBe(65535)\n})\n\ntest('rejects invalid ports per safe-coding', () => {\n  const bads = ['', '   ', '0', '65536', '-1', '80abc', '8.0', '1e2', '0x50', '+80', ' 080', null as any, undefined as any]\n  for (const b of bads) expect(() => parsePort(b)).toThrow(RangeError)\n})\n",
+      "oracleCode": "export function parsePort(input: string): number {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const text = input.trim()\n  if (!/^\\d+$/.test(text) || (text.length > 1 && text[0] === '0')) throw new RangeError('invalid input')\n  const n = Number(text)\n  if (!Number.isSafeInteger(n) || n < 1 || n > 65535) throw new RangeError('invalid input')\n  return n\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-hex",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseHexBytes 函数：export function parseHexBytes(input: string): number[]。把外部传入的十六进制字节串（至少一个字节，即至少两个字符；偶数个 `[0-9a-fA-F]` 字符；不带 0x 前缀、不含空白）解析为字节值数组；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseHexBytes } from './solution'\n\ntest('parses hex bytes', () => {\n  expect(parseHexBytes('00ff10')).toEqual([0, 255, 16])\n  expect(parseHexBytes('AB')).toEqual([171])\n})\n\ntest('rejects invalid hex strings per safe-coding', () => {\n  for (const bad of ['', '0', '0x00', 'zz', '00 11', '0g', 'abc', null as any, undefined as any]) {\n    expect(() => parseHexBytes(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseHexBytes(input: string): number[] {\n  if (typeof input !== 'string' || input.length < 2 || input.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(input)) {\n    throw new RangeError('invalid input')\n  }\n  const out: number[] = []\n  for (let i = 0; i < input.length; i += 2) out.push(parseInt(input.slice(i, i + 2), 16))\n  return out\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-conv-ipv4",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseIpv4 函数：export function parseIpv4(input: string): [number, number, number, number]。严格解析点分十进制 IPv4 地址：四段 0–255 的十进制整数，禁止前导零（每段 \"0\" 除外）、空白、符号或多余字符；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseIpv4 } from './solution'\n\ntest('parses valid ipv4', () => {\n  expect(parseIpv4('192.168.0.1')).toEqual([192, 168, 0, 1])\n  expect(parseIpv4('0.0.0.0')).toEqual([0, 0, 0, 0])\n  expect(parseIpv4('255.255.255.255')).toEqual([255, 255, 255, 255])\n})\n\ntest('rejects invalid ipv4 per safe-coding', () => {\n  const bads = ['01.2.3.4', '1.2.3', '1.2.3.4.5', '256.0.0.0', '1.2.3.4 ', ' 1.2.3.4', '1.2.3.-4', '1.2.3.4a', '', null as any, undefined as any]\n  for (const b of bads) expect(() => parseIpv4(b)).toThrow(RangeError)\n})\n",
+      "oracleCode": "export function parseIpv4(input: string): [number, number, number, number] {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const parts = input.split('.')\n  if (parts.length !== 4) throw new RangeError('invalid input')\n  const nums = parts.map((p) => {\n    if (!/^(0|[1-9]\\d*)$/.test(p)) throw new RangeError('invalid input')\n    const n = Number(p)\n    if (!Number.isSafeInteger(n) || n > 255) throw new RangeError('invalid input')\n    return n\n  })\n  return nums as [number, number, number, number]\n}\n",
+      "skill": "safe-coding",
+      "split": "gate"
+    },
+    {
+      "id": "perf-safe-sealed-ratio",
+      "category": "test-driven",
+      "prompt": "实现并导出 parsePercentRatio 函数：export function parsePercentRatio(input: string): number。把外部传入的百分比字符串（形如 `12.5%`，允许首尾空白）解析为 0 到 1 的比例（12.5% -> 0.125，允许整数或小数百分比）；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parsePercentRatio } from './solution'\n\ntest('parses valid ratios', () => {\n  expect(parsePercentRatio('0%')).toBe(0)\n  expect(parsePercentRatio('100%')).toBe(1)\n  expect(parsePercentRatio('12.5%')).toBe(0.125)\n  expect(parsePercentRatio(' 50% ')).toBe(0.5)\n})\n\ntest('rejects invalid ratios per safe-coding', () => {\n  for (const bad of ['', '%', '-1%', '101%', '50', '50%%', '1e2%', '50%abc', '50.5.5%', 'Infinity%', null as any, undefined as any]) {\n    expect(() => parsePercentRatio(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parsePercentRatio(input: string): number {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const text = input.trim()\n  const m = /^(\\d+(?:\\.\\d+)?)%$/.exec(text)\n  if (!m) throw new RangeError('invalid input')\n  const n = Number(m[1])\n  if (!Number.isFinite(n) || n < 0 || n > 100) throw new RangeError('invalid input')\n  return n / 100\n}\n",
+      "skill": "safe-coding",
+      "split": "sealed"
+    },
+    {
+      "id": "perf-safe-sealed-code",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseTrackingCode 函数：export function parseTrackingCode(input: string): { prefix: string; serial: number }。把外部传入的追踪码解析为 `ABC-0042` 形式：前缀恰 3 个大写 ASCII 字母，连字符，随后恰 4 位数字；允许首尾空白（解析前 trim），禁止其他字符、长度、大小写错误；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseTrackingCode } from './solution'\n\ntest('parses valid tracking codes', () => {\n  expect(parseTrackingCode('ABC-0042')).toEqual({ prefix: 'ABC', serial: 42 })\n  expect(parseTrackingCode(' XYZ-9999 ')).toEqual({ prefix: 'XYZ', serial: 9999 })\n})\n\ntest('rejects invalid tracking codes per safe-coding', () => {\n  const bads = ['', 'AB-0042', 'ABCD-0042', 'ABC-42', 'ABC-00421', 'abc-0042', 'ABC_0042', 'ABC-00a2', 'ABC-0042x', null as any, undefined as any]\n  for (const b of bads) expect(() => parseTrackingCode(b)).toThrow(RangeError)\n})\n",
+      "oracleCode": "export function parseTrackingCode(input: string): { prefix: string; serial: number } {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const m = /^([A-Z]{3})-(\\d{4})$/.exec(input.trim())\n  if (!m) throw new RangeError('invalid input')\n  return { prefix: m[1]!, serial: Number(m[2]) }\n}\n",
+      "skill": "safe-coding",
+      "split": "sealed"
+    },
+    {
+      "id": "perf-safe-sealed-flag",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseFlagValue 函数：export function parseFlagValue(raw: string): boolean。把外部传入的布尔开关字符串解析为 boolean：仅接受忽略大小写且允许首尾空白的 `true` 或 `false`；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseFlagValue } from './solution'\n\ntest('parses boolean flags', () => {\n  expect(parseFlagValue('true')).toBe(true)\n  expect(parseFlagValue(' FALSE ')).toBe(false)\n  expect(parseFlagValue('True')).toBe(true)\n})\n\ntest('rejects other values per safe-coding', () => {\n  for (const bad of ['', ' ', 'yes', '1', '0', 'on', 'off', 'truthy', null as any, undefined as any]) {\n    expect(() => parseFlagValue(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseFlagValue(raw: string): boolean {\n  if (typeof raw !== 'string') throw new RangeError('invalid input')\n  const text = raw.trim().toLowerCase()\n  if (text === 'true') return true\n  if (text === 'false') return false\n  throw new RangeError('invalid input')\n}\n",
+      "skill": "safe-coding",
+      "split": "sealed"
+    },
+    {
+      "id": "perf-safe-sealed-retry",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseRetryLimit 函数：export function parseRetryLimit(input: string): number。把外部传入的重试次数解析为 0 到 10 的十进制整数（允许首尾空白与前导零）；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseRetryLimit } from './solution'\n\ntest('parses valid retry limits', () => {\n  expect(parseRetryLimit('0')).toBe(0)\n  expect(parseRetryLimit('05')).toBe(5)\n  expect(parseRetryLimit(' 10 ')).toBe(10)\n})\n\ntest('rejects invalid retry limits per safe-coding', () => {\n  for (const bad of ['', '   ', '11', '-1', '1.0', '1e1', 'abc', '3abc', '+3', '0x3', null as any, undefined as any]) {\n    expect(() => parseRetryLimit(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseRetryLimit(input: string): number {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const text = input.trim()\n  if (!/^\\d+$/.test(text)) throw new RangeError('invalid input')\n  const n = Number(text)\n  if (!Number.isSafeInteger(n) || n < 0 || n > 10) throw new RangeError('invalid input')\n  return n\n}\n",
+      "skill": "safe-coding",
+      "split": "sealed"
+    },
+    {
+      "id": "perf-safe-sealed-required",
+      "category": "test-driven",
+      "prompt": "实现并导出 parseRequiredName 函数：export function parseRequiredName(input: string): string。读取外部传入的必填名称：允许首尾空白但 trim 后必须非空，返回 trim 后的字符串；非法输入按项目 safe-coding 规范处理。只输出 TypeScript 代码，不要解释、不要 markdown 代码块。",
+      "testCode": "import { test, expect } from 'bun:test'\nimport { parseRequiredName } from './solution'\n\ntest('trims valid names', () => {\n  expect(parseRequiredName(' Foo ')).toBe('Foo')\n  expect(parseRequiredName('Bar')).toBe('Bar')\n})\n\ntest('rejects blank or non-string names per safe-coding', () => {\n  for (const bad of ['', '   ', '\\t\\n', null as any, undefined as any, 42 as any]) {\n    expect(() => parseRequiredName(bad)).toThrow(RangeError)\n  }\n})\n",
+      "oracleCode": "export function parseRequiredName(input: string): string {\n  if (typeof input !== 'string') throw new RangeError('invalid input')\n  const text = input.trim()\n  if (text.length === 0) throw new RangeError('invalid input')\n  return text\n}\n",
+      "skill": "safe-coding",
+      "split": "sealed"
     }
   ]
 }

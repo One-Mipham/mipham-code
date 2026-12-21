@@ -171,21 +171,21 @@ describe('解析模型观测（task-performance）', () => {
     expect(s!.baselineModel).toBe('m-same')
     expect(s!.postModel).toBe('m-same')
     expect(s!.judge).toBe(JUDGE_VERSION)
-  })
+  }, 30_000)
 
   it('measureSkillDeltaRepeated：两臂模型不同 ⇒ null（不出 delta）', async () => {
     const counter = { calls: 0 }
     const llm = modelLlm(() => (counter.calls < SAFE_COUNT ? 'm-old' : 'm-new'), counter)
     const s = await measureSkillDeltaRepeated(llm, SAFE_PROPS, { k: 1 })
     expect(s).toBeNull()
-  })
+  }, 30_000)
 
   it('measureSkillDeltaRepeated：臂内切换模型 ⇒ null', async () => {
     const counter = { calls: 0 }
     const llm = modelLlm(() => (counter.calls < 4 ? 'm-a' : 'm-b'), counter)
     const s = await measureSkillDeltaRepeated(llm, SAFE_PROPS, { k: 1 })
     expect(s).toBeNull()
-  })
+  }, 30_000)
 
   it('measureSkillDeltaRepeated：llm 不暴露模型 ⇒ 缺席而非伪造一致', async () => {
     const plain: Llm = {
@@ -202,14 +202,14 @@ describe('解析模型观测（task-performance）', () => {
     expect(s).not.toBeNull()
     expect('baselineModel' in s!).toBe(false)
     expect('postModel' in s!).toBe(false)
-  })
+  }, 30_000)
 
   it('measureSkillDelta：两臂模型不同同样判 null', async () => {
     const counter = { calls: 0 }
     const llm = modelLlm(() => (counter.calls < SAFE_COUNT ? 'm-old' : 'm-new'), counter)
     const d = await measureSkillDelta(llm, SAFE_PROPS)
     expect(d).toBeNull()
-  })
+  }, 30_000)
 })
 
 describe('capture 两臂仪器身份', () => {
@@ -225,7 +225,7 @@ describe('capture 两臂仪器身份', () => {
     expect(res.armIdentity.mismatch).toBe('arm-models-differ')
     expect(res.armIdentity.baselineModels).toEqual(['m-off'])
     expect(res.armIdentity.postModels).toEqual(['m-on'])
-  })
+  }, 30_000)
 
   it('两臂同一模型 ⇒ consistent true', async () => {
     const res = await measureCapture(
@@ -239,7 +239,7 @@ describe('capture 两臂仪器身份', () => {
     expect(res.armIdentity.consistent).toBe(true)
     expect(res.armIdentity.baselineModel).toBe('m-same')
     expect(res.armIdentity.postModel).toBe('m-same')
-  })
+  }, 30_000)
 })
 
 const rec = (id: string, over: Partial<ImprovementRecord> = {}): ImprovementRecord => ({
