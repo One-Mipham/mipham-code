@@ -26,6 +26,9 @@ export type SessionFailureClass =
   | 'path-boundary'
   | 'timeout'
   | 'safety-block'
+  | 'file-not-found'
+  | 'command-failed'
+  | 'network'
   | 'git'
   | 'missing-tool'
   | 'tool-error'
@@ -57,6 +60,9 @@ const SUGGESTIONS: Record<SessionFailureClass, string> = {
   'path-boundary': '检查工作区边界与允许目录；优先使用工作区内路径',
   timeout: '为慢调用设置显式超时或拆分任务',
   'safety-block': '确认命令意图；安全拦截通常需人工执行',
+  'file-not-found': '确认文件/路径存在，或先 Glob/Read 定位',
+  'command-failed': '命令非零退出可能是预期（测试/搜索）；先看输出再决定是否改命令',
+  network: '检查网络/证书/远端服务状态；必要时重试或换来源',
   git: '检查 git 参数与仓库目录',
   'missing-tool': '确认工具/MCP 服务已连接并注册',
   'tool-error': '人工检查该工具失败模式',
@@ -82,15 +88,30 @@ export function classifySessionFailure(toolName: string, errorText: string): Ses
   ) {
     return 'path-boundary'
   }
-  if (/timed out|timeout|etimedout/.test(text)) return 'timeout'
-  if (/dangerous .* blocked|blocked:|command blocked/.test(text)) return 'safety-block'
   if (
-    /requires approval|requires permission|permission denied|not permitted|approval under|not allowed/.test(
+    /dangerous .* blocked|command rejected by security policy|rejected by security policy|blocked:|command blocked|constitution blocked/.test(
+      text,
+    )
+  ) {
+    return 'safety-block'
+  }
+  if (
+    /requires approval|requires permission|requires user approval|permission denied|not permitted|approval under|not allowed|blocked in auto mode by the permission classifier|permission: ask/.test(
       text,
     )
   ) {
     return 'permission'
   }
+  if (/timed out|timeout|etimedout/.test(text)) return 'timeout'
+  if (
+    /fetch failed|tls\/certificate failure|http \d{3}\b|socket connection was closed|econnreset|enotfound/.test(
+      text,
+    )
+  ) {
+    return 'network'
+  }
+  if (/enoent|file not found|no such file or directory/.test(text)) return 'file-not-found'
+  if (/^exit code \d+\b/.test(text)) return 'command-failed'
   if (toolName === 'Git' || /^git error\b/.test(text)) return 'git'
   if (/unknown tool|no such tool|command not found|tool .* not found/.test(text)) {
     return 'missing-tool'
@@ -270,7 +291,7 @@ export function renderSessionFailureReport(
     lines.push(`跳过: ${skippedFiles} 个文件、${skippedLines} 行无法解析`)
   }
   lines.push(
-    '只读：不写入信号收件箱、不进任何闸门；permission / path-boundary / safety-block 可能是策略拦截而非模型缺陷。',
+    '只读：不写入信号收件箱、不进任何闸门；permission / path-boundary / safety-block / command-failed 可能是策略拦截或正常非零退出而非 harness 缺陷。',
   )
   return lines.join('\n')
 }

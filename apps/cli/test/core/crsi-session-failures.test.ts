@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { SessionFailureClass } from '../../src/core/crsi-session-failures'
 import {
   classifySessionFailure,
   extractSessionFailureSignals,
@@ -38,6 +39,35 @@ describe('classifySessionFailure', () => {
     )
     expect(classifySessionFailure('mcp__x', 'Unknown tool: x')).toBe('missing-tool')
     expect(classifySessionFailure('Edit', 'old_string not found')).toBe('tool-error')
+  })
+
+  it('覆盖真实日志里的策略、网络、文件与命令失败模式', () => {
+    const cases: Array<[string, string, SessionFailureClass]> = [
+      [
+        'Bash',
+        'Tool "Bash" requires user approval (permission: ask). The tool was not executed.',
+        'permission',
+      ],
+      [
+        'Git',
+        'Tool "Git" was blocked in auto mode by the permission classifier (Git push sends repository data)',
+        'permission',
+      ],
+      ['Bash', 'Command rejected by security policy. Pattern matched: \\(...', 'safety-block'],
+      ['Bash', 'Command "init" rejected by security policy.', 'safety-block'],
+      [
+        'Glob',
+        "Tool execution failed: ENOENT: no such file or directory, open '/tmp/x'",
+        'file-not-found',
+      ],
+      ['Read', 'File not found: /tmp/x', 'file-not-found'],
+      ['Bash', 'Exit code 2: ls: invalid option', 'command-failed'],
+      ['WebFetch', 'TLS/certificate failure: certificate has expired', 'network'],
+      ['WebFetch', 'HTTP 404: Not Found', 'network'],
+    ]
+    for (const [tool, text, expected] of cases) {
+      expect(classifySessionFailure(tool, text), `${tool}: ${text}`).toBe(expected)
+    }
   })
 })
 
