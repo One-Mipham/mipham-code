@@ -4561,6 +4561,53 @@ describe('/crsi propose --explore', () => {
     expect(result.content).toContain('[lessons]')
   })
 
+  it('--explore 与 --session-failures 组合时把会话失败信号带进递归提议', async () => {
+    h.readImprovements.mockReturnValue(stall())
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue(signal)
+    h.produceRuleProposal.mockReturnValue(ruleProposal)
+    const sfReport = {
+      report: {
+        sessions: 2,
+        affectedSessions: 1,
+        failures: 3,
+        unknownOutcomes: 0,
+        signals: [
+          {
+            failureClass: 'timeout',
+            toolName: 'Bash',
+            count: 3,
+            sessionCount: 1,
+            problemKey: 'session-failure:timeout:Bash',
+            title: '会话工具失败：Bash（timeout）',
+            suggestion: '为慢调用设置显式超时或拆分任务',
+            evidence: ['3 次失败 / 1 个会话'],
+          } as SessionFailureSignal,
+        ],
+      },
+      skippedFiles: 0,
+      skippedLines: 0,
+    }
+    h.collectSessionFailureSignals.mockReturnValueOnce(sfReport).mockReturnValueOnce(sfReport)
+    h.selectCrsiSignal.mockClear()
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--explore',
+      '--session-failures',
+    ])
+    expect(result.content).toContain('探索路由')
+    const lastInsights = h.selectCrsiSignal.mock.calls.at(-1)![0] as Array<{
+      category: string
+      problemKey?: string
+    }>
+    expect(lastInsights).toEqual([
+      expect.objectContaining({
+        category: 'session-failure',
+        problemKey: 'session-failure:timeout:Bash',
+      }),
+    ])
+  })
+
   it('rule 不可行但 prose 可行 ⇒ 改走 prose', async () => {
     h.readImprovements.mockReturnValue(stall())
     h.readDecisions.mockReturnValue([])

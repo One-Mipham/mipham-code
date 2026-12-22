@@ -2953,7 +2953,19 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           : pick === 'prose'
             ? ['--prose']
             : ['--crossover']
-    const inner = await crsiProposeCmd(ctx, flag)
+    // Carry the explicit session-failure filter into the recursive proposal so
+    // the emitted candidate comes from the same signals the route was chosen for.
+    const forwardedSessionFailure: string[] = []
+    if (args.includes('--session-failures')) {
+      forwardedSessionFailure.push('--session-failures')
+      for (const name of ['--class', '--tool']) {
+        const idx = args.indexOf(name)
+        if (idx >= 0 && args[idx + 1] !== undefined) {
+          forwardedSessionFailure.push(name, args[idx + 1]!)
+        }
+      }
+    }
+    const inner = await crsiProposeCmd(ctx, [...flag, ...forwardedSessionFailure])
     return {
       content:
         `🧭 探索路由：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved；` +
