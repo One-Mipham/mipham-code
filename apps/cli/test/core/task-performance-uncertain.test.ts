@@ -62,7 +62,7 @@ const RETRY_TASK: PerformanceTask = {
   split: 'gate',
 }
 
-type ScriptedCall = { text?: string; usage?: boolean; truncated?: boolean }
+type ScriptedCall = { text?: string; usage?: boolean; truncated?: boolean; error?: string }
 
 function scriptedLlm(script: ScriptedCall[]) {
   let i = 0
@@ -74,6 +74,7 @@ function scriptedLlm(script: ScriptedCall[]) {
       i++
       if (step.usage !== false) yield { type: 'usage', inputTokens: 10, outputTokens: 2 }
       if (step.text) yield { type: 'text', content: step.text }
+      if (step.error) throw new Error(step.error)
       yield { type: 'stop', ...(step.truncated ? { truncated: true } : {}) }
     },
   }
@@ -135,5 +136,61 @@ describe('空输出重试：一次瞬时空回答不记成答错', () => {
     expect(r.score).toBe(0)
     expect(r.emptyRetries).toBeUndefined()
     expect(l.calls()).toBe(1)
+  })
+})
+
+describe('生成流异常：一次瞬时异常不中止整轮测量', () => {
+  it('首次生成流异常，重试成功 ⇒ 通过且不算 uncertain/空输出重试', async () => {
+    const l = scriptedLlm([
+      { error: 'ECONNRESET', usage: false },
+      { text: RETRY_TASK.oracleCode, usage: true },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.score).toBe(100)
+    expect(r.passed).toBe(1)
+    expect(r.results[0]!.passed).toBe(true)
+    expect(r.uncertain).toBe(0)
+    expect(r.emptyRetries).toBeUndefined()
+    expect(r.generationErrors).toBeUndefined()
+    expect(r.tokensUsed).toBe(12)
+    expect(l.calls()).toBe(2)
+  })
+
+  it('两次生成流异常（即使带部分文本与 usage）⇒ 记 uncertain，不判成答错，token 保留', async () => {
+    const l = scriptedLlm([
+      { text: 'export function f() { return 2 }', usage: true, error: 'stream reset #1' },
+      { text: 'export function f() { return 2 }', usage: true, error: 'stream reset #2' },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK] })
+    expect(r.results[0]!.passed).toBe(false)
+    expect(r.results[0]!.uncertain).toBe(true)
+    expect(r.results[0]!.noOutput).toBeUndefined()
+    expect(r.results[0]!.failureTrace).toBeUndefined()
+    expect(r.results[0]!.detail).toContain('生成流异常')
+    expect(r.results[0]!.detail).toContain('stream reset #2')
+    expect(r.generationErrors).toBe(1)
+    expect(r.uncertain).toBe(1)
+    expect(r.measurable).toBe(false)
+    expect(r.tokensUsed).toBe(24)
+    expect(l.calls()).toBe(2)
+  })
+
+  it('单题生成流异常不中止整轮测量，其余题照常判定', async () => {
+    const second: PerformanceTask = { ...RETRY_TASK, id: 'retry-task-2' }
+    const l = scriptedLlm([
+      { error: 'boom', usage: true },
+      { error: 'boom', usage: true },
+      { text: RETRY_TASK.oracleCode, usage: true },
+    ])
+    const r = await runTaskPerformance(l.llm, { tasks: [RETRY_TASK, second] })
+    expect(r.total).toBe(2)
+    expect(r.passed).toBe(1)
+    expect(r.score).toBe(100)
+    expect(r.measurable).toBe(true)
+    expect(r.uncertain).toBe(1)
+    expect(r.generationErrors).toBe(1)
+    expect(r.results[0]!.uncertain).toBe(true)
+    expect(r.results[1]!.passed).toBe(true)
+    expect(l.calls()).toBe(3)
   })
 })

@@ -137,8 +137,11 @@ export function classifyJudgeExecError(error: unknown, stderr: string): JudgeFai
  *
  * `judge/2` → `judge/3`：空输出（且未截断）会重试一次再判定，首次瞬时空回答不再
  * 直接记成内容失败；重试仍空时保持原语义（有 usage = 答错 / 无 usage = uncertain）。
+ *
+ * `judge/3` → `judge/4`：生成流异常（provider 抛出）不再中止整轮测量；重试一次，
+ * 仍异常时该题记 `uncertain` 并继续其余题（不计分、不算答错、保留已报 token）。
  */
-export const JUDGE_VERSION = 'judge/3' as const
+export const JUDGE_VERSION = 'judge/4' as const
 
 /** 把生成代码 + 冻结测试写入临时目录，子进程跑 `bun test`，exit 0 即 pass。 */
 export function judgeGeneratedCode(
@@ -597,6 +600,11 @@ export interface TaskPerformanceReport {
    * 缺席 = 本轮没有发生重试（与「重试 0 次」同形，为兼容旧形状不写 0）。
    */
   emptyRetries?: number
+  /**
+   * 重试后仍抛出异常的生成流题次（记 `uncertain`、不判答错）。只记录，不参与判定；
+   * 缺席 = 本轮没有发生生成流异常（不写 0）。
+   */
+  generationErrors?: number
 }
 
 /**
@@ -631,11 +639,22 @@ export function stripCodeFences(text: string): string {
   return (fenced?.[1] ?? text).trim()
 }
 
+function describeGenerationError(error: unknown): string {
+  const msg = error instanceof Error ? error.message || error.name : String(error)
+  return (msg || '未知错误').slice(0, 300)
+}
+
 async function collectGeneratedCode(
   llm: Llm,
   prompt: string,
   systemPrompt?: string,
-): Promise<{ code: string; truncated: boolean; tokens: number; usageReported: boolean }> {
+): Promise<{
+  code: string
+  truncated: boolean
+  tokens: number
+  usageReported: boolean
+  error?: string
+}> {
   let text = ''
   let truncated = false
   let tokens = 0
@@ -646,22 +665,32 @@ async function collectGeneratedCode(
     temperature: 0, // 温度 0，近确定
     ...(systemPrompt ? { systemPrompt } : {}),
   }
-  for await (const chunk of llm.chat(req)) {
-    if (chunk.type === 'text' && chunk.content) text += chunk.content
-    // 验证成本（RSI Tax）：provider 在流中报的 usage 就是这次测量烧掉的 token。
-    // `usageReported` 与数值分开：报 0 和「没报」不是同一件事，0 会被读成免费。
-    if (chunk.type === 'usage') {
-      usageReported = true
-      // All four billed buckets — cache reads are usually the bulk of the prompt.
-      tokens +=
-        (chunk.inputTokens ?? 0) +
-        (chunk.outputTokens ?? 0) +
-        (chunk.cacheReadTokens ?? 0) +
-        (chunk.cacheWriteTokens ?? 0)
+  try {
+    for await (const chunk of llm.chat(req)) {
+      if (chunk.type === 'text' && chunk.content) text += chunk.content
+      // 验证成本（RSI Tax）：provider 在流中报的 usage 就是这次测量烧掉的 token。
+      // `usageReported` 与数值分开：报 0 和「没报」不是同一件事，0 会被读成免费。
+      if (chunk.type === 'usage') {
+        usageReported = true
+        // All four billed buckets — cache reads are usually the bulk of the prompt.
+        tokens +=
+          (chunk.inputTokens ?? 0) +
+          (chunk.outputTokens ?? 0) +
+          (chunk.cacheReadTokens ?? 0) +
+          (chunk.cacheWriteTokens ?? 0)
+      }
+      // Both providers already emit `truncated` on the stop chunk; reading it here is
+      // what turns the signal into something the score can act on.
+      if (chunk.truncated) truncated = true
     }
-    // Both providers already emit `truncated` on the stop chunk; reading it here is
-    // what turns the signal into something the score can act on.
-    if (chunk.truncated) truncated = true
+  } catch (error) {
+    return {
+      code: stripCodeFences(text),
+      truncated,
+      tokens,
+      usageReported,
+      error: describeGenerationError(error),
+    }
   }
   return { code: stripCodeFences(text), truncated, tokens, usageReported }
 }
@@ -692,6 +721,7 @@ export async function runTaskPerformance(
   let tokensUsed = 0
   let anyUsageReported = false
   let emptyRetries = 0
+  let generationErrors = 0
   const models: string[] = []
   for (const task of tasks) {
     // 每次请求前观测解析模型：臂内若换模型（多值）或两臂不同 ⇒ 测量仪器不一致。
@@ -700,18 +730,31 @@ export async function runTaskPerformance(
     const prompt = renderTaskPrompt(task)
     const first = await collectGeneratedCode(llm, prompt, systemPrompt)
     let generation = first
-    // 一次瞬时空回答不该直接记成模型答错：为空且未截断时重试一次。重试仍空
-    // 时保留原语义（usageReported ⇒ noOutput/答错；无 usage ⇒ uncertain）。
-    if (!first.code && !first.truncated) {
+    // 一次瞬时空回答 / 生成流异常不该直接中止测量或记成模型答错：空且未截断，
+    // 或 provider 抛出时，重试一次。重试仍空时保留原语义（usageReported ⇒
+    // noOutput/答错；无 usage ⇒ uncertain）；重试仍异常则本题记 uncertain。
+    if (first.error !== undefined || (!first.code && !first.truncated)) {
       const retry = await collectGeneratedCode(llm, prompt, systemPrompt)
-      emptyRetries++
+      if (first.error === undefined) emptyRetries++
       anyUsageReported = anyUsageReported || first.usageReported
       generation = { ...retry, tokens: first.tokens + retry.tokens }
     }
-    const { code, truncated, tokens, usageReported } = generation
+    const { code, truncated, tokens, usageReported, error } = generation
     tokensUsed += tokens
     anyUsageReported = anyUsageReported || usageReported
     const isGateTask = (task.split ?? 'gate') === 'gate'
+    if (error !== undefined) {
+      generationErrors++
+      results.push({
+        id: task.id,
+        description: task.prompt,
+        passed: false,
+        detail: `未测得结果：生成流异常: ${error}`,
+        ...(truncated ? { truncated: true } : {}),
+        uncertain: true,
+      })
+      continue
+    }
     if (!code) {
       // 仪器故障与答错必须不同形：provider 连 usage 都没报 ⇒ 这次**没测到**，
       // 不能记成「模型答错」（一次上游抽风会让基线凭空掉分）。
@@ -778,6 +821,7 @@ export async function runTaskPerformance(
     durationMs: Date.now() - startedAt,
     ...(models.length > 0 ? { models } : {}),
     ...(emptyRetries > 0 ? { emptyRetries } : {}),
+    ...(generationErrors > 0 ? { generationErrors } : {}),
     ...(anyUsageReported ? { tokensUsed } : {}),
     ...(failureTraces ? { failureTraces } : {}),
   }
