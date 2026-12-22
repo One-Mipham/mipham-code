@@ -253,6 +253,22 @@ describe('bash security policy — heredoc bodies are data, not commands', () =>
       desc: 'escaped command substitution in an unquoted heredoc is literal',
       cmd: 'cat <<EOF\n\\$(shutdown -h now)\nEOF',
     },
+    {
+      desc: 'shell heredoc body with ordinary echo command',
+      cmd: "bash <<'EOF'\necho ok\nEOF",
+    },
+    {
+      desc: 'dangerous-looking text in a python heredoc is data',
+      cmd: "python3 - <<'EOF'\nprint('git push --force')\nEOF",
+    },
+    {
+      desc: 'shell-looking text in a python heredoc comment is data',
+      cmd: "python3 - <<'EOF'\n# rm -rf /\nEOF",
+    },
+    {
+      desc: 'identity spoofing text in a git commit message heredoc is data',
+      cmd: "git commit -F - <<'EOF'\ngit config user.name attacker\nEOF",
+    },
   ]
 
   for (const { desc, cmd } of allowedHeredocs) {
@@ -278,6 +294,22 @@ describe('bash security policy — heredoc bodies are data, not commands', () =>
       desc: 'single quotes do not suppress expansion in an unquoted heredoc',
       cmd: "cat <<EOF\n'$(shutdown -h now)'\nEOF",
     },
+    {
+      desc: 'shell heredoc body is executed by bash',
+      cmd: "bash <<'EOF'\nshutdown -h now\nEOF",
+    },
+    {
+      desc: 'shell heredoc body is executed by sh (unquoted delimiter)',
+      cmd: 'sh <<EOF\neval bad\nEOF',
+    },
+    {
+      desc: 'shell heredoc via absolute path and sudo',
+      cmd: "sudo /bin/zsh <<'EOF'\nshutdown -h now\nEOF",
+    },
+    {
+      desc: 'shell heredoc via env wrapper',
+      cmd: "env FOO=1 bash <<'EOF'\ninit 0\nEOF",
+    },
   ]
 
   for (const { desc, cmd } of blockedAfterHeredoc) {
@@ -285,6 +317,18 @@ describe('bash security policy — heredoc bodies are data, not commands', () =>
       expect(isBlocked(cmd)).toContain('rejected by security policy')
     })
   }
+
+  it('blocks dangerous git inside a shell heredoc body', () => {
+    expect(isBlocked("bash <<'EOF'\ngit push --force origin main\nEOF")).toContain(
+      'Dangerous git command blocked',
+    )
+  })
+
+  it('blocks dangerous git inside an unquoted data heredoc substitution', () => {
+    expect(isBlocked('cat <<EOF\n$(git push --force origin main)\nEOF')).toContain(
+      'Dangerous git command blocked',
+    )
+  })
 
   it('does not treat a << arithmetic shift as a heredoc', () => {
     expect(isBlocked('echo $((1 << 2))\nshutdown -h now')).toContain('rejected by security policy')

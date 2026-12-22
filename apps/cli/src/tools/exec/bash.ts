@@ -221,6 +221,11 @@ function classifyBlocked(command: string): BlockVerdict | null {
   const normalized = normalizeEscapes(command)
   // P0-1: Also sanitize for permission check (strips invisible chars, normalizes homoglyphs)
   const sanitized = sanitizeCommand(command)
+  const surfaces = [
+    ...patternSurfaces(command),
+    ...patternSurfaces(normalized),
+    ...patternSurfaces(sanitized),
+  ]
 
   // Check every simple command's base word, not a substring of the line: the
   // word may be a quoted argument (`git commit -m "source config cleanup"`),
@@ -245,9 +250,10 @@ function classifyBlocked(command: string): BlockVerdict | null {
   // `gh` is deliberately NOT scanned: DANGEROUS_GIT_PATTERNS are all git
   // subcommands (push/reset/clean/…), and scanning `gh` only produced false
   // positives (e.g. `gh issue create --body "...git config user.name..."`).
-  if (/(?:^|[\s;&|])(?:sudo\s+)?git\s+/.test(normalized)) {
+  for (const surface of surfaces) {
+    if (!/(?:^|[\s;&|])(?:sudo\s+)?git\s+/.test(surface)) continue
     for (const { pattern, description } of DANGEROUS_GIT_PATTERNS) {
-      if (pattern.test(normalized)) {
+      if (pattern.test(surface)) {
         return {
           reason: 'dangerous-git',
           message: `Dangerous git command blocked: "${description}". Run manually if intended.`,
@@ -258,7 +264,7 @@ function classifyBlocked(command: string): BlockVerdict | null {
 
   // Reject UNC / device-namespace paths — accessing one triggers SMB negotiation
   // on Windows and silently leaks NTLM credentials (Claude Code 2.1.233 CVE-class fix).
-  if (isUncOrDevicePath(command) || isUncOrDevicePath(normalized) || isUncOrDevicePath(sanitized)) {
+  if (surfaces.some((surface) => isUncOrDevicePath(surface))) {
     return {
       reason: 'unc-path',
       message: `Command rejected: references a UNC or device-namespace path (blocked to prevent NTLM credential leakage).`,
@@ -267,7 +273,7 @@ function classifyBlocked(command: string): BlockVerdict | null {
 
   // Check dangerous patterns (on original, normalized, and sanitized)
   for (const pattern of BLOCKED_PATTERNS) {
-    if (pattern.test(command) || pattern.test(normalized) || pattern.test(sanitized)) {
+    if (surfaces.some((surface) => pattern.test(surface))) {
       return {
         reason: 'blocked-pattern',
         message: `Command rejected by security policy (pattern: ${pattern.source}).`,
@@ -803,6 +809,31 @@ interface PendingHeredoc {
   quoted: boolean
 }
 
+/** Shell interpreters whose stdin heredoc body is shell code to execute. */
+const SHELL_INTERPRETERS = new Set([
+  'bash',
+  'sh',
+  'zsh',
+  'dash',
+  'ksh',
+  'ash',
+  'fish',
+  'csh',
+  'tcsh',
+  '$shell',
+  '${shell}',
+])
+
+/** Does a command line invoke a shell interpreter (directly or via wrapper/path)? */
+function lineRunsShellInterpreter(line: string): boolean {
+  for (const segment of splitUnquotedSegments(line)) {
+    for (const token of shellWords(segment)) {
+      if (SHELL_INTERPRETERS.has(commandBase(token).toLowerCase())) return true
+    }
+  }
+  return false
+}
+
 /**
  * Parse the delimiter word after `<<` / `<<-` and return where it ends.
  *
@@ -914,6 +945,7 @@ function splitHeredocData(command: string): { code: string; expandedBodies: stri
   let pending: PendingHeredoc[] = []
   let quote: '"' | "'" | null = null
   let i = 0
+  let lineStart = 0
   while (i < command.length) {
     const ch = command[i]!
     if (quote === "'") {
@@ -977,20 +1009,42 @@ function splitHeredocData(command: string): { code: string; expandedBodies: stri
       code += ch
       i++
       if (pending.length > 0) {
+        const shellTarget = lineRunsShellInterpreter(command.slice(lineStart, i - 1))
         for (const heredoc of pending) {
           const body = readHeredocBody(command, i, heredoc)
-          if (!heredoc.quoted) expandedBodies.push(body.text)
+          if (shellTarget) {
+            // `bash <<EOF` executes the body as shell code: keep it in the
+            // scanned surface instead of treating it as data.
+            code += body.text
+          } else if (!heredoc.quoted) {
+            expandedBodies.push(body.text)
+          }
           i = body.end
           if (body.terminated) code += '\n'
         }
         pending = []
       }
+      lineStart = i
       continue
     }
     code += ch
     i++
   }
   return { code, expandedBodies }
+}
+
+/**
+ * Texts the pattern rules may match for one command variant: shell code
+ * (including bodies fed to a shell) plus command substitutions that run from
+ * unquoted data heredocs. Data-heredoc bodies stay out of pattern matching.
+ */
+function patternSurfaces(variant: string): string[] {
+  const { code, expandedBodies } = splitHeredocData(variant)
+  const surfaces = [code]
+  for (const body of expandedBodies) {
+    for (const sub of substitutionBodies(body, false)) surfaces.push(sub)
+  }
+  return surfaces
 }
 
 /**
