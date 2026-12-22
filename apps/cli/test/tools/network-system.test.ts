@@ -226,6 +226,88 @@ describe('WebFetch tool execution', () => {
     expect(result.error).toContain('must not be disabled')
   })
 
+  it('retries once on a transient network error and returns the retry result', async () => {
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('The socket connection was closed unexpectedly')
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'text/plain' }),
+        text: () => Promise.resolve('recovered'),
+      }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const result = await webFetchTool.execute({ url: 'https://retry-net.example.com/' }, ctx)
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('recovered')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries a body-read failure as part of the whole request attempt', async () => {
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: new Headers({ 'content-type': 'text/plain' }),
+          text: () => Promise.reject(new Error('The socket connection was closed unexpectedly')),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'content-type': 'text/plain' }),
+        text: () => Promise.resolve('body recovered'),
+      }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const result = await webFetchTool.execute({ url: 'https://retry-body.example.com/' }, ctx)
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('body recovered')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not retry a TLS/certificate failure', async () => {
+    const wrapped = Object.assign(new Error('Unable to connect'), {
+      cause: new Error('SSL certificate is invalid'),
+    })
+    const fetchMock = vi.fn().mockRejectedValue(wrapped)
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const result = await webFetchTool.execute({ url: 'https://tls-no-retry.example.com/' }, ctx)
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('TLS/certificate')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a non-transient deterministic error', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('Unexpected token in response'))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const result = await webFetchTool.execute({ url: 'https://no-retry.example.com/' }, ctx)
+    expect(result.success).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops after one retry when both attempts fail', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('Network error'))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const result = await webFetchTool.execute({ url: 'https://both-fail.example.com/' }, ctx)
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('Fetch failed')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('truncates long responses to 100K chars', async () => {
     const longText = '<p>' + 'x'.repeat(200_000) + '</p>'
     globalThis.fetch = vi.fn().mockResolvedValue({
@@ -359,6 +441,7 @@ describe('WebFetch tool execution', () => {
       const result = await resultPromise
       expect(result.success).toBe(false)
       expect(result.error).toContain('timed out')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
     } finally {
       globalThis.fetch = realFetch
       vi.useRealTimers()

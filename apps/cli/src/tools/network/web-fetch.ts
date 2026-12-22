@@ -35,6 +35,12 @@ const MAX_URL_CHARS = 2_000
  */
 const MAX_BODY_BYTES = 5 * 1024 * 1024
 
+/** Total time budget for one WebFetch attempt (including one transient retry). */
+const FETCH_TIMEOUT_MS = 30_000
+
+/** Minimum budget left before a transient retry is worth attempting. */
+const MIN_FETCH_RETRY_BUDGET_MS = 1_000
+
 interface CappedBody {
   text: string
   truncated: boolean
@@ -297,6 +303,24 @@ function errorChain(err: unknown, depth = 0): string {
   return `${head} ← ${errorChain(cause, depth + 1)}`
 }
 
+const TLS_FAILURE_RE = /certificate|CERT_|ERR_TLS|\bSSL\b|\bTLS\b|self[- ]signed|unable to verify/i
+const TRANSIENT_FETCH_RE =
+  /socket|connection|closed|timed out|timeout|econnreset|econnrefused|enotfound|eai_again|network|fetch failed|terminated|aborted/i
+
+function isTlsFailureText(text: string): boolean {
+  return TLS_FAILURE_RE.test(text)
+}
+
+/**
+ * Transport failures that are worth one retry on an idempotent GET. TLS and
+ * certificate errors are excluded (retrying never fixes a bad cert), as are
+ * deterministic errors that simply do not look like transport failures.
+ */
+function isTransientFetchError(err: unknown): boolean {
+  const text = errorChain(err)
+  return !isTlsFailureText(text) && TRANSIENT_FETCH_RE.test(text)
+}
+
 /**
  * Turn a thrown fetch error into a diagnosis the reader can act on.
  *
@@ -307,7 +331,7 @@ function errorChain(err: unknown, depth = 0): string {
  */
 export function describeFetchFailure(err: unknown): string {
   const text = errorChain(err)
-  if (/certificate|CERT_|ERR_TLS|\bSSL\b|\bTLS\b|self[- ]signed|unable to verify/i.test(text)) {
+  if (isTlsFailureText(text)) {
     return (
       `TLS/certificate failure: ${text}. The server's certificate could not be verified ` +
       '(expired, self-signed, wrong host, or replaced by a proxy on the network path). ' +
@@ -398,125 +422,143 @@ export const webFetchTool: ToolDefinition = {
     // The timer spans the body read, not just the headers: a server that sends
     // headers and then stalls mid-body would otherwise hang the tool forever —
     // the abort signal is only consulted while `fetch` itself is running.
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 30_000) // 30s timeout
-    try {
-      // Manual redirect handling: follow same-host redirects one hop at a time,
-      // validating the target BEFORE each request (closes the SSRF-via-redirect gap).
-      let currentUrl = url
-      const originalHost = new URL(url).hostname
-      let response!: Response
+    //
+    // A transient transport failure (socket closed, body read error, provider
+    // timeout) gets one retry inside the same overall budget, so worst-case
+    // latency does not grow. Our own timeout, TLS/certificate failures and
+    // deterministic errors are never retried.
+    const startedAt = Date.now()
+    for (let attempt = 0; ; attempt++) {
+      const budgetMs = FETCH_TIMEOUT_MS - (Date.now() - startedAt)
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), Math.max(0, budgetMs))
+      try {
+        // Manual redirect handling: follow same-host redirects one hop at a time,
+        // validating the target BEFORE each request (closes the SSRF-via-redirect gap).
+        let currentUrl = url
+        const originalHost = new URL(url).hostname
+        let response!: Response
 
-      for (let hop = 0; hop <= 5; hop++) {
-        response = await fetch(currentUrl, {
-          headers: {
-            'User-Agent': `Mipham-Code/${PACKAGE_VERSION}`,
-            Accept: 'text/html,application/xhtml+xml,*/*',
-          },
-          redirect: 'manual',
-          signal: controller.signal,
-        })
+        for (let hop = 0; hop <= 5; hop++) {
+          response = await fetch(currentUrl, {
+            headers: {
+              'User-Agent': `Mipham-Code/${PACKAGE_VERSION}`,
+              Accept: 'text/html,application/xhtml+xml,*/*',
+            },
+            redirect: 'manual',
+            signal: controller.signal,
+          })
 
-        // Not a redirect (or no Location) → proceed with this response
-        if (response.status < 300 || response.status >= 400) break
-        const location = response.headers.get('location')
-        if (!location || hop === 5) break
+          // Not a redirect (or no Location) → proceed with this response
+          if (response.status < 300 || response.status >= 400) break
+          const location = response.headers.get('location')
+          if (!location || hop === 5) break
 
-        const nextUrl = new URL(location, currentUrl).toString()
+          const nextUrl = new URL(location, currentUrl).toString()
 
-        // SSRF defense: validate the redirect target BEFORE following
-        const redirectError = await validateUrl(nextUrl)
-        if (redirectError) {
-          return {
-            success: false,
-            content: '',
-            error: `Redirect blocked: ${redirectError}`,
+          // SSRF defense: validate the redirect target BEFORE following
+          const redirectError = await validateUrl(nextUrl)
+          if (redirectError) {
+            return {
+              success: false,
+              content: '',
+              error: `Redirect blocked: ${redirectError}`,
+            }
           }
+
+          // Cross-host redirects are returned to the caller (tool contract)
+          if (new URL(nextUrl).hostname !== originalHost) {
+            return {
+              success: true,
+              content: `Redirected to: ${nextUrl}\n\nFetch from this URL directly to retrieve content.`,
+              metadata: { redirected: true, originalUrl: url, finalUrl: nextUrl },
+            }
+          }
+
+          currentUrl = nextUrl
         }
 
-        // Cross-host redirects are returned to the caller (tool contract)
-        if (new URL(nextUrl).hostname !== originalHost) {
+        // Determine content type; only convert HTML to markdown
+        const isHtml = isHtmlContentType(response.headers.get('content-type'))
+
+        // A 4xx/5xx is a statement about the site, not a failure of the tool:
+        // hand the status and whatever body it returned to the model as a normal
+        // result, so it can re-aim the request instead of treating the fetch as
+        // broken. Deliberately not cached — a 404 today may be a 200 tomorrow.
+        if (!response.ok) {
+          const body = await readBodyCapped(response)
+            .then((b) => b.text)
+            .catch(() => '')
+          const text = isHtml ? htmlToMarkdown(body, response.url || url) : body
           return {
             success: true,
-            content: `Redirected to: ${nextUrl}\n\nFetch from this URL directly to retrieve content.`,
-            metadata: { redirected: true, originalUrl: url, finalUrl: nextUrl },
+            content:
+              `HTTP ${response.status}: ${response.statusText}` +
+              (text ? `\n\n${text.slice(0, MAX_RETURN_CHARS)}` : ''),
+            metadata: { url, status: response.status },
           }
         }
 
-        currentUrl = nextUrl
-      }
+        const raw = await readBodyCapped(response)
+        let content: string
 
-      // Determine content type; only convert HTML to markdown
-      const isHtml = isHtmlContentType(response.headers.get('content-type'))
+        if (isHtml) {
+          const baseUrl = response.url || url
+          content = htmlToMarkdown(raw.text, baseUrl)
+        } else {
+          // Plain text / JSON / etc. — return as-is
+          content = raw.text
+        }
 
-      // A 4xx/5xx is a statement about the site, not a failure of the tool:
-      // hand the status and whatever body it returned to the model as a normal
-      // result, so it can re-aim the request instead of treating the fetch as
-      // broken. Deliberately not cached — a 404 today may be a 200 tomorrow.
-      if (!response.ok) {
-        const body = await readBodyCapped(response)
-          .then((b) => b.text)
-          .catch(() => '')
-        const text = isHtml ? htmlToMarkdown(body, response.url || url) : body
+        // Cache the first window. The cache stays the size it always was (one
+        // `MAX_RETURN_CHARS` per URL) — `complete` is what lets a later `offset`
+        // tell "this is the whole page" apart from "this is the first slice of it",
+        // and re-fetch when it needs more. A body cut at the byte cap is *not*
+        // complete even if it happens to be short after decoding.
+        const complete = !raw.truncated && content.length <= MAX_RETURN_CHARS
+        setCache(url, content.slice(0, MAX_RETURN_CHARS), complete)
+
+        const rendered = withOffsetNotice(content, offset, prompt, url, complete)
+        const body = raw.truncated
+          ? `${rendered}\n\n... (truncated: response body exceeded ${MAX_BODY_BYTES / (1024 * 1024)} MB and was not read further)`
+          : rendered
         return {
           success: true,
-          content:
-            `HTTP ${response.status}: ${response.statusText}` +
-            (text ? `\n\n${text.slice(0, MAX_RETURN_CHARS)}` : ''),
-          metadata: { url, status: response.status },
+          content: wrapUntrustedContent('web-fetch', body),
+          metadata: {
+            url,
+            offset,
+            totalSize: content.length,
+            ...(raw.truncated ? { truncated: true } : {}),
+          },
         }
-      }
-
-      const raw = await readBodyCapped(response)
-      let content: string
-
-      if (isHtml) {
-        const baseUrl = response.url || url
-        content = htmlToMarkdown(raw.text, baseUrl)
-      } else {
-        // Plain text / JSON / etc. — return as-is
-        content = raw.text
-      }
-
-      // Cache the first window. The cache stays the size it always was (one
-      // `MAX_RETURN_CHARS` per URL) — `complete` is what lets a later `offset`
-      // tell "this is the whole page" apart from "this is the first slice of it",
-      // and re-fetch when it needs more. A body cut at the byte cap is *not*
-      // complete even if it happens to be short after decoding.
-      const complete = !raw.truncated && content.length <= MAX_RETURN_CHARS
-      setCache(url, content.slice(0, MAX_RETURN_CHARS), complete)
-
-      const rendered = withOffsetNotice(content, offset, prompt, url, complete)
-      const body = raw.truncated
-        ? `${rendered}\n\n... (truncated: response body exceeded ${MAX_BODY_BYTES / (1024 * 1024)} MB and was not read further)`
-        : rendered
-      return {
-        success: true,
-        content: wrapUntrustedContent('web-fetch', body),
-        metadata: {
-          url,
-          offset,
-          totalSize: content.length,
-          ...(raw.truncated ? { truncated: true } : {}),
-        },
-      }
-    } catch (err) {
-      const message =
-        err instanceof Error && err.name === 'AbortError'
-          ? 'Request timed out (30s)'
+      } catch (err) {
+        const isOurTimeout = err instanceof Error && err.name === 'AbortError'
+        const remainingMs = FETCH_TIMEOUT_MS - (Date.now() - startedAt)
+        if (
+          attempt === 0 &&
+          !isOurTimeout &&
+          isTransientFetchError(err) &&
+          remainingMs >= MIN_FETCH_RETRY_BUDGET_MS
+        ) {
+          continue
+        }
+        const message = isOurTimeout
+          ? `Request timed out (${FETCH_TIMEOUT_MS / 1000}s)`
           : describeFetchFailure(err)
-      return {
-        success: false,
-        content: '',
-        // A site that only serves http:// refuses the https:// connection
-        // outright; without saying the upgrade happened, the failure reads as
-        // "the site is down" and the model retries the same URL (CC 2.1.353-059).
-        error: upgradedFromHttp
-          ? `${message} (${rawUrl} was upgraded to https:// before fetching; the site may only serve http://)`
-          : message,
+        return {
+          success: false,
+          content: '',
+          // A site that only serves http:// refuses the https:// connection
+          // outright; without saying the upgrade happened, the failure reads as
+          // "the site is down" and the model retries the same URL (CC 2.1.353-059).
+          error: upgradedFromHttp
+            ? `${message} (${rawUrl} was upgraded to https:// before fetching; the site may only serve http://)`
+            : message,
+        }
+      } finally {
+        clearTimeout(timer)
       }
-    } finally {
-      clearTimeout(timer)
     }
   },
 }
