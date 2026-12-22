@@ -4171,7 +4171,7 @@ describe('/crsi modify --approve 的方向性闸', () => {
     const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
     expect(result.content).toContain('📏 选择集复用')
     expect(result.content).toContain('已用于 2 次测量')
-    expect(result.content).toContain('gate 池（13 题）')
+    expect(result.content).toContain('gate 池（17 题）')
     expect(result.content).toContain('🧩 构成:')
     expect(result.content).toContain('截断未减少')
     expect(result.content).not.toContain('禁止固化')
@@ -4678,6 +4678,8 @@ describe('/crsi stats 的 P1 只读段', () => {
       expect(content).toContain(
         '### Tier 2 DiD / Base→Near 协议骨架（只读 · 未判定 · 不进任何闸门）',
       )
+      expect(content).toContain('Base→Near 配对: 4 对')
+      expect(content).toContain('Base→Near 迁移读数')
     } finally {
       h.readDirections.mockReturnValue([])
     }

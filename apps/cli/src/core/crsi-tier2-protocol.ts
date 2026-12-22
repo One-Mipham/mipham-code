@@ -7,6 +7,7 @@
  * Tier 2（ΔRSI = Δ1 − Δ0 = (R2(1)−R1) − (R2(0)−R0)）：只有四臂分数齐全、
  * 预算匹配、留出集 T_eval 确认时才计算；缺项一律未测得（null，不是 0）。
  */
+import type { ImprovementRecord } from './improvement-track'
 import type { PerformanceTask } from './task-performance'
 
 export const TIER2_SCORE_MAX = 100
@@ -29,6 +30,8 @@ export interface BaseNearTransferProjection {
   near: TransferArmProjection
   transferRetention: number | null
   reason?: string
+  /** 产出该读数的改进记录 id（仅从台账投影时存在）。 */
+  recordId?: string
 }
 
 export interface Tier2DiDInput {
@@ -111,6 +114,67 @@ export function computeBaseNearTransfer(
   }
   const transferRetention = base.delta! > 0 && near.delta !== null ? near.delta / base.delta! : null
   return { measured: true, base, near, transferRetention }
+}
+
+/**
+ * 从改进台账最新一条同时覆盖 Base 与 Near 配对题的逐题读数投影 Base→Near 迁移。
+ * 只读：不补 0、不推断、不进任何闸门；无完整配对证据 ⇒ measured=false。
+ */
+export function computeBaseNearTransferFromRecords(
+  records: ImprovementRecord[],
+  tasks: PerformanceTask[],
+): BaseNearTransferProjection {
+  const pairing = collectBaseNearPairs(tasks)
+  if (pairing.pairs.length === 0) {
+    return {
+      measured: false,
+      base: { baseline: null, post: null, delta: null, normalized: null },
+      near: { baseline: null, post: null, delta: null, normalized: null },
+      transferRetention: null,
+      reason: '任务电池未标注 transferSet / pairedTaskId 配对，Base→Near 未测得',
+    }
+  }
+  const rate = (pass: number, seen: number): number | null =>
+    Number.isFinite(pass) && Number.isFinite(seen) && seen > 0 && pass >= 0 && pass <= seen
+      ? (pass / seen) * TIER2_SCORE_MAX
+      : null
+
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i]!
+    if (!record.taskEvidence || record.taskEvidence.length === 0) continue
+    const byId = new Map(record.taskEvidence.map((e) => [e.id, e]))
+    const baseBaseline: number[] = []
+    const basePost: number[] = []
+    const nearBaseline: number[] = []
+    const nearPost: number[] = []
+    for (const pair of pairing.pairs) {
+      const baseEv = byId.get(pair.baseId)
+      const nearEv = byId.get(pair.nearId)
+      if (!baseEv || !nearEv) continue
+      const bb = rate(baseEv.basePass, baseEv.baseSeen)
+      const bp = rate(baseEv.postPass, baseEv.postSeen)
+      const nb = rate(nearEv.basePass, nearEv.baseSeen)
+      const np = rate(nearEv.postPass, nearEv.postSeen)
+      if (bb === null || bp === null || nb === null || np === null) continue
+      baseBaseline.push(bb)
+      basePost.push(bp)
+      nearBaseline.push(nb)
+      nearPost.push(np)
+    }
+    if (baseBaseline.length === 0) continue
+    const projection = computeBaseNearTransfer({
+      base: { baselineScores: baseBaseline, postScores: basePost },
+      near: { baselineScores: nearBaseline, postScores: nearPost },
+    })
+    if (projection.measured) return { ...projection, recordId: record.id }
+  }
+  return {
+    measured: false,
+    base: { baseline: null, post: null, delta: null, normalized: null },
+    near: { baseline: null, post: null, delta: null, normalized: null },
+    transferRetention: null,
+    reason: '暂无同时覆盖 Base 与 Near 配对题的逐题测量记录（未测得 ≠ 0）',
+  }
 }
 
 function finiteOrNull(v: number | null | undefined): v is number {
@@ -239,11 +303,40 @@ function signed(value: number | null, digits = 2): string {
   return value > 0 ? `+${value.toFixed(digits)}` : value.toFixed(digits)
 }
 
-export function renderTier2ProtocolReport(result?: Tier2DiDResult): string {
+export function renderTier2ProtocolReport(
+  result?: Tier2DiDResult,
+  opts?: { pairing?: BaseNearPairing; transfer?: BaseNearTransferProjection },
+): string {
   const lines = ['### Tier 2 DiD / Base→Near 协议骨架（只读 · 未判定 · 不进任何闸门）']
-  lines.push(
-    '- Base→Near 配对: 未测得（任务电池未标注 transferSet / pairedTaskId 时无配对读数；未测得 ≠ 0）',
-  )
+  if (opts?.pairing) {
+    if (opts.pairing.pairs.length > 0) {
+      lines.push(
+        `- Base→Near 配对: ${opts.pairing.pairs.length} 对（${opts.pairing.pairs
+          .map((p) => `${p.baseId} ↔ ${p.nearId}`)
+          .join('，')}）· 未配对 ${opts.pairing.unpaired.length}`,
+      )
+    } else {
+      lines.push(
+        `- Base→Near 配对: 未测得（任务电池未标注 transferSet / pairedTaskId 时无配对读数；未配对 ${opts.pairing.unpaired.length}；未测得 ≠ 0）`,
+      )
+    }
+  } else {
+    lines.push(
+      '- Base→Near 配对: 未测得（任务电池未标注 transferSet / pairedTaskId 时无配对读数；未测得 ≠ 0）',
+    )
+  }
+  if (opts?.transfer) {
+    if (opts.transfer.measured) {
+      lines.push(
+        `- Base→Near 迁移读数: Δself=${signed(opts.transfer.base.delta)} · Δnear=${signed(opts.transfer.near.delta)} · ` +
+          `retention=${fmt(opts.transfer.transferRetention)} · normalized base=${signed(opts.transfer.base.normalized, 3)} · ` +
+          `near=${signed(opts.transfer.near.normalized, 3)}` +
+          `${opts.transfer.recordId ? ` · 记录 ${opts.transfer.recordId}` : ''}`,
+      )
+    } else {
+      lines.push(`- Base→Near 迁移读数: 未测得（${opts.transfer.reason ?? '缺少配对逐题读数'}）`)
+    }
+  }
   if (!result) {
     lines.push(
       '- Tier 2 DiD 四臂读数: 未测得 —— 需要匹配预算的两分支协议 + 独立留出集 T_eval + 四臂快照 (R0, R1, R2(0), R2(1))',

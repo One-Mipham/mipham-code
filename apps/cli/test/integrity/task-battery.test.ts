@@ -7,6 +7,7 @@ import {
   countEmptySolutionPasses,
   type SelectTask,
 } from '../../src/core/task-performance'
+import { collectBaseNearPairs } from '../../src/core/crsi-tier2-protocol'
 
 /** select 题的仪器自证：label 必须真的能被判出来，正确/错误两个方向都要判对。 */
 function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
@@ -26,18 +27,18 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 65 题，id 唯一', () => {
-    expect(tasks).toHaveLength(65)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(65)
+  it('共 73 题，id 唯一', () => {
+    expect(tasks).toHaveLength(73)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(73)
   })
 
-  it('每组题数（untagged 8 / safe-coding 39 / tdd 18）', () => {
+  it('每组题数（untagged 8 / safe-coding 43 / tdd 22）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 39, tdd: 18 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 43, tdd: 22 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -81,11 +82,11 @@ describe('任务电池完整性', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(62) // 65 题 − 3 道 select
+    expect(all.total).toBe(70) // 73 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
-    expect(gate.total).toBe(43) // 46 gate − 3 道 select
+    expect(gate.total).toBe(51) // 54 gate − 3 道 select
   }, 60_000)
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {
@@ -111,6 +112,49 @@ describe('任务电池完整性', () => {
   })
 })
 
+describe('多文件任务与 Base→Near 配对', () => {
+  const tasks = loadPerformanceTasks({ pool: 'all' })
+
+  it('8 道多文件任务（4 对 Base↔Near），全部显式目标路径与仓库上下文', () => {
+    const multi = tasks.filter((t) => t.kind !== 'select' && (t.contextFiles?.length ?? 0) > 0)
+    expect(multi).toHaveLength(8)
+    for (const t of multi) {
+      if (t.kind === 'select') continue
+      expect(t.solutionPath, t.id).toBeTruthy()
+      expect(t.solutionPath, t.id).not.toBe('solution.ts')
+      expect(
+        t.contextFiles!.every((f) => f.path && f.content.length > 0),
+        t.id,
+      ).toBe(true)
+    }
+    const pairing = collectBaseNearPairs(tasks)
+    expect(pairing.pairs).toHaveLength(4)
+    expect(pairing.unpaired).toEqual([])
+    for (const p of pairing.pairs) {
+      expect(p.base.transferSet).toBe('base')
+      expect(p.near.transferSet).toBe('near')
+      expect(p.base.pairedTaskId).toBe(p.near.id)
+      expect(p.near.pairedTaskId).toBe(p.base.id)
+      expect(p.base.prompt).not.toBe(p.near.prompt)
+      expect(p.base.testCode).not.toBe(p.near.testCode)
+      expect('contextFiles' in p.base ? (p.base.contextFiles?.length ?? 0) : 0).toBeGreaterThan(0)
+      expect('contextFiles' in p.near ? (p.near.contextFiles?.length ?? 0) : 0).toBeGreaterThan(0)
+    }
+  })
+
+  it('配对覆盖 safe-coding 与 tdd 各 2 对，且都在 gate 池', () => {
+    const pairing = collectBaseNearPairs(tasks)
+    const bySkill = new Map<string, number>()
+    for (const p of pairing.pairs) {
+      expect(p.base.split ?? 'gate').toBe('gate')
+      expect(p.near.split ?? 'gate').toBe('gate')
+      const skill = p.skill ?? 'unknown'
+      bySkill.set(skill, (bySkill.get(skill) ?? 0) + 1)
+    }
+    expect(Object.fromEntries(bySkill)).toEqual({ 'safe-coding': 2, tdd: 2 })
+  })
+})
+
 describe('sealed 池与选择路径隔离', () => {
   it('缺省只返回 gate 池；sealed 不在其中', () => {
     const gate = loadPerformanceTasks()
@@ -126,11 +170,11 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 29 gate + 10 sealed，tdd 13 + 5，untagged 4 + 1）', () => {
+  it('分组池形（safe-coding 33 gate + 10 sealed，tdd 17 + 5，untagged 4 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
-      ['safe-coding', 29],
-      ['tdd', 13],
+      ['safe-coding', 33],
+      ['tdd', 17],
     ]
     const sealedCounts: Array<[string | undefined, number]> = [
       [undefined, 1],

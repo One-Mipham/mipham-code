@@ -165,7 +165,11 @@ import {
   computeLowVarianceProcessMetrics,
   renderProcessMetricsReport,
 } from '../core/crsi-process-metrics'
-import { renderTier2ProtocolReport } from '../core/crsi-tier2-protocol'
+import {
+  collectBaseNearPairs,
+  computeBaseNearTransferFromRecords,
+  renderTier2ProtocolReport,
+} from '../core/crsi-tier2-protocol'
 import {
   evaluateProtocolIntegrity,
   renderProtocolIntegrityReport,
@@ -1665,12 +1669,17 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       }),
     )}`,
   )
-  lines.push(`\n${renderTier2ProtocolReport()}`)
+  const allTasks = loadPerformanceTasks({ pool: 'all' })
+  lines.push(
+    `\n${renderTier2ProtocolReport(undefined, {
+      pairing: collectBaseNearPairs(allTasks),
+      transfer: computeBaseNearTransferFromRecords(records, allTasks),
+    })}`,
+  )
 
   // ── P2 只读段：协议完整性状态 / 电池准入闸 / 只读策略审计 ──
   const p2Exposures = readExposures()
   const p2Handoffs = readHandoffs()
-  const allTasks = loadPerformanceTasks({ pool: 'all' })
   lines.push(
     `\n${renderProtocolIntegrityReport(
       evaluateProtocolIntegrity({

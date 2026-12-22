@@ -4,6 +4,7 @@ import {
   computeBaseNearTransfer,
   computeTier2DiD,
   renderTier2ProtocolReport,
+  computeBaseNearTransferFromRecords,
 } from '../../src/core/crsi-tier2-protocol'
 import type { PerformanceTask } from '../../src/core/task-performance'
 
@@ -114,6 +115,58 @@ describe('crsi-tier2-protocol', () => {
     expect(pairing.pairs).toHaveLength(1)
     expect(pairing.pairs[0]).toMatchObject({ baseId: 'b1', nearId: 'n1', skill: 'tdd' })
     expect(pairing.unpaired.map((t) => t.id)).toEqual(['b2'])
+  })
+
+  it('从最新覆盖 Base/Near 的逐题测量记录投影 Δself / Δnear / retention', () => {
+    const tasks = [
+      task({ id: 'b1', transferSet: 'base', pairedTaskId: 'n1', skill: 'tdd' }),
+      task({ id: 'n1', transferSet: 'near', pairedTaskId: 'b1', skill: 'tdd' }),
+    ]
+    const records = [
+      {
+        id: 'older',
+        timestamp: '2026-12-01T00:00:00.000Z',
+        taskEvidence: [{ id: 'b1', basePass: 0, baseSeen: 2, postPass: 2, postSeen: 2 }],
+      },
+      {
+        id: 'latest',
+        timestamp: '2026-12-02T00:00:00.000Z',
+        taskEvidence: [
+          { id: 'b1', basePass: 1, baseSeen: 2, postPass: 2, postSeen: 2 },
+          { id: 'n1', basePass: 0, baseSeen: 2, postPass: 1, postSeen: 2 },
+        ],
+      },
+    ] as any
+    const transfer = computeBaseNearTransferFromRecords(records, tasks)
+    expect(transfer.measured).toBe(true)
+    expect(transfer.base.delta).toBeCloseTo(50, 6)
+    expect(transfer.near.delta).toBeCloseTo(50, 6)
+    expect(transfer.transferRetention).toBeCloseTo(1, 6)
+
+    const none = computeBaseNearTransferFromRecords([records[0]], tasks)
+    expect(none.measured).toBe(false)
+    expect(none.transferRetention).toBeNull()
+    expect(none.reason).toMatch(/未测得/)
+  })
+
+  it('渲染配对数量与迁移读数；无选项时保持原空读面', () => {
+    const tasks = [
+      task({ id: 'b1', transferSet: 'base', pairedTaskId: 'n1', skill: 'tdd' }),
+      task({ id: 'n1', transferSet: 'near', pairedTaskId: 'b1', skill: 'tdd' }),
+    ]
+    const pairing = collectBaseNearPairs(tasks)
+    const out = renderTier2ProtocolReport(undefined, {
+      pairing,
+      transfer: computeBaseNearTransfer({
+        base: { baselineScores: [50], postScores: [60] },
+        near: { baselineScores: [40], postScores: [46] },
+      }),
+    })
+    expect(out).toContain('Base→Near 配对: 1 对')
+    expect(out).toContain('Base→Near 迁移读数')
+    expect(out).toContain('Δself=+10.00')
+    expect(out).toContain('Δnear=+6.00')
+    expect(out).toContain('retention=0.60')
   })
 
   it('渲染协议骨架与结果，空读面明说未测得且带只读纪律', () => {
