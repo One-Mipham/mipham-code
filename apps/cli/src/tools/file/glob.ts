@@ -95,6 +95,16 @@ function resolveScanBase(pattern: string, basePath: string): { cwd: string; patt
   return { cwd: basePath, pattern }
 }
 
+/** Bun.Glob 对不存在的扫描基准抛 ENOENT（code 或消息前缀）；仅这类错误按无匹配处理。 */
+function isEnoentScanError(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const e = error as { code?: unknown; message?: unknown }
+    if (e.code === 'ENOENT') return true
+    if (typeof e.message === 'string' && e.message.startsWith('ENOENT:')) return true
+  }
+  return false
+}
+
 export function createGlobTool(credentialConfig?: CredentialMaskingConfig): ToolDefinition {
   return {
     name: 'Glob',
@@ -125,17 +135,24 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
         const visible = batch.filter((p) => !isVcsMetadataPath(p))
         for (const p of filterGitIgnored(visible, basePath)) results.push(p)
       }
-      for await (const file of glob.scan({ cwd: scan.cwd, absolute: true })) {
-        pending.push(file)
-        if (pending.length >= GLOB_IGNORE_BATCH) {
-          keep(pending)
-          pending = []
-          if (results.length > GLOB_MAX_RESULTS) {
-            // 只有真的还有第 501 个**未被忽略**的匹配时才叫截断 —— 恰好 500 个是完整结果。
-            truncated = true
-            break
+      try {
+        for await (const file of glob.scan({ cwd: scan.cwd, absolute: true })) {
+          pending.push(file)
+          if (pending.length >= GLOB_IGNORE_BATCH) {
+            keep(pending)
+            pending = []
+            if (results.length > GLOB_MAX_RESULTS) {
+              // 只有真的还有第 501 个**未被忽略**的匹配时才叫截断 —— 恰好 500 个是完整结果。
+              truncated = true
+              break
+            }
           }
         }
+      } catch (e) {
+        // Bun.Glob 在扫描基准不存在时抛 ENOENT（真实会话信号里出现过 13 次：
+        // 旧版绝对模式 `.../.github/workflows/*` 指向不存在目录，open 路径末尾还带 NUL）。
+        // 「没有匹配」是一次成功的观察，不是工具故障；其余错误（如 EACCES）照常抛出。
+        if (!isEnoentScanError(e)) throw e
       }
       if (!truncated) {
         keep(pending)

@@ -19,6 +19,7 @@ import { collectTools } from '../../src/tools/seam'
 import { createReadTool, readToolService } from '../../src/tools/file/read'
 import { writeTool } from '../../src/tools/file/write'
 import { editTool } from '../../src/tools/file/edit'
+import { Glob } from 'bun'
 import { createGlobTool, splitStaticGlobPrefix } from '../../src/tools/file/glob'
 import {
   createGrepTool,
@@ -777,6 +778,41 @@ describe('Glob tool execution', () => {
     const result = await globTool.execute({ pattern: '**/*.nonexistent', path: tmpDir }, ctx)
     expect(result.success).toBe(true)
     expect(result.content).toBe('(no matches)')
+  })
+
+  it('treats a missing scan base ENOENT as (no matches) — real-session signal', async () => {
+    // Real Bun.Glob throws ENOENT with a NUL-suffixed path when the scan base does
+    // not exist; the Vitest Bun mock never throws, so simulate the runtime error.
+    // A glob with no matches is a successful observation, not a tool failure
+    // (13 real session failures from the old absolute-pattern `.github/workflows/*`).
+    const spy = vi.spyOn(Glob.prototype, 'scan').mockImplementation(async function* () {
+      throw Object.assign(new Error("ENOENT: no such file or directory, open '/missing/\u0000'"), {
+        code: 'ENOENT',
+      })
+    })
+    try {
+      const result = await globTool.execute(
+        { pattern: join(tmpDir, 'missing', '.github', 'workflows', '*'), path: tmpDir },
+        ctx,
+      )
+      expect(result.success).toBe(true)
+      expect(result.content).toBe('(no matches)')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('rethrows non-ENOENT scan errors instead of masking them as no matches', async () => {
+    const spy = vi.spyOn(Glob.prototype, 'scan').mockImplementation(async function* () {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    })
+    try {
+      await expect(globTool.execute({ pattern: '**/*.ts', path: tmpDir }, ctx)).rejects.toThrow(
+        'EACCES',
+      )
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('defaults path to current directory', async () => {
