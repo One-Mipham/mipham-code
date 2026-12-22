@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.88] — 2026-12-22
+
+### Added
+
+- **CRSI 多文件任务与 Base–Near 迁移读数** —— 任务电池扩至 73 题（gate 54 / sealed 16 / ood 3），新增 8 道使用 `contextFiles` 与嵌套 `solutionPath` 的多文件真实仓库任务，组成 4 对 Base↔Near 配对（safe-coding 2 对 / tdd 2 对，标注 `transferSet` / `pairedTaskId`）；`/crsi stats` 从最新含配对逐题读数的改进记录投影迁移读数（Δself / Δnear / retention）。
+- **CRSI 只读诊断与协议完整性** —— `/crsi stats` 新增评估分辨率、rubric 分层记忆、RSI-Compass 三层投影、低方差过程指标、Base–Near / Tier 2 协议骨架、承诺–适应分类、载体层承诺–适应（advisory vs committed，分载体 gate 均 Δ / near 迁移 / handoff 读数）、协议完整性四态、电池准入闸与策略审计；均只读，不进入任何判定或闸门。
+- **双轨候选与 rubric 持久化** —— `/crsi modify --integrate` 支持 `guidance:` / `structural:` 双轨标签合成 combined 候选（无法合成时回退既有合并）；proposal / measurement / decision 记录 `realizationKind` 与 `rubricIds`，并自动写回 rubrics（保留 merged realizations 与 probation / handoff 证据链接）；prose 生成提示词升至 v1.15.0。
+- **单条款消融** —— `/crsi handoff --skill <name> --since <ref> --ablate-clauses [--k K] [--dry-run]` 从 old→new 技能内容提取新增条款，逐条生成消融变体并经 `measureSkillDeltaRepeated` 测「全量 − 消融」（helps / harms / inconclusive / unmeasured），落 0600 台账 `~/.mipham/crsi/clause-ablations.jsonl`，`/crsi stats` 只读汇总。
+- **真实会话失败信号** —— 从会话日志聚合工具失败为固定类别（permission / classifier-unreachable / path-boundary / timeout / safety-block / file-not-found / command-failed / network / git / missing-tool / tool-error）并只读展示；`/crsi propose --session-failures [--class <类别>] [--tool <工具>] [--list]` 将过滤后的信号送入既有 producer → 沙箱 → 人工批准流程（默认跳过策略与预期类，不写入信号收件箱）；`--propose` 模式标志顺序无关，`--explore` 递归保留这些标志。
+
+### Fixed
+
+- **文件写入原子性** —— Write / Edit 改用同目录临时文件 + 原子替换，不再直接截断目标文件后写入，失败时保留原文件内容。
+- **Bash 输出与内容安全** —— Bash 成功 / 错误输出移除 NUL 字节并限制长度，超限时附带截断说明；提示词审计扫描记忆面并补充写作风格规则；修正权限替换扫描对 `$$(` 的处理。
+- **无视觉模型图片回退** —— Anthropic 与 OpenAI 兼容 provider 对显式声明 `vision: false` 的模型把图片降级为文本说明，不再发送会触发 400 的 image 块。
+- **Glob 缺失扫描基目录** —— 扫描基目录不存在（Bun.Glob ENOENT）返回成功的 `(no matches)`，其余错误继续抛出。
+- **WebFetch 与 auto 分类器瞬时失败** —— WebFetch 对幂等 GET 的瞬时传输失败（连接关闭、body 读取错误、provider 超时）在原有 30s 总预算内重试一次（TLS / 证书错误、自身超时与确定性错误不重试）；auto 模式分类器的流错误与不可读响应在原 `timeoutMs` 预算内重试一次，显式放行/拒绝与外部取消不重试。
+- **判题器流异常** —— `JUDGE_VERSION` 升至 `judge/4`：生成流异常重试一次，仍异常记 `uncertain` 并继续其余题目；`generationErrors` 只记录、不参与判定。
+- **Git 工具与 Bash 策略边界** —— Git 工具拒绝未加引号的 shell 控制符并给出改用 Bash 的指引，检测未加引号的跨行 Git 命令；Bash 危险规则 / 共享 ref 改写 / worktree 隔离改为按 git argv 令牌判定，裸文本中引用 `reset --hard` / `update-ref` 等不再误拦；允许只读 `git config user.name` 查询，继续拦截经子命令选项、`-c` 与 `--config-env` 的程序执行与身份写入。
+- **Bash 策略解析加固** —— heredoc 数据体不再当作 shell 命令扫描，交给 shell 解释器的 heredoc 仍按代码扫描；展开 `env -S/--split-string`、`timeout` / `watch` / `setsid` 包装；处理 `rm --` 选项终止符；允许只读 Git 身份查询。
+
+### Tests
+
+- 套件 8,145 → 8,490（8,485 passed + 5 skipped / 598 文件）；新增多文件配对任务、迁移投影、rubric / 双轨集成、承诺–适应与单条款消融、真实会话失败信号、判题器 `judge/4`、文件写入原子性与 Bash/Git 策略边界等覆盖；命令保持 153。
+
 ## [0.85.87] — 2026-12-22
 
 ### Added

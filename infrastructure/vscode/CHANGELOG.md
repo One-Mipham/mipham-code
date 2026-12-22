@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.88 (2026-12-22)
+
+- Version sync with Mipham Code CLI 0.85.88
+- Added: CRSI task battery expanded to 73 tasks with eight multi-file repo-context tasks and four Base-Near pairs; Base-Near transfer readout; read-only resolution, rubric, RSI-Compass, process-metric, commitment-adaptivity, protocol-integrity, battery-admission and policy-audit diagnostics; dual-track `/crsi modify --integrate` with rubric persistence; single-clause ablation via `/crsi handoff --ablate-clauses`; read-only real-session failure signals and opt-in `/crsi propose --session-failures`.
+- Fixed: atomic Write/Edit replacement; null-byte stripping and bounded Bash output; vision fallback for `vision: false` models; Glob ENOENT as no matches; WebFetch and auto-classifier transient retries; judge `judge/4` stream-exception retry; argv-based Bash/Git policy matching and heredoc/wrapper/`rm --`/`env -S` hardening; rejection of unquoted shell operators and multi-line Git commands in the Git tool.
+
 ## 0.85.87 (2026-12-22)
 
 - Version sync with Mipham Code CLI 0.85.87
