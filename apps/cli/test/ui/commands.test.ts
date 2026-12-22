@@ -4680,6 +4680,10 @@ describe('/crsi stats 的 P1 只读段', () => {
       )
       expect(content).toContain('Base→Near 配对: 4 对')
       expect(content).toContain('Base→Near 迁移读数')
+      expect(content).toContain(
+        '### 载体层承诺–适应（advisory vs committed，只读 · 未判定 · 不进任何闸门）',
+      )
+      expect(content).toContain('### 单条款消融（只读 · 未判定 · 不进任何闸门）')
     } finally {
       h.readDirections.mockReturnValue([])
     }

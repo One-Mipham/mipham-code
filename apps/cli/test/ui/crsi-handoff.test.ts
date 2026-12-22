@@ -22,6 +22,22 @@ vi.mock('../../src/core/crsi-handoff', () => ({
   handoffPath: () => handoffPath(),
 }))
 
+const planClauseAblations = vi.fn()
+const runClauseAblation = vi.fn()
+const appendClauseAblationRecord = vi.fn()
+const clauseAblationsPath = vi.fn()
+const summarizeClauseAblations = vi.fn()
+const renderClauseAblationReport = vi.fn()
+vi.mock('../../src/core/crsi-clause-ablation', () => ({
+  CLAUSE_ABLATION_MAX_CLAUSES: 5,
+  planClauseAblations: (...a: unknown[]) => planClauseAblations(...a),
+  runClauseAblation: (...a: unknown[]) => runClauseAblation(...a),
+  appendClauseAblationRecord: (...a: unknown[]) => appendClauseAblationRecord(...a),
+  clauseAblationsPath: () => clauseAblationsPath(),
+  summarizeClauseAblations: (...a: unknown[]) => summarizeClauseAblations(...a),
+  renderClauseAblationReport: (...a: unknown[]) => renderClauseAblationReport(...a),
+}))
+
 const readProbations = vi.fn()
 vi.mock('../../src/core/probation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/probation')>()),
@@ -59,6 +75,20 @@ beforeEach(() => {
   readProbations
     .mockReset()
     .mockReturnValue([{ filePath: 'apps/cli/crsi-lessons.md', commitHash: 'abc123' }])
+  planClauseAblations.mockReset().mockReturnValue([])
+  runClauseAblation.mockReset().mockResolvedValue({
+    id: 'a1',
+    fullClauseCount: 1,
+    planned: 1,
+    measured: 1,
+    skippedOverCap: 0,
+    readings: [],
+    summary: { helps: 0, harms: 0, inconclusive: 0, unmeasured: 0 },
+  })
+  appendClauseAblationRecord.mockReset().mockReturnValue(true)
+  clauseAblationsPath.mockReset().mockReturnValue('/home/me/.mipham/crsi/clause-ablations.jsonl')
+  summarizeClauseAblations.mockReset().mockReturnValue({ records: 1 })
+  renderClauseAblationReport.mockReset().mockReturnValue('ABLATION REPORT')
 })
 
 describe('/crsi handoff', () => {
@@ -125,5 +155,62 @@ describe('/crsi handoff', () => {
     })
     await handoff()(mkCtx(), ['--skill', 'safe-coding'])
     expect(append).toHaveBeenCalledTimes(1)
+  })
+
+  it('--ablate-clauses --dry-run ⇒ 只列消融计划，不 run、不写台账', async () => {
+    planClauseAblations.mockReturnValue([
+      {
+        clauseHash: 'abcdef0123456789',
+        clauseText: '- new clause',
+        clauseChars: 12,
+        lineNumber: 9,
+        ablatedContent: 'body',
+      },
+    ])
+    const { content } = await handoff()(mkCtx(), [
+      '--skill',
+      'safe-coding',
+      '--ablate-clauses',
+      '--dry-run',
+    ])
+    expect(content).toContain('单条款消融计划')
+    expect(content).toContain('abcdef0123456789')
+    expect(planClauseAblations).toHaveBeenCalled()
+    expect(runClauseAblation).not.toHaveBeenCalled()
+    expect(appendClauseAblationRecord).not.toHaveBeenCalled()
+  })
+
+  it('--ablate-clauses ⇒ 跑单条款消融、追加台账并渲染结果', async () => {
+    planClauseAblations.mockReturnValue([
+      {
+        clauseHash: 'abcdef0123456789',
+        clauseText: '- new clause',
+        clauseChars: 12,
+        lineNumber: 9,
+        ablatedContent: 'body',
+      },
+    ])
+    const { content } = await handoff()(mkCtx(), [
+      '--skill',
+      'safe-coding',
+      '--ablate-clauses',
+      '--since',
+      'HEAD',
+      '--k',
+      '3',
+    ])
+    expect(runClauseAblation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skillName: 'safe-coding',
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        fullContent: 'body',
+        sinceRef: 'HEAD',
+      }),
+      expect.anything(),
+      expect.objectContaining({ k: 3 }),
+    )
+    expect(appendClauseAblationRecord).toHaveBeenCalledTimes(1)
+    expect(content).toContain('ABLATION REPORT')
+    expect(content).toContain('台账')
   })
 })

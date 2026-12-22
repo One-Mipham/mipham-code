@@ -162,6 +162,20 @@ import {
   renderCommitmentAdaptivityReport,
 } from '../core/crsi-commitment'
 import {
+  classifyCarrierCommitment,
+  renderCarrierCommitmentReport,
+} from '../core/crsi-carrier-commitment'
+import {
+  CLAUSE_ABLATION_MAX_CLAUSES,
+  appendClauseAblationRecord,
+  clauseAblationsPath,
+  planClauseAblations,
+  readClauseAblations,
+  renderClauseAblationReport,
+  runClauseAblation,
+  summarizeClauseAblations,
+} from '../core/crsi-clause-ablation'
+import {
   computeLowVarianceProcessMetrics,
   renderProcessMetricsReport,
 } from '../core/crsi-process-metrics'
@@ -381,7 +395,7 @@ import { suggestDirectories } from '../commands/cd-suggest.js'
 import { keysCmd } from '../commands/keys'
 import { workflowViewCmd, workflowWatchCmd } from '../commands/workflow-view.js'
 import { listActiveAutoloops, formatLoopRows } from '../commands/autoloop-journal.js'
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { MIPHAM_DIR, OLLAMA_PRESET_MODELS } from '../shared/constants'
 import { renameActiveSession } from '../agent/cross-session/discovery'
 import { clearTasks, formatTaskList } from '../tools/exec/task'
@@ -1660,6 +1674,16 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     `\n${renderCommitmentAdaptivityReport(classifyCommitmentAdaptivity(readDirections()))}`,
   )
   lines.push(
+    `\n${renderCarrierCommitmentReport(
+      classifyCarrierCommitment({
+        records,
+        tasks: loadPerformanceTasks({ pool: 'all' }),
+        decisions,
+        handoffs: readHandoffs(),
+      }),
+    )}`,
+  )
+  lines.push(
     `\n${renderProcessMetricsReport(
       computeLowVarianceProcessMetrics({
         records,
@@ -1850,6 +1874,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 技能散文激活 / 如实用法（S3-3）：激活与受益分开，只读 ──
   const clauseSummary = summarizeClauseEffects(records)
   lines.push('', renderClauseEffectReport(clauseSummary))
+  lines.push('', renderClauseAblationReport(summarizeClauseAblations(readClauseAblations())))
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──
   const tax = measurementTaxSummary(records)
@@ -4431,7 +4456,7 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
   if (!skillName) {
     return {
       content:
-        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--ablate-lessons] [--dry-run]',
+        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--ablate-lessons | --ablate-clauses] [--dry-run]',
     }
   }
 
@@ -4448,6 +4473,77 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
 
   const target = resolveHandoffTarget(root, skillName)
   if (!target.ok) return { content: `❌ ${target.error}` }
+
+  if (args.includes('--ablate-clauses')) {
+    const sinceArgIdx = args.indexOf('--since')
+    const sinceRef = sinceArgIdx >= 0 ? args[sinceArgIdx + 1] : 'HEAD'
+    if (!sinceRef) {
+      return { content: '❌ `--ablate-clauses` 的 --since 需要一个 git ref（如 HEAD~1）。' }
+    }
+    let oldContent: string
+    try {
+      oldContent = execFileSync('git', ['show', `${sinceRef}:${target.filePath}`], {
+        cwd: root,
+        timeout: 5000,
+        encoding: 'utf-8',
+      })
+    } catch {
+      return {
+        content: `❌ 读不到旧版 skill：${sinceRef}:${target.filePath}（检查 --since 与目标文件历史）。`,
+      }
+    }
+    const variants = planClauseAblations(oldContent, target.content)
+    if (args.includes('--dry-run')) {
+      if (variants.length === 0) {
+        return { content: `没有新增/变更条款（${sinceRef} → 当前 ${target.filePath}）。` }
+      }
+      const preview = variants
+        .map((v, i) => `  ${i + 1}. L${v.lineNumber} #${v.clauseHash} ${v.clauseText.slice(0, 80)}`)
+        .join('\n')
+      return {
+        content: [
+          `## 🧩 单条款消融计划（skill: ${skillName}, ${sinceRef} → 工作树）`,
+          `新增/变更条款 ${variants.length} 条（最多测 ${CLAUSE_ABLATION_MAX_CLAUSES} 条；--k 缺省 3）：`,
+          preview,
+        ].join('\n'),
+      }
+    }
+    if (variants.length === 0) {
+      return {
+        content: `没有新增/变更条款（${sinceRef} → 当前 ${target.filePath}），无需消融测量。`,
+      }
+    }
+    const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+    const model = measurementModel(ctx)
+    const ablateK = positiveIntArg(args, '--k', 3)
+    const record = await runClauseAblation(
+      {
+        skillName,
+        filePath: target.filePath,
+        originalContent: oldContent,
+        fullContent: target.content,
+        sinceRef,
+      },
+      llm,
+      {
+        k: ablateK,
+        now: new Date().toISOString(),
+        ...(model ? { model } : {}),
+      },
+    )
+    const written = appendClauseAblationRecord(record)
+    const ledgerLine = written
+      ? `台账: ${clauseAblationsPath()}`
+      : `台账未写入: ${clauseAblationsPath()} 不是普通文件（本次读数只在上方）`
+    return {
+      content: [
+        `## 🧩 单条款消融（skill: ${skillName}, since: ${sinceRef}, k=${ablateK}）`,
+        `条款: 新增 ${record.fullClauseCount} · 计划 ${record.planned} · 已测 ${record.measured} · 超上限跳过 ${record.skippedOverCap}`,
+        renderClauseAblationReport(summarizeClauseAblations([record])),
+        ledgerLine,
+      ].join('\n'),
+    }
+  }
 
   const sinceIdx = args.indexOf('--since')
   const since =
