@@ -15,8 +15,8 @@ const GIT_TIMEOUT_MS = 120_000
 // fragile substring matching. Each pattern describes what it blocks.
 export const DANGEROUS_GIT_PATTERNS: Array<{ pattern: RegExp; description: string }> = [
   // Destructive push
-  { pattern: /\bpush\s+.*--force(?:-with-lease)?\b/, description: 'push --force' },
-  { pattern: /\bpush\s+.*-[fF]\b/, description: 'push -f (force)' },
+  { pattern: /\bpush\s+[^\u0000]*--force(?:-with-lease)?\b/, description: 'push --force' },
+  { pattern: /\bpush\s+[^\u0000]*-[fF]\b/, description: 'push -f (force)' },
   { pattern: /\bpush\s+--delete\b/, description: 'push --delete (remote branch deletion)' },
   { pattern: /\bpush\s+--mirror\b/, description: 'push --mirror' },
   // Destructive reset
@@ -33,7 +33,7 @@ export const DANGEROUS_GIT_PATTERNS: Array<{ pattern: RegExp; description: strin
   // Rebase (potentially destructive)
   { pattern: /\brebase\s+--onto\b/, description: 'rebase --onto' },
   // Force checkout (overwrites local changes)
-  { pattern: /\bcheckout\s+.*(?:--force|-f)\b/, description: 'checkout --force' },
+  { pattern: /\bcheckout\s+[^\u0000]*(?:--force|-f)\b/, description: 'checkout --force' },
   // Stash manipulation
   { pattern: /\bstash\s+drop\b/, description: 'stash drop' },
   { pattern: /\bstash\s+clear\b/, description: 'stash clear' },
@@ -42,20 +42,20 @@ export const DANGEROUS_GIT_PATTERNS: Array<{ pattern: RegExp; description: strin
   // the old `config\s+.*user\.` refused every read of the identity too.
   {
     pattern:
-      /(?:^|\s)config\s+[^;&|\n]*\buser\.[A-Za-z0-9._-]+["']?(?:\s*=\s*[^\s;&|#]+|\s+(?!-{1,2}[A-Za-z])(?!\d*[<>])[^\s;&|#]+)/,
+      /(?:^|\s)config\s+[^;&|\n\u0000]*\buser\.[A-Za-z0-9._-]+["']?(?:\s*=\s*[^\s;&|#]+|\s+(?!-{1,2}[A-Za-z])(?!\d*[<>])[^\s;&|#]+)/,
     description: 'config user.* (identity spoofing)',
   },
   {
     pattern:
-      /(?:^|\s)config\s+(?=[^;&|\n]*(?:--unset(?:-all)?|--replace-all|--add|--rename-section|--remove-section|--edit|-e)\b)[^;&|\n]*\buser\./,
+      /(?:^|\s)config\s+(?=[^;&|\n\u0000]*(?:--unset(?:-all)?|--replace-all|--add|--rename-section|--remove-section|--edit|-e)\b)[^;&|\n\u0000]*\buser\./,
     description: 'config user.* (identity spoofing)',
   },
   // Remote manipulation (repo redirection / exfiltration)
   { pattern: /\bremote\s+(?:add|set-url|rename)\b/, description: 'remote add/set-url/rename' },
   // History rewrite
-  { pattern: /\bcommit\s+.*--amend\b/, description: 'commit --amend (history rewrite)' },
+  { pattern: /\bcommit\s+[^\u0000]*--amend\b/, description: 'commit --amend (history rewrite)' },
   {
-    pattern: /\bcommit\s+.*(?:--no-verify|-n)\b/,
+    pattern: /\bcommit\s+[^\u0000]*(?:--no-verify|-n)\b/,
     description: 'commit --no-verify/-n (hook bypass)',
   },
   // Command-execution vectors via git config
@@ -68,6 +68,15 @@ export const DANGEROUS_GIT_PATTERNS: Array<{ pattern: RegExp; description: strin
     description: 'git alias/credential.helper command execution',
   },
 ]
+
+/**
+ * Render argv tokens for DANGEROUS_GIT_PATTERNS: structural spaces separate
+ * tokens, while whitespace *inside* a token (a quoted commit message or grep
+ * pattern) becomes NUL so `.*` / `\s+` cannot match across its words.
+ */
+export function gitPatternSurface(tokens: string[]): string {
+  return tokens.map((token) => token.replace(/\s+/g, '\u0000')).join(' ')
+}
 
 /**
  * Check if the command references paths outside the current working directory
@@ -374,9 +383,13 @@ export function createGitTool(
     async execute(params, ctx) {
       const command = params.command as string
 
-      // P0-4: Regex-based word-boundary pattern matching
+      const argv = splitCommand(command)
+
+      // Match the git invocation's argv tokens, not dangerous-looking text
+      // quoted inside a commit message or grep pattern.
+      const patternSurface = gitPatternSurface(argv)
       for (const { pattern, description } of DANGEROUS_GIT_PATTERNS) {
-        if (pattern.test(command)) {
+        if (pattern.test(patternSurface)) {
           return {
             success: false,
             content: '',
@@ -398,7 +411,6 @@ export function createGitTool(
       // Git runs without an approval prompt (`permission: 'self'`), so an option
       // that names a program to execute is a code-execution path Bash would have
       // had to ask for. Checked on argv, which is what git is handed below.
-      const argv = splitCommand(command)
       const execArg = findProgramExecutingArg(argv)
       if (execArg) {
         return {

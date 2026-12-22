@@ -191,6 +191,27 @@ describe('Git tool execution', () => {
     }
   })
 
+  it('allows dangerous-looking text in quoted arguments', async () => {
+    for (const cmd of [
+      'commit -m "docs: avoid reset --hard"',
+      'commit -m "fix branch -D handling"',
+      'log --grep="push --force"',
+      'commit -m "git config user.name attacker"',
+    ]) {
+      mockGitSpawn()
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success).toBe(true)
+    }
+  })
+
+  it('still blocks real dangerous invocations with quoted flags', async () => {
+    for (const cmd of ['push "--force" origin main', 'commit -m "safe" --amend']) {
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('Dangerous git command blocked')
+    }
+  })
+
   it('executes safe git commands', async () => {
     mockGitSpawn('On branch master\nnothing to commit')
     const result = await gitTool.execute({ command: 'status' }, ctx)

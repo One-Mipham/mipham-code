@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { sanitizeCommand } from '../../shared/sanitize.ts'
-import { DANGEROUS_GIT_PATTERNS } from './git.ts'
+import { DANGEROUS_GIT_PATTERNS, gitPatternSurface } from './git.ts'
 import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
@@ -247,16 +247,16 @@ function classifyBlocked(command: string): BlockVerdict | null {
 
   // Detect dangerous git operations invoked via Bash — anywhere in the command,
   // so `echo ok && git push --force` is still caught (not just `^git`).
-  // `gh` is deliberately NOT scanned: DANGEROUS_GIT_PATTERNS are all git
-  // subcommands (push/reset/clean/…), and scanning `gh` only produced false
-  // positives (e.g. `gh issue create --body "...git config user.name..."`).
+  // Match only actual git invocations, tokenized so quoted commit messages or
+  // grep patterns cannot trigger a rule for a different subcommand.
   for (const surface of surfaces) {
-    if (!/(?:^|[\s;&|])(?:sudo\s+)?git\s+/.test(surface)) continue
-    for (const { pattern, description } of DANGEROUS_GIT_PATTERNS) {
-      if (pattern.test(surface)) {
-        return {
-          reason: 'dangerous-git',
-          message: `Dangerous git command blocked: "${description}". Run manually if intended.`,
+    for (const gitSurface of gitInvocationPatternSurfaces(surface)) {
+      for (const { pattern, description } of DANGEROUS_GIT_PATTERNS) {
+        if (pattern.test(gitSurface)) {
+          return {
+            reason: 'dangerous-git',
+            message: `Dangerous git command blocked: "${description}". Run manually if intended.`,
+          }
         }
       }
     }
@@ -645,6 +645,50 @@ function skipWrapperOptions(tokens: string[], start: number, wrapper: string): n
 }
 const LEADING_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const CD_COMMANDS = new Set(['cd', 'pushd'])
+
+/**
+ * Pattern-surface text for each real `git` invocation in one simple command
+ * segment. A segment whose command word is not `git` (e.g. `echo hi git push
+ * --force`) is not an invocation and produces nothing.
+ */
+function gitInvocationPatternSurfaces(surface: string, depth = 0): string[] {
+  const out: string[] = []
+  for (const segment of splitUnquotedSegments(surface)) {
+    const tokens = shellWords(segment)
+    let i = 0
+    for (;;) {
+      while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
+      const word = tokens[i]
+      if (word === undefined) break
+      if (LEADING_SHELL_PUNCT.has(word)) {
+        i++
+        continue
+      }
+      if (LEADING_SHELL_KEYWORDS.has(word)) {
+        i++
+        while (i < tokens.length && /^-[A-Za-z]+$/.test(tokens[i]!)) i++
+        continue
+      }
+      if (WRAPPERS.has(word)) {
+        i = skipWrapperOptions(tokens, i + 1, word)
+        continue
+      }
+      break
+    }
+    const word = tokens[i]
+    if (word !== undefined && commandBase(word) === 'git') {
+      out.push(gitPatternSurface(tokens.slice(i)))
+    }
+  }
+  // Double-quoted command substitutions run too; single-quoted text is literal
+  // and substitutionBodies skips it.
+  if (depth < 3) {
+    for (const body of substitutionBodies(surface)) {
+      out.push(...gitInvocationPatternSurfaces(body, depth + 1))
+    }
+  }
+  return out
+}
 
 /**
  * Quote-aware word split of one simple command, with the quotes removed.

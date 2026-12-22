@@ -647,6 +647,51 @@ describe('bash git guardrail parity', () => {
 })
 
 // ============================================================
+// Dangerous-git patterns must match the git invocation's argv, not
+// dangerous-looking text quoted inside a commit message, grep pattern, or
+// another command's arguments.
+// ============================================================
+
+describe('bash git guardrail — dangerous text in arguments', () => {
+  const allowed = [
+    'git commit -m "docs: avoid reset --hard"',
+    'git commit -m "fix branch -D handling"',
+    'git commit -m "git config user.name attacker"',
+    'git log --grep="push --force"',
+    'git tag -m "clean -fd docs"',
+    'echo hi git push --force',
+  ]
+
+  for (const cmd of allowed) {
+    it(`allows quoted text: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+
+  const blocked = [
+    'git push "--force" origin main',
+    'git "commit" --amend',
+    'git commit -m "safe" --amend',
+    'git commit -m "safe" --no-verify',
+    'sudo git push --force origin main',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks real invocation: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toContain('Dangerous git command blocked')
+    })
+  }
+
+  it('blocks dangerous git inside a double-quoted command substitution', () => {
+    expect(isBlocked('echo "$(git push --force)"')).toContain('Dangerous git command blocked')
+  })
+
+  it('allows dangerous text inside a single-quoted literal', () => {
+    expect(isBlocked("echo '$(git push --force)'")).toBeNull()
+  })
+})
+
+// ============================================================
 // Wrapper commands (`timeout`, `watch`, `setsid`) run the next command.
 // Without skipping their own options (including timeout's positional
 // duration), the blocklist only saw the wrapper word itself.
