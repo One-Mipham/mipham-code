@@ -5,6 +5,7 @@ import {
   extractSessionFailureSignals,
   renderSessionFailureReport,
   collectSessionFailureSignals,
+  sessionFailureSignalsToInsights,
   MAX_SESSION_FAILURE_ROWS,
 } from '../../src/core/crsi-session-failures'
 import { interruptedCallNotice, type SessionEvent } from '../../src/core/session-log'
@@ -238,5 +239,33 @@ describe('collectSessionFailureSignals', () => {
     expect(result.report.signals[0]!.failureClass).toBe('timeout')
     expect(result.skippedFiles).toBe(2)
     expect(result.skippedLines).toBe(3)
+  })
+})
+
+describe('sessionFailureSignalsToInsights', () => {
+  it('映射为 autoApplicable insight 并保留 problemKey 与证据', () => {
+    const insights = sessionFailureSignalsToInsights([
+      {
+        failureClass: 'file-not-found',
+        toolName: 'Glob',
+        count: 13,
+        sessionCount: 1,
+        problemKey: 'session-failure:file-not-found:Glob',
+        title: '会话工具失败：Glob（file-not-found）',
+        suggestion: '确认文件/路径存在，或先 Glob/Read 定位',
+        evidence: ['13 次失败 / 1 个会话'],
+      },
+    ])
+    expect(insights).toEqual([
+      {
+        category: 'session-failure',
+        description: '会话工具失败：Glob（file-not-found）',
+        severity: 'warning',
+        suggestion: '确认文件/路径存在，或先 Glob/Read 定位',
+        evidence: ['13 次失败 / 1 个会话'],
+        autoApplicable: true,
+        problemKey: 'session-failure:file-not-found:Glob',
+      },
+    ])
   })
 })

@@ -91,6 +91,7 @@ import {
 import {
   collectSessionFailureSignals,
   renderSessionFailureReport,
+  sessionFailureSignalsToInsights,
 } from '../core/crsi-session-failures'
 import {
   findLessonsFile,
@@ -2791,7 +2792,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // 但收件箱不会 —— 否则「学习」仍然要求失败与 propose 发生在同一个进程里。
   // P2：收件箱这一路只吃**达到门槛**的信号；单次观测留在收件箱等下次复现。
   // 本次会话的洞察不走门槛 —— 那是用户显式执行 propose 时手上的现场证据。
-  const insights = [
+  let insights = [
     ...(ctx.engine.getAutoMemory?.()?.accumulatedInsights ?? []),
     ...pendingToInsights(readySignals(readSignals())),
   ]
@@ -2800,6 +2801,36 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     metaRules = ctx.engine.getMetaRuleEngine?.()?.analyze().metaRules ?? []
   } catch {
     metaRules = []
+  }
+
+  // 显式 opt-in：用真实会话失败信号（只读日志聚合）替代默认的会话洞察/收件箱来源。
+  // 不写收件箱、不自动执行；仍走同一道 producer → 沙箱 → 人类批准闸门。
+  if (args.includes('--session-failures')) {
+    const classIdx = args.indexOf('--class')
+    const classFilter = classIdx >= 0 ? (args[classIdx + 1] ?? '').trim() : ''
+    if (classIdx >= 0 && !classFilter) {
+      return { content: '❌ `--class` 需要类别名，例如 `--class tool-error`。' }
+    }
+    const toolIdx = args.indexOf('--tool')
+    const toolFilter = toolIdx >= 0 ? (args[toolIdx + 1] ?? '').trim() : ''
+    if (toolIdx >= 0 && !toolFilter) {
+      return { content: '❌ `--tool` 需要工具名，例如 `--tool Bash`。' }
+    }
+    const { report } = collectSessionFailureSignals()
+    const matched = report.signals.filter(
+      (s) =>
+        (!classFilter || s.failureClass === classFilter) &&
+        (!toolFilter || s.toolName === toolFilter),
+    )
+    if (matched.length === 0) {
+      const classes = [...new Set(report.signals.map((s) => s.failureClass))].sort()
+      return {
+        content:
+          `没有匹配的会话失败信号（类别 ${classFilter || '任意'} · 工具 ${toolFilter || '任意'}；` +
+          `可用类别: ${classes.length > 0 ? classes.join(', ') : '无'}）。`,
+      }
+    }
+    insights = sessionFailureSignalsToInsights(matched)
   }
 
   // 目标文件按仓库根解析（沙箱的 filePath 是仓库根相对）。
@@ -10521,7 +10552,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi modify':
     'Run a code self-modification through the sandbox (worktree → tests → approve); --from <decisionId|commit> 从归档版本分支',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] 显式使用真实会话失败信号），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval':
     'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',

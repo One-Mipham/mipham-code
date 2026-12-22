@@ -5671,6 +5671,106 @@ describe('/crsi stats 的真实会话失败信号段', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// /crsi propose --session-failures —— 显式 opt-in 使用真实会话失败信号
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi propose --session-failures', () => {
+  const SIGNALS: SessionFailureSignal[] = [
+    {
+      failureClass: 'safety-block',
+      toolName: 'Bash',
+      count: 28,
+      sessionCount: 13,
+      problemKey: 'session-failure:safety-block:Bash',
+      title: '会话工具失败：Bash（safety-block）',
+      suggestion: '确认命令意图；安全拦截通常需人工执行',
+      evidence: ['28 次失败 / 13 个会话'],
+    },
+    {
+      failureClass: 'file-not-found',
+      toolName: 'Glob',
+      count: 13,
+      sessionCount: 1,
+      problemKey: 'session-failure:file-not-found:Glob',
+      title: '会话工具失败：Glob（file-not-found）',
+      suggestion: '确认文件/路径存在，或先 Glob/Read 定位',
+      evidence: ['13 次失败 / 1 个会话'],
+    },
+  ]
+  const REPORT = {
+    report: {
+      sessions: 5,
+      affectedSessions: 3,
+      failures: 41,
+      unknownOutcomes: 0,
+      signals: SIGNALS,
+    },
+    skippedFiles: 0,
+    skippedLines: 0,
+  }
+  const PROPOSAL = {
+    description: '教训提议',
+    filePath: 'apps/cli/crsi-lessons.md',
+    newContent: 'x',
+    originalContent: '',
+  }
+
+  it('把会话失败信号送进 producer，而不是依赖收件箱/会话洞察', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce(REPORT)
+    h.produceCrsiProposal.mockReturnValueOnce(PROPOSAL)
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--session-failures'])
+    expect(result.content).toContain('✅ 已生成教训并跑过测试')
+    const passed = h.produceCrsiProposal.mock.calls.at(-1)![0] as Array<{
+      category: string
+      description: string
+      autoApplicable?: boolean
+      problemKey?: string
+    }>
+    expect(passed.map((i) => i.description)).toEqual([
+      '会话工具失败：Bash（safety-block）',
+      '会话工具失败：Glob（file-not-found）',
+    ])
+    expect(passed[0]).toMatchObject({
+      category: 'session-failure',
+      autoApplicable: true,
+      problemKey: 'session-failure:safety-block:Bash',
+    })
+  })
+
+  it('支持 --class 与 --tool 精确过滤', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce(REPORT)
+    h.produceCrsiProposal.mockReturnValueOnce(PROPOSAL)
+    await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--session-failures',
+      '--class',
+      'file-not-found',
+      '--tool',
+      'Glob',
+    ])
+    const passed = h.produceCrsiProposal.mock.calls.at(-1)![0] as Array<{
+      description: string
+    }>
+    expect(passed.map((i) => i.description)).toEqual(['会话工具失败：Glob（file-not-found）'])
+  })
+
+  it('无匹配时明确报错且不调用 producer', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce({
+      ...REPORT,
+      report: { ...REPORT.report, signals: [] },
+    })
+    h.produceCrsiProposal.mockClear()
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--session-failures',
+      '--class',
+      'timeout',
+    ])
+    expect(result.content).toContain('没有匹配的会话失败信号')
+    expect(result.content).toContain('可用类别: 无')
+    expect(h.produceCrsiProposal).not.toHaveBeenCalled()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // 失败机制地图（N1，EnvOpt TBM 类比）—— /crsi stats 只读段 + prose 先验
 // ═══════════════════════════════════════════════════════════════
 

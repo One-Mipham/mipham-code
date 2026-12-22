@@ -8,8 +8,10 @@
  * 边界（刻意保持只读）：
  *   - 不打印消息正文、工具输入或原始错误文本（隐私 + 避免污染报告）；聚合行只含
  *     工具名、类别、计数与会话数。
- *   - 不写入信号收件箱、不进任何闸门、不改判定或路由；permission / path-boundary /
- *     safety-block 可能是策略拦截而非模型缺陷，报告里明说。
+ *   - 默认不写入信号收件箱、不进任何自动闸门、不改判定或路由；permission /
+ *     path-boundary / safety-block 可能是策略拦截而非模型缺陷，报告里明说。
+ *   - 显式 `/crsi propose --session-failures` 才把过滤后的信号转成 insights 送进
+ *     既有 producer → 沙箱 → 人类批准流程（不自动执行）。
  *   - 退出时仍在途的 synthetic unknown 结果不算失败（与 session-insights 同口径）。
  */
 
@@ -19,6 +21,7 @@ import {
   type SessionInsightsInput,
   type LoadedSessionLogs,
 } from './session-insights'
+import type { CrsiInsight } from './auto-memory'
 
 export type SessionFailureClass =
   | 'permission'
@@ -307,4 +310,21 @@ export function collectSessionFailureSignals(loaded: LoadedSessionLogs = loadSes
     skippedFiles: loaded.skippedFiles,
     skippedLines: loaded.skippedLines,
   }
+}
+
+/**
+ * 真实会话失败信号 → `/crsi propose` 的 insight 形状（显式 opt-in 时使用）。
+ * category 固定为 `session-failure`：与任务电池/收件箱信号区分来源，且不会误触
+ * `--rule` 的 timeout/tool-params 受管理规则生成路径。
+ */
+export function sessionFailureSignalsToInsights(signals: SessionFailureSignal[]): CrsiInsight[] {
+  return signals.map((signal) => ({
+    category: 'session-failure',
+    description: signal.title,
+    severity: 'warning',
+    suggestion: signal.suggestion,
+    evidence: signal.evidence,
+    autoApplicable: true,
+    problemKey: signal.problemKey,
+  }))
 }
