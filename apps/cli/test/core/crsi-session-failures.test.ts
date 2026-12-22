@@ -6,6 +6,7 @@ import {
   renderSessionFailureReport,
   collectSessionFailureSignals,
   sessionFailureSignalsToInsights,
+  isNonActionableSessionFailureClass,
   MAX_SESSION_FAILURE_ROWS,
 } from '../../src/core/crsi-session-failures'
 import { interruptedCallNotice, type SessionEvent } from '../../src/core/session-log'
@@ -267,5 +268,24 @@ describe('sessionFailureSignalsToInsights', () => {
         problemKey: 'session-failure:file-not-found:Glob',
       },
     ])
+  })
+})
+
+describe('isNonActionableSessionFailureClass', () => {
+  it('策略/正常非零类默认不可行动，其余类别可进入提议', () => {
+    for (const cls of ['permission', 'path-boundary', 'safety-block', 'command-failed'] as const) {
+      expect(isNonActionableSessionFailureClass(cls), cls).toBe(true)
+    }
+    for (const cls of [
+      'file-not-found',
+      'tool-error',
+      'timeout',
+      'network',
+      'git',
+      'missing-tool',
+      'classifier-unreachable',
+    ] as const) {
+      expect(isNonActionableSessionFailureClass(cls), cls).toBe(false)
+    }
   })
 })

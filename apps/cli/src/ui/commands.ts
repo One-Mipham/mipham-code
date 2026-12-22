@@ -92,6 +92,7 @@ import {
   collectSessionFailureSignals,
   renderSessionFailureReport,
   sessionFailureSignalsToInsights,
+  isNonActionableSessionFailureClass,
 } from '../core/crsi-session-failures'
 import {
   findLessonsFile,
@@ -2817,17 +2818,42 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '❌ `--tool` 需要工具名，例如 `--tool Bash`。' }
     }
     const { report } = collectSessionFailureSignals()
-    const matched = report.signals.filter(
-      (s) =>
-        (!classFilter || s.failureClass === classFilter) &&
-        (!toolFilter || s.toolName === toolFilter),
-    )
+    const toolMatched = report.signals.filter((s) => !toolFilter || s.toolName === toolFilter)
+    const matched = classFilter
+      ? toolMatched.filter((s) => s.failureClass === classFilter)
+      : toolMatched.filter((s) => !isNonActionableSessionFailureClass(s.failureClass))
+    const skippedNonActionable = classFilter
+      ? []
+      : toolMatched.filter((s) => isNonActionableSessionFailureClass(s.failureClass))
+    const skippedClasses = [...new Set(skippedNonActionable.map((s) => s.failureClass))].sort()
+    const skippedDetail =
+      skippedNonActionable.length > 0
+        ? `${skippedNonActionable.length} 条策略/预期类信号（${skippedClasses.join(', ')}；显式 --class 可包含）`
+        : ''
+    if (args.includes('--list')) {
+      const lines = [
+        `会话失败信号候选（类别 ${classFilter || '任意（默认跳过策略/预期类）'} · 工具 ${toolFilter || '任意'}）：${matched.length} 条`,
+      ]
+      if (matched.length === 0) lines.push('（无匹配信号）')
+      for (const s of matched) {
+        lines.push(
+          `- [${s.failureClass}] ${s.toolName}: ${s.count} 次 / ${s.sessionCount} 会话 · ${s.problemKey} — ${s.suggestion}`,
+        )
+      }
+      if (skippedNonActionable.length > 0) {
+        lines.push(`已跳过 ${skippedDetail}`)
+      }
+      lines.push('仅列出候选，未生成任何修改（去掉 --list 才会进入 producer → 沙箱 → 人类批准）。')
+      return { content: lines.join('\n') }
+    }
     if (matched.length === 0) {
       const classes = [...new Set(report.signals.map((s) => s.failureClass))].sort()
       return {
         content:
           `没有匹配的会话失败信号（类别 ${classFilter || '任意'} · 工具 ${toolFilter || '任意'}；` +
-          `可用类别: ${classes.length > 0 ? classes.join(', ') : '无'}）。`,
+          `可用类别: ${classes.length > 0 ? classes.join(', ') : '无'}）` +
+          (skippedDetail ? `；已跳过 ${skippedDetail}` : '') +
+          '。',
       }
     }
     insights = sessionFailureSignalsToInsights(matched)
@@ -10552,7 +10578,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi modify':
     'Run a code self-modification through the sandbox (worktree → tests → approve); --from <decisionId|commit> 从归档版本分支',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] 显式使用真实会话失败信号），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] [--list] 显式使用真实会话失败信号（默认跳过策略/预期类，--list 仅列候选）），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval':
     'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',

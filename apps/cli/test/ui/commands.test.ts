@@ -5696,6 +5696,16 @@ describe('/crsi propose --session-failures', () => {
       suggestion: '确认文件/路径存在，或先 Glob/Read 定位',
       evidence: ['13 次失败 / 1 个会话'],
     },
+    {
+      failureClass: 'tool-error',
+      toolName: 'Edit',
+      count: 5,
+      sessionCount: 3,
+      problemKey: 'session-failure:tool-error:Edit',
+      title: '会话工具失败：Edit（tool-error）',
+      suggestion: '人工检查该工具失败模式',
+      evidence: ['5 次失败 / 3 个会话'],
+    },
   ]
   const REPORT = {
     report: {
@@ -5727,14 +5737,42 @@ describe('/crsi propose --session-failures', () => {
       problemKey?: string
     }>
     expect(passed.map((i) => i.description)).toEqual([
-      '会话工具失败：Bash（safety-block）',
       '会话工具失败：Glob（file-not-found）',
+      '会话工具失败：Edit（tool-error）',
     ])
     expect(passed[0]).toMatchObject({
       category: 'session-failure',
       autoApplicable: true,
-      problemKey: 'session-failure:safety-block:Bash',
+      problemKey: 'session-failure:file-not-found:Glob',
     })
+  })
+
+  it('默认跳过策略/预期类；显式 --class 才包含', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce(REPORT)
+    h.produceCrsiProposal.mockReturnValueOnce(PROPOSAL)
+    await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--session-failures',
+      '--class',
+      'safety-block',
+    ])
+    const passed = h.produceCrsiProposal.mock.calls.at(-1)![0] as Array<{
+      description: string
+    }>
+    expect(passed.map((i) => i.description)).toEqual(['会话工具失败：Bash（safety-block）'])
+  })
+
+  it('--list 只列出候选与跳过说明，不调用 producer', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce(REPORT)
+    h.produceCrsiProposal.mockClear()
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--session-failures',
+      '--list',
+    ])
+    expect(result.content).toContain('会话失败信号候选')
+    expect(result.content).toContain('[file-not-found] Glob: 13 次 / 1 会话')
+    expect(result.content).toContain('已跳过 1 条策略/预期类信号')
+    expect(result.content).toContain('未生成任何修改')
+    expect(h.produceCrsiProposal).not.toHaveBeenCalled()
   })
 
   it('支持 --class 与 --tool 精确过滤', async () => {

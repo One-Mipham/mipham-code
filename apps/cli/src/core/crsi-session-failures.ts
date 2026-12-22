@@ -57,6 +57,21 @@ export interface SessionFailureReport {
   signals: SessionFailureSignal[]
 }
 
+/**
+ * 默认不进入 `/crsi propose --session-failures` 的类别：多为策略拦截或正常非零退出，
+ * 不是可直接固化成教训的 harness/模型缺陷。显式 `--class` 仍可选择它们。
+ */
+const NON_ACTIONABLE_FAILURE_CLASSES: ReadonlySet<SessionFailureClass> = new Set([
+  'permission',
+  'path-boundary',
+  'safety-block',
+  'command-failed',
+])
+
+export function isNonActionableSessionFailureClass(failureClass: SessionFailureClass): boolean {
+  return NON_ACTIONABLE_FAILURE_CLASSES.has(failureClass)
+}
+
 const SUGGESTIONS: Record<SessionFailureClass, string> = {
   permission: '检查权限模式/审批策略；常用只读工具可配置 allow 规则',
   'classifier-unreachable': '检查 auto 模式分类器端点与模型配置',
