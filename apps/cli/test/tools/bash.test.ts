@@ -445,6 +445,41 @@ describe('rm recursive flag spellings', () => {
   }
 })
 
+describe('rm option terminator', () => {
+  const blocked = [
+    'rm -rf -- /',
+    'rm -rf -- /etc',
+    'rm -r -- /Volumes',
+    'rm --recursive -- /',
+    'rm -rf -v -- /',
+    'rm -rf -- /*',
+    "rm -rf -- '/'",
+    'rm -rf -- $HOME',
+    'rm -rf -- .',
+    'rm -rf -- -- /',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  const allowed = [
+    'rm -rf -- node_modules',
+    'rm -rf -- ./build',
+    'rm -rf -- *.log',
+    'rm -- -rf',
+    'rm -f -- file.txt',
+  ]
+
+  for (const cmd of allowed) {
+    it(`allows ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
 // The separator class above fixed the boundary *after* the operand. The operand
 // itself was still matched literally, so `rm -rf /` was refused while `rm -rf '/'`
 // was not — the quote sat exactly where the pattern expected the path to start.

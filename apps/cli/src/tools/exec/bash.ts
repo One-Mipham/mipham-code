@@ -36,7 +36,7 @@ import { withValidation } from '../validation'
 // and passed. Every guard below needs the same fragment, so it is written once.
 const RM_OTHER_FLAGS = String.raw`(?:-[A-Za-z]+|--[a-z][a-z-]*)`
 const RM_RECURSIVE = String.raw`(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)`
-const RM_LEAD = String.raw`\brm\s+(?:${RM_OTHER_FLAGS}\s+)*${RM_RECURSIVE}(?:\s+${RM_OTHER_FLAGS})*\s+`
+const RM_LEAD = String.raw`\brm\s+(?:${RM_OTHER_FLAGS}\s+)*${RM_RECURSIVE}(?:\s+${RM_OTHER_FLAGS})*(?:\s+--)*\s+`
 
 /** `rm` with the recursive flag in any spelling, followed by `target`. */
 function rmRecursiveOn(target: string, flags = ''): RegExp {
