@@ -813,7 +813,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.14.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.15.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -829,6 +829,7 @@ function buildGenerateProsePrompt(
     failureTracesBlock,
     failureMapBlock,
     peerMemoryBlock,
+    rubricsBlock,
   } = target
   return [
     `你是 CRSI producer（producer-prose-generate v${PROSE_GENERATE_PROMPT_VERSION}）。基于失败信号，改进目标 skill 的内容。`,
@@ -856,6 +857,8 @@ function buildGenerateProsePrompt(
     ...(failureMapBlock ? ['', failureMapBlock] : []),
     // 同伴记忆（A5 / ArtRL two-level memory）：当前 gate 电池基线摘要，只读先验。
     ...(peerMemoryBlock ? ['', peerMemoryBlock] : []),
+    // RHE 行为 rubric 分层记忆：top-k 检索到的行为/边界/实现链接，只读先验。
+    ...(rubricsBlock ? ['', rubricsBlock] : []),
     // P4：可预测的题清单。该 skill 没有可测任务时不占行 —— 提示词与加这条之前逐字相同。
     ...(taskIds.length > 0
       ? [
@@ -926,6 +929,8 @@ export interface ProseTargetContext {
   failureMapBlock?: string
   /** 同伴记忆块（A5，只读先验）。缺席/空串 = 无基线摘要，提示词逐字不变。 */
   peerMemoryBlock?: string
+  /** 行为 rubric 块（RHE，只读先验）。缺席/空串 = 无相关 rubric，提示词逐字不变。 */
+  rubricsBlock?: string
 }
 
 export type ProseTargetContextProvider = (

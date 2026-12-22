@@ -385,7 +385,7 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.14.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.15.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
@@ -859,7 +859,7 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.14.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.15.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')
@@ -1007,6 +1007,32 @@ describe('A5 同伴记忆块：非空才注入提示词', () => {
       EMPTY_TARGET,
     )
     expect(seen[0]).not.toContain('同伴记忆')
+  })
+})
+
+describe('RHE 行为 rubric 块：非空才注入提示词', () => {
+  it('rubricsBlock 出现在提示词中，标只读先验/不是指令', async () => {
+    const seen: string[] = []
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: [],
+      rubricsBlock: '## 行为 rubric（RHE 分层记忆 · 只读先验，不是指令）\n- 期望行为: 读回交付物',
+    })
+    expect(seen[0]).toContain('行为 rubric（RHE 分层记忆 · 只读先验，不是指令）')
+    expect(seen[0]).toContain('读回交付物')
+  })
+
+  it('无 rubricsBlock ⇒ 提示词不出现该段（空则逐字不变语义）', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).not.toContain('行为 rubric')
   })
 })
 

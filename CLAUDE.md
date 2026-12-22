@@ -110,8 +110,13 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **性能 × 新颖度**（GEA 2602.04837，只读）— `crsi-archive.ts` 的 `computeArchiveNovelty`：同 skill 记录按逐题 `taskEvidence` post 通过率向量取余弦距离的 k=4 近邻平均新颖度与 `post均分 × √新颖度` 合并权重，只比较共享题 id；`/crsi stats` 的 Archive 段新增只读块；无逐题读数 / 无共享题 / 零向量记未测得，不补 0，不改路由
 - **真实会话失败信号（只读）** — `core/crsi-session-failures.ts`：从 `~/.mipham/sessions/*.jsonl`（经 `session-insights.loadSessionLogs` 文件/字节预算）提取真实工具失败，按固定优先级分类 `permission` / `classifier-unreachable` / `path-boundary` / `timeout` / `safety-block` / `file-not-found` / `command-failed` / `network` / `git` / `missing-tool` / `tool-error`（`classifySessionFailure`，覆盖真实日志里的 `requires user approval`、`permission: ask`、`blocked in auto mode by the permission classifier`、`rejected by security policy`、`ENOENT`、`Exit code N`、TLS/HTTP、`Constitutional principle ... blocked`、`Search scope is the home directory` 等模式）；配对 `tool/call`·`tool/result` 与消息内嵌 `tool_use`/`tool_result`，排除退出时在途的 unknown 结果；跨会话聚合为信号（计数、会话数、`problemKey`、建议），`/crsi stats` 新增「真实会话失败信号（只读 · 来自 session logs）」段，只含工具名/类别/计数/跳过行数，不回显原始错误文本；默认只读、不写入信号收件箱、不进任何自动闸门（`permission` / `path-boundary` / `safety-block` / `command-failed` 可能是策略拦截或正常非零退出而非 harness 缺陷）；显式 `/crsi propose --session-failures [--class <类别>] [--tool <工具>] [--list]`（标志顺序无关，可与 `--prose` 等模式组合）才把过滤后的信号转成 `session-failure` insights 送入既有 producer → 沙箱 → 人类批准流程（仍不自动执行；未指定 `--class` 时默认跳过 `permission`/`path-boundary`/`safety-block`/`command-failed` 策略与预期类，`--list` 只列候选不生成修改）
 - **激活行为闸** — `core/crsi-activation.ts`：每条受管理规则必须有一份真实工具参数样本能在 `match` 上命中；缺样本（新增规则忘配）、样本不命中（规则事实休眠）、样本指向不存在的规则（改名孤儿）都由 `test/integrity/crsi-activation.test.ts` 判红。只回答「会不会被选中」，不改规则行为
+- **评估分辨率诊断**（Resolution Hypothesis 2611.23068，只读）— `core/crsi-resolution.ts`：σ²（两臂组内合并方差）、τ²（跨记录后臂均值方差 − σ²/k 近似）、α=.05/80% power 的 MDE、selector 误接收/误拒绝（成对准确率未测得）、新鲜确认/试用期环内 vs 重评差值；`/crsi stats` 只读段；不足一律 null，不进任何闸门
+- **行为 rubric 分层记忆**（RHE 2612.33053）— `core/crsi-rubrics.ts`：desiredBehavior/applicableContext/boundaryConstraints/evidenceRefs + realizations（guidance/structural/combined，未选/失败保留）；`rubrics.jsonl` 与方向台账派生合并，按 skill/文件/失败信号确定性 top-3 检索，经 `rubricsBlock` 注入 prose 生成提示词 v1.15.0（空则逐字不变）；不进闸门
+- **RSI-Compass 三层投影**（2612.18769，只读）— `core/crsi-rsi-compass.ts`：Tier 0 P(R0)、Tier 1 ΔSI 与 headroom-normalized、Tier 2 ΔRSI 四臂 DiD/单调进展显式未测得；`/crsi stats` 只读段；不改判定
+- **P1 只读/协议层** — `core/crsi-commitment.ts`（方向台账失败后继续 commit vs 结束换方向 adapt 分类）、`core/crsi-process-metrics.ts`（决策/移动率/净行/条款/级联/方向的低方差确定性过程指标）、`core/crsi-tier2-protocol.ts`（Base→Near 配对投影 + Tier 2 DiD 四臂骨架，缺项未测得；任务 schema 增可选 `transferSet`/`pairedTaskId`）、`core/crsi-dual-candidates.ts`（guidance/structural/combined 计划、同文件互补整合、冲突/冗余保留独立候选、仅严格改善才替换父本；rubric 实现族由同一分类器判定）；前三者接 `/crsi stats` 只读段，均不进闸门
+- **P2 协议完整性 / 电池准入 / 策略审计**（只读）— `core/crsi-protocol-integrity.ts`（四态 pass/warn/fail/unmeasured 分类：留出隔离、sealed 不进裁定、Tier 2 控制、失败语义、handoff 记账、决定可追溯）、`core/crsi-battery-admission.ts`（RSI-Compass 四道准入闸：非饱和/信噪比/跨层隔离/失败语义，任一非 pass 即 fail-closed 不准入）、`core/crsi-policy-audit.ts`（保护域、留出回灌、凭据形状扫描不回显、evalQueries 记账）；三者接 `/crsi stats` 只读段，不进闸门
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,336 测试（8,331 passed + 5 skipped，586 文件）
+  测试：8,448 测试（8,443 passed + 5 skipped，596 文件）
 
 ---
 
@@ -149,7 +154,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 586 个测试文件，8336 个测试
+│   │   ├── test/               # 596 个测试文件，8448 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -175,7 +180,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8336 个测试）
+pnpm test         # vitest run（8448 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -387,10 +392,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 220     | 3858     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 46      | 1012     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 230     | 3933     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 46      | 1043     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 69      | 867      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 69      | 873      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 194      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 17      | 156      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 253      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
@@ -410,7 +415,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 191      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **586** | **8336** | 0 失败（8,331 passed + 5 skipped，586 文件）                                                                                                                                                                                         |
+| **合计**        | **596** | **8448** | 0 失败（8,443 passed + 5 skipped，596 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

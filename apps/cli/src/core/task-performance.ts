@@ -50,6 +50,13 @@ export interface GenerateTask {
   solutionPath?: string
   /** 分池，缺省 `'gate'`。 */
   split?: TaskPool
+  /**
+   * RSI-Compass Base→Near 配对任务标记（可选）：`base` 参与自改进评估，
+   * `near` 作近迁移读数；缺席 = 未纳入配对协议。只读协议用，不进裁定。
+   */
+  transferSet?: 'base' | 'near'
+  /** 配对任务 id（base 指向 near，或反向）；缺席 = 未配对。 */
+  pairedTaskId?: string
 }
 
 /**
@@ -71,6 +78,10 @@ export interface SelectTask {
   correct: string
   skill?: string
   split?: TaskPool
+  /** 同 GenerateTask：Base→Near 配对协议标记；缺席 = 未纳入。 */
+  transferSet?: 'base' | 'near'
+  /** 同 GenerateTask：配对任务 id；缺席 = 未配对。 */
+  pairedTaskId?: string
 }
 
 export type PerformanceTask = GenerateTask | SelectTask

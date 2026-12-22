@@ -1,0 +1,266 @@
+/**
+ * RSI-Compass Base→Near 配对与受控 Tier 2 DiD 协议骨架（只读 · 未判定）——
+ * 永不进任何 verdict / 闸门 / 试用期。
+ *
+ * Base→Near（Tier 1 转移读面）：Base 上 Δself 与 Near 上 Δnear 分开报，另给
+ * `Δnear / Δself` 保留率（分母 ≤0 或缺失 ⇒ null）。
+ * Tier 2（ΔRSI = Δ1 − Δ0 = (R2(1)−R1) − (R2(0)−R0)）：只有四臂分数齐全、
+ * 预算匹配、留出集 T_eval 确认时才计算；缺项一律未测得（null，不是 0）。
+ */
+import type { PerformanceTask } from './task-performance'
+
+export const TIER2_SCORE_MAX = 100
+
+export interface TransferArmScores {
+  baselineScores: number[]
+  postScores: number[]
+}
+
+export interface TransferArmProjection {
+  baseline: number | null
+  post: number | null
+  delta: number | null
+  normalized: number | null
+}
+
+export interface BaseNearTransferProjection {
+  measured: boolean
+  base: TransferArmProjection
+  near: TransferArmProjection
+  transferRetention: number | null
+  reason?: string
+}
+
+export interface Tier2DiDInput {
+  r0: number | null
+  r1: number | null
+  r2Control: number | null
+  r2Treatment: number | null
+  matchedBudget: boolean
+  heldOutEval: boolean
+  scoreMax?: number
+}
+
+export interface Tier2DiDResult {
+  measured: boolean
+  protocolValid: boolean
+  protocolProblems: string[]
+  r0: number | null
+  r1: number | null
+  r2Control: number | null
+  r2Treatment: number | null
+  delta1: number | null
+  delta0: number | null
+  deltaRsi: number | null
+  delta1Normalized: number | null
+  delta0Normalized: number | null
+  deltaRsiNormalized: number | null
+  monotonic: boolean | null
+  reason?: string
+}
+
+function armMean(scores: number[]): number | null {
+  if (scores.length === 0 || !scores.every((s) => Number.isFinite(s))) return null
+  return scores.reduce((a, b) => a + b, 0) / scores.length
+}
+
+function normalizeGain(pre: number, post: number, max: number): number | null {
+  const headroom = max - pre
+  if (headroom <= 0) return null
+  return (post - pre) / headroom
+}
+
+function projectArm(
+  arm: TransferArmScores,
+  max: number,
+): {
+  baseline: number | null
+  post: number | null
+  delta: number | null
+  normalized: number | null
+} {
+  const baseline = armMean(arm.baselineScores)
+  const post = armMean(arm.postScores)
+  if (baseline === null || post === null) {
+    return { baseline: null, post: null, delta: null, normalized: null }
+  }
+  return {
+    baseline,
+    post,
+    delta: post - baseline,
+    normalized: normalizeGain(baseline, post, max),
+  }
+}
+
+export function computeBaseNearTransfer(
+  input: { base: TransferArmScores; near: TransferArmScores },
+  opts?: { scoreMax?: number },
+): BaseNearTransferProjection {
+  const max = opts?.scoreMax ?? TIER2_SCORE_MAX
+  const base = projectArm(input.base, max)
+  const near = projectArm(input.near, max)
+  const measured = base.delta !== null && near.delta !== null
+  if (!measured) {
+    return {
+      measured: false,
+      base: { baseline: null, post: null, delta: null, normalized: null },
+      near: { baseline: null, post: null, delta: null, normalized: null },
+      transferRetention: null,
+      reason: 'Base / Near 任一侧缺少有效两臂读数（Δself / Δnear 未测得）',
+    }
+  }
+  const transferRetention = base.delta! > 0 && near.delta !== null ? near.delta / base.delta! : null
+  return { measured: true, base, near, transferRetention }
+}
+
+function finiteOrNull(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v)
+}
+
+export function computeTier2DiD(input: Tier2DiDInput): Tier2DiDResult {
+  const max = input.scoreMax ?? TIER2_SCORE_MAX
+  const problems: string[] = []
+  if (!input.matchedBudget) problems.push('匹配预算未满足（matchedBudget=false）')
+  if (!input.heldOutEval) problems.push('独立留出评估集 T_eval 未确认（heldOutEval=false）')
+  for (const [name, value] of [
+    ['r0', input.r0],
+    ['r1', input.r1],
+    ['r2Control', input.r2Control],
+    ['r2Treatment', input.r2Treatment],
+  ] as const) {
+    if (!finiteOrNull(value)) problems.push(`缺少四臂分数 ${name}`)
+  }
+
+  const baseResult: Tier2DiDResult = {
+    measured: false,
+    protocolValid: problems.length === 0,
+    protocolProblems: problems,
+    r0: null,
+    r1: null,
+    r2Control: null,
+    r2Treatment: null,
+    delta1: null,
+    delta0: null,
+    deltaRsi: null,
+    delta1Normalized: null,
+    delta0Normalized: null,
+    deltaRsiNormalized: null,
+    monotonic: null,
+  }
+  if (problems.length > 0) {
+    return {
+      ...baseResult,
+      reason: 'Tier 2 DiD 协议不完整，ΔRSI 未测得（不是 0）',
+    }
+  }
+
+  const r0 = input.r0 as number
+  const r1 = input.r1 as number
+  const r2Control = input.r2Control as number
+  const r2Treatment = input.r2Treatment as number
+  const delta1 = r2Treatment - r1
+  const delta0 = r2Control - r0
+  const delta1Normalized = normalizeGain(r1, r2Treatment, max)
+  const delta0Normalized = normalizeGain(r0, r2Control, max)
+  return {
+    ...baseResult,
+    measured: true,
+    r0,
+    r1,
+    r2Control,
+    r2Treatment,
+    delta1,
+    delta0,
+    deltaRsi: delta1 - delta0,
+    delta1Normalized,
+    delta0Normalized,
+    deltaRsiNormalized:
+      delta1Normalized !== null && delta0Normalized !== null
+        ? delta1Normalized - delta0Normalized
+        : null,
+    monotonic: r2Treatment > r1 && r1 > r0,
+  }
+}
+
+export interface BaseNearPair<T extends PerformanceTask = PerformanceTask> {
+  baseId: string
+  nearId: string
+  skill?: string
+  base: T
+  near: T
+}
+
+export interface BaseNearPairing<T extends PerformanceTask = PerformanceTask> {
+  pairs: Array<BaseNearPair<T>>
+  unpaired: T[]
+}
+
+/**
+ * 从任务电池标注里收集 Base→Near 配对。只考虑带 `transferSet` 的任务；
+ * 未配对 = tagged 但找不到合法配对（未标注任务不参与，也不混进未配对）。
+ */
+export function collectBaseNearPairs<T extends PerformanceTask>(tasks: T[]): BaseNearPairing<T> {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const pairs: BaseNearPair<T>[] = []
+  const pairedBaseIds = new Set<string>()
+  const pairedNearIds = new Set<string>()
+
+  for (const t of tasks) {
+    if (t.transferSet !== 'base' || !t.pairedTaskId) continue
+    const near = byId.get(t.pairedTaskId)
+    if (!near || near.transferSet !== 'near') continue
+    if (pairedBaseIds.has(t.id) || pairedNearIds.has(near.id)) continue
+    pairedBaseIds.add(t.id)
+    pairedNearIds.add(near.id)
+    const skill = t.skill ?? near.skill
+    pairs.push({
+      baseId: t.id,
+      nearId: near.id,
+      ...(skill !== undefined ? { skill } : {}),
+      base: t,
+      near,
+    })
+  }
+
+  const unpaired = tasks.filter((t) => {
+    if (t.transferSet === 'base') return !pairedBaseIds.has(t.id)
+    if (t.transferSet === 'near') return !pairedNearIds.has(t.id)
+    return false
+  })
+  return { pairs, unpaired }
+}
+
+function fmt(value: number | null, digits = 2): string {
+  return value === null ? '未测得' : value.toFixed(digits)
+}
+
+function signed(value: number | null, digits = 2): string {
+  if (value === null) return '未测得'
+  return value > 0 ? `+${value.toFixed(digits)}` : value.toFixed(digits)
+}
+
+export function renderTier2ProtocolReport(result?: Tier2DiDResult): string {
+  const lines = ['### Tier 2 DiD / Base→Near 协议骨架（只读 · 未判定 · 不进任何闸门）']
+  lines.push(
+    '- Base→Near 配对: 未测得（任务电池未标注 transferSet / pairedTaskId 时无配对读数；未测得 ≠ 0）',
+  )
+  if (!result) {
+    lines.push(
+      '- Tier 2 DiD 四臂读数: 未测得 —— 需要匹配预算的两分支协议 + 独立留出集 T_eval + 四臂快照 (R0, R1, R2(0), R2(1))',
+    )
+  } else if (result.measured) {
+    lines.push(
+      `- Tier 2 DiD: r0=${fmt(result.r0)} · r1=${fmt(result.r1)} · r2Control=${fmt(result.r2Control)} · r2Treatment=${fmt(result.r2Treatment)} · ` +
+        `Δ1=${signed(result.delta1)} · Δ0=${signed(result.delta0)} · ΔRSI=${signed(result.deltaRsi)} · ` +
+        `normalized ΔRSI=${signed(result.deltaRsiNormalized, 3)} · monotonic=${String(result.monotonic)}`,
+    )
+  } else {
+    lines.push(
+      `- Tier 2 DiD: 未测得 —— ${result.reason ?? '协议不完整'}；问题：${result.protocolProblems.join('；')}`,
+    )
+  }
+  lines.push(
+    '纪律：只读协议骨架；computeTier2DiD 只在四臂与协议标志齐全时计算；未测得 ≠ 0，不进任何闸门。',
+  )
+  return lines.join('\n')
+}

@@ -155,6 +155,27 @@ import {
   renderExposureReport,
 } from '../core/crsi-exposure'
 import { renderAuditReport } from '../core/crsi-audit'
+import { computeResolutionReport, renderResolutionReport } from '../core/crsi-resolution'
+import { computeRsiCompassProjection, renderRsiCompassReport } from '../core/crsi-rsi-compass'
+import {
+  classifyCommitmentAdaptivity,
+  renderCommitmentAdaptivityReport,
+} from '../core/crsi-commitment'
+import {
+  computeLowVarianceProcessMetrics,
+  renderProcessMetricsReport,
+} from '../core/crsi-process-metrics'
+import { renderTier2ProtocolReport } from '../core/crsi-tier2-protocol'
+import {
+  evaluateProtocolIntegrity,
+  renderProtocolIntegrityReport,
+} from '../core/crsi-protocol-integrity'
+import {
+  evaluateBatteryAdmission,
+  renderBatteryAdmissionReport,
+} from '../core/crsi-battery-admission'
+import { evaluatePolicyAudit, renderPolicyAuditReport } from '../core/crsi-policy-audit'
+import { buildRubricBlockForProposal, readRubrics } from '../core/crsi-rubrics'
 import {
   buildNegativeRegistry,
   detectAdaptiveStops,
@@ -254,6 +275,7 @@ import {
   formatTaxPerImproved,
   appendImprovement,
   readImprovements,
+  readFreshConfirmations,
   improvementRate,
   predictionHitRate,
   taskPredictionCalibration,
@@ -1587,6 +1609,61 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 提案漏斗 + 失败模式（RSI-Exam，只读）：阶段 / 闸门分类 / 端到端成本 ──
   lines.push(`\n${renderProposalFunnelReport(funnelSummary)}`)
+
+  // ── 评估分辨率诊断（Resolution Hypothesis，只读）：σ²/τ²、MDE、selector、环内 vs 重评 ──
+  lines.push(
+    `\n${renderResolutionReport(
+      computeResolutionReport({
+        records,
+        decisions,
+        freshConfirmations: readFreshConfirmations(),
+        probations: readProbations(),
+      }),
+    )}`,
+  )
+
+  // ── RSI-Compass 三层投影（只读）：Tier 0/1 台账投影，Tier 2 显式未测得 ──
+  lines.push(`\n${renderRsiCompassReport(computeRsiCompassProjection(records))}`)
+
+  // ── 承诺–适应分类 / 低方差过程指标 / Tier 2 协议骨架（只读） ──
+  lines.push(
+    `\n${renderCommitmentAdaptivityReport(classifyCommitmentAdaptivity(readDirections()))}`,
+  )
+  lines.push(
+    `\n${renderProcessMetricsReport(
+      computeLowVarianceProcessMetrics({
+        records,
+        decisions,
+        directions: readDirections(),
+        cascadeSkips: readCascadeSkips(),
+      }),
+    )}`,
+  )
+  lines.push(`\n${renderTier2ProtocolReport()}`)
+
+  // ── P2 只读段：协议完整性状态 / 电池准入闸 / 只读策略审计 ──
+  const p2Exposures = readExposures()
+  const p2Handoffs = readHandoffs()
+  const allTasks = loadPerformanceTasks({ pool: 'all' })
+  lines.push(
+    `\n${renderProtocolIntegrityReport(
+      evaluateProtocolIntegrity({
+        decisions,
+        records,
+        exposures: p2Exposures,
+        handoffs: p2Handoffs,
+        sealedTaskIds: loadPerformanceTasks({ pool: 'sealed' }).map((t) => t.id),
+      }),
+    )}`,
+  )
+  lines.push(
+    `\n${renderBatteryAdmissionReport(evaluateBatteryAdmission({ tasks: allTasks, records }))}`,
+  )
+  lines.push(
+    `\n${renderPolicyAuditReport(
+      evaluatePolicyAudit({ decisions, records, exposures: p2Exposures }),
+    )}`,
+  )
 
   // ── sealed/ood 暴露与查询记账（RSI-Exam S1-3，只读）：留出集被揭示了几次 ──
   lines.push(`\n${renderExposureReport(readExposures(), decisions)}`)
@@ -3119,8 +3196,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       // （skill + model）都齐；提前渲染就只能比模型一个轴。
       (filePath, originalContent) => {
         const skill = resolveSkillName(filePath, originalContent)
+        const directions = readDirections()
         const directionForBlock =
-          continuedDirection ?? findOpenDirection(readDirections(), targetKey, filePath)
+          continuedDirection ?? findOpenDirection(directions, targetKey, filePath)
         const improvements = readImprovements()
         const currentDecisions = readDecisions()
         // ArtRL：最近一次该 skill 测量保留的失败轨迹（有界摘录，不可信证据）。
@@ -3153,6 +3231,16 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
               ),
             )
           : ''
+        const rubricsBlock = buildRubricBlockForProposal({
+          directions,
+          records: improvements,
+          decisions: currentDecisions,
+          stored: readRubrics(),
+          ...(skill ? { skillName: skill } : {}),
+          filePath,
+          signalTitle: signal.title,
+          signalSuggestion: signal.suggestion,
+        })
         return {
           simBlock: renderSimBlock(
             improvements,
@@ -3182,6 +3270,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           ...(failureMapBlock ? { failureMapBlock } : {}),
           // A5：同伴记忆块；无逐题读数时不占提示词行。
           ...(peerMemoryBlock ? { peerMemoryBlock } : {}),
+          // RHE：行为 rubric 块；无相关 rubric 时不占提示词行。
+          ...(rubricsBlock ? { rubricsBlock } : {}),
         }
       },
     )

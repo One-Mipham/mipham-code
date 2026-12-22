@@ -498,7 +498,7 @@ export function resolveWorktreeEscape(
   command: string,
 ): string | null {
   for (const segment of splitShellSegments(command)) {
-    for (const target of changeDirectoryTargets(expandEnvSplitString(shellWords(segment)))) {
+    for (const target of changeDirectoryTargets(expandWrapperPayloads(shellWords(segment)))) {
       // `resolve` does not expand `~` or `$HOME`: `cd ~` would otherwise be
       // resolved as a directory literally named `~` under the worktree, i.e.
       // "inside", while the shell lands in the home directory.
@@ -547,6 +547,12 @@ const WRAPPERS = new Set([
   'timeout',
   'watch',
   'setsid',
+  'runuser',
+  'strace',
+  'ltrace',
+  'taskset',
+  'chrt',
+  'flock',
 ])
 
 /** `timeout`'s positional duration: `5` / `0.5` / `30s` / `2m` / `1h` / `1d`. */
@@ -591,6 +597,28 @@ const WRAPPER_OPTIONS_WITH_ARG: Record<string, ReadonlySet<string>> = {
   stdbuf: new Set(['-i', '-o', '-e', '--input', '--output', '--error']),
   timeout: new Set(['-k', '--kill-after', '-s', '--signal']),
   watch: new Set(['-n', '--interval', '--equexit']),
+  runuser: new Set(['-u', '--user', '-g', '--group', '-G', '--supp-group', '-s', '--shell']),
+  strace: new Set([
+    '-e',
+    '--trace',
+    '-o',
+    '--output',
+    '-p',
+    '--attach',
+    '-s',
+    '--string-limit',
+    '-u',
+    '--user',
+    '-a',
+    '--columns',
+    '-b',
+    '--buffer-size',
+    '-E',
+    '--env',
+  ]),
+  ltrace: new Set(['-e', '-o', '-p', '-s', '-u', '-l', '-x']),
+  taskset: new Set(['-c', '--cpu-list', '-p', '--pid']),
+  flock: new Set(['-w', '--timeout', '-E', '--conflict-exit-code']),
   xargs: new Set([
     '-n',
     '--max-args',
@@ -636,64 +664,163 @@ function skipWrapperOptions(tokens: string[], start: number, wrapper: string): n
   if (wrapper === 'timeout' && i < tokens.length && TIMEOUT_DURATION_RE.test(tokens[i]!)) {
     i++
   }
+  // `chrt [options] PRIORITY CMD` — numeric priority precedes the command.
+  if (wrapper === 'chrt' && i < tokens.length && /^-?\d+$/.test(tokens[i]!)) {
+    i++
+  }
+  // `flock [options] FILE CMD` — the lock target precedes the command.
+  if (wrapper === 'flock' && i < tokens.length) {
+    i++
+  }
   return i
 }
 const LEADING_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const CD_COMMANDS = new Set(['cd', 'pushd'])
 
+/** Wrappers that execute a shell command string passed to `-c`/`--command`. */
+const SHELL_STRING_WRAPPERS = new Set(['su', 'runuser', 'script', 'flock'])
+
 /**
- * `env -S "cmd args"` / `env --split-string=...` splits the string into the
- * command and its arguments before exec'ing it. Replace the split-string option
- * (and its argument) with those words so the command-word scanners see what
- * actually runs; pattern rules still read the raw command surface.
+ * `env -S "cmd args"` / `env --split-string=...` and shell-string wrappers
+ * (`su -c`, `script -c`, `flock ... -c`) all split a string into the command
+ * and its arguments before executing it. Replace the wrapper option (and its
+ * argument) with those words so the command-word scanners see what actually
+ * runs; pattern rules still read the raw command surface.
  */
-function expandEnvSplitString(tokens: string[], depth = 0): string[] {
+function expandWrapperPayloads(tokens: string[], depth = 0): string[] {
   if (depth > 3) return tokens
   const out: string[] = []
   let i = 0
   while (i < tokens.length) {
     const token = tokens[i]!
+    const base = commandBase(token).toLowerCase()
+    if (base === 'env') {
+      out.push(token)
+      i++
+      while (i < tokens.length) {
+        const opt = tokens[i]!
+        if (LEADING_ASSIGNMENT.test(opt)) {
+          out.push(opt)
+          i++
+          continue
+        }
+        if (opt === '--') {
+          out.push(opt)
+          i++
+          break
+        }
+        const splitArg =
+          opt === '-S' || opt === '--split-string'
+            ? tokens[i + 1]
+            : opt.startsWith('--split-string=')
+              ? opt.slice('--split-string='.length)
+              : undefined
+        if (splitArg !== undefined) {
+          i += opt.startsWith('--split-string=') ? 1 : 2
+          out.push(...expandWrapperPayloads(shellWords(splitArg), depth + 1))
+          break
+        }
+        if (opt === '-u' || opt === '--unset' || opt === '-C' || opt === '--chdir') {
+          out.push(opt)
+          i++
+          if (i < tokens.length) {
+            out.push(tokens[i]!)
+            i++
+          }
+          continue
+        }
+        if (opt.startsWith('-')) {
+          out.push(opt)
+          i++
+          continue
+        }
+        break
+      }
+      continue
+    }
+    if (SHELL_STRING_WRAPPERS.has(base)) {
+      let j = i + 1
+      let payload: string | undefined
+      let payloadEnd = j
+      while (j < tokens.length) {
+        const opt = tokens[j]!
+        if (opt === '-c' || opt === '--command') {
+          if (j + 1 < tokens.length) {
+            payload = tokens[j + 1]
+            payloadEnd = j + 2
+          }
+          break
+        }
+        if (opt.startsWith('--command=')) {
+          payload = opt.slice('--command='.length)
+          payloadEnd = j + 1
+          break
+        }
+        j++
+      }
+      if (payload !== undefined) {
+        out.push(...expandWrapperPayloads(shellWords(payload), depth + 1))
+        i = payloadEnd
+        continue
+      }
+    }
     out.push(token)
     i++
-    if (commandBase(token).toLowerCase() !== 'env') continue
-    while (i < tokens.length) {
-      const opt = tokens[i]!
-      if (LEADING_ASSIGNMENT.test(opt)) {
-        out.push(opt)
-        i++
-        continue
-      }
-      if (opt === '--') {
-        out.push(opt)
-        i++
-        break
-      }
-      const splitArg =
-        opt === '-S' || opt === '--split-string'
-          ? tokens[i + 1]
-          : opt.startsWith('--split-string=')
-            ? opt.slice('--split-string='.length)
-            : undefined
-      if (splitArg !== undefined) {
-        i += opt.startsWith('--split-string=') ? 1 : 2
-        out.push(...expandEnvSplitString(shellWords(splitArg), depth + 1))
-        break
-      }
-      if (opt === '-u' || opt === '--unset' || opt === '-C' || opt === '--chdir') {
-        out.push(opt)
-        i++
-        if (i < tokens.length) {
-          out.push(tokens[i]!)
-          i++
-        }
-        continue
-      }
-      if (opt.startsWith('-')) {
-        out.push(opt)
-        i++
-        continue
-      }
-      break
+  }
+  return out
+}
+
+/** Index of the command word after assignments, shell noise and wrappers. */
+function commandWordIndex(tokens: string[]): number {
+  let i = 0
+  for (;;) {
+    while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
+    const word = tokens[i]
+    if (word === undefined) return i
+    if (LEADING_SHELL_PUNCT.has(word)) {
+      i++
+      continue
+    }
+    if (LEADING_SHELL_KEYWORDS.has(word)) {
+      i++
+      while (i < tokens.length && /^-[A-Za-z]+$/.test(tokens[i]!)) i++
+      continue
+    }
+    if (WRAPPERS.has(word)) {
+      i = skipWrapperOptions(tokens, i + 1, word)
+      continue
+    }
+    return i
+  }
+}
+
+/** Commands run by `find -exec/-execdir/-ok/-okdir` until `;` or `+`. */
+function findExecCommandLists(tokens: string[]): string[][] {
+  const out: string[][] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
+    if (token !== '-exec' && token !== '-execdir' && token !== '-ok' && token !== '-okdir') {
+      continue
+    }
+    const start = i + 1
+    let end = start
+    while (end < tokens.length && tokens[end] !== ';' && tokens[end] !== '+') end++
+    if (end > start) out.push(tokens.slice(start, end))
+    i = end
+  }
+  return out
+}
+
+function gitTokenListsFromTokens(tokens: string[], depth: number): string[][] {
+  const out: string[][] = []
+  const at = commandWordIndex(tokens)
+  const word = tokens[at]
+  if (word === undefined) return out
+  if (commandBase(word) === 'git') {
+    out.push(tokens.slice(at))
+  } else if (commandBase(word).toLowerCase() === 'find' && depth < 3) {
+    for (const nested of findExecCommandLists(tokens)) {
+      out.push(...gitTokenListsFromTokens(nested, depth + 1))
     }
   }
   return out
@@ -707,31 +834,8 @@ function expandEnvSplitString(tokens: string[], depth = 0): string[] {
 function gitInvocationTokenLists(surface: string, depth = 0): string[][] {
   const out: string[][] = []
   for (const segment of splitUnquotedSegments(surface)) {
-    const tokens = expandEnvSplitString(shellWords(segment))
-    let i = 0
-    for (;;) {
-      while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
-      const word = tokens[i]
-      if (word === undefined) break
-      if (LEADING_SHELL_PUNCT.has(word)) {
-        i++
-        continue
-      }
-      if (LEADING_SHELL_KEYWORDS.has(word)) {
-        i++
-        while (i < tokens.length && /^-[A-Za-z]+$/.test(tokens[i]!)) i++
-        continue
-      }
-      if (WRAPPERS.has(word)) {
-        i = skipWrapperOptions(tokens, i + 1, word)
-        continue
-      }
-      break
-    }
-    const word = tokens[i]
-    if (word !== undefined && commandBase(word) === 'git') {
-      out.push(tokens.slice(i))
-    }
+    const tokens = expandWrapperPayloads(shellWords(segment))
+    out.push(...gitTokenListsFromTokens(tokens, 0))
   }
   // Double-quoted command substitutions run too; single-quoted text is literal
   // and substitutionBodies skips it.
@@ -939,7 +1043,7 @@ const SHELL_INTERPRETERS = new Set([
 /** Does a command line invoke a shell interpreter (directly or via wrapper/path)? */
 function lineRunsShellInterpreter(line: string): boolean {
   for (const segment of splitUnquotedSegments(line)) {
-    for (const token of expandEnvSplitString(shellWords(segment))) {
+    for (const token of expandWrapperPayloads(shellWords(segment))) {
       if (SHELL_INTERPRETERS.has(commandBase(token).toLowerCase())) return true
     }
   }
@@ -1169,33 +1273,26 @@ function patternSurfaces(variant: string): string[] {
  * in the string and refused ordinary commands that merely quoted the words
  * (CC 1.0.73: "reduced false security warnings").
  */
+function commandWordsFromTokens(tokens: string[], depth: number): string[] {
+  const words: string[] = []
+  const at = commandWordIndex(tokens)
+  const word = tokens[at]
+  if (word === undefined) return words
+  words.push(word)
+  if (commandBase(word).toLowerCase() === 'find' && depth < 3) {
+    for (const nested of findExecCommandLists(tokens)) {
+      words.push(...commandWordsFromTokens(nested, depth + 1))
+    }
+  }
+  return words
+}
+
 export function commandWords(command: string, depth = 0): string[] {
   const words: string[] = []
   const { code, expandedBodies } = splitHeredocData(command)
   for (const segment of splitUnquotedSegments(code)) {
-    const tokens = expandEnvSplitString(shellWords(segment))
-    let i = 0
-    for (;;) {
-      while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
-      const word = tokens[i]
-      if (word === undefined) break
-      if (LEADING_SHELL_PUNCT.has(word)) {
-        i++
-        continue
-      }
-      if (LEADING_SHELL_KEYWORDS.has(word)) {
-        i++
-        // A keyword's own flags (`time -p eval …`) are not the command word.
-        while (i < tokens.length && /^-[A-Za-z]+$/.test(tokens[i]!)) i++
-        continue
-      }
-      if (WRAPPERS.has(word)) {
-        i = skipWrapperOptions(tokens, i + 1, word)
-        continue
-      }
-      break
-    }
-    if (tokens[i] !== undefined) words.push(tokens[i]!)
+    const tokens = expandWrapperPayloads(shellWords(segment))
+    words.push(...commandWordsFromTokens(tokens, depth))
   }
   // A substitution can nest (`$( … $( … ) … )`); three levels is enough to
   // reach any spelling a guard needs to see, and bounds the recursion.

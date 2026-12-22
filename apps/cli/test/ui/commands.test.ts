@@ -1667,6 +1667,8 @@ const h = vi.hoisted(() => ({
   readExposures: vi.fn((): unknown[] => []),
   countExposures: vi.fn(() => 0),
   readProbations: vi.fn((): unknown[] => []),
+  readFreshConfirmations: vi.fn((): unknown[] => []),
+  readRubrics: vi.fn((): unknown[] => []),
   readHandoffs: vi.fn((): unknown[] => []),
   readSignals: vi.fn(),
   collectSessionFailureSignals: vi.fn(() => ({
@@ -1760,6 +1762,11 @@ vi.mock('../../src/core/crsi-handoff', async (importOriginal) => ({
   readHandoffs: h.readHandoffs,
 }))
 
+vi.mock('../../src/core/crsi-rubrics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-rubrics')>()),
+  readRubrics: h.readRubrics,
+}))
+
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/proposal-guard')>()),
   prefilterProposal: h.prefilterProposal,
@@ -1821,6 +1828,7 @@ vi.mock('../../src/core/improvement-track', async (importOriginal) => ({
   getPendingMeasurement: h.getPendingMeasurement,
   readImprovements: h.readImprovements,
   readDecisions: h.readDecisions,
+  readFreshConfirmations: h.readFreshConfirmations,
   recordPendingFreshConfirmation: h.recordPendingFreshConfirmation,
   appendFreshConfirmation: h.appendFreshConfirmation,
 }))
@@ -1888,6 +1896,7 @@ beforeEach(() => {
   h.readExposures.mockReturnValue([])
   h.readProbations.mockReturnValue([])
   h.readHandoffs.mockReturnValue([])
+  h.readRubrics.mockReturnValue([])
   h.measure.mockResolvedValue(SAMPLE)
   h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
   h.produceProseProposal.mockResolvedValue(PROSE_PROPOSAL)
@@ -2237,7 +2246,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.14.0')
+      expect(record.promptVersion).toBe('1.15.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -2277,6 +2286,44 @@ describe('SIM 读侧接线', () => {
     expect(record.postFailureTraces).toEqual([
       { id: 'perf-x', output: 'bad code', detail: 'assert fail' },
     ])
+  })
+
+  it('prose 路径：有相关 rubric 时目标上下文带 rubricsBlock', async () => {
+    h.readRubrics.mockReturnValue([
+      {
+        id: 'rubric-research',
+        skillName: 'research',
+        desiredBehavior: 'read back the produced artifact before declaring done',
+        applicableContext: `research skill · ${PROSE_FILE}`,
+        boundaryConstraints: [],
+        evidenceRefs: [],
+        realizations: [],
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const provider = h.produceProseProposal.mock.calls[0]![5] as (
+        filePath: string,
+        originalContent: string,
+      ) => { rubricsBlock?: string }
+      const ctx = provider(PROSE_FILE, PROSE_PROPOSAL.originalContent)
+      expect(ctx.rubricsBlock).toContain('行为 rubric')
+      expect(ctx.rubricsBlock).toContain('read back the produced artifact')
+    } finally {
+      h.readRubrics.mockReturnValue([])
+    }
+  })
+
+  it('prose 路径：无相关 rubric 时目标上下文不带 rubricsBlock', async () => {
+    await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+    const provider = h.produceProseProposal.mock.calls[0]![5] as (
+      filePath: string,
+      originalContent: string,
+    ) => Record<string, unknown>
+    const ctx = provider(PROSE_FILE, PROSE_PROPOSAL.originalContent)
+    expect('rubricsBlock' in ctx).toBe(false)
   })
 
   it('prose 路径：拿到 open 方向时把 Direction 块交给生成算子', async () => {
@@ -4386,6 +4433,180 @@ describe('/crsi stats 的安全锚、提案多样性与 Archive 新颖度段', (
     } finally {
       h.readImprovements.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 评估分辨率诊断段（只读 · Resolution Hypothesis）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的评估分辨率诊断段', () => {
+  it('只读段接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-12-20T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [60, 70, 80],
+        postScores: [70, 80, 90],
+        deltaMean: 10,
+        noise: 10,
+        minEffect: 20,
+        verdict: 'inconclusive',
+      },
+      {
+        id: 'r2',
+        timestamp: '2026-12-20T01:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [60, 70, 80],
+        postScores: [90, 100, 110],
+        deltaMean: 30,
+        noise: 10,
+        minEffect: 20,
+        verdict: 'improved',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'r1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-20T00:30:00Z',
+      },
+      {
+        id: 'r2',
+        source: 'human',
+        decision: 'rejected',
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-20T01:30:00Z',
+      },
+    ])
+    h.readFreshConfirmations.mockReturnValue([
+      {
+        filePath: PROSE_FILE,
+        timestamp: '2026-12-20T02:00:00Z',
+        initial: { verdict: 'inconclusive', deltaMean: 15 },
+        fresh: {
+          verdict: 'inconclusive',
+          deltaMean: 5,
+          noise: 10,
+          minEffect: 20,
+          baselineScores: [60, 70, 80],
+          postScores: [65, 75, 85],
+        },
+      },
+    ])
+    h.readProbations.mockReturnValue([
+      {
+        id: 'p1',
+        filePath: PROSE_FILE,
+        skillName: 'research',
+        commitHash: 'abc1234',
+        baselineScores: [80, 90, 100],
+        checks: [70, 80, 80],
+        poolSize: 10,
+        verdict: 'inconclusive',
+        timestamp: '2026-12-20T03:00:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain(
+        '### 评估分辨率诊断（Resolution Hypothesis，只读 · 未判定 · 不进闸门）',
+      )
+      expect(content).toContain('σ²=')
+      expect(content).toContain('误接收率')
+      expect(content).toContain('新鲜确认重评: 1 对')
+      expect(content).toContain('试用期重评: 1 条')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+      h.readFreshConfirmations.mockReturnValue([])
+      h.readProbations.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— RSI-Compass 三层投影段（只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的 RSI-Compass 投影段', () => {
+  it('三层投影接进 /crsi stats 输出，Tier 2 显式未测得', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-12-20T00:00:00Z',
+        skillName: 'research',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50, 50],
+        postScores: [70, 70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### RSI-Compass 投影（只读 · 未判定 · 不进闸门）')
+      expect(content).toContain('Tier 0 研究能力 P(R0)')
+      expect(content).toContain('Tier 1 自改进 ΔSI')
+      expect(content).toContain('Tier 2 递归 ΔRSI: 未测得')
+      expect(content).toContain('DiD')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— P1 只读段（承诺–适应 / 过程指标 / Tier 2 协议骨架）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的 P1 只读段', () => {
+  it('三个只读段都接进 /crsi stats 输出', async () => {
+    h.readDirections.mockReturnValue([])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain(
+        '### 承诺–适应分类（Commitment–Adaptivity，只读 · 未判定 · 不进任何闸门）',
+      )
+      expect(content).toContain('### 低方差过程指标（确定性 · 只读 · 未判定 · 不进任何闸门）')
+      expect(content).toContain(
+        '### Tier 2 DiD / Base→Near 协议骨架（只读 · 未判定 · 不进任何闸门）',
+      )
+    } finally {
+      h.readDirections.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— P2 只读段（协议完整性 / 电池准入闸 / 策略审计）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的 P2 只读段', () => {
+  it('三个只读段都接进 /crsi stats 输出', async () => {
+    h.readExposures.mockReturnValue([])
+    h.readHandoffs.mockReturnValue([])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain(
+        '### 协议完整性状态（Protocol Integrity，只读 · 未判定 · 不进闸门）',
+      )
+      expect(content).toContain(
+        '### 电池准入闸（Battery Admission Gates，只读 · 未判定 · 不进任何闸门）',
+      )
+      expect(content).toContain('### 只读策略审计（Policy Audit，只读 · 未判定 · 不进闸门）')
+    } finally {
+      h.readExposures.mockReturnValue([])
+      h.readHandoffs.mockReturnValue([])
     }
   })
 })

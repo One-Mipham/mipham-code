@@ -831,6 +831,82 @@ describe('bash security policy — env split-string', () => {
 })
 
 // ============================================================
+// More wrappers that run another command: shell-string options (`su -c`,
+// `script -c`, `flock -c`) and process wrappers (strace, taskset, chrt,
+// runuser, flock). Each hides the real command word from the blocklist.
+// ============================================================
+
+describe('bash security policy — shell-string and process wrappers', () => {
+  const blocked = [
+    'su -c shutdown',
+    'su root -c "shutdown -h now"',
+    'su --command="eval bad"',
+    'runuser -u root -- shutdown',
+    'script -q -c "shutdown -h now" /dev/null',
+    'script -c "git push --force" /dev/null',
+    'sudo su -c "eval bad"',
+    'strace -f shutdown',
+    'strace -e open -o /tmp/out shutdown',
+    'ltrace -f shutdown',
+    'taskset -c 0 shutdown',
+    'chrt -f 1 shutdown',
+    'flock /tmp/l shutdown -h now',
+    'flock -w 5 /tmp/l shutdown',
+    'flock /tmp/l -c "shutdown -h now"',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks wrapped payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  const allowed = [
+    'su -c "echo ok"',
+    'script -q -c "echo ok" /dev/null',
+    'strace -f echo ok',
+    'taskset -c 0 echo ok',
+    'chrt -f 1 echo ok',
+    'flock /tmp/l echo ok',
+  ]
+
+  for (const cmd of allowed) {
+    it(`allows benign wrapper payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
+// `find -exec/-execdir/-ok/-okdir` runs a command of its own; without
+// extracting that argv the blocklist only saw `find`.
+// ============================================================
+
+describe('bash security policy — find -exec', () => {
+  const blocked = [
+    'find . -exec shutdown -h now \\;',
+    'find . -execdir shutdown -h now \\;',
+    'find . -ok shutdown \\;',
+    'find . -exec git push --force origin main \\;',
+    'find . -exec eval bad \\;',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks find exec payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  const allowed = ['find . -exec echo {} \\;', 'find . -name "*.ts" -print']
+
+  for (const cmd of allowed) {
+    it(`allows benign find: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
 // UNC / device-namespace blocking — NTLM credential-leak prevention
 // ============================================================
 
@@ -1165,6 +1241,9 @@ describe('worktree 逃逸判定', () => {
     'env -S "cd /etc"',
     'env --split-string="cd /etc"',
     'env -i -S "cd /etc"',
+    'su -c "cd /etc"',
+    'script -c "cd /etc" /dev/null',
+    'flock /tmp/l -c "cd /etc"',
   ])('命令词拼法 %s 也被检查', (cmd) => {
     expect(escape(cmd)).toBe('/etc')
   })
