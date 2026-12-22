@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { ToolContext } from '../../src/shared'
 import { createBashTool } from '../../src/tools/exec/bash'
-import { gitTool, splitCommand, findProgramExecutingArg } from '../../src/tools/exec/git'
+import {
+  gitTool,
+  splitCommand,
+  findProgramExecutingArg,
+  findUnquotedShellOperator,
+} from '../../src/tools/exec/git'
 import { taskTool } from '../../src/tools/exec/task'
 import { BackgroundAgentRegistry } from '../../src/agent/background-registry'
 import { exitWorktreeTool } from '../../src/tools/exec/exit-worktree'
@@ -236,6 +241,37 @@ describe('Git tool execution', () => {
     expect(result.success).toBe(false)
     expect(result.error).toContain('blocked')
   })
+
+  it('rejects shell operators with an actionable error instead of passing them to git', async () => {
+    const spawn = vi.spyOn(Bun, 'spawn')
+    for (const cmd of [
+      'push 2>&1 | tail -5',
+      'status --short --branch && -C /repo status',
+      'remote -v && git branch --show-current',
+      'show HEAD | head -60',
+      'ls-files node_modules | head -5; echo done',
+      'log `whoami`',
+      'log $(whoami)',
+    ]) {
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success, cmd).toBe(false)
+      expect(result.error, cmd).toContain('Shell operator')
+      expect(result.error, cmd).toContain('Use the Bash tool')
+    }
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('allows shell-looking characters inside quoted commit messages', async () => {
+    let capturedCmd: string[] | undefined
+    const proc = createMockProc()
+    vi.spyOn(Bun, 'spawn').mockImplementation((cmd: any) => {
+      capturedCmd = cmd as string[]
+      return proc as any
+    })
+    const result = await gitTool.execute({ command: 'commit -m "docs: a && b; c | d"' }, ctx)
+    expect(result.success).toBe(true)
+    expect(capturedCmd).toEqual(['git', 'commit', '-m', 'docs: a && b; c | d'])
+  })
 })
 
 // ============================================================
@@ -432,6 +468,27 @@ describe('Git tool: subcommands that run a program', () => {
 // ============================================================
 // splitCommand — shell-quoting-aware argv tokenizer
 // ============================================================
+
+describe('findUnquotedShellOperator', () => {
+  it('flags unquoted shell operators and reports the first operator', () => {
+    expect(findUnquotedShellOperator('push 2>&1 | tail -5')).toBe('>')
+    expect(findUnquotedShellOperator('status && git log')).toBe('&&')
+    expect(findUnquotedShellOperator('remote -v || true')).toBe('||')
+    expect(findUnquotedShellOperator('show HEAD | head')).toBe('|')
+    expect(findUnquotedShellOperator('status; echo done')).toBe(';')
+    expect(findUnquotedShellOperator('log `pwd`')).toBe('`')
+    expect(findUnquotedShellOperator('log $(pwd)')).toBe('$(')
+    expect(findUnquotedShellOperator('ls-files < input')).toBe('<')
+  })
+
+  it('ignores operators inside single/double quotes and escaped characters', () => {
+    expect(findUnquotedShellOperator('commit -m "docs: a && b; c | d"')).toBeNull()
+    expect(findUnquotedShellOperator("commit -m 'docs: a && b'")).toBeNull()
+    expect(findUnquotedShellOperator('log --grep="a|b"')).toBeNull()
+    expect(findUnquotedShellOperator('add file\\ with\\ \\&\\&\\ literal.txt')).toBeNull()
+    expect(findUnquotedShellOperator('status --short --branch')).toBeNull()
+  })
+})
 
 describe('splitCommand', () => {
   it('splits on whitespace', () => {

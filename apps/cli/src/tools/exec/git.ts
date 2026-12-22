@@ -240,6 +240,53 @@ export function findProgramExecutingArg(argv: string[]): string | null {
  * `split(/\s+/)`, this keeps `-m "multi word message"` as a single argument
  * instead of splitting it into separate tokens.
  */
+/**
+ * Detect unquoted shell control operators in the command string.
+ *
+ * The Git tool executes `git` directly via argv (never through a shell) for safety.
+ * Models nevertheless write pipelines/chains/redirections into `command`
+ * (real-session signals: 12 failures like `push 2>&1 | tail -5`). Passing those
+ * operators to git produces cryptic `unknown switch`/`pathspec` errors; reject
+ * them explicitly and point at Bash instead. Quoted/escaped operators (e.g. in a
+ * commit message) are ordinary characters and allowed.
+ */
+export function findUnquotedShellOperator(command: string): string | null {
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!
+    if (inSingle) {
+      if (ch === "'") inSingle = false
+      continue
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === '"') inDouble = false
+      continue
+    }
+    if (ch === "'") {
+      inSingle = true
+      continue
+    }
+    if (ch === '"') {
+      inDouble = true
+      continue
+    }
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (ch === '&') return command[i + 1] === '&' ? '&&' : '&'
+    if (ch === '|') return command[i + 1] === '|' ? '||' : '|'
+    if (ch === ';' || ch === '>' || ch === '<' || ch === '`') return ch
+    if (ch === '$' && command[i + 1] === '(') return '$('
+  }
+  return null
+}
+
 export function splitCommand(command: string): string[] {
   const tokens: string[] = []
   let current = ''
@@ -293,7 +340,8 @@ export function createGitTool(
 ): ToolDefinition {
   return {
     name: 'Git',
-    description: 'Execute git commands. Dangerous operations (force push, hard reset) are blocked.',
+    description:
+      'Execute git commands directly (no shell). Dangerous operations (force push, hard reset) are blocked. Shell operators (|, &&, ;, >, etc.) are not supported — use the Bash tool for pipelines, redirection, or chained commands.',
     category: 'exec',
     permission: 'self',
     parameters: {
@@ -340,6 +388,15 @@ export function createGitTool(
           success: false,
           content: '',
           error: `Dangerous git option blocked: "${execArg}" makes git run an arbitrary program. Run manually if intended.`,
+        }
+      }
+
+      const shellOperator = findUnquotedShellOperator(command)
+      if (shellOperator) {
+        return {
+          success: false,
+          content: '',
+          error: `Shell operator "${shellOperator}" is not supported by the Git tool (git is executed directly, without a shell). Use the Bash tool for pipelines, redirection, or chained commands.`,
         }
       }
 
