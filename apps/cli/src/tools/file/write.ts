@@ -1,8 +1,9 @@
-import { mkdirSync, existsSync, readFileSync, constants } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ToolDefinition } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
-import { writeFileNoFollow, isSymlinkLoop, isValidUtf8 } from '../../security/fd'
+import { isSymlinkLoop, isValidUtf8 } from '../../security/fd'
+import { atomicReplaceFileSync } from '../../shared/atomic-write'
 import { isRegularFile } from '../../shared/regular-file'
 import { digestBytes, MAX_SNAPSHOT_DIGEST_BYTES } from './snapshot-digest'
 
@@ -123,16 +124,11 @@ export const writeTool: ToolDefinition = {
 
     mkdirSync(dirname(filePath), { recursive: true })
 
-    // O_NOFOLLOW: reject a symlink swapped in after resolveSafe (TOCTOU) —
-    // writing through it would clobber an out-of-workspace target.
+    // Atomic replace: a failed/short write must leave the old file intact
+    // (sshfs / read-only directory / full disk). The helper also rejects a
+    // symlink swapped in after resolveSafe (TOCTOU).
     try {
-      writeFileNoFollow(
-        filePath,
-        content,
-        // O_NONBLOCK: a FIFO swapped in after the type check would otherwise
-        // block this open until a reader appears — fail with ENXIO instead.
-        constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NONBLOCK ?? 0),
-      )
+      atomicReplaceFileSync(filePath, content)
     } catch (err) {
       if (isSymlinkLoop(err)) {
         return {

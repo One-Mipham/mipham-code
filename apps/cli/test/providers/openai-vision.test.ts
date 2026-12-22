@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import type { ProviderConfig, StreamChunk } from '@mipham/shared'
+import type { Message, ProviderConfig, StreamChunk } from '@mipham/shared'
 import { OpenAICompatProvider } from '../../src/providers/openai-compat'
 
 /**
@@ -33,6 +33,7 @@ function model(id: string, vision: boolean): ProviderConfig['models'][number] {
 async function requestBody(
   models: ProviderConfig['models'],
   modelId: string,
+  messages?: Message[],
 ): Promise<Record<string, unknown>> {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
@@ -50,7 +51,7 @@ async function requestBody(
   const provider = new OpenAICompatProvider(config(models))
   const gen = provider.chat({
     model: modelId,
-    messages: [
+    messages: messages ?? [
       {
         role: 'user',
         content: [
@@ -99,5 +100,43 @@ describe('OpenAICompatProvider — 工具结果图片', () => {
     const toolMsg = messages.find((m) => m.role === 'tool')!
     expect(toolMsg.content).toContain('does not support image input')
     expect(JSON.stringify(messages)).not.toContain('image_url')
+  })
+
+  it('非视觉模型：用户历史里的 image_url 也不下发，改成说明文本', async () => {
+    const body = await requestBody([model('gpt-text', false)], 'gpt-text', [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'What is this?' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } },
+        ],
+      },
+    ])
+    const messages = body.messages as Array<{ content: Array<Record<string, unknown>> }>
+    const parts = messages[0]!.content
+
+    expect(JSON.stringify(messages)).not.toContain('image_url')
+    expect(JSON.stringify(parts)).not.toContain('QUJD')
+    expect(
+      parts.some(
+        (b) => b.type === 'text' && String(b.text).includes('does not support image input'),
+      ),
+    ).toBe(true)
+    expect(parts[0]).toEqual({ type: 'text', text: 'What is this?' })
+  })
+
+  it('视觉模型：用户 image_url 照常下发（正控）', async () => {
+    const body = await requestBody([model('gpt-vision', true)], 'gpt-vision', [
+      {
+        role: 'user',
+        content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }],
+      },
+    ])
+    const messages = body.messages as Array<{ content: Array<Record<string, unknown>> }>
+
+    expect(messages[0]!.content[0]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/png;base64,QUJD' },
+    })
   })
 })

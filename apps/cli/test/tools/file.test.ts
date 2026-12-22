@@ -8,6 +8,8 @@ import {
   symlinkSync,
   truncateSync,
   realpathSync,
+  chmodSync,
+  statSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -421,6 +423,64 @@ describe('Write tool execution', () => {
     const result = await writeTool.execute({ file_path: dest, content: '' }, ctx)
     expect(result.success).toBe(true)
     expect(readFileSync(dest, 'utf-8')).toBe('')
+  })
+})
+
+describe('Write/Edit atomic replacement (354-031)', () => {
+  it.skipIf(process.platform === 'win32')(
+    'Write fails and keeps the old file intact when the directory cannot accept a temp file',
+    async () => {
+      const dir = join(tmpDir, 'atomic-write-ro')
+      mkdirSync(dir)
+      const dest = join(dir, 'file.txt')
+      writeFileSync(dest, 'original content')
+      ctx.readFiles = new Set()
+      ctx.readFilesComplete = new Set()
+      await readTool.execute({ file_path: dest }, ctx)
+      chmodSync(dir, 0o555)
+      try {
+        await expect(
+          writeTool.execute({ file_path: dest, content: 'new content' }, ctx),
+        ).rejects.toThrow()
+        expect(readFileSync(dest, 'utf-8')).toBe('original content')
+      } finally {
+        chmodSync(dir, 0o755)
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'Edit fails and keeps the old file intact when the directory cannot accept a temp file',
+    async () => {
+      const dir = join(tmpDir, 'atomic-edit-ro')
+      mkdirSync(dir)
+      const dest = join(dir, 'file.txt')
+      writeFileSync(dest, 'original content')
+      chmodSync(dir, 0o555)
+      try {
+        await expect(
+          editTool.execute({ file_path: dest, old_string: 'original', new_string: 'changed' }, ctx),
+        ).rejects.toThrow()
+        expect(readFileSync(dest, 'utf-8')).toBe('original content')
+      } finally {
+        chmodSync(dir, 0o755)
+      }
+    },
+  )
+
+  it("Write preserves an existing file's mode when replacing it", async () => {
+    const dest = join(tmpDir, 'mode-preserve.txt')
+    writeFileSync(dest, 'old')
+    chmodSync(dest, 0o640)
+    ctx.readFiles = new Set()
+    ctx.readFilesComplete = new Set()
+    await readTool.execute({ file_path: dest }, ctx)
+
+    const res = await writeTool.execute({ file_path: dest, content: 'new' }, ctx)
+
+    expect(res.success).toBe(true)
+    expect(readFileSync(dest, 'utf-8')).toBe('new')
+    expect(statSync(dest).mode & 0o777).toBe(0o640)
   })
 })
 

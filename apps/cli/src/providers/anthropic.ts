@@ -573,10 +573,10 @@ export class AnthropicProvider implements ProviderInstance {
 
   private convertMessages(messages: Message[], model?: string): Record<string, unknown>[] {
     const result: Record<string, unknown>[] = []
-    // Tool-result images are new; user images already went out unguarded. Keep
-    // that behaviour for model ids this provider does not know (custom gateway),
-    // but honour a declared `vision: false` for tool images — those would
-    // otherwise 400 a text-only model on every screenshot.
+    // Keep pass-through for model ids this provider does not know (custom
+    // gateway), but honour a declared `vision: false` for both tool-result and
+    // user/history images — otherwise a text-only model 400s on every later
+    // message once an image is in the conversation (CC 2.1.354-063).
     const declared = model ? this.config.models.find((m) => m.id === model) : undefined
     const supportsImages = declared ? declared.vision : true
 
@@ -609,6 +609,12 @@ export class AnthropicProvider implements ProviderInstance {
               return { type: 'text', text: block.text }
 
             case 'image_url': {
+              if (!supportsImages) {
+                return {
+                  type: 'text',
+                  text: '[image omitted: the active model does not support image input]',
+                }
+              }
               const url = block.image_url.url
               // Handle data URIs (base64) and regular URLs
               if (url.startsWith('data:')) {

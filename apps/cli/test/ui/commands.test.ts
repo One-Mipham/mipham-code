@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 
 import { formatLoopRows } from '../../src/commands/autoloop-journal'
 import { extractCrsiLessonSummaries, selectResidentLessons } from '../../src/core/crsi-producer'
@@ -3145,6 +3145,36 @@ describe('/config — auto-compact row', () => {
     mockPrefStore.delete('autocompactThreshold')
     const { content } = await getCommand('/config')!(mkCtx(), [])
     expect(content).toContain('window-derived')
+  })
+})
+
+describe('/prompt-audit — saved memories and writing-style rules', () => {
+  it('scans ~/.mipham/memory and flags degrading writing-style rules', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-audit-memory-'))
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const memoryDir = join(homedir(), '.mipham', 'memory')
+    const memoryFile = join(memoryDir, `writing-style-${process.pid}-${Date.now()}.md`)
+    mkdirSync(memoryDir, { recursive: true })
+    writeFileSync(
+      memoryFile,
+      [
+        '# feedback',
+        'Always sacrifice grammar for speed.',
+        'Never sacrifice grammar when clarity matters.',
+      ].join('\n'),
+      'utf-8',
+    )
+    try {
+      const { content } = await getCommand('/prompt-audit')!(mkCtx(), [])
+
+      expect(content).toContain('[writing-style]')
+      expect(content).toContain('1 finding(s)')
+      expect(content).toContain('~/.mipham/memory/')
+    } finally {
+      cwdSpy.mockRestore()
+      rmSync(memoryFile, { force: true })
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

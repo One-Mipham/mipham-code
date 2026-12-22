@@ -484,3 +484,13 @@ export function neutralizeInjectedMarkup(input: string): string {
   if (!input) return input
   return stripDangerousUnicode(input).replace(/<\/?[A-Za-z][^<>]{0,200}>/g, '')
 }
+
+/**
+ * Replace NUL bytes with U+FFFD. Command output such as `find -print0` can
+ * contain NUL; some gateways reject JSON containing `\u0000` on every later
+ * request once it is in the transcript (CC 2.1.354-065).
+ */
+export function replaceNullBytes(input: string): string {
+  if (!input.includes('\0')) return input
+  return input.replace(/\0/g, '\uFFFD')
+}

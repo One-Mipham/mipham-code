@@ -510,7 +510,16 @@ function extractSubstitutions(command: string): string[] {
   // `$(...)` — non-nested groups; deeper nesting is handled by the recursion
   // in scanReaderWriterCommands (each level is extracted on the next pass).
   const dollarParen = /\$\(([^()]*)\)/g
-  while ((m = dollarParen.exec(command)) !== null) inners.push(m[1]!)
+  while ((m = dollarParen.exec(command)) !== null) {
+    // `$$(` is the PID (`$$`) followed by literal text — the regex's second `$`
+    // looks like `$(`. A run of dollars before `(` is a substitution only when
+    // the run length is odd (`$((...)` arithmetic aside); an odd number of
+    // *preceding* dollars means the whole run is even, e.g. `$$(`.
+    let precedingDollars = 0
+    for (let i = m.index - 1; i >= 0 && command[i] === '$'; i--) precedingDollars++
+    if (precedingDollars % 2 === 1) continue
+    inners.push(m[1]!)
+  }
   const backtick = /`([^`]*)`/g
   while ((m = backtick.exec(command)) !== null) inners.push(m[1]!)
   // 进程替换 `<(cmd)` / `>(cmd)`：`cat <(cat secret)` 里读 secret 的是里层的

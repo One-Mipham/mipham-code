@@ -458,8 +458,8 @@ export class OpenAICompatProvider implements ProviderInstance {
     const result: Record<string, unknown>[] = []
     // Unknown ids (local ollama models, custom gateways) are treated as
     // text-only for **tool** images: sending an image_url to a model that does
-    // not accept it fails the whole request. User-supplied images keep their
-    // existing pass-through behaviour.
+    // not accept it fails the whole request. A declared `vision: false` also
+    // strips user/history images (CC 2.1.354-063); unknown ids keep pass-through.
     const declared = model ? this.config.models.find((m) => m.id === model) : undefined
     const supportsImages = declared?.vision === true
 
@@ -611,7 +611,14 @@ export class OpenAICompatProvider implements ProviderInstance {
         if (block.type === 'text') {
           parts.push({ type: 'text', text: block.text })
         } else if (block.type === 'image_url') {
-          parts.push({ type: 'image_url', image_url: block.image_url })
+          if (declared?.vision === false) {
+            parts.push({
+              type: 'text',
+              text: '[image omitted: the active model does not support image input]',
+            })
+          } else {
+            parts.push({ type: 'image_url', image_url: block.image_url })
+          }
         }
       }
       result.push({ role: msg.role, content: parts })

@@ -116,7 +116,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **P1 只读/协议层** — `core/crsi-commitment.ts`（方向台账失败后继续 commit vs 结束换方向 adapt 分类）、`core/crsi-process-metrics.ts`（决策/移动率/净行/条款/级联/方向的低方差确定性过程指标）、`core/crsi-tier2-protocol.ts`（Base→Near 配对投影 + Tier 2 DiD 四臂骨架，缺项未测得；任务 schema 增可选 `transferSet`/`pairedTaskId`）、`core/crsi-dual-candidates.ts`（guidance/structural/combined 计划、同文件互补整合、冲突/冗余保留独立候选、仅严格改善才替换父本；rubric 实现族由同一分类器判定）；前三者接 `/crsi stats` 只读段，均不进闸门
 - **P2 协议完整性 / 电池准入 / 策略审计**（只读）— `core/crsi-protocol-integrity.ts`（四态 pass/warn/fail/unmeasured 分类：留出隔离、sealed 不进裁定、Tier 2 控制、失败语义、handoff 记账、决定可追溯）、`core/crsi-battery-admission.ts`（RSI-Compass 四道准入闸：非饱和/信噪比/跨层隔离/失败语义，任一非 pass 即 fail-closed 不准入）、`core/crsi-policy-audit.ts`（保护域、留出回灌、凭据形状扫描不回显、evalQueries 记账）；三者接 `/crsi stats` 只读段，不进闸门
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,448 测试（8,443 passed + 5 skipped，596 文件）
+  测试：8,466 测试（8,461 passed + 5 skipped，596 文件）
 
 ---
 
@@ -154,7 +154,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 596 个测试文件，8448 个测试
+│   │   ├── test/               # 596 个测试文件，8466 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -180,7 +180,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8448 个测试）
+pnpm test         # vitest run（8466 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -392,13 +392,13 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 230     | 3933     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 46      | 1043     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 230     | 3939     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 46      | 1050     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 69      | 873      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 69      | 874      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 194      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 17      | 156      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
-| providers       | 15      | 253      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
+| providers       | 15      | 257      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
 | mcp             | 17      | 255      | client / transport / oauth / token-store / registry / instructions / connect-timeout-hint / npx-resolve / trust（含 2 skipped）                                                                                                      |
 | workflow        | 9       | 77       | runtime / loop / parallel / sandbox / journal / verify                                                                                                                                                                               |
 | lsp             | 4       | 21       | protocol / config / client / auto（`Diagnostics` 工具 + 写后自动注入）                                                                                                                                                               |
@@ -415,7 +415,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 191      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **596** | **8448** | 0 失败（8,443 passed + 5 skipped，596 文件）                                                                                                                                                                                         |
+| **合计**        | **596** | **8466** | 0 失败（8,461 passed + 5 skipped，596 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

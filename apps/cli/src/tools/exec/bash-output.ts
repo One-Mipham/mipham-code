@@ -1,4 +1,5 @@
 import type { CredentialMaskingConfig, ToolDefinition } from '../../shared/index.ts'
+import { replaceNullBytes } from '../../shared/sanitize.ts'
 import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../config/defaults'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
@@ -76,7 +77,9 @@ export function createBashOutputTool(
         read.status === 'exited'
           ? `[${id}] exited with code ${read.exitCode ?? 'unknown'}`
           : `[${id}] running${read.pid !== undefined ? ` (pid ${read.pid})` : ''}`
-      const body = await scrubOutput(read.output || 'No new output.', credentialConfig)
+      const body = replaceNullBytes(
+        await scrubOutput(read.output || 'No new output.', credentialConfig),
+      )
       const truncatedNote = read.truncated
         ? `\n[output truncated: kept the most recent ${MAX_OUTPUT_CHARS} characters]`
         : ''

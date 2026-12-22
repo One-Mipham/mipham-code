@@ -131,6 +131,41 @@ describe('Bash tool execution', () => {
     expect(result.success).toBe(true)
     expect(result.content.length).toBeLessThanOrEqual(100_000)
   })
+
+  it('tells the model when long stdout was truncated (354-085)', async () => {
+    const longText = 'x'.repeat(100_001)
+    mockSpawn(longText)
+
+    const result = await bashTool.execute({ command: 'cat bigfile' }, ctx)
+
+    expect(result.success).toBe(true)
+    expect(result.content).toContain('[output truncated')
+    expect(result.content).toContain('100001')
+    expect(result.content.length).toBeLessThanOrEqual(100_000)
+  })
+
+  it('tells the model when long error output was truncated (354-085)', async () => {
+    mockSpawn('e'.repeat(6_000), '', 1)
+
+    const result = await bashTool.execute({ command: 'false' }, ctx)
+
+    expect(result.success).toBe(false)
+    expect(result.content).toContain('[output truncated')
+    expect(result.content).toContain('6000')
+    expect(result.content.length).toBeLessThanOrEqual(5_000)
+  })
+
+  it('replaces NUL bytes in stdout and stderr so later requests are not poisoned (354-065)', async () => {
+    mockSpawn('before\0after', 'err\0tail')
+
+    const result = await bashTool.execute({ command: 'find . -print0' }, ctx)
+
+    expect(result.success).toBe(true)
+    expect(result.content).not.toContain('\0')
+    expect(result.content).toContain('before')
+    expect(result.content).toContain('after')
+    expect(result.content).toContain('tail')
+  })
 })
 
 // ============================================================

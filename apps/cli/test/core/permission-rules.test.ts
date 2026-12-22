@@ -246,6 +246,21 @@ describe('matchBashRule — Bash rules recurse into command substitutions', () =
   })
 })
 
+describe('$$( is PID expansion + literal text, not a command substitution (354-078)', () => {
+  it('does not treat $$(rm -rf /) as a command substitution', () => {
+    expect(matchBashRule('Bash(rm *)', 'Bash', { command: 'echo "$$(rm -rf /)"' })).toBe(false)
+  })
+
+  it('does not extract reader paths from $$(cat secret)', () => {
+    expect(extractBashFileAccess('echo "$$(cat secret)"').read).not.toContain('secret')
+  })
+
+  it('positive control: a real $(...) substitution is still matched and extracted', () => {
+    expect(matchBashRule('Bash(rm *)', 'Bash', { command: 'echo "$(rm -rf /)"' })).toBe(true)
+    expect(extractBashFileAccess('echo "$(cat secret)"').read).toContain('secret')
+  })
+})
+
 describe('matchBashRule — Bash rules strip wrapper prefix commands', () => {
   it('matches a Bash(pattern) rule against a wrapped command', () => {
     expect(matchBashRule('Bash(rm *)', 'Bash', { command: 'sudo rm -rf /' })).toBe(true)

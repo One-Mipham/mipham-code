@@ -3091,3 +3091,65 @@ describe('auto-compaction gives up out loud (336-010)', () => {
     )
   })
 })
+
+describe('QueryEngine — /goal stops when the turn is aborted (354-049)', () => {
+  it('does not start the next goal round after an abort during the round', async () => {
+    const engine = new QueryEngine(mockProviderRegistry(), mockContext(), makeToolMap([]))
+    const controller = new AbortController()
+    const prompts: string[] = []
+    ;(
+      engine as unknown as {
+        process: (input: string, signal?: AbortSignal) => AsyncGenerator<StreamChunk>
+      }
+    ).process = async function* (input: string, signal?: AbortSignal) {
+      prompts.push(input)
+      controller.abort()
+      expect(signal).toBe(controller.signal)
+      yield { type: 'text', content: 'stopped' }
+    }
+    engine.setGoal('finish the task')
+
+    for await (const _ of engine.processWithGoal('start', controller.signal)) void _
+
+    expect(prompts).toEqual(['start'])
+  })
+
+  it('does not start another goal check when abort happens during verification', async () => {
+    const engine = new QueryEngine(mockProviderRegistry(), mockContext(), makeToolMap([]))
+    const controller = new AbortController()
+    const prompts: string[] = []
+    ;(
+      engine as unknown as {
+        process: (input: string, signal?: AbortSignal) => AsyncGenerator<StreamChunk>
+      }
+    ).process = async function* (input: string) {
+      prompts.push(input)
+      if (prompts.length === 2) controller.abort()
+      yield { type: 'text', content: 'not yet' }
+    }
+    engine.setGoal('finish the task')
+
+    for await (const _ of engine.processWithGoal('start', controller.signal)) void _
+
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toBe('start')
+    expect(prompts[1]).toContain('Has this goal been achieved?')
+  })
+
+  it('does no work when the signal is already aborted', async () => {
+    const engine = new QueryEngine(mockProviderRegistry(), mockContext(), makeToolMap([]))
+    const controller = new AbortController()
+    controller.abort()
+    let called = false
+    ;(engine as unknown as { process: () => AsyncGenerator<StreamChunk> }).process =
+      async function* () {
+        called = true
+        yield { type: 'text', content: 'ran' }
+      }
+    engine.setGoal('finish the task')
+
+    for await (const _ of engine.processWithGoal('start', controller.signal)) void _
+
+    expect(called).toBe(false)
+  })
+})

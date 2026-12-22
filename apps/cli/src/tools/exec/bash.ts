@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
-import { sanitizeCommand } from '../../shared/sanitize.ts'
+import { replaceNullBytes, sanitizeCommand } from '../../shared/sanitize.ts'
 import {
   DANGEROUS_GIT_PATTERNS,
   gitPatternSurface,
@@ -1458,6 +1458,27 @@ export function noMatchExitNote(command: string, exitCode: number, stderr: strin
   return null
 }
 
+const MAX_SUCCESS_OUTPUT_CHARS = 100_000
+const MAX_ERROR_OUTPUT_CHARS = 5_000
+
+/**
+ * Slice `text` to at most `maxChars`, reserving room for a notice that names
+ * the original length. A silent slice makes the model believe the command
+ * produced only what it can see (CC 2.1.354-085).
+ */
+function sliceWithTruncationNotice(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  let kept = maxChars
+  for (let i = 0; i < 4; i++) {
+    const suffix = `\n[output truncated: kept the first ${kept} of ${text.length} characters]`
+    const next = Math.max(0, maxChars - suffix.length)
+    if (next === kept) break
+    kept = next
+  }
+  const suffix = `\n[output truncated: kept the first ${kept} of ${text.length} characters]`
+  return text.slice(0, kept) + suffix
+}
+
 export function createBashTool(credentialConfig?: CredentialMaskingConfig): ToolDefinition {
   return {
     name: 'Bash',
@@ -1694,17 +1715,19 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         // Mask stderr once, for both outcomes. It used to be masked only on the
         // failure path, so a credential echoed to stderr by a command that then
         // exited 0 would reach the model unmasked.
-        const stderr =
+        const maskedStderr =
           credentialConfig?.enabled && credentialConfig.output_scrubbing.enabled
             ? (await import('../../core/credential-masker')).maskOutput(rawStderr, credentialConfig)
             : rawStderr
+        output = replaceNullBytes(output)
+        const stderr = replaceNullBytes(maskedStderr)
 
         // `grep`/`git diff` exit 1 when they answered and found nothing. That is
         // a result, not a failure (CC 2.1.144-012).
         const noMatchNote = aborted || timedOut ? null : noMatchExitNote(command, exitCode, stderr)
 
         if (exitCode !== 0 && !noMatchNote) {
-          let errorContent = output.slice(0, 5_000)
+          let errorContent = sliceWithTruncationNotice(output, MAX_ERROR_OUTPUT_CHARS)
           if (violations.length > 0) {
             errorContent += '\n\n── Sandbox Violations ──\n' + violations.join('\n')
           }
@@ -1743,10 +1766,14 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         // the cancellation either way, so a half-finished command is never handed back
         // as a clean success.
         if (aborted) {
-          return { success: false, content: output.slice(0, 5_000), error: 'Command cancelled' }
+          return {
+            success: false,
+            content: sliceWithTruncationNotice(output, MAX_ERROR_OUTPUT_CHARS),
+            error: 'Command cancelled',
+          }
         }
 
-        let successContent = output.slice(0, 100_000)
+        let successContent = sliceWithTruncationNotice(output, MAX_SUCCESS_OUTPUT_CHARS)
         // Exit 0 does not mean stderr was noise: `git clone` progress, package
         // manager peer warnings and deprecation notices all land there, and the
         // tool advertises "Returns stdout and stderr". Dropping it left the

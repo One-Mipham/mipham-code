@@ -1049,6 +1049,15 @@ const promptAuditCmd: CommandHandler = async () => {
       suggestion: 'Delegation is a judgment call. Say when it pays off, not "always".',
     },
     {
+      id: 'writing-style',
+      pattern:
+        /^(?!.*\b(?:don'?t|do not|never|avoid|not)\s+(?:sacrifice|abandon|drop|omit|ignore)\b).*(?:\b(?:sacrifice|abandon|drop|omit|ignore)\s+(?:your\s+|the\s+|all\s+)?(?:grammar|punctuation|capitalization)\b|\b(?:don'?t|never)\s+(?:use|bother with)\s+(?:grammar|punctuation|capitalization|articles)\b|\bgrammar\s+(?:is\s+)?(?:optional|overrated|unnecessary|not important)\b)/i,
+      severity: 'high',
+      message: 'Writing-style rule that makes output worse (e.g. "sacrifice grammar")',
+      suggestion:
+        'Remove rules that ask for worse prose (broken grammar, no punctuation, all lowercase). Prefer clear, plain language.',
+    },
+    {
       id: 'earlier-answers-done',
       pattern:
         /\b(treat|consider|regard|take)\b.{0,40}\b(earlier|previous|prior)\b.{0,30}\b(answer|response|reply)s?\b.{0,20}\b(as )?(done|settled|final|answered)\b/i,
@@ -1063,6 +1072,8 @@ const promptAuditCmd: CommandHandler = async () => {
   const scanDirs = [
     join(cwd, MIPHAM_DIR, 'skills'),
     join(cwd, MIPHAM_DIR, 'rules'),
+    join(cwd, MIPHAM_DIR, 'memory'),
+    miphamHome('memory'),
     join(cwd, '.claude'),
   ]
   const skillFiles: string[] = []
@@ -1094,6 +1105,14 @@ const promptAuditCmd: CommandHandler = async () => {
   }
 
   const allFiles = [...new Set([...projectFiles.filter((f) => existsSync(f)), ...skillFiles])]
+  const cwdPrefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+  const homePrefix = `${homedir().replace(/\/+$/, '')}/`
+  const displayPath = (fp: string): string =>
+    fp.startsWith(cwdPrefix)
+      ? fp.slice(cwdPrefix.length)
+      : fp.startsWith(homePrefix)
+        ? `~/${fp.slice(homePrefix.length)}`
+        : fp
 
   if (allFiles.length === 0) {
     return {
@@ -1101,7 +1120,7 @@ const promptAuditCmd: CommandHandler = async () => {
         '🔍 Prompt Audit',
         '',
         'No prompt files found to audit.',
-        'Place skills in .mipham/skills/ and rules in .mipham/rules/.',
+        'Place skills in .mipham/skills/, rules in .mipham/rules/, or memories in ~/.mipham/memory/.',
       ].join('\n'),
     }
   }
@@ -1128,7 +1147,7 @@ const promptAuditCmd: CommandHandler = async () => {
             const match = rule.pattern.exec(content)
             const idx = match ? content.slice(0, match.index).split('\n').length : 1
             results.push({
-              file: fp.replace(cwd + '/', ''),
+              file: displayPath(fp),
               line: idx,
               ruleId: rule.id,
               severity: rule.severity,
@@ -1144,7 +1163,7 @@ const promptAuditCmd: CommandHandler = async () => {
           const line = lines[i]!
           if (rule.pattern.test(line)) {
             results.push({
-              file: fp.replace(cwd + '/', ''),
+              file: displayPath(fp),
               line: i + 1,
               ruleId: rule.id,
               severity: rule.severity,

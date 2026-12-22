@@ -1,7 +1,8 @@
 import { readFileSync, closeSync, constants, fstatSync } from 'node:fs'
 import type { ToolDefinition } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
-import { openNoFollow, writeFileNoFollow, isSymlinkLoop, isValidUtf8 } from '../../security/fd'
+import { openNoFollow, isSymlinkLoop, isValidUtf8 } from '../../security/fd'
+import { atomicReplaceFileSync } from '../../shared/atomic-write'
 import { digestBytes } from './snapshot-digest'
 
 /**
@@ -204,14 +205,11 @@ export const editTool: ToolDefinition = {
       count = 1
     }
 
-    // O_NOFOLLOW: reject a symlink swapped in after the read (TOCTOU) instead of
-    // writing through it to an out-of-workspace target.
+    // Atomic replace: a failed/short write must leave the old file intact
+    // (sshfs / read-only directory / full disk). The helper also rejects a
+    // symlink swapped in after the read (TOCTOU).
     try {
-      writeFileNoFollow(
-        filePath,
-        result,
-        constants.O_WRONLY | constants.O_TRUNC | (constants.O_NONBLOCK ?? 0),
-      )
+      atomicReplaceFileSync(filePath, result)
     } catch (err) {
       if (isSymlinkLoop(err)) {
         return { success: false, content: '', error: `Path is a symbolic link: ${filePath}` }

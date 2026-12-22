@@ -1,4 +1,4 @@
-import { writeFileSync, renameSync, unlinkSync } from 'node:fs'
+import { writeFileSync, renameSync, unlinkSync, lstatSync, chmodSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
 /**
@@ -44,6 +44,50 @@ export function atomicWriteFileSync(
     if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
       writeFileSync(path, content, { encoding: 'utf-8', mode: options.mode ?? 0o600 })
       return
+    }
+    throw err
+  }
+}
+
+/**
+ * Replace an existing user file atomically: write a same-directory temp file,
+ * then rename over the target. Unlike `atomicWriteFileSync`, this deliberately
+ * has no direct-write fallback — if the temp file cannot be stored (read-only
+ * directory, full disk, failing network filesystem), the save fails and the old
+ * file is left untouched instead of being truncated (CC 2.1.354-031).
+ *
+ * Existing file permissions are preserved. A target that is a symlink fails
+ * closed with ELOOP (matching the no-follow write path's contract).
+ */
+export function atomicReplaceFileSync(
+  path: string,
+  content: string,
+  options: { mode?: number } = {},
+): void {
+  let existingMode: number | undefined
+  try {
+    const st = lstatSync(path)
+    if (st.isSymbolicLink()) {
+      const err = new Error(`Refusing to replace symbolic link: ${path}`) as NodeJS.ErrnoException
+      err.code = 'ELOOP'
+      throw err
+    }
+    if (st.isFile()) existingMode = st.mode & 0o777
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+
+  const tmp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+  const mode = options.mode ?? existingMode ?? 0o666
+  try {
+    writeFileSync(tmp, content, { encoding: 'utf-8', mode, flag: 'wx' })
+    if (options.mode === undefined && existingMode !== undefined) chmodSync(tmp, existingMode)
+    renameSync(tmp, path)
+  } catch (err) {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      // Already renamed away (or never created) — nothing to clean.
     }
     throw err
   }

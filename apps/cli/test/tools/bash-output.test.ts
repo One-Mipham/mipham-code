@@ -155,6 +155,25 @@ describe('BashOutput', () => {
     expect(result.error).toContain('bg-deadbeef')
   })
 
+  it('读取时替换 NUL 字节，避免污染后续请求（354-065）', async () => {
+    readBackgroundShell.mockReturnValue({
+      ok: true,
+      id: 'bg-12345678',
+      status: 'running',
+      pid: 99,
+      exitCode: null,
+      output: 'head\0tail\n',
+      truncated: false,
+    })
+
+    const result = await tool.execute({ task_id: 'bg-12345678' }, ctx)
+
+    expect(result.success).toBe(true)
+    expect(result.content).not.toContain('\0')
+    expect(result.content).toContain('head')
+    expect(result.content).toContain('tail')
+  })
+
   it('读取时按凭据掩码擦洗（后台输出与前台同一契约）', async () => {
     readBackgroundShell.mockReturnValue({
       ok: true,

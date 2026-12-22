@@ -1548,8 +1548,13 @@ export class QueryEngine {
   async *processWithGoal(input: string, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
     let loop = 0
     while (loop < this.maxGoalLoops) {
+      // An aborted turn (Esc, usage limit) must not start another goal round.
+      // The old loop kept going after `process()` returned on abort, so a /goal
+      // could restart itself after the user had stopped it (CC 2.1.354-049).
+      if (signal?.aborted) return
       yield* this.process(input, signal)
       loop++
+      if (signal?.aborted) return
 
       if (!this.goal) break
 
@@ -1559,6 +1564,7 @@ export class QueryEngine {
       // If using script verification, run the script instead of asking AI
       if (this.goalVerifyScript) {
         const passed = await this.runScriptVerification()
+        if (signal?.aborted) return
         if (passed) {
           yield {
             type: 'text',
@@ -1581,12 +1587,14 @@ export class QueryEngine {
           content: t('system.goal.running_skill', { skill: this.goalVerifySkill }),
         }
         yield* this.process(checkMsg, signal)
+        if (signal?.aborted) return
         if (this.lastAssistantContent?.includes('VERIFIED')) break
         continue
       }
 
       // Default: ask AI YES/NO
       yield* this.process(checkMsg, signal)
+      if (signal?.aborted) return
       if (this.lastAssistantContent?.includes('YES')) break
     }
 
