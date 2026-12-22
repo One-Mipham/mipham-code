@@ -1221,6 +1221,20 @@ describe('worktree 共享 ref 守卫', () => {
     expect(detectSharedRefRewrite(cmd)).not.toBeNull()
   })
 
+  it.each([
+    'command git update-ref refs/heads/main HEAD',
+    'env git branch -f main HEAD',
+    'timeout 5 git symbolic-ref HEAD refs/heads/main',
+    '/usr/bin/git update-ref refs/heads/main HEAD',
+    '"git" update-ref refs/heads/main HEAD',
+    'git -C . branch -D feature',
+    'git -c core.quotepath=false update-ref refs/heads/main HEAD',
+    'echo ok && git tag -d v1',
+    'echo "$(git update-ref refs/heads/main HEAD)"',
+  ])('识别包装/路径/引号命令词/全局选项的共享 ref 改写：%s', (cmd) => {
+    expect(detectSharedRefRewrite(cmd)).not.toBeNull()
+  })
+
   it('正对照：普通 git 与无关命令不被识别', () => {
     for (const cmd of [
       'git status',
@@ -1231,6 +1245,18 @@ describe('worktree 共享 ref 守卫', () => {
       'git commit -m "fix"',
       'npm run build',
       'echo update-ref',
+    ]) {
+      expect(detectSharedRefRewrite(cmd), cmd).toBeNull()
+    }
+  })
+
+  it('引号里的文本只是提交信息或搜索模式，不是共享 ref 改写', () => {
+    for (const cmd of [
+      'git commit -m "update-ref refs/heads/main HEAD"',
+      'git log --grep=update-ref',
+      'git commit -m "branch -f main HEAD"',
+      'git log --grep="tag -d v1"',
+      'git commit -m "symbolic-ref HEAD"',
     ]) {
       expect(detectSharedRefRewrite(cmd), cmd).toBeNull()
     }
@@ -1253,6 +1279,25 @@ describe('worktree 共享 ref 守卫', () => {
     expect(result.success).toBe(false)
     expect(result.error).toContain('Worktree isolation')
     expect(result.error).toContain('shared with the main checkout')
+  })
+
+  it('以绝对路径调用 git 时子代理仍被拒', async () => {
+    mockSafeSpawn()
+    const result = await bashTool.execute(
+      { command: '/usr/bin/git update-ref refs/heads/main HEAD' },
+      wtCtx(true),
+    )
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('shared with the main checkout')
+  })
+
+  it('提交信息里提到 update-ref 时子代理不被误拒', async () => {
+    mockSafeSpawn()
+    const result = await bashTool.execute(
+      { command: 'git commit -m "update-ref refs/heads/main HEAD"' },
+      wtCtx(true),
+    )
+    expect(result.success).toBe(true)
   })
 
   it('主会话在 worktree 里不受影响（对照：那是用户自己的检出）', async () => {

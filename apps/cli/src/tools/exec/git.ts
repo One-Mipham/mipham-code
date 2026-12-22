@@ -153,7 +153,7 @@ const GLOBAL_OPTIONS_WITH_VALUE = new Set([
 ])
 
 /** Index of the git subcommand, skipping global options and their values. */
-function subcommandIndex(argv: string[]): number {
+export function subcommandIndex(argv: string[]): number {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (GLOBAL_OPTIONS_WITH_VALUE.has(arg)) {

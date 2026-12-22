@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { sanitizeCommand } from '../../shared/sanitize.ts'
-import { DANGEROUS_GIT_PATTERNS, gitPatternSurface } from './git.ts'
+import { DANGEROUS_GIT_PATTERNS, gitPatternSurface, subcommandIndex } from './git.ts'
 import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
@@ -303,31 +303,49 @@ export function isBlocked(command: string): string | null {
  * worktree is the user's own checkout and keeps every command it had. This list
  * is a floor of demonstrated forms; widening it costs one blocked command.
  */
-const SHARED_REF_REWRITES: Array<{ pattern: RegExp; description: string }> = [
-  { pattern: /\bupdate-ref\b/, description: 'update-ref (writes a ref directly)' },
-  { pattern: /\bsymbolic-ref\b/, description: 'symbolic-ref (repoints a ref)' },
-  {
-    pattern: /\bbranch\s+.*(?:-f\b|--force\b|-m\b|-M\b|--move\b|-d\b|-D\b|--delete\b)/,
-    description: 'branch -f/-m/-d (force-move, rename or delete a branch)',
-  },
-  { pattern: /\bcheckout\b[^;&|]*\s-B\b/, description: 'checkout -B (reset a branch)' },
-  { pattern: /\bswitch\b[^;&|]*\s-C\b/, description: 'switch -C (reset a branch)' },
-  {
-    pattern: /\bworktree\s+(?:remove|prune)\b/,
-    description: 'worktree remove/prune (removes a sibling checkout)',
-  },
-  {
-    pattern: /\btag\s+.*(?:-f\b|--force\b|-d\b|--delete\b)/,
-    description: 'tag -f/-d (force-move or delete a tag)',
-  },
-]
+function sharedRefRewriteForTokens(tokens: string[]): { description: string } | null {
+  // `tokens[0]` is the git command word (possibly a path or wrapped); the rest
+  // is what git receives as argv.
+  const argv = tokens.slice(1)
+  const at = subcommandIndex(argv)
+  if (at === -1) return null
+  const sub = argv[at]!
+  const rawArgs = argv.slice(at + 1)
+  const endOfOptions = rawArgs.indexOf('--')
+  const args = endOfOptions === -1 ? rawArgs : rawArgs.slice(0, endOfOptions)
+  const has = (...flags: string[]): boolean => args.some((arg) => flags.includes(arg))
+
+  if (sub === 'update-ref') {
+    return { description: 'update-ref (writes a ref directly)' }
+  }
+  if (sub === 'symbolic-ref') {
+    return { description: 'symbolic-ref (repoints a ref)' }
+  }
+  if (sub === 'branch' && has('-f', '--force', '-m', '-M', '--move', '-d', '-D', '--delete')) {
+    return { description: 'branch -f/-m/-d (force-move, rename or delete a branch)' }
+  }
+  if (sub === 'checkout' && has('-B')) {
+    return { description: 'checkout -B (reset a branch)' }
+  }
+  if (sub === 'switch' && has('-C')) {
+    return { description: 'switch -C (reset a branch)' }
+  }
+  if (sub === 'worktree' && has('remove', 'prune')) {
+    return { description: 'worktree remove/prune (removes a sibling checkout)' }
+  }
+  if (sub === 'tag' && has('-f', '--force', '-d', '--delete')) {
+    return { description: 'tag -f/-d (force-move or delete a tag)' }
+  }
+  return null
+}
 
 /** First shared-ref rewrite in `command`, or `null`. */
 export function detectSharedRefRewrite(command: string): { description: string } | null {
-  // Same gate the dangerous-git scan uses: the command must actually invoke git.
-  if (!/(?:^|[\s;&|(])(?:sudo\s+)?git\s+/.test(command)) return null
-  for (const { pattern, description } of SHARED_REF_REWRITES) {
-    if (pattern.test(command)) return { description }
+  for (const surface of patternSurfaces(command)) {
+    for (const tokens of gitInvocationTokenLists(surface)) {
+      const rewrite = sharedRefRewriteForTokens(tokens)
+      if (rewrite) return rewrite
+    }
   }
   return null
 }
@@ -651,8 +669,8 @@ const CD_COMMANDS = new Set(['cd', 'pushd'])
  * segment. A segment whose command word is not `git` (e.g. `echo hi git push
  * --force`) is not an invocation and produces nothing.
  */
-function gitInvocationPatternSurfaces(surface: string, depth = 0): string[] {
-  const out: string[] = []
+function gitInvocationTokenLists(surface: string, depth = 0): string[][] {
+  const out: string[][] = []
   for (const segment of splitUnquotedSegments(surface)) {
     const tokens = shellWords(segment)
     let i = 0
@@ -677,17 +695,21 @@ function gitInvocationPatternSurfaces(surface: string, depth = 0): string[] {
     }
     const word = tokens[i]
     if (word !== undefined && commandBase(word) === 'git') {
-      out.push(gitPatternSurface(tokens.slice(i)))
+      out.push(tokens.slice(i))
     }
   }
   // Double-quoted command substitutions run too; single-quoted text is literal
   // and substitutionBodies skips it.
   if (depth < 3) {
     for (const body of substitutionBodies(surface)) {
-      out.push(...gitInvocationPatternSurfaces(body, depth + 1))
+      out.push(...gitInvocationTokenLists(body, depth + 1))
     }
   }
   return out
+}
+
+function gitInvocationPatternSurfaces(surface: string, depth = 0): string[] {
+  return gitInvocationTokenLists(surface, depth).map(gitPatternSurface)
 }
 
 /**
