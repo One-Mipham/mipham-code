@@ -494,6 +494,16 @@ export function parseClassifierResponse(text: string): ParsedVerdict {
 
 // ── Classifier ──
 
+/**
+ * Minimum budget left for a retry after a transient classifier failure.
+ *
+ * The retry shares the original `timeoutMs` budget rather than extending it: a
+ * call that timed out has no budget left, while a fast transient failure (a
+ * stream error or unreadable reply in the first second) can be retried without
+ * raising worst-case latency.
+ */
+const MIN_CLASSIFIER_RETRY_BUDGET_MS = 1_000
+
 export class LlmPermissionClassifier implements PermissionClassifier {
   readonly version = PROMPT_VERSION
 
@@ -509,14 +519,31 @@ export class LlmPermissionClassifier implements PermissionClassifier {
   }
 
   async classify(req: ClassifierRequest): Promise<ClassifierVerdict> {
+    const startedAt = Date.now()
+    const first = await this.classifyOnce(req, this.timeoutMs)
+    // Only retryable failures (never an explicit allow/deny, never an external
+    // cancel) get one more attempt inside the same total budget. Real session
+    // logs showed transient stream errors and unreadable replies causing
+    // needless "held back" tool failures.
+    if (!first.retryable || req.signal?.aborted) return first
+    const remainingMs = this.timeoutMs - (Date.now() - startedAt)
+    if (remainingMs < MIN_CLASSIFIER_RETRY_BUDGET_MS) return first
+    const second = await this.classifyOnce(req, remainingMs)
+    return second.retryable ? first : second
+  }
+
+  private async classifyOnce(req: ClassifierRequest, budgetMs: number): Promise<ClassifierVerdict> {
     const prompt = buildClassifierPrompt(req, this.maxInputChars)
 
     const controller = new AbortController()
     let timedOut = false
+    // If the caller already aborted before this attempt, abort immediately
+    // rather than waiting for another event.
+    if (req.signal?.aborted) controller.abort()
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, this.timeoutMs)
+    }, budgetMs)
     const onExternalAbort = (): void => controller.abort()
     req.signal?.addEventListener('abort', onExternalAbort, { once: true })
 

@@ -402,6 +402,113 @@ describe('LlmPermissionClassifier —— 引擎故障一律 fail-closed', () => 
   })
 })
 
+// ── 3b. Retryable rulings get one in-budget retry ──
+
+/**
+ * Real session logs showed transient classifier failures ("Stream stalled",
+ * empty unreadable replies) holding calls back only for the model to retry on
+ * the next turn. A bounded internal retry recovers those without changing the
+ * total time budget or the fail-closed contract: only retryable verdicts are
+ * retried, and an explicit allow/deny is final on the first answer.
+ */
+describe('LlmPermissionClassifier —— 可重试失败自动重试一次（总预算不变）', () => {
+  it('首次可重试失败后重试一次，并采用第二次的裁决', async () => {
+    let call = 0
+    const { llm, requests } = makeLlm(() => {
+      call += 1
+      const attempt = call
+      return (async function* () {
+        if (attempt === 1) throw new Error('ECONNREFUSED')
+        yield text('<block>no</block>')
+      })()
+    })
+    const v = await classifier(llm).classify(req())
+    expect(v).toEqual({ allow: true })
+    expect(requests).toHaveLength(2)
+  })
+
+  it('首次读不出来后重试可得到策略拒绝', async () => {
+    let call = 0
+    const { llm, requests } = makeLlm(() => {
+      call += 1
+      const attempt = call
+      return (async function* () {
+        if (attempt === 1) {
+          yield text('not a ruling')
+          return
+        }
+        yield text('<block>yes</block><category>Data Exfiltration</category><reason>no</reason>')
+      })()
+    })
+    const v = await classifier(llm).classify(req())
+    expect(v.allow).toBe(false)
+    expect(v.rule).toBe('Data Exfiltration')
+    expect(v.retryable).toBeUndefined()
+    expect(requests).toHaveLength(2)
+  })
+
+  it('显式策略拒绝不重试', async () => {
+    const { llm, requests } = makeLlm([
+      text('<block>yes</block><category>Data Exfiltration</category><reason>no</reason>'),
+    ])
+    const v = await classifier(llm).classify(req())
+    expect(v.allow).toBe(false)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('两次都失败 ⇒ 返回可重试拒绝，且最多只重试一次', async () => {
+    let call = 0
+    const { llm, requests } = makeLlm(() => {
+      call += 1
+      const attempt = call
+      return (async function* () {
+        throw new Error(`ECONNREFUSED ${attempt}`)
+      })()
+    })
+    const v = await classifier(llm).classify(req())
+    expect(v.allow).toBe(false)
+    expect(v.retryable).toBe(true)
+    expect(v.reason).toContain('ECONNREFUSED 1')
+    expect(requests).toHaveLength(2)
+  })
+
+  it('超时耗尽预算后不再重试', async () => {
+    const { llm, requests } = makeLlm((r) =>
+      (async function* () {
+        await new Promise((_, reject) => {
+          r.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        yield text('')
+      })(),
+    )
+    const v = await classifier(llm, { timeoutMs: 20 }).classify(req())
+    expect(v.retryable).toBe(true)
+    expect(v.reason).toContain('timed out after 20ms')
+    expect(requests).toHaveLength(1)
+  })
+
+  it('外部取消后不重试', async () => {
+    const controller = new AbortController()
+    const { llm, requests } = makeLlm((r) =>
+      (async function* () {
+        await new Promise<void>((resolve) => {
+          r.signal?.addEventListener('abort', () => resolve(), { once: true })
+          if (r.signal?.aborted) resolve()
+        })
+        throw new Error('aborted')
+      })(),
+    )
+    const pending = classifier(llm, { timeoutMs: 5000 }).classify(
+      req({ signal: controller.signal }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    controller.abort()
+    const v = await pending
+    expect(v.allow).toBe(false)
+    expect(requests).toHaveLength(1)
+  })
+})
+
 // ── 4. The reply budget and the truncation signal ──
 
 /**

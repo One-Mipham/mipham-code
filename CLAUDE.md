@@ -111,7 +111,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **真实会话失败信号（只读）** — `core/crsi-session-failures.ts`：从 `~/.mipham/sessions/*.jsonl`（经 `session-insights.loadSessionLogs` 文件/字节预算）提取真实工具失败，按固定优先级分类 `permission` / `classifier-unreachable` / `path-boundary` / `timeout` / `safety-block` / `file-not-found` / `command-failed` / `network` / `git` / `missing-tool` / `tool-error`（`classifySessionFailure`，覆盖真实日志里的 `requires user approval`、`permission: ask`、`blocked in auto mode by the permission classifier`、`rejected by security policy`、`ENOENT`、`Exit code N`、TLS/HTTP、`Constitutional principle ... blocked`、`Search scope is the home directory` 等模式）；配对 `tool/call`·`tool/result` 与消息内嵌 `tool_use`/`tool_result`，排除退出时在途的 unknown 结果；跨会话聚合为信号（计数、会话数、`problemKey`、建议），`/crsi stats` 新增「真实会话失败信号（只读 · 来自 session logs）」段，只含工具名/类别/计数/跳过行数，不回显原始错误文本；默认只读、不写入信号收件箱、不进任何自动闸门（`permission` / `path-boundary` / `safety-block` / `command-failed` 可能是策略拦截或正常非零退出而非 harness 缺陷）；显式 `/crsi propose --session-failures [--class <类别>] [--tool <工具>] [--list]` 才把过滤后的信号转成 `session-failure` insights 送入既有 producer → 沙箱 → 人类批准流程（仍不自动执行；未指定 `--class` 时默认跳过 `permission`/`path-boundary`/`safety-block`/`command-failed` 策略与预期类，`--list` 只列候选不生成修改）
 - **激活行为闸** — `core/crsi-activation.ts`：每条受管理规则必须有一份真实工具参数样本能在 `match` 上命中；缺样本（新增规则忘配）、样本不命中（规则事实休眠）、样本指向不存在的规则（改名孤儿）都由 `test/integrity/crsi-activation.test.ts` 判红。只回答「会不会被选中」，不改规则行为
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,174 测试（8,169 passed + 5 skipped，586 文件）
+  测试：8,180 测试（8,175 passed + 5 skipped，586 文件）
 
 ---
 
@@ -149,7 +149,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 586 个测试文件，8174 个测试
+│   │   ├── test/               # 586 个测试文件，8180 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -175,7 +175,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8174 个测试）
+pnpm test         # vitest run（8180 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -332,7 +332,7 @@ ClientHello 时定死，**早于** nginx 的 SNI 回调；官方 wontfix 到 1.2
 
 - `engine.ts` — 对话引擎（消息管理、工具调用编排、SSE 流式输出、Rules 注入、后台任务通知）。**目标模式**：`/goal` 设目标后，TUI 回合入口经 `ui/goal-turn.ts` 路由到 `processWithGoal`（执行→验证→循环；`--verify-script` 真跑脚本）；`/goal clear` 退出；attach 的 `RemoteEngine` 没有目标循环，保持单趟。**只读工具并发**：`Read/Glob/Grep/Diagnostics/WebFetch/WebSearch/ListAgents/ToolSearch` 在静态权限链判为 `self` 时按相邻批 `Promise.all` 并行，结果仍按 tool_use 原序交回；写类与 `ask` 调用保持串行，审批提示经 `core/approval-queue.ts` 串行队列（永不并发弹窗）。子代理循环仍是串行
 - `context.ts` — 上下文管理（系统提示、历史压缩）
-- `permission.ts` — 权限控制（**内部枚举 5 档**：default/acceptEdits/plan/auto/bypassPermissions；Shift+Tab 转盘只有 4 档（`default → acceptEdits → plan → auto`），`bypassPermissions` **合法但不在转盘上**（用户级 `config.yml` / 用户级 `settings.json` 的 `permissions.defaultMode` / `--permission` / `MIPHAM_DAEMON_PERMISSION` 指名可达；项目级那两个文件**不是门**）—— CC 也是这个结构，其描述表列它、转盘数组不列。**第 6 档 `dontAsk` 刻意不加**（我们与 CC 的 `default` 行为本就等于 CC 的 `dontAsk` —— 没有弹窗，`ask` 即硬拒）。`permissionRestrictions`（forbiddenModes/maxAllowedMode）org 级强制降级，请求被禁模式时 fail-closed）
+- `permission.ts` — 权限控制（**内部枚举 5 档**：default/acceptEdits/plan/auto/bypassPermissions；Shift+Tab 转盘只有 4 档（`default → acceptEdits → plan → auto`），`bypassPermissions` **合法但不在转盘上**（用户级 `config.yml` / 用户级 `settings.json` 的 `permissions.defaultMode` / `--permission` / `MIPHAM_DAEMON_PERMISSION` 指名可达；项目级那两个文件**不是门**）—— CC 也是这个结构，其描述表列它、转盘数组不列。**第 6 档 `dontAsk` 刻意不加**（我们与 CC 的 `default` 行为本就等于 CC 的 `dontAsk` —— 没有弹窗，`ask` 即硬拒）。`permissionRestrictions`（forbiddenModes/maxAllowedMode）org 级强制降级，请求被禁模式时 fail-closed；auto 模式分类器的可重试失败（流错误/不可读响应等）在同一 `timeoutMs` 预算内自动重试一次，显式放行/拒绝与外部取消不重试）
 - `hooks.ts` — 生命周期钩子（13 种事件，含 SubagentStart/Stop/PostToolUseFailure）
 - `budget.ts` — **会话费用闸**（`--max-cost <amount>` + `--max-cost-currency USD|CNY`，或用户级 `~/.mipham/settings.json` 的 `limits.maxCost {amount, currency}`；flag 优先）。施加点 = `ProviderRegistry.chat` **请求前**检查 —— 主线、子代理、摘要调用都经此。**算不出钱的请求一律拒绝并说明原因**（无 `pricing.json` 条目 / 币种与帽子不一致 / 缺缓存单价），不做汇率换算、不按 0 计。同批补上 `UsageTracker` 此前漏记的三条实报路径：工具续轮、`max_tokens` 续写、轮次耗尽的强制总结；provider 不上报 usage 时按纯文本字符估算（图片 base64 不计）。**daemon 按会话记账（2026-12-05）**：共享 registry 上的是整机总额、引擎重建（WorkerPool 驱逐）会清零 —— 两条都不叫「按会话的帽子」，故预算由 `engine.setSessionBudget` 按 session id 记忆化安装（`daemon/engine-capabilities.ts` 的 `sessionBudgetFor`，配置取用户级 `limits.maxCost`），`ProviderRegistry.chat(req, budget)` 的**按调用账本参数**复用同一套 usage 检测/估算，不另写一份；`engine.getChatSeam()` 发给子代理 / 工具 / 评审者，任何拿到 LLM 缝的路径都记进本会话的账。对等守卫新增 `cli:setSessionBudget` 具名豁免（CLI 单会话，帽子本就在 registry 上）。**跨进程结转**：`sessionBudgetFor` 首次在本进程建账时经 `daemon/session-budget.ts` 的 `spentBeforeThisProcess` 把磁盘 `usage/snapshot` 里此前进程的花费按**各代自己 `session/start` 记的 provider/model** 与当前价格表折算进来（`CostBudget.seed`）——否则重启 daemon 就能把帽子清零；任何一代不可定价（缺单价 / 币种不符 / 老日志无 model）则**整笔不结转**，不拿能算的那部分冒充总额。改 `limits.maxCost` 需重启 daemon（与 skills/hooks 缓存同一条已认下的代价）。daemon 的 `GET /api/v1/sessions/:id` 同时回 `usage`（四桶 + 按工具明细 + 会话预算状态；**无活引擎时回读磁盘 `usage/snapshot`**——scope 标明 `on-disk`、跨代相加，预算账本只在内存故**不带** `budget` 字段（`null` 是「没配帽子」，不能混用）；两边都没有才 `available:false` 加原因。详情 GET 不建引擎、也不印 0）。**attach 模式的 `/cost`** 走 `stats` 帧的可选 `usage` 四桶（旧 daemon 不发 ⇒ 账单段整段省略，不是印 0；帧里没有按工具明细）；数字是 daemon **本代引擎**的读数，重置边界由 `commands.cost.remote_scope` 在账单段里明说。**列表用量**：`GET /api/v1/sessions?usage=1` 给每行附 `usage`——活引擎走内存，其余按列表顺序读磁盘 `usage/snapshot`，整次调用共享 8 MiB 扫描预算（按实际读到的 `bytesRead` 扣账；被拒绝的读不扣、也不冒充读完），预算用尽或日志没有快照的会话给明确原因而不是 0；不带该参数时一行日志都不读。
 - `instructions.ts` — 指令加载链（集团/公司/用户层 + git 根→cwd 递归项目层；逐目录读 AGENTS.md / AGENTS.override.md / CLAUDE.md / MIPHAM.md 三格式，就近优先、读全部不丢弃）
@@ -387,7 +387,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 220     | 3852     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| core            | 220     | 3858     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
 | tools           | 46      | 858      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 69      | 865      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
@@ -410,7 +410,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 191      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **586** | **8174** | 0 失败（8,169 passed + 5 skipped，586 文件）                                                                                                                                                                                         |
+| **合计**        | **586** | **8180** | 0 失败（8,175 passed + 5 skipped，586 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
