@@ -42,6 +42,7 @@
     "src/core/crsi-sandbox.ts",
     "src/core/crsi-scaffold.ts",
     "src/core/crsi-screener.ts",
+    "src/core/crsi-session-failures.ts",
     "src/core/permission-audit.ts",
     "src/core/permission-classifier.ts",
     "src/core/permission-config.ts",

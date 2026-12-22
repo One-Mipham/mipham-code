@@ -89,6 +89,10 @@ import {
   MANAGED_RULES_FILE,
 } from '../core/crsi-producer'
 import {
+  collectSessionFailureSignals,
+  renderSessionFailureReport,
+} from '../core/crsi-session-failures'
+import {
   findLessonsFile,
   readPendingLessons,
   readSignals,
@@ -1598,6 +1602,10 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 信号收件箱（S1-8，只读）：重复信号与独立事故证据 ──
   lines.push(`\n${renderInboxReport(readSignals())}`)
+
+  // ── 真实会话失败信号（只读 · 来自 session logs）：合成电池饱和后的真实信号面 ──
+  const sessionFailures = collectSessionFailureSignals()
+  lines.push(`\n${renderSessionFailureReport(sessionFailures.report, sessionFailures)}`)
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(

@@ -23,6 +23,7 @@ import { extractCrsiLessonSummaries, selectResidentLessons } from '../../src/cor
 import { initTelemetry, resetTelemetryState } from '../../src/telemetry/index'
 import { resetCrashState } from '../../src/telemetry/crash'
 import { clearTasks, getTasks, taskTool } from '../../src/tools/exec/task'
+import type { SessionFailureSignal } from '../../src/core/crsi-session-failures'
 
 // ── Mock node:child_process before importing the module under test ──
 const mockExecSync = vi.fn()
@@ -1668,6 +1669,17 @@ const h = vi.hoisted(() => ({
   readProbations: vi.fn((): unknown[] => []),
   readHandoffs: vi.fn((): unknown[] => []),
   readSignals: vi.fn(),
+  collectSessionFailureSignals: vi.fn(() => ({
+    report: {
+      sessions: 0,
+      affectedSessions: 0,
+      failures: 0,
+      unknownOutcomes: 0,
+      signals: [] as SessionFailureSignal[],
+    },
+    skippedFiles: 0,
+    skippedLines: 0,
+  })),
   appendGeneralization: vi.fn(),
   recordPendingFreshConfirmation: vi.fn(() => true),
   appendFreshConfirmation: vi.fn(),
@@ -1826,6 +1838,11 @@ vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
       h.readSignals.getMockImplementation() ? h.readSignals(...a) : actual.readSignals(...a),
   }
 })
+
+vi.mock('../../src/core/crsi-session-failures', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-session-failures')>()),
+  collectSessionFailureSignals: h.collectSessionFailureSignals,
+}))
 
 vi.mock('../../src/core/crsi-retirement', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/core/crsi-retirement')>()
@@ -5607,6 +5624,49 @@ describe('/crsi stats 的信号收件箱段', () => {
     } finally {
       h.readSignals.mockReset()
     }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// 真实会话失败信号（只读）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的真实会话失败信号段', () => {
+  it('渲染只读会话失败信号且不回显原始错误文本', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    h.collectSessionFailureSignals.mockReturnValueOnce({
+      report: {
+        sessions: 3,
+        affectedSessions: 2,
+        failures: 4,
+        unknownOutcomes: 1,
+        signals: [
+          {
+            failureClass: 'timeout',
+            toolName: 'Bash',
+            count: 4,
+            sessionCount: 2,
+            problemKey: 'session-failure:timeout:Bash',
+            title: '会话工具失败：Bash（timeout）',
+            suggestion: '为慢调用设置显式超时或拆分任务',
+            evidence: ['4 次失败 / 2 个会话'],
+          },
+        ],
+      },
+      skippedFiles: 1,
+      skippedLines: 2,
+    })
+    const content = (await getCommand('/crsi stats')!(ctx, [])).content
+    expect(content).toContain('### 真实会话失败信号（只读 · 来自 session logs）')
+    expect(content).toContain(
+      '读取 3 个会话：4 次失败信号（涉及 2 个会话；未知结果 1 不计）· 1 个工具 · 1 类',
+    )
+    expect(content).toContain('[timeout] Bash: 4 次 / 2 会话')
+    expect(content).toContain('跳过: 1 个文件、2 行无法解析')
+    expect(content).toContain('只读：不写入信号收件箱、不进任何闸门')
   })
 })
 
