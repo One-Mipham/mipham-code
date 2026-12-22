@@ -111,7 +111,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **真实会话失败信号（只读）** — `core/crsi-session-failures.ts`：从 `~/.mipham/sessions/*.jsonl`（经 `session-insights.loadSessionLogs` 文件/字节预算）提取真实工具失败，按固定优先级分类 `permission` / `classifier-unreachable` / `path-boundary` / `timeout` / `safety-block` / `file-not-found` / `command-failed` / `network` / `git` / `missing-tool` / `tool-error`（`classifySessionFailure`，覆盖真实日志里的 `requires user approval`、`permission: ask`、`blocked in auto mode by the permission classifier`、`rejected by security policy`、`ENOENT`、`Exit code N`、TLS/HTTP、`Constitutional principle ... blocked`、`Search scope is the home directory` 等模式）；配对 `tool/call`·`tool/result` 与消息内嵌 `tool_use`/`tool_result`，排除退出时在途的 unknown 结果；跨会话聚合为信号（计数、会话数、`problemKey`、建议），`/crsi stats` 新增「真实会话失败信号（只读 · 来自 session logs）」段，只含工具名/类别/计数/跳过行数，不回显原始错误文本；默认只读、不写入信号收件箱、不进任何自动闸门（`permission` / `path-boundary` / `safety-block` / `command-failed` 可能是策略拦截或正常非零退出而非 harness 缺陷）；显式 `/crsi propose --session-failures [--class <类别>] [--tool <工具>] [--list]`（标志顺序无关，可与 `--prose` 等模式组合）才把过滤后的信号转成 `session-failure` insights 送入既有 producer → 沙箱 → 人类批准流程（仍不自动执行；未指定 `--class` 时默认跳过 `permission`/`path-boundary`/`safety-block`/`command-failed` 策略与预期类，`--list` 只列候选不生成修改）
 - **激活行为闸** — `core/crsi-activation.ts`：每条受管理规则必须有一份真实工具参数样本能在 `match` 上命中；缺样本（新增规则忘配）、样本不命中（规则事实休眠）、样本指向不存在的规则（改名孤儿）都由 `test/integrity/crsi-activation.test.ts` 判红。只回答「会不会被选中」，不改规则行为
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,322 测试（8,317 passed + 5 skipped，586 文件）
+  测试：8,336 测试（8,331 passed + 5 skipped，586 文件）
 
 ---
 
@@ -149,7 +149,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 586 个测试文件，8322 个测试
+│   │   ├── test/               # 586 个测试文件，8336 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -175,7 +175,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8322 个测试）
+pnpm test         # vitest run（8336 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -388,7 +388,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | core            | 220     | 3858     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 46      | 998      | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| tools           | 46      | 1012     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 69      | 867      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 194      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
@@ -410,7 +410,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 191      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **586** | **8322** | 0 失败（8,317 passed + 5 skipped，586 文件）                                                                                                                                                                                         |
+| **合计**        | **586** | **8336** | 0 失败（8,331 passed + 5 skipped，586 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

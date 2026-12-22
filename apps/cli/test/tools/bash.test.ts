@@ -762,7 +762,6 @@ describe('bash git guardrail — dangerous text in arguments', () => {
 // Without skipping their own options (including timeout's positional
 // duration), the blocklist only saw the wrapper word itself.
 // ============================================================
-
 describe('bash security policy — wrapper commands unwrap', () => {
   const blocked = [
     'timeout 10 shutdown -h now',
@@ -793,6 +792,39 @@ describe('bash security policy — wrapper commands unwrap', () => {
 
   for (const cmd of allowed) {
     it(`allows benign wrapper payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
+// `env -S "cmd args"` / `env --split-string=...` splits the string into the
+// command and its arguments. The tokenizers treated it as one opaque option
+// argument, so eval/source/git/rm payloads inside the string were invisible.
+// ============================================================
+
+describe('bash security policy — env split-string', () => {
+  const blocked = [
+    'env -S "eval bad"',
+    'env -S "source /etc/x"',
+    'env -S "git push --force"',
+    'env --split-string="git push --force"',
+    'env -i -S "git push --force"',
+    'env -u FOO -S "shutdown -h now"',
+    'sudo env -S "eval bad"',
+    'env -S "shutdown -h now"',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks split-string payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  const allowed = ['env -S "echo ok"', 'env FOO=bar echo ok', 'echo "env -S eval"']
+
+  for (const cmd of allowed) {
+    it(`allows benign split-string usage: ${cmd}`, () => {
       expect(isBlocked(cmd)).toBeNull()
     })
   }
@@ -1130,6 +1162,9 @@ describe('worktree 逃逸判定', () => {
     'watch -n 1 cd /etc',
     'setsid cd /etc',
     'sudo -u root cd /etc',
+    'env -S "cd /etc"',
+    'env --split-string="cd /etc"',
+    'env -i -S "cd /etc"',
   ])('命令词拼法 %s 也被检查', (cmd) => {
     expect(escape(cmd)).toBe('/etc')
   })

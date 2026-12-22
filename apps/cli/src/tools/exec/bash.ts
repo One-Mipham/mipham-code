@@ -498,7 +498,7 @@ export function resolveWorktreeEscape(
   command: string,
 ): string | null {
   for (const segment of splitShellSegments(command)) {
-    for (const target of changeDirectoryTargets(shellWords(segment))) {
+    for (const target of changeDirectoryTargets(expandEnvSplitString(shellWords(segment)))) {
       // `resolve` does not expand `~` or `$HOME`: `cd ~` would otherwise be
       // resolved as a directory literally named `~` under the worktree, i.e.
       // "inside", while the shell lands in the home directory.
@@ -642,6 +642,64 @@ const LEADING_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const CD_COMMANDS = new Set(['cd', 'pushd'])
 
 /**
+ * `env -S "cmd args"` / `env --split-string=...` splits the string into the
+ * command and its arguments before exec'ing it. Replace the split-string option
+ * (and its argument) with those words so the command-word scanners see what
+ * actually runs; pattern rules still read the raw command surface.
+ */
+function expandEnvSplitString(tokens: string[], depth = 0): string[] {
+  if (depth > 3) return tokens
+  const out: string[] = []
+  let i = 0
+  while (i < tokens.length) {
+    const token = tokens[i]!
+    out.push(token)
+    i++
+    if (commandBase(token).toLowerCase() !== 'env') continue
+    while (i < tokens.length) {
+      const opt = tokens[i]!
+      if (LEADING_ASSIGNMENT.test(opt)) {
+        out.push(opt)
+        i++
+        continue
+      }
+      if (opt === '--') {
+        out.push(opt)
+        i++
+        break
+      }
+      const splitArg =
+        opt === '-S' || opt === '--split-string'
+          ? tokens[i + 1]
+          : opt.startsWith('--split-string=')
+            ? opt.slice('--split-string='.length)
+            : undefined
+      if (splitArg !== undefined) {
+        i += opt.startsWith('--split-string=') ? 1 : 2
+        out.push(...expandEnvSplitString(shellWords(splitArg), depth + 1))
+        break
+      }
+      if (opt === '-u' || opt === '--unset' || opt === '-C' || opt === '--chdir') {
+        out.push(opt)
+        i++
+        if (i < tokens.length) {
+          out.push(tokens[i]!)
+          i++
+        }
+        continue
+      }
+      if (opt.startsWith('-')) {
+        out.push(opt)
+        i++
+        continue
+      }
+      break
+    }
+  }
+  return out
+}
+
+/**
  * Pattern-surface text for each real `git` invocation in one simple command
  * segment. A segment whose command word is not `git` (e.g. `echo hi git push
  * --force`) is not an invocation and produces nothing.
@@ -649,7 +707,7 @@ const CD_COMMANDS = new Set(['cd', 'pushd'])
 function gitInvocationTokenLists(surface: string, depth = 0): string[][] {
   const out: string[][] = []
   for (const segment of splitUnquotedSegments(surface)) {
-    const tokens = shellWords(segment)
+    const tokens = expandEnvSplitString(shellWords(segment))
     let i = 0
     for (;;) {
       while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
@@ -881,7 +939,7 @@ const SHELL_INTERPRETERS = new Set([
 /** Does a command line invoke a shell interpreter (directly or via wrapper/path)? */
 function lineRunsShellInterpreter(line: string): boolean {
   for (const segment of splitUnquotedSegments(line)) {
-    for (const token of shellWords(segment)) {
+    for (const token of expandEnvSplitString(shellWords(segment))) {
       if (SHELL_INTERPRETERS.has(commandBase(token).toLowerCase())) return true
     }
   }
@@ -1115,7 +1173,7 @@ export function commandWords(command: string, depth = 0): string[] {
   const words: string[] = []
   const { code, expandedBodies } = splitHeredocData(command)
   for (const segment of splitUnquotedSegments(code)) {
-    const tokens = shellWords(segment)
+    const tokens = expandEnvSplitString(shellWords(segment))
     let i = 0
     for (;;) {
       while (i < tokens.length && LEADING_ASSIGNMENT.test(tokens[i]!)) i++
