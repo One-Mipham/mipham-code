@@ -18,6 +18,8 @@ import {
   rubricsPath,
   upsertRubric,
   buildRubricBlockForProposal,
+  syncRubricsFromLedger,
+  selectRubricsForProposal,
   type BehavioralRubric,
 } from '../../src/core/crsi-rubrics'
 import type { CrsiDirection } from '../../src/core/crsi-direction'
@@ -186,13 +188,18 @@ describe('crsi-rubrics', () => {
     expect(derived[0]!.skillName).toBe('foo')
   })
 
-  it('深度合并存储 rubric 与派生 rubric，同 id 以存储为准', () => {
-    const derived = deriveRubricsFromLedger({
-      directions: [direction()],
-      records: [record()],
-      decisions: [],
+  it('深度合并存储 rubric 与派生 rubric：保留人工精炼字段，同时并入台账新实现/证据/结果', () => {
+    const stored = rubric({
+      id: deriveRubricsFromLedger({
+        directions: [direction()],
+        records: [record()],
+        decisions: [],
+      })[0]!.id,
+      skillName: 'implement',
+      desiredBehavior: '人工精炼后的行为',
+      applicableContext: '人工精炼语境',
+      realizations: [],
     })
-    const stored = { ...derived[0]!, desiredBehavior: '人工精炼后的行为' }
     const merged = loadRubricMemory({
       directions: [direction()],
       records: [record()],
@@ -201,6 +208,143 @@ describe('crsi-rubrics', () => {
     })
     expect(merged).toHaveLength(1)
     expect(merged[0]!.desiredBehavior).toBe('人工精炼后的行为')
+    expect(merged[0]!.applicableContext).toBe('人工精炼语境')
+    // 台账里已有的 3 次尝试必须保留，不能因为存储版 realizations 为空就消失。
+    expect(merged[0]!.realizations).toHaveLength(3)
+    expect(merged[0]!.realizations.map((x) => x.outcome)).toEqual([
+      'improved',
+      'rejected',
+      'merged',
+    ])
+  })
+
+  it('同步写回 rubrics.jsonl：自动从方向台账生成并合并结果更新，重复同步幂等', () => {
+    addRubric({
+      skillName: 'implement',
+      desiredBehavior: '读回交付物再宣告完成',
+      applicableContext: '人工精炼语境',
+      boundaryConstraints: ['人工边界'],
+      now: '2026-11-30T00:00:00.000Z',
+    })
+    const first = syncRubricsFromLedger({
+      directions: [direction()],
+      records: [record()],
+      decisions: [],
+    })
+    expect(first).toHaveLength(1)
+    expect(first[0]!.applicableContext).toBe('人工精炼语境')
+    expect(first[0]!.boundaryConstraints).toEqual(['人工边界'])
+    expect(first[0]!.realizations).toHaveLength(3)
+
+    const rowsAfterFirst = readRubrics()
+    expect(rowsAfterFirst).toHaveLength(1)
+    expect(rowsAfterFirst[0]!.realizations).toHaveLength(3)
+
+    // 第二次同步（台账无变化）不重复添加 realization / evidence。
+    const second = syncRubricsFromLedger({
+      directions: [direction()],
+      records: [record()],
+      decisions: [],
+    })
+    expect(second[0]!.realizations).toHaveLength(3)
+    expect(second[0]!.evidenceRefs.filter((e) => e.id === 'dir-1')).toHaveLength(1)
+
+    // 决定落账后再同步：对应实现结果更新为 rejected，且失败实现仍保留。
+    const withDecision = syncRubricsFromLedger({
+      directions: [direction()],
+      records: [record()],
+      decisions: [
+        {
+          id: 'p2',
+          source: 'human',
+          decision: 'rejected',
+          reason: '弄坏任务',
+          timestamp: '2026-12-01T02:00:00.000Z',
+        },
+      ],
+    })
+    const r = withDecision[0]!
+    expect(r.realizations.find((x) => x.proposalId === 'p2')?.outcome).toBe('rejected')
+    expect(r.realizations.find((x) => x.proposalId === 'p2')?.selected).toBe(false)
+  })
+
+  it('方向台账派生记录 probation / handoff 证据引用（按 proposalId / commitHash 精确连接）', () => {
+    const derived = deriveRubricsFromLedger({
+      directions: [direction()],
+      records: [record()],
+      decisions: [
+        {
+          id: 'r1',
+          source: 'human',
+          decision: 'approved',
+          outcome: 'merged',
+          commitHash: 'abc123',
+          timestamp: '2026-12-01T01:30:00.000Z',
+        },
+      ],
+      probations: [
+        {
+          id: 'prob-1',
+          filePath: 'skill.md',
+          skillName: 'implement',
+          commitHash: 'abc123',
+          proposalId: 'r1',
+          baselineScores: [70],
+          checks: [70],
+          poolSize: 4,
+          timestamp: '2026-12-01T04:00:00.000Z',
+        },
+      ],
+      handoffs: [
+        {
+          id: 'hand-1',
+          timestamp: '2026-12-02T00:00:00.000Z',
+          skillName: 'implement',
+          sinceCommit: 'abc123',
+          oldLessons: { count: 0, chars: 0 },
+          newLessons: { count: 0, chars: 0, dirty: false },
+          requested: 1,
+          eligible: 0,
+          measured: 0,
+          k: 1,
+          budgetExhausted: false,
+          headroom: 'ok',
+          pairs: [],
+          aggregate: {
+            meanDiff: null,
+            noise: null,
+            noiseUnestimated: true,
+            minEffect: null,
+            verdict: 'unmeasurable',
+            tokensOld: null,
+            tokensNew: null,
+            tokenAccounting: 'none',
+            damageOld: null,
+            damageNew: null,
+            damageDiff: null,
+          },
+        },
+      ],
+    })
+    expect(derived[0]!.evidenceRefs).toEqual(
+      expect.arrayContaining([
+        { kind: 'probation', id: 'prob-1' },
+        { kind: 'handoff', id: 'hand-1' },
+      ]),
+    )
+  })
+
+  it('selectRubricsForProposal 暴露与提示词块同一套 top-k 选择结果', () => {
+    const picked = selectRubricsForProposal({
+      directions: [direction()],
+      records: [record()],
+      decisions: [],
+      stored: [],
+      skillName: 'implement',
+      filePath: 'apps/cli/skills/standard/implement.SKILL.md',
+      signalTitle: 'timeout: npm install',
+    })
+    expect(picked.map((r) => r.desiredBehavior)).toContain('读回交付物再宣告完成')
   })
 
   it('top-k 检索：同 skill 优先、关键词排序、不同 skill 过滤、空缺返回空', () => {

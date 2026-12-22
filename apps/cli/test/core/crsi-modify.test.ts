@@ -1026,6 +1026,71 @@ describe('决定台账的来源（origin）', () => {
   })
 })
 
+describe('RHE 实现类型 / rubric 链接进决定记录', () => {
+  async function openPending(tag: string) {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: tag,
+        filePath: WORKTREE_FILE,
+        newContent: `${tag}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(hasPending()).toBe(true)
+  }
+
+  it('批准 / 拒绝 / 闸门拒绝都透传 realizationKind 与 rubricIds；缺席不写键', async () => {
+    await openPending('rhe-approve')
+    setPendingDecisionTarget({
+      id: 'proposal:rhe-approve',
+      filePath: WORKTREE_FILE,
+      realizationKind: 'combined',
+      rubricIds: ['rubric-a', 'rubric-b'],
+    })
+    expect(approvePending().success).toBe(true)
+    const approved = readDecisions().find((d) => d.id === 'proposal:rhe-approve')!
+    expect(approved.realizationKind).toBe('combined')
+    expect(approved.rubricIds).toEqual(['rubric-a', 'rubric-b'])
+
+    await openPending('rhe-reject')
+    setPendingDecisionTarget({
+      id: 'proposal:rhe-reject',
+      filePath: WORKTREE_FILE,
+      realizationKind: 'structural',
+    })
+    expect(rejectPending('不需要').success).toBe(true)
+    const rejected = readDecisions().find((d) => d.id === 'proposal:rhe-reject')!
+    expect(rejected.realizationKind).toBe('structural')
+    expect('rubricIds' in rejected).toBe(false)
+
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    const gated = await runCrsiModification(
+      {
+        description: 'rhe-gate',
+        filePath: WORKTREE_FILE,
+        newContent: 'rhe-gate\n',
+        blastRadius: [],
+        realizationKind: 'guidance',
+        rubricIds: ['rubric-gate'],
+      },
+      sandbox,
+    )
+    expect(gated.phase).toBe('failed')
+    const gateDec = readDecisions().at(-1)!
+    expect(gateDec.source).toBe('gate')
+    expect(gateDec.realizationKind).toBe('guidance')
+    expect(gateDec.rubricIds).toEqual(['rubric-gate'])
+  })
+})
+
 describe('S1-7 泛化声明进决定记录', () => {
   async function openPending(tag: string) {
     const sandbox = new CrsiSandbox(sandboxRepo)

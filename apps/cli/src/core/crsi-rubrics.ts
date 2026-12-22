@@ -16,6 +16,8 @@ import { atomicWriteFileSync } from '../shared/atomic-write'
 import { miphamHome } from './paths.ts'
 import type { CrsiDirection, DirectionAttempt } from './crsi-direction'
 import type { CrsiDecision, ImprovementRecord } from './improvement-track'
+import type { ProbationRecord } from './probation'
+import type { HandoffRecord } from './crsi-handoff'
 import { classifyRealizationKind } from './crsi-dual-candidates'
 
 export const RUBRIC_RETRIEVAL_LIMIT = 3
@@ -26,7 +28,15 @@ export type RubricRealizationOutcome =
   'improved' | 'regressed' | 'inconclusive' | 'merged' | 'rejected' | 'merge-failed' | 'unmeasured'
 
 export interface RubricEvidenceRef {
-  kind: 'record' | 'decision' | 'direction' | 'direction-attempt' | 'signal' | 'other'
+  kind:
+    | 'record'
+    | 'decision'
+    | 'direction'
+    | 'direction-attempt'
+    | 'probation'
+    | 'handoff'
+    | 'signal'
+    | 'other'
   id: string
 }
 
@@ -158,9 +168,19 @@ export function deriveRubricsFromLedger(input: {
   directions: CrsiDirection[]
   records: ImprovementRecord[]
   decisions: CrsiDecision[]
+  probations?: ProbationRecord[]
+  handoffs?: HandoffRecord[]
 }): BehavioralRubric[] {
   const recordsById = new Map(input.records.map((r) => [r.id, r]))
   const decisionsById = new Map(input.decisions.map((d) => [d.id, d]))
+  const probationsByProposalId = new Map<string, ProbationRecord[]>()
+  for (const p of input.probations ?? []) {
+    if (!p.proposalId) continue
+    const list = probationsByProposalId.get(p.proposalId) ?? []
+    list.push(p)
+    probationsByProposalId.set(p.proposalId, list)
+  }
+  const handoffs = input.handoffs ?? []
   const byId = new Map<string, BehavioralRubric>()
 
   for (const d of input.directions) {
@@ -176,16 +196,32 @@ export function deriveRubricsFromLedger(input: {
 
     const id = rubricId(skillName, d.correction)
     const evidenceRefs: RubricEvidenceRef[] = [{ kind: 'direction', id: d.id }]
+    const seenEvidence = new Set<string>([`direction:${d.id}`])
+    const addEvidence = (ref: RubricEvidenceRef) => {
+      const key = `${ref.kind}:${ref.id}`
+      if (seenEvidence.has(key)) return
+      seenEvidence.add(key)
+      evidenceRefs.push(ref)
+    }
     const realizations: RubricRealization[] = []
     d.attempts.forEach((a, i) => {
       const realizationId = `${d.id}#${i + 1}`
-      evidenceRefs.push(
+      addEvidence(
         recordsById.has(a.proposalId)
           ? { kind: 'record', id: a.proposalId }
           : { kind: 'direction-attempt', id: realizationId },
       )
       if (decisionsById.has(a.proposalId)) {
-        evidenceRefs.push({ kind: 'decision', id: a.proposalId })
+        addEvidence({ kind: 'decision', id: a.proposalId })
+      }
+      for (const p of probationsByProposalId.get(a.proposalId) ?? []) {
+        addEvidence({ kind: 'probation', id: p.id })
+      }
+      const commitHash = decisionsById.get(a.proposalId)?.commitHash
+      if (commitHash) {
+        for (const h of handoffs) {
+          if (h.sinceCommit === commitHash) addEvidence({ kind: 'handoff', id: h.id })
+        }
       }
       realizations.push({
         id: realizationId,
@@ -202,7 +238,11 @@ export function deriveRubricsFromLedger(input: {
 
     const existing = byId.get(id)
     if (existing) {
-      existing.evidenceRefs.push(...evidenceRefs)
+      for (const ref of evidenceRefs) {
+        const key = `${ref.kind}:${ref.id}`
+        if (existing.evidenceRefs.some((e) => `${e.kind}:${e.id}` === key)) continue
+        existing.evidenceRefs.push(ref)
+      }
       existing.realizations.push(...realizations)
       if (d.updatedAt > existing.updatedAt) existing.updatedAt = d.updatedAt
       continue
@@ -222,11 +262,79 @@ export function deriveRubricsFromLedger(input: {
   return [...byId.values()]
 }
 
-/** 合并持久化 rubric 与方向派生 rubric；同 id 以存储版本为准（不丢存储内容）。 */
+function mergeEvidenceRefs(
+  stored: RubricEvidenceRef[],
+  derived: RubricEvidenceRef[],
+): RubricEvidenceRef[] {
+  const out: RubricEvidenceRef[] = []
+  const seen = new Set<string>()
+  for (const ref of [...stored, ...derived]) {
+    const key = `${ref.kind}:${ref.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(ref)
+  }
+  return out
+}
+
+function mergeRealizations(
+  stored: RubricRealization[],
+  derived: RubricRealization[],
+): RubricRealization[] {
+  const out = stored.map((x) => ({ ...x }))
+  const indexById = new Map(out.map((x, i) => [x.id, i]))
+  for (const incoming of derived) {
+    const idx = indexById.get(incoming.id)
+    if (idx === undefined) {
+      indexById.set(incoming.id, out.length)
+      out.push({ ...incoming })
+      continue
+    }
+    const existing = out[idx]!
+    out[idx] = {
+      ...existing,
+      ...incoming,
+      summary: incoming.summary || existing.summary,
+      outcome:
+        incoming.outcome && incoming.outcome !== 'unmeasured'
+          ? incoming.outcome
+          : (existing.outcome ?? incoming.outcome),
+    }
+    if (typeof incoming.selected === 'boolean') out[idx]!.selected = incoming.selected
+    if (incoming.proposalId) out[idx]!.proposalId = incoming.proposalId
+    if (incoming.timestamp) out[idx]!.timestamp = incoming.timestamp
+    if (incoming.kind) out[idx]!.kind = incoming.kind
+  }
+  return out
+}
+
+/**
+ * 合并存储 rubric 与派生 rubric：存储版本保留人工精炼字段，同时并入台账里
+ * 新增的实现记录 / 证据引用与结果更新（失败与未选实现不丢）。
+ */
+function mergeRubric(existing: BehavioralRubric, derived: BehavioralRubric): BehavioralRubric {
+  return {
+    ...derived,
+    desiredBehavior: existing.desiredBehavior || derived.desiredBehavior,
+    applicableContext: existing.applicableContext || derived.applicableContext,
+    boundaryConstraints:
+      existing.boundaryConstraints.length > 0
+        ? existing.boundaryConstraints
+        : derived.boundaryConstraints,
+    evidenceRefs: mergeEvidenceRefs(existing.evidenceRefs, derived.evidenceRefs),
+    realizations: mergeRealizations(existing.realizations, derived.realizations),
+    createdAt: existing.createdAt || derived.createdAt,
+    updatedAt: derived.updatedAt > existing.updatedAt ? derived.updatedAt : existing.updatedAt,
+  }
+}
+
+/** 合并持久化 rubric 与方向派生 rubric；同 id 保留存储字段并并入台账新证据/结果。 */
 export function loadRubricMemory(input: {
   directions: CrsiDirection[]
   records: ImprovementRecord[]
   decisions: CrsiDecision[]
+  probations?: ProbationRecord[]
+  handoffs?: HandoffRecord[]
   stored?: BehavioralRubric[]
 }): BehavioralRubric[] {
   const stored = input.stored ?? readRubrics()
@@ -236,12 +344,72 @@ export function loadRubricMemory(input: {
   const seen = new Set<string>()
   for (const r of derived) {
     seen.add(r.id)
-    out.push(storedById.get(r.id) ?? r)
+    const prior = storedById.get(r.id)
+    out.push(prior ? mergeRubric(prior, r) : r)
   }
   for (const r of stored) {
     if (!seen.has(r.id)) out.push(r)
   }
   return out
+}
+
+function outcomeFromDecision(
+  decision: CrsiDecision,
+  existing: RubricRealizationOutcome | undefined,
+): RubricRealizationOutcome {
+  if (decision.decision === 'rejected') return 'rejected'
+  if (decision.outcome === 'merge-failed') return 'merge-failed'
+  if (existing === 'improved' || existing === 'regressed' || existing === 'inconclusive') {
+    return existing
+  }
+  return 'merged'
+}
+
+/** 把已落账决定的状态回写到所有匹配 proposalId 的实现记录（含存储-only rubric）。 */
+function applyDecisionsToRubrics(
+  rubrics: BehavioralRubric[],
+  decisions: CrsiDecision[],
+): BehavioralRubric[] {
+  const byId = new Map(decisions.map((d) => [d.id, d]))
+  return rubrics.map((r) => {
+    let changed = false
+    let updatedAt = r.updatedAt
+    const evidenceRefs = [...r.evidenceRefs]
+    const realizations = r.realizations.map((x) => {
+      if (!x.proposalId) return x
+      const decision = byId.get(x.proposalId)
+      if (!decision) return x
+      const outcome = outcomeFromDecision(decision, x.outcome)
+      const selected = decision.decision === 'approved' && decision.outcome !== 'merge-failed'
+      const evidenceKey = `decision:${decision.id}`
+      if (!evidenceRefs.some((e) => `${e.kind}:${e.id}` === evidenceKey)) {
+        evidenceRefs.push({ kind: 'decision', id: decision.id })
+        changed = true
+      }
+      if (x.outcome !== outcome || x.selected !== selected) changed = true
+      if (decision.timestamp > updatedAt) updatedAt = decision.timestamp
+      return { ...x, outcome, selected }
+    })
+    if (!changed && updatedAt === r.updatedAt) return r
+    return { ...r, evidenceRefs, realizations, updatedAt }
+  })
+}
+
+/**
+ * 自动写回 rubric 记忆：合并台账派生 + 已存储 rubric，应用决定结果更新后
+ * 整份原子写回 `rubrics.jsonl`。调用方 best-effort 保护（失败不改变判定）。
+ */
+export function syncRubricsFromLedger(input: {
+  directions: CrsiDirection[]
+  records: ImprovementRecord[]
+  decisions: CrsiDecision[]
+  probations?: ProbationRecord[]
+  handoffs?: HandoffRecord[]
+  stored?: BehavioralRubric[]
+}): BehavioralRubric[] {
+  const rows = applyDecisionsToRubrics(loadRubricMemory(input), input.decisions)
+  if (rows.length > 0 || existsSync(rubricsPath())) writeRubrics(rows)
+  return rows
 }
 
 function terms(text: string): string[] {
@@ -353,30 +521,40 @@ export function renderRubricsBlock(
   return bound(lines.join('\n'), maxChars)
 }
 
-/** 供 prose 提议上下文调用：合并记忆 → top-k → 渲染（空则返回空串）。 */
-export function buildRubricBlockForProposal(input: {
+export interface RubricProposalQueryInput {
   directions: CrsiDirection[]
   records: ImprovementRecord[]
   decisions: CrsiDecision[]
+  probations?: ProbationRecord[]
+  handoffs?: HandoffRecord[]
   stored?: BehavioralRubric[]
   skillName?: string
   filePath?: string
   signalTitle?: string
   signalSuggestion?: string
   limit?: number
-}): string {
+}
+
+/** 选出让 prose 提议者看到的 top-k rubric（提示词块与 id 链接共用同一套选择）。 */
+export function selectRubricsForProposal(input: RubricProposalQueryInput): BehavioralRubric[] {
   const memory = loadRubricMemory({
     directions: input.directions,
     records: input.records,
     decisions: input.decisions,
+    ...(input.probations ? { probations: input.probations } : {}),
+    ...(input.handoffs ? { handoffs: input.handoffs } : {}),
     ...(input.stored ? { stored: input.stored } : {}),
   })
-  const picked = retrieveRubrics(memory, {
+  return retrieveRubrics(memory, {
     ...(input.skillName ? { skillName: input.skillName } : {}),
     ...(input.filePath ? { filePath: input.filePath } : {}),
     ...(input.signalTitle ? { signalTitle: input.signalTitle } : {}),
     ...(input.signalSuggestion ? { signalSuggestion: input.signalSuggestion } : {}),
     ...(input.limit !== undefined ? { limit: input.limit } : {}),
   })
-  return renderRubricsBlock(picked)
+}
+
+/** 供 prose 提议上下文调用：合并记忆 → top-k → 渲染（空则返回空串）。 */
+export function buildRubricBlockForProposal(input: RubricProposalQueryInput): string {
+  return renderRubricsBlock(selectRubricsForProposal(input))
 }

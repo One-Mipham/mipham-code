@@ -175,7 +175,18 @@ import {
   renderBatteryAdmissionReport,
 } from '../core/crsi-battery-admission'
 import { evaluatePolicyAudit, renderPolicyAuditReport } from '../core/crsi-policy-audit'
-import { buildRubricBlockForProposal, readRubrics } from '../core/crsi-rubrics'
+import {
+  buildRubricBlockForProposal,
+  readRubrics,
+  selectRubricsForProposal,
+  syncRubricsFromLedger,
+  type RubricRealizationKind,
+} from '../core/crsi-rubrics'
+import {
+  classifyRealizationKind,
+  integrateDualCandidates,
+  planDualCandidates,
+} from '../core/crsi-dual-candidates'
 import {
   buildNegativeRegistry,
   detectAdaptiveStops,
@@ -1311,6 +1322,21 @@ const skillsCmd: CommandHandler = (ctx) => {
 // CRSI (Conversational Rule Self-Improvement)
 // ═══════════════════════════════════════════════════════════════
 
+/** rubric 记忆写回是旁证：任何写盘失败都不能改变提议 / 判定结果。 */
+function syncRubricMemoryBestEffort(): void {
+  try {
+    syncRubricsFromLedger({
+      directions: readDirections(),
+      records: readImprovements(),
+      decisions: readDecisions(),
+      probations: readProbations(),
+      handoffs: readHandoffs(),
+    })
+  } catch {
+    // 旁证写入失败不阻断主流程
+  }
+}
+
 const crsiRulesCmd: CommandHandler = (ctx) => {
   const engine = ctx.engine.getRuleEngine()
   if (!engine) {
@@ -2224,9 +2250,20 @@ async function measureModification(
     proposalTokens?: number
     /** 归档分支（DGM 非贪心）：显式父节点覆盖（--from 用）；缺席 = 按同文件上一条已合并决定。 */
     lineageParentId?: string | null
+    /** RHE 实现族；缺席 = 按目标文件扩展名推断。只记录、不进判定。 */
+    realizationKind?: RubricRealizationKind
+    /** 关联 rubric id；缺席 = 未链接。只记录、不进判定。 */
+    rubricIds?: string[]
   },
 ): Promise<string> {
   const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  const realizationKind = params.realizationKind ?? classifyRealizationKind(params.filePath)
+  const rubricIds =
+    params.rubricIds !== undefined && params.rubricIds.length > 0 ? params.rubricIds : undefined
+  const rubricLink = {
+    realizationKind,
+    ...(rubricIds ? { rubricIds } : {}),
+  }
   // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）。
   const lineage = {
     parentId:
@@ -2243,6 +2280,7 @@ async function measureModification(
     description: params.description,
     problemKey: normalizeProblemKey(params.description),
     origin: params.origin,
+    ...rubricLink,
     ...lineage,
     ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
     target: { targetFailure: params.description },
@@ -2298,6 +2336,7 @@ async function measureModification(
         batteryDigest: performanceBatteryDigest(),
         judge: JUDGE_VERSION,
         origin: params.origin,
+        ...rubricLink,
         ...lineage,
         ...(params.attemptDiff ? { attemptDiff: params.attemptDiff } : {}),
         // 评估级联出处：预筛已通过才跑到这里；预筛样本不复用，token 单独记。
@@ -2322,6 +2361,7 @@ async function measureModification(
         description: params.description,
         problemKey: normalizeProblemKey(params.description),
         origin: params.origin,
+        ...rubricLink,
         ...lineage,
         ...(params.proposalTokens !== undefined ? { proposalTokens: params.proposalTokens } : {}),
         target: { targetFailure: params.description },
@@ -2515,6 +2555,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       : null
     // Ceiling：批准可能晚于测量，失败构成要跟着进决定现场。
     const composition = formatPendingComposition(measurement)
+    syncRubricMemoryBestEffort()
     return {
       content:
         `✅ ${r.message}${probationNote}${costBenefit ? `\n${costBenefit}` : ''}\n${computeAttribution}` +
@@ -2534,6 +2575,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const reason = args.slice(1).join(' ').trim()
     const r = rejectPending(reason || undefined)
     setPendingVerdict(null)
+    syncRubricMemoryBestEffort()
     return {
       content: r.success
         ? `✅ ${r.message}${r.direction ? `\n${formatDirectionLine(r.direction)}` : ''}`
@@ -2569,16 +2611,71 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     } catch {
       return { content: `❌ 整合需要可读的父本：${filePath}` }
     }
-    const proposals: Array<{ name: string; content: string }> = []
+    type ProposalTrack = 'guidance' | 'structural'
+    const defaultKind: ProposalTrack =
+      classifyRealizationKind(filePath) === 'structural' ? 'structural' : 'guidance'
+    const proposals: Array<{
+      name: string
+      content: string
+      kind: ProposalTrack
+    }> = []
     for (const p of rest.slice(2)) {
+      // 可选双轨标签：`guidance:<file>` / `structural:<file>`；未标时按目标文件扩展名推断。
+      const prefixed = /^(guidance|structural):(.+)$/.exec(p)
+      const kind: ProposalTrack = prefixed ? (prefixed[1] as ProposalTrack) : defaultKind
+      const actualPath = prefixed ? prefixed[2]! : p
       try {
-        proposals.push({ name: p, content: readFileSync(resolvePath(p), 'utf-8') })
+        proposals.push({ name: p, content: readFileSync(resolvePath(actualPath), 'utf-8'), kind })
       } catch {
         return { content: `❌ 读不到提案文件：${p}` }
       }
     }
 
-    const integration = integrateProposals(originalContent, proposals)
+    const hasGuidance = proposals.some((p) => p.kind === 'guidance')
+    const hasStructural = proposals.some((p) => p.kind === 'structural')
+    const dualPlan = planDualCandidates({
+      ...(hasGuidance ? { skillFilePath: filePath } : {}),
+      ...(hasStructural ? { structuralFilePath: filePath } : {}),
+    })
+    let realizationKind: RubricRealizationKind = defaultKind
+    let combinedReason: string | null = null
+    let integration: ReturnType<typeof integrateProposals>
+    if (dualPlan.combinedAvailable && proposals.length === 2) {
+      const guidance = proposals.find((p) => p.kind === 'guidance')!
+      const structural = proposals.find((p) => p.kind === 'structural')!
+      const dual = integrateDualCandidates({
+        originalContent,
+        guidance: {
+          id: guidance.name,
+          kind: 'guidance',
+          targetFile: filePath,
+          content: guidance.content,
+          rubricIds: [],
+        },
+        structural: {
+          id: structural.name,
+          kind: 'structural',
+          targetFile: filePath,
+          content: structural.content,
+          rubricIds: [],
+        },
+      })
+      if (dual.ok && dual.content !== null) {
+        integration = {
+          ok: true,
+          content: dual.content,
+          merged: ['guidance', 'structural'],
+          redundant: [],
+          conflicts: [],
+        }
+        realizationKind = 'combined'
+        combinedReason = dual.reason
+      } else {
+        integration = integrateProposals(originalContent, proposals)
+      }
+    } else {
+      integration = integrateProposals(originalContent, proposals)
+    }
     if (integration.error) {
       return { content: `❌ 整合失败：${integration.error}` }
     }
@@ -2595,6 +2692,20 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     if (!integration.content || integration.content === originalContent) {
       return { content: `⚠️ 没有可整合的改动。\n${summary}` }
     }
+    const integrateRubricIds = selectRubricsForProposal({
+      directions: readDirections(),
+      records: readImprovements(),
+      decisions: readDecisions(),
+      probations: readProbations(),
+      handoffs: readHandoffs(),
+      stored: readRubrics(),
+      filePath,
+      signalTitle: description,
+    }).map((r) => r.id)
+    const rubricLink = {
+      realizationKind,
+      ...(integrateRubricIds.length > 0 ? { rubricIds: integrateRubricIds } : {}),
+    }
 
     const result = await runCrsiModification(
       {
@@ -2603,6 +2714,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         originalContent,
         newContent: integration.content,
         blastRadius: [filePath],
+        ...rubricLink,
       },
       undefined,
       { origin: 'integrate', proposalTokens: 0 },
@@ -2620,12 +2732,16 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       newContent: integration.content,
       origin: 'integrate',
       proposalTokens: 0,
+      ...rubricLink,
       ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     const conflictNote = integration.conflicts.length > 0 ? ` · 丢弃冲突 ${conflictList}` : ''
+    const dualLine = combinedReason
+      ? `\n🧬 组合候选（RHE·combined）: ${combinedReason}`
+      : `\n🧬 实现类型（RHE）: ${realizationKind}`
     return {
       content:
-        `✅ 测试通过。🧩 整合：${summary}${conflictNote}\n` +
+        `✅ 测试通过。🧩 整合：${summary}${conflictNote}${dualLine}\n` +
         renderGateNote(result) +
         `\n${result.diff}\n` +
         improvementLine +
@@ -2691,6 +2807,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         originalContent: headContent,
         blastRadius: [filePath],
         branchParentId: base.parentId,
+        realizationKind: classifyRealizationKind(filePath),
       },
       undefined,
       { origin: 'manual', proposalTokens: 0 },
@@ -2779,6 +2896,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       newContent,
       originalContent,
       blastRadius: [filePath],
+      realizationKind: classifyRealizationKind(filePath),
     },
     undefined,
     { origin: 'manual', proposalTokens: 0 },
@@ -3116,6 +3234,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         originalContent: current,
         newContent: inboxContent,
         blastRadius: [LESSONS_FILE],
+        realizationKind: classifyRealizationKind(LESSONS_FILE),
       },
       undefined,
       { origin: 'pending', proposalTokens: 0 },
@@ -3130,6 +3249,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(inboxDescription),
       origin: 'pending',
       proposalTokens: 0,
+      realizationKind: classifyRealizationKind(LESSONS_FILE),
       target: { targetFailure: inboxDescription },
     })
     return {
@@ -3307,6 +3427,23 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           .filter((t) => t.skill === targetSkill)
           .map((t) => t.id)
       : []
+    const proposalRealizationKind = classifyRealizationKind(proposal.filePath)
+    const proposalRubricIds = selectRubricsForProposal({
+      directions: readDirections(),
+      records: readImprovements(),
+      decisions: readDecisions(),
+      probations: readProbations(),
+      handoffs: readHandoffs(),
+      stored: readRubrics(),
+      ...(targetSkill ? { skillName: targetSkill } : {}),
+      filePath: proposal.filePath,
+      signalTitle: signal.title,
+      signalSuggestion: signal.suggestion,
+    }).map((r) => r.id)
+    const rubricLink = {
+      realizationKind: proposalRealizationKind,
+      ...(proposalRubricIds.length > 0 ? { rubricIds: proposalRubricIds } : {}),
+    }
     const proseTarget = {
       targetFailure: proposal.description,
       ...(proposal.expectedEffect !== undefined ? { expectedEffect: proposal.expectedEffect } : {}),
@@ -3336,6 +3473,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         ...(boundTaskIds.length > 0 ? { relevantTaskIds: boundTaskIds } : {}),
         ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
         ...proposalDeclarations,
+        ...rubricLink,
       },
       undefined,
       {
@@ -3357,6 +3495,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       } catch {
         // 方向台账是旁证，写入失败不改变失败回执
       }
+      syncRubricMemoryBestEffort()
       return {
         content:
           `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}\n` +
@@ -3378,6 +3517,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: targetKey,
       origin: 'prose',
       directionId: currentDirection.id,
+      ...rubricLink,
       ...proseLineage,
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
       ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
@@ -3447,6 +3587,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
             batteryDigest: performanceBatteryDigest(),
             judge: JUDGE_VERSION,
             origin: 'prose',
+            ...rubricLink,
             ...proseLineage,
             promptVersion: PROSE_GENERATE_PROMPT_VERSION,
             // P4：缺席（没预测）与空数组（预测「一题都不修好」）是两种读数，原样传。
@@ -3487,6 +3628,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           problemKey: targetKey,
           origin: 'prose',
           directionId: currentDirection.id,
+          ...rubricLink,
           ...proseLineage,
           ...(proposal.proposalTokens !== undefined
             ? { proposalTokens: proposal.proposalTokens }
@@ -3554,6 +3696,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     }
 
     appendProseProposal({ id, filePath: proposal.filePath, timestamp: new Date().toISOString() })
+    syncRubricMemoryBestEffort()
 
     // 事前声明风险（R）：与 ε 同一段提示词产出（PROSE_GENERATE_PROMPT 第 365 行要求「这次改动
     // 可能在哪方面变差」），但 ε 进账本并被 predictionHitRate 读回，R 此前**零落点** —— 它在
@@ -3581,6 +3724,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     )
 
     const directionLine = `\n${formatDirectionLine(currentDirection)}`
+    const realizationLine =
+      proposalRubricIds.length > 0
+        ? `\n🧬 实现类型（RHE）: ${proposalRealizationKind} · rubric ${proposalRubricIds.join(', ')}`
+        : ''
 
     return {
       content:
@@ -3591,6 +3738,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         netChangeLine +
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         riskLine +
+        realizationLine +
         directionLine +
         // 操作提示必须**自成一行**：`predictionLine` / `netChangeLine` / `riskLine` 三条都自我
         // 负责换行、彼此不粘连，而提示串自身不以 `\n` 打头 ⇒ 直接拼接就会被粘在最后一条内容
@@ -3623,10 +3771,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     }
 
-    const result = await runCrsiModification(proposal, undefined, {
-      origin: 'rule',
-      proposalTokens: 0,
-    })
+    const result = await runCrsiModification(
+      { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+      undefined,
+      { origin: 'rule', proposalTokens: 0 },
+    )
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 固化失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -3637,6 +3786,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'rule',
       proposalTokens: 0,
+      realizationKind: classifyRealizationKind(proposal.filePath),
       target: { targetFailure: proposal.description },
     })
 
@@ -3669,10 +3819,16 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '没有找到可合并的重叠教训对。' }
     }
 
-    const result = await runCrsiModification(proposal, undefined, {
-      origin: 'crossover',
-      ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
-    })
+    const result = await runCrsiModification(
+      { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+      undefined,
+      {
+        origin: 'crossover',
+        ...(proposal.proposalTokens !== undefined
+          ? { proposalTokens: proposal.proposalTokens }
+          : {}),
+      },
+    )
     if (!result.applied || result.phase === 'failed') {
       return { content: `❌ 合并失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
     }
@@ -3683,6 +3839,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       problemKey: normalizeProblemKey(proposal.description),
       origin: 'crossover',
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
+      realizationKind: classifyRealizationKind(proposal.filePath),
       target: { targetFailure: proposal.description },
     })
 
@@ -3739,10 +3896,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }
   }
 
-  const result = await runCrsiModification(proposal, undefined, {
-    origin: 'lessons',
-    proposalTokens: 0,
-  })
+  const result = await runCrsiModification(
+    { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+    undefined,
+    { origin: 'lessons', proposalTokens: 0 },
+  )
   if (!result.applied || result.phase === 'failed') {
     return { content: `❌ 生成失败（phase: ${result.phase}）。\n${result.error ?? ''}` }
   }
@@ -3753,6 +3911,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     problemKey: normalizeProblemKey(proposal.description),
     origin: 'lessons',
     proposalTokens: 0,
+    realizationKind: classifyRealizationKind(proposal.filePath),
     target: { targetFailure: proposal.description },
   })
 

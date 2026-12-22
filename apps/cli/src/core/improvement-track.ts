@@ -14,6 +14,7 @@ import { boundFailureTraces } from './task-performance'
 import { miphamHome } from './paths.ts'
 import { routeFailure, formatFailureRouting } from './failure-routing'
 import type { ModelTier } from '../shared/types'
+import type { RubricRealizationKind } from './crsi-rubrics'
 import {
   evaluateProposalChecks,
   isProposalCheckOutcomeArray,
@@ -119,6 +120,10 @@ export interface ImprovementReport {
    * 只记录、不进任何判定。
    */
   origin?: CrsiProposalOrigin
+  /** RHE 实现族（guidance / structural / combined）；缺席 = 旧记录 / 未标。只记录。 */
+  realizationKind?: RubricRealizationKind
+  /** 本次提案关联的 rubric id（由同一套 top-k 选择产出）；缺席 = 未链接。只记录。 */
+  rubricIds?: string[]
   /**
    * P4：提议者**事前**预测会被修好的题 id。缺席 = 未预测；空数组 = 预测「一题都不会修好」。
    */
@@ -540,6 +545,10 @@ export interface CrsiDecision {
   description?: string
   /** 提案产出者（与 `source` 的判定者轴正交）；缺席 = 旧记录。 */
   origin?: CrsiProposalOrigin
+  /** RHE 实现族（guidance / structural / combined）；缺席 = 旧记录 / 未标。只记录。 */
+  realizationKind?: RubricRealizationKind
+  /** 本次提案关联的 rubric id；缺席 = 未链接 / 旧记录。只记录。 */
+  rubricIds?: string[]
   /** DGM/AIDE² 谱系：父决定 id（null = 显式根；缺席 = 旧记录 / 未标）。 */
   parentId?: string | null
   /** 父版本内容哈希；缺席 = 旧记录 / 未标。 */
@@ -626,6 +635,10 @@ export interface ImprovementContext {
   attemptDiff?: string
   /** 提案产出者；缺席 = 该调用点未标（不是「无来源类别」）。 */
   origin?: CrsiProposalOrigin
+  /** RHE 实现族；缺席 = 未标 / 旧记录。只记录、不进任何判定。 */
+  realizationKind?: RubricRealizationKind
+  /** 本次提案关联的 rubric id；缺席 = 未链接。只记录、不进任何判定。 */
+  rubricIds?: string[]
   /** DGM/AIDE² 谱系：父决定 id（null = 显式根；absent = 未标/旧记录）。 */
   parentId?: string | null
   baseContentHash?: string
@@ -718,6 +731,10 @@ export function buildImprovementReport(
     // 判题器版本优先取调用方，其次取样本自带的（measureSkillDeltaRepeated 写入 JUDGE_VERSION）。
     ...((context?.judge ?? sample.judge) ? { judge: context?.judge ?? sample.judge } : {}),
     ...(context?.origin ? { origin: context.origin } : {}),
+    ...(context?.realizationKind ? { realizationKind: context.realizationKind } : {}),
+    ...(context?.rubricIds !== undefined && context.rubricIds.length > 0
+      ? { rubricIds: context.rubricIds }
+      : {}),
     // DGM/AIDE² 谱系：parentId 显式 null（根）必须保留；undefined 不写键。
     ...(context && context.parentId !== undefined ? { parentId: context.parentId } : {}),
     ...(context?.baseContentHash ? { baseContentHash: context.baseContentHash } : {}),

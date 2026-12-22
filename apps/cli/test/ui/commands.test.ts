@@ -1669,6 +1669,7 @@ const h = vi.hoisted(() => ({
   readProbations: vi.fn((): unknown[] => []),
   readFreshConfirmations: vi.fn((): unknown[] => []),
   readRubrics: vi.fn((): unknown[] => []),
+  syncRubricsFromLedger: vi.fn(),
   readHandoffs: vi.fn((): unknown[] => []),
   readSignals: vi.fn(),
   collectSessionFailureSignals: vi.fn(() => ({
@@ -1765,6 +1766,7 @@ vi.mock('../../src/core/crsi-handoff', async (importOriginal) => ({
 vi.mock('../../src/core/crsi-rubrics', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-rubrics')>()),
   readRubrics: h.readRubrics,
+  syncRubricsFromLedger: h.syncRubricsFromLedger,
 }))
 
 vi.mock('../../src/core/proposal-guard', async (importOriginal) => ({
@@ -1897,6 +1899,7 @@ beforeEach(() => {
   h.readProbations.mockReturnValue([])
   h.readHandoffs.mockReturnValue([])
   h.readRubrics.mockReturnValue([])
+  h.syncRubricsFromLedger.mockClear()
   h.measure.mockResolvedValue(SAMPLE)
   h.runCrsiModification.mockResolvedValue({ applied: true, phase: 'done', diff: 'DIFF' })
   h.produceProseProposal.mockResolvedValue(PROSE_PROPOSAL)
@@ -2324,6 +2327,40 @@ describe('SIM 读侧接线', () => {
     ) => Record<string, unknown>
     const ctx = provider(PROSE_FILE, PROSE_PROPOSAL.originalContent)
     expect('rubricsBlock' in ctx).toBe(false)
+  })
+
+  it('prose 路径：记录实现类型/相关 rubric 链接，并自动同步 rubric 台账', async () => {
+    h.readRubrics.mockReturnValue([
+      {
+        id: 'rubric-research',
+        skillName: 'research',
+        desiredBehavior: 'read back the produced artifact before declaring done',
+        applicableContext: `research skill · ${PROSE_FILE}`,
+        boundaryConstraints: [],
+        evidenceRefs: [],
+        realizations: [],
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      },
+    ])
+    try {
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
+        realizationKind?: string
+        rubricIds?: string[]
+      }
+      expect(record.realizationKind).toBe('guidance')
+      expect(record.rubricIds).toContain('rubric-research')
+      const target = h.setPendingDecisionTarget.mock.calls.at(-1)?.[0] as {
+        realizationKind?: string
+        rubricIds?: string[]
+      }
+      expect(target.realizationKind).toBe('guidance')
+      expect(target.rubricIds).toContain('rubric-research')
+      expect(h.syncRubricsFromLedger).toHaveBeenCalled()
+    } finally {
+      h.readRubrics.mockReturnValue([])
+    }
   })
 
   it('prose 路径：拿到 open 方向时把 Direction 块交给生成算子', async () => {
@@ -2803,9 +2840,11 @@ describe('/crsi modify --integrate（ELITE 多提案整合）', () => {
     const call = h.runCrsiModification.mock.calls[0]![0] as {
       filePath: string
       newContent: string
+      realizationKind?: string
     }
     expect(call.filePath).toBe(target)
     expect(call.newContent).toBe('A\nb\nc\nd\n')
+    expect(call.realizationKind).toBe('guidance')
     expect(content).toContain('🧩 整合：兼容 2')
     expect(content).toContain('DIFF')
     // 闸门拒绝也走同一调用：整合路径的 run 必须带 origin，否则拒绝记录落进「无来源」。
@@ -2813,6 +2852,34 @@ describe('/crsi modify --integrate（ELITE 多提案整合）', () => {
       origin: 'integrate',
       proposalTokens: 0,
     })
+  })
+
+  it('双轨标签 guidance:/structural: ⇒ 用 integrateDualCandidates 合成 combined 并记录实现类型', async () => {
+    const target = write('target.md', 'a\nb\nc\nd\ne\n')
+    const p1 = write('p1.md', 'A\nb\nc\nd\ne\n')
+    const p2 = write('p2.md', 'a\nb\nc\nd\nE\n')
+
+    const handler = getCommand('/crsi modify')!
+    const { content } = await handler(mkProseCtx(), [
+      '--integrate',
+      'dual-desc',
+      target,
+      `guidance:${p1}`,
+      `structural:${p2}`,
+    ])
+
+    expect(h.runCrsiModification).toHaveBeenCalledTimes(1)
+    const call = h.runCrsiModification.mock.calls[0]![0] as {
+      newContent: string
+      realizationKind?: string
+    }
+    expect(call.newContent).toBe('A\nb\nc\nd\nE\n')
+    expect(call.realizationKind).toBe('combined')
+    expect(content).toContain('combined')
+    const targetCall = h.setPendingDecisionTarget.mock.calls.at(-1)?.[0] as {
+      realizationKind?: string
+    }
+    expect(targetCall.realizationKind).toBe('combined')
   })
 
   it('冲突且未加 --drop-conflicts ⇒ 拒绝，沙箱一次都不跑', async () => {

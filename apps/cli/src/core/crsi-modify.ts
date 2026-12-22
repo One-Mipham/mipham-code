@@ -42,6 +42,7 @@ import { openProbation, recordNoInstrument } from './probation'
 import { validateProposalContent, validateProposalOrigin } from './crsi-screener'
 import { recordDirectionDecision, type CrsiDirection } from './crsi-direction'
 import type { MechanismCheck } from './crsi-proposal-checks'
+import type { RubricRealizationKind } from './crsi-rubrics'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -52,6 +53,10 @@ export interface CrsiProposal {
   newContent: string
   /** 改动前内容（用于安全性校验；空 = 宽松跳过） */
   originalContent?: string
+  /** RHE 实现族；缺席 = 未标。只记录、不进闸门。 */
+  realizationKind?: RubricRealizationKind
+  /** 关联的行为 rubric id；缺席 = 未链接。只记录、不进闸门。 */
+  rubricIds?: string[]
   /** 触发此改动的 CRSI insight id */
   crsiInsightId?: string
   /**
@@ -131,6 +136,10 @@ export interface PendingDecisionTarget {
   problemKey?: string
   /** 提案产出者（与 source 的判定者轴正交）；缺席 = 该调用点未标。 */
   origin?: CrsiProposalOrigin
+  /** RHE 实现族；缺席 = 未标。只记录、不进闸门。 */
+  realizationKind?: RubricRealizationKind
+  /** 关联的行为 rubric id；缺席 = 未链接。只记录、不进闸门。 */
+  rubricIds?: string[]
   /** EvalOpt Direction：本次决定要回写到的方向 id；缺席 = 该调用点未接方向。 */
   directionId?: string
   /** DGM/AIDE² 谱系：父决定 id（null = 显式根；缺席 = 未标）。 */
@@ -228,6 +237,10 @@ function recordGateDecision(
     decision: 'rejected',
     reason: reason.slice(0, 200),
     ...(origin ? { origin } : {}),
+    ...(proposal.realizationKind ? { realizationKind: proposal.realizationKind } : {}),
+    ...(proposal.rubricIds !== undefined && proposal.rubricIds.length > 0
+      ? { rubricIds: proposal.rubricIds }
+      : {}),
     ...(proposal.description ? { problemKey: normalizeProblemKey(proposal.description) } : {}),
     filePath: proposal.filePath,
     description: proposal.description,
@@ -532,6 +545,10 @@ export function approvePending(): {
         outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
         ...(merged.success && merged.commitHash ? { commitHash: merged.commitHash } : {}),
         ...(target.origin ? { origin: target.origin } : {}),
+        ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),
+        ...(target.rubricIds !== undefined && target.rubricIds.length > 0
+          ? { rubricIds: target.rubricIds }
+          : {}),
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
         ...(target.description ? { description: target.description } : {}),
@@ -613,6 +630,10 @@ export function rejectPending(reason?: string): {
         source: 'human',
         decision: 'rejected',
         ...(target.origin ? { origin: target.origin } : {}),
+        ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),
+        ...(target.rubricIds !== undefined && target.rubricIds.length > 0
+          ? { rubricIds: target.rubricIds }
+          : {}),
         ...(reason ? { reason: reason.slice(0, 200) } : {}),
         ...(target.problemKey ? { problemKey: target.problemKey } : {}),
         ...(target.filePath ? { filePath: target.filePath } : {}),
