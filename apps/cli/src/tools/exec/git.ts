@@ -279,6 +279,12 @@ export function findUnquotedShellOperator(command: string): string | null {
       i++
       continue
     }
+    if (ch === '\n' || ch === '\r') {
+      if (command.slice(0, i).trim() !== '' && command.slice(i + 1).trim() !== '') {
+        return 'newline'
+      }
+      continue
+    }
     if (ch === '&') return command[i + 1] === '&' ? '&&' : '&'
     if (ch === '|') return command[i + 1] === '|' ? '||' : '|'
     if (ch === ';' || ch === '>' || ch === '<' || ch === '`') return ch

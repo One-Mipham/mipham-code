@@ -66,6 +66,22 @@ describe('classifySessionFailure', () => {
       ['Bash', 'Exit code 2: ls: invalid option', 'command-failed'],
       ['WebFetch', 'TLS/certificate failure: certificate has expired', 'network'],
       ['WebFetch', 'HTTP 404: Not Found', 'network'],
+      [
+        'Bash',
+        'Constitutional principle "no-destructive-without-confirmation" blocked this operation.',
+        'safety-block',
+      ],
+      [
+        'Grep',
+        'Search scope is the home directory / filesystem root (/Users/x) — too large and contains protected directories. Specify a project directory with "path", or cd into the project first.',
+        'path-boundary',
+      ],
+      // 宪法警告附在普通失败上，不是拦截，不能算 safety-block。
+      [
+        'Edit',
+        '⚖️ Constitution: minimal-change — 只修改被明确要求的文件和代码。 old_string is not unique in file.',
+        'tool-error',
+      ],
     ]
     for (const [tool, text, expected] of cases) {
       expect(classifySessionFailure(tool, text), `${tool}: ${text}`).toBe(expected)

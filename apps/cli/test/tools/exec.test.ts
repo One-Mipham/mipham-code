@@ -252,6 +252,7 @@ describe('Git tool execution', () => {
       'ls-files node_modules | head -5; echo done',
       'log `whoami`',
       'log $(whoami)',
+      'status\nlog -3',
     ]) {
       const result = await gitTool.execute({ command: cmd }, ctx)
       expect(result.success, cmd).toBe(false)
@@ -487,6 +488,14 @@ describe('findUnquotedShellOperator', () => {
     expect(findUnquotedShellOperator('log --grep="a|b"')).toBeNull()
     expect(findUnquotedShellOperator('add file\\ with\\ \\&\\&\\ literal.txt')).toBeNull()
     expect(findUnquotedShellOperator('status --short --branch')).toBeNull()
+  })
+
+  it('flags unquoted newlines separating commands, but not quoted or continued newlines', () => {
+    expect(findUnquotedShellOperator('status\nlog -3')).toBe('newline')
+    expect(findUnquotedShellOperator('status\r\nlog -3')).toBe('newline')
+    expect(findUnquotedShellOperator('commit -m "line1\nline2"')).toBeNull()
+    expect(findUnquotedShellOperator('status \\\n--short')).toBeNull()
+    expect(findUnquotedShellOperator('status\n')).toBeNull()
   })
 })
 

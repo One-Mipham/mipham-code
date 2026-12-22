@@ -100,14 +100,14 @@ export function classifySessionFailure(toolName: string, errorText: string): Ses
     return 'classifier-unreachable'
   }
   if (
-    /path rejected|outside the project workspace|outside the allowed workspace|outside workspace/.test(
+    /path rejected|outside the project workspace|outside the allowed workspace|outside workspace|search scope is the home directory/.test(
       text,
     )
   ) {
     return 'path-boundary'
   }
   if (
-    /dangerous .* blocked|command rejected by security policy|rejected by security policy|blocked:|command blocked|constitution blocked/.test(
+    /dangerous .* blocked|command rejected by security policy|rejected by security policy|blocked:|command blocked|constitution blocked|constitutional principle .* blocked/.test(
       text,
     )
   ) {
