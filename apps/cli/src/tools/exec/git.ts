@@ -82,7 +82,7 @@ export function gitPatternSurface(tokens: string[]): string {
  * Check if the command references paths outside the current working directory
  * when operating in a worktree context.
  */
-function isOutsideWorktree(command: string, cwd: string): string | null {
+function isOutsideWorktree(argv: string[], cwd: string): string | null {
   // 标记取自 core/paths.ts：新目录与历史 .claude/worktrees/ 都认，隔离度只增不减。
   const marker = findWorktreeMarker(cwd)
   if (!marker) return null
@@ -90,28 +90,38 @@ function isOutsideWorktree(command: string, cwd: string): string | null {
   // Extract the project root (everything before the worktree marker)
   const worktreeRoot = marker.root
 
-  // Detect git commands that reference the main checkout path.
-  // NOTE: no `\b` before the leading `-` — `\b` needs a word/non-word
-  // transition and `-` is itself a non-word char, so `\b--work-tree=` never
-  // matched anything and this whole check was silently dead. `-C` needs an
-  // explicit boundary because without one it would match inside a path.
-  const mainCheckoutPaths = [
-    /--work-tree=([^\s]+)/g,
-    /--git-dir=([^\s]+)/g,
-    /(?:^|\s)-C\s+([^\s]+)/g,
-  ]
-
-  for (const pathPattern of mainCheckoutPaths) {
-    let match: RegExpExecArray | null
-    while ((match = pathPattern.exec(command)) !== null) {
-      const refPath = match[1]!
-      // 归一后按**路径分段**判归属，不用字符串前缀：此前 `refPath.startsWith(cwd)`
-      // 从不解析 `..`，`--work-tree=/proj/../etc` 因为「以 /proj/ 开头」被放行，
-      // 而 git 拿到的是 /etc。判据与 Bash 守卫（resolveWorktreeEscape）同一套。
-      const resolved = resolve(cwd, refPath)
-      if (!isWithin(resolved, cwd) && !isWithin(resolved, worktreeRoot)) {
-        return `Git command references path outside worktree: ${refPath}`
+  // Read path-valued options from argv rather than raw text: quoted paths
+  // (`--work-tree="/other"`) and separate-argument forms (`-C /other`,
+  // `--work-tree /other`) are the same option to git but were missed by the
+  // old raw regex. A value hidden inside a quoted message stays one token.
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    let refPath: string | undefined
+    for (const opt of ['--work-tree', '--git-dir']) {
+      if (arg === opt) {
+        refPath = argv[i + 1]
+        i++
+        break
       }
+      if (arg.startsWith(`${opt}=`)) {
+        refPath = arg.slice(opt.length + 1)
+        break
+      }
+    }
+    if (refPath === undefined && arg === '-C') {
+      refPath = argv[i + 1]
+      i++
+    } else if (refPath === undefined && arg.startsWith('-C') && arg.length > 2) {
+      refPath = arg.slice(2)
+    }
+    if (refPath === undefined) continue
+
+    // 归一后按**路径分段**判归属，不用字符串前缀：此前 `refPath.startsWith(cwd)`
+    // 从不解析 `..`，`--work-tree=/proj/../etc` 因为「以 /proj/ 开头」被放行，
+    // 而 git 拿到的是 /etc。判据与 Bash 守卫（resolveWorktreeEscape）同一套。
+    const resolved = resolve(cwd, refPath)
+    if (!isWithin(resolved, cwd) && !isWithin(resolved, worktreeRoot)) {
+      return `Git command references path outside worktree: ${refPath}`
     }
   }
 
@@ -153,7 +163,7 @@ const GLOBAL_OPTIONS_WITH_VALUE = new Set([
 ])
 
 /** Index of the git subcommand, skipping global options and their values. */
-export function subcommandIndex(argv: string[]): number {
+function subcommandIndex(argv: string[]): number {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (GLOBAL_OPTIONS_WITH_VALUE.has(arg)) {
@@ -164,6 +174,47 @@ export function subcommandIndex(argv: string[]): number {
     return i
   }
   return -1
+}
+
+/**
+ * Shared-ref rewrite judgement on git argv (without the leading `git` word).
+ *
+ * Worktrees share `refs/` with the main checkout, so a subagent isolated in a
+ * worktree can still move `main` through git itself. Matching parsed tokens,
+ * not raw text, keeps quoted commit messages / grep patterns from looking like
+ * subcommands while covering wrappers and global options at the call site.
+ */
+export function detectSharedRefRewriteArgv(argv: string[]): { description: string } | null {
+  const at = subcommandIndex(argv)
+  if (at === -1) return null
+  const sub = argv[at]!
+  const rawArgs = argv.slice(at + 1)
+  const endOfOptions = rawArgs.indexOf('--')
+  const args = endOfOptions === -1 ? rawArgs : rawArgs.slice(0, endOfOptions)
+  const has = (...flags: string[]): boolean => args.some((arg) => flags.includes(arg))
+
+  if (sub === 'update-ref') {
+    return { description: 'update-ref (writes a ref directly)' }
+  }
+  if (sub === 'symbolic-ref') {
+    return { description: 'symbolic-ref (repoints a ref)' }
+  }
+  if (sub === 'branch' && has('-f', '--force', '-m', '-M', '--move', '-d', '-D', '--delete')) {
+    return { description: 'branch -f/-m/-d (force-move, rename or delete a branch)' }
+  }
+  if (sub === 'checkout' && has('-B')) {
+    return { description: 'checkout -B (reset a branch)' }
+  }
+  if (sub === 'switch' && has('-C')) {
+    return { description: 'switch -C (reset a branch)' }
+  }
+  if (sub === 'worktree' && has('remove', 'prune')) {
+    return { description: 'worktree remove/prune (removes a sibling checkout)' }
+  }
+  if (sub === 'tag' && has('-f', '--force', '-d', '--delete')) {
+    return { description: 'tag -f/-d (force-move or delete a tag)' }
+  }
+  return null
 }
 
 /**
@@ -399,12 +450,27 @@ export function createGitTool(
       }
 
       // P0-4: Worktree isolation — block commands referencing outside paths
-      const worktreeErr = isOutsideWorktree(command, ctx.cwd)
+      const worktreeErr = isOutsideWorktree(argv, ctx.cwd)
       if (worktreeErr) {
         return {
           success: false,
           content: '',
           error: `Worktree isolation: ${worktreeErr}. Blocked for safety.`,
+        }
+      }
+
+      // Same shared-ref floor as Bash: a subagent in a worktree gets no vote
+      // on refs the main checkout is standing on, whichever tool runs git.
+      if (findWorktreeMarker(ctx.cwd) && ctx.isSubAgent) {
+        const rewrite = detectSharedRefRewriteArgv(argv)
+        if (rewrite) {
+          return {
+            success: false,
+            content: '',
+            error:
+              `Worktree isolation: "${rewrite.description}" rewrites a ref shared with the ` +
+              `main checkout. Ask the main session to run it if that is what you intend.`,
+          }
         }
       }
 

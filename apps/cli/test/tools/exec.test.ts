@@ -924,6 +924,58 @@ describe('C1 — worktree isolation covers both roots', () => {
     expect(result.success).toBe(true)
   })
 
+  it.each([
+    'status --work-tree="/other"',
+    'status --work-tree /other',
+    'status --git-dir="/other"',
+    '-C "/other" status',
+    '-C/other status',
+  ])('blocks a quoted/separate outside path option: %s', async (command) => {
+    mockSpawn()
+    const result = await gitTool.execute({ command }, at(NEW_WT))
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('Worktree isolation')
+  })
+
+  // ── Git: subagent shared-ref rewrite guard (same floor as Bash) ──
+
+  const subAt = (cwd: string): ToolContext => ({
+    ...at(cwd),
+    sessionId: 'sub-agent',
+    isSubAgent: true,
+  })
+
+  it.each([
+    'update-ref refs/heads/main HEAD',
+    'symbolic-ref HEAD refs/heads/main',
+    'branch -f main HEAD',
+    'checkout -B main',
+    'switch -C main',
+    'worktree remove ../w2',
+    'tag -d v1',
+    '-C . update-ref refs/heads/main HEAD',
+  ])('blocks a subagent shared-ref rewrite via the Git tool: %s', async (command) => {
+    mockSpawn()
+    const result = await gitTool.execute({ command }, subAt(NEW_WT))
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('shared with the main checkout')
+  })
+
+  it('a subagent may commit a message mentioning update-ref via the Git tool', async () => {
+    mockSpawn()
+    const result = await gitTool.execute(
+      { command: 'commit -m "update-ref refs/heads/main HEAD"' },
+      subAt(NEW_WT),
+    )
+    expect(result.success).toBe(true)
+  })
+
+  it('the main session keeps shared-ref commands in a worktree via the Git tool', async () => {
+    mockSpawn()
+    const result = await gitTool.execute({ command: 'update-ref refs/heads/main HEAD' }, at(NEW_WT))
+    expect(result.success).toBe(true)
+  })
+
   // ── ExitWorktree: path validation accepts both roots ──
 
   it('accepts a worktree path under the new .mipham root', async () => {

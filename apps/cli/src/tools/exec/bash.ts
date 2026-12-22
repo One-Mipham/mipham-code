@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { sanitizeCommand } from '../../shared/sanitize.ts'
-import { DANGEROUS_GIT_PATTERNS, gitPatternSurface, subcommandIndex } from './git.ts'
+import { DANGEROUS_GIT_PATTERNS, gitPatternSurface, detectSharedRefRewriteArgv } from './git.ts'
 import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
@@ -303,47 +303,11 @@ export function isBlocked(command: string): string | null {
  * worktree is the user's own checkout and keeps every command it had. This list
  * is a floor of demonstrated forms; widening it costs one blocked command.
  */
-function sharedRefRewriteForTokens(tokens: string[]): { description: string } | null {
-  // `tokens[0]` is the git command word (possibly a path or wrapped); the rest
-  // is what git receives as argv.
-  const argv = tokens.slice(1)
-  const at = subcommandIndex(argv)
-  if (at === -1) return null
-  const sub = argv[at]!
-  const rawArgs = argv.slice(at + 1)
-  const endOfOptions = rawArgs.indexOf('--')
-  const args = endOfOptions === -1 ? rawArgs : rawArgs.slice(0, endOfOptions)
-  const has = (...flags: string[]): boolean => args.some((arg) => flags.includes(arg))
-
-  if (sub === 'update-ref') {
-    return { description: 'update-ref (writes a ref directly)' }
-  }
-  if (sub === 'symbolic-ref') {
-    return { description: 'symbolic-ref (repoints a ref)' }
-  }
-  if (sub === 'branch' && has('-f', '--force', '-m', '-M', '--move', '-d', '-D', '--delete')) {
-    return { description: 'branch -f/-m/-d (force-move, rename or delete a branch)' }
-  }
-  if (sub === 'checkout' && has('-B')) {
-    return { description: 'checkout -B (reset a branch)' }
-  }
-  if (sub === 'switch' && has('-C')) {
-    return { description: 'switch -C (reset a branch)' }
-  }
-  if (sub === 'worktree' && has('remove', 'prune')) {
-    return { description: 'worktree remove/prune (removes a sibling checkout)' }
-  }
-  if (sub === 'tag' && has('-f', '--force', '-d', '--delete')) {
-    return { description: 'tag -f/-d (force-move or delete a tag)' }
-  }
-  return null
-}
-
 /** First shared-ref rewrite in `command`, or `null`. */
 export function detectSharedRefRewrite(command: string): { description: string } | null {
   for (const surface of patternSurfaces(command)) {
     for (const tokens of gitInvocationTokenLists(surface)) {
-      const rewrite = sharedRefRewriteForTokens(tokens)
+      const rewrite = detectSharedRefRewriteArgv(tokens.slice(1))
       if (rewrite) return rewrite
     }
   }
