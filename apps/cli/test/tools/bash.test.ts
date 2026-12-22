@@ -202,6 +202,104 @@ describe('bash command substitution (not blocked wholesale)', () => {
 })
 
 // ============================================================
+// Heredoc bodies are data for the command reading stdin, not shell
+// commands. A Python probe that merely assigned `init = {…}` inside a
+// quoted heredoc was refused with `Command "init" rejected by security
+// policy.` — the body was being split into command words like shell code.
+//
+// Quoted delimiters suppress expansion; unquoted delimiters still run
+// command substitutions in the body, and code outside the body is scanned.
+// ============================================================
+
+describe('bash security policy — heredoc bodies are data, not commands', () => {
+  const allowedHeredocs = [
+    {
+      desc: 'python probe assigning init inside a quoted heredoc',
+      cmd: "timeout 90 python3 - <<'EOF'\nimport json\ninit = {'jsonrpc': '2.0'}\nprint(json.dumps(init))\nEOF",
+    },
+    {
+      desc: 'blocked command words as plain text in an unquoted heredoc',
+      cmd: 'cat <<EOF\ninit\nshutdown\nEOF',
+    },
+    {
+      desc: 'commands after a heredoc terminator are still separate',
+      cmd: "cat <<'EOF'\ninit\nEOF\necho done",
+    },
+    {
+      desc: 'here-doc with an indented terminator (<<-)',
+      cmd: 'cat <<-EOF\n\tinit\n\tEOF',
+    },
+    {
+      desc: 'backslash-quoted delimiter',
+      cmd: 'cat <<\\EOF\ninit\nEOF',
+    },
+    {
+      desc: 'double-quoted delimiter',
+      cmd: 'cat <<"EOF"\ninit\nEOF',
+    },
+    {
+      desc: 'multiple heredocs in one command line',
+      cmd: "cat <<'A' <<'B'\ninit\nA\nshutdown\nB",
+    },
+    {
+      desc: 'quoted heredoc keeps a literal command substitution as data',
+      cmd: "cat <<'EOF'\n$(shutdown -h now)\nEOF",
+    },
+    {
+      desc: 'here-string is not a heredoc and its quoted text is data',
+      cmd: "cat <<< 'init'",
+    },
+    {
+      desc: 'escaped command substitution in an unquoted heredoc is literal',
+      cmd: 'cat <<EOF\n\\$(shutdown -h now)\nEOF',
+    },
+  ]
+
+  for (const { desc, cmd } of allowedHeredocs) {
+    it(`allows: ${desc}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+
+  const blockedAfterHeredoc = [
+    {
+      desc: 'command after the terminator',
+      cmd: "cat <<'EOF'\ninit\nEOF\nshutdown -h now",
+    },
+    {
+      desc: 'command on the opener line after the heredoc operator',
+      cmd: "cat <<'EOF' && shutdown -h now\ninit\nEOF",
+    },
+    {
+      desc: 'command substitution in an unquoted heredoc still executes',
+      cmd: 'cat <<EOF\nshutdown -h now $(reboot)\nEOF',
+    },
+    {
+      desc: 'single quotes do not suppress expansion in an unquoted heredoc',
+      cmd: "cat <<EOF\n'$(shutdown -h now)'\nEOF",
+    },
+  ]
+
+  for (const { desc, cmd } of blockedAfterHeredoc) {
+    it(`blocks: ${desc}`, () => {
+      expect(isBlocked(cmd)).toContain('rejected by security policy')
+    })
+  }
+
+  it('does not treat a << arithmetic shift as a heredoc', () => {
+    expect(isBlocked('echo $((1 << 2))\nshutdown -h now')).toContain('rejected by security policy')
+  })
+
+  it('does not treat << inside a quoted string as a heredoc', () => {
+    expect(isBlocked("echo '<<EOF'\nshutdown -h now")).toContain('rejected by security policy')
+  })
+
+  it('does not treat << inside a comment as a heredoc', () => {
+    expect(isBlocked('# <<EOF\nshutdown -h now')).toContain('rejected by security policy')
+  })
+})
+
+// ============================================================
 // The operand ends at a separator, not at end-of-string.
 //
 // `rm -rf /*` was refused only while it was the last thing on the line: append a

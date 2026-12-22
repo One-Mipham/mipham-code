@@ -738,7 +738,7 @@ function splitUnquotedSegments(command: string): string[] {
  * `echo`. Single-quoted text is skipped because it is literal there.
  * Nested groups are left to the caller's recursion.
  */
-function substitutionBodies(command: string): string[] {
+function substitutionBodies(command: string, honorSingleQuotes = true): string[] {
   const bodies: string[] = []
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!
@@ -746,7 +746,7 @@ function substitutionBodies(command: string): string[] {
       i++
       continue
     }
-    if (ch === "'") {
+    if (honorSingleQuotes && ch === "'") {
       const end = command.indexOf("'", i + 1)
       if (end === -1) break
       i = end
@@ -797,6 +797,202 @@ function substitutionBodies(command: string): string[] {
   return bodies
 }
 
+interface PendingHeredoc {
+  delimiter: string
+  stripLeadingTabs: boolean
+  quoted: boolean
+}
+
+/**
+ * Parse the delimiter word after `<<` / `<<-` and return where it ends.
+ *
+ * Shell quote removal applies to the delimiter word: `<<'EOF'`, `<<"EOF"`
+ * and `<<\EOF` all name `EOF`, and all three suppress expansion in the body.
+ * The `quoted` flag records whether any quoting was present.
+ */
+function parseHeredocDelimiter(
+  command: string,
+  start: number,
+): { delimiter: string; quoted: boolean; end: number } | null {
+  let delimiter = ''
+  let quoted = false
+  let i = start
+  while (i < command.length) {
+    const ch = command[i]!
+    if (ch === "'") {
+      const close = command.indexOf("'", i + 1)
+      if (close === -1) return null
+      quoted = true
+      delimiter += command.slice(i + 1, close)
+      i = close + 1
+      continue
+    }
+    if (ch === '"') {
+      quoted = true
+      i++
+      while (i < command.length && command[i] !== '"') {
+        if (command[i] === '\\' && i + 1 < command.length) {
+          delimiter += command[i + 1]
+          i += 2
+        } else {
+          delimiter += command[i]
+          i++
+        }
+      }
+      if (i >= command.length) return null
+      i++
+      continue
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      quoted = true
+      delimiter += command[i + 1]
+      i += 2
+      continue
+    }
+    if (/[\s;&|<>()]/.test(ch)) break
+    delimiter += ch
+    i++
+  }
+  if (delimiter.length === 0) return null
+  return { delimiter, quoted, end: i }
+}
+
+/** Read one heredoc body starting at the line after its opener. */
+function readHeredocBody(
+  command: string,
+  start: number,
+  heredoc: PendingHeredoc,
+): { text: string; end: number; terminated: boolean } {
+  let pos = start
+  let text = ''
+  while (pos <= command.length) {
+    const lineEnd = command.indexOf('\n', pos)
+    const rawLine = lineEnd === -1 ? command.slice(pos) : command.slice(pos, lineEnd)
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    const compared = heredoc.stripLeadingTabs ? line.replace(/^\t+/, '') : line
+    if (compared === heredoc.delimiter) {
+      return {
+        text,
+        end: lineEnd === -1 ? command.length : lineEnd + 1,
+        terminated: true,
+      }
+    }
+    text += lineEnd === -1 ? rawLine : `${rawLine}\n`
+    if (lineEnd === -1) break
+    pos = lineEnd + 1
+  }
+  return { text, end: command.length, terminated: false }
+}
+
+/** Skip balanced parentheses starting at an arithmetic expansion (`$((`). */
+function skipParenthesized(command: string, start: number): number {
+  let depth = 0
+  for (let i = start; i < command.length; i++) {
+    const ch = command[i]!
+    if (ch === '(') depth++
+    else if (ch === ')') {
+      depth--
+      if (depth === 0) return i + 1
+    }
+  }
+  return command.length
+}
+
+/**
+ * Separate shell code from heredoc body data.
+ *
+ * Heredoc bodies are stdin for the command, not commands for the shell. The
+ * old word scanner tokenized the body too, so a Python probe containing
+ * `init = {…}` inside `<<'EOF'` was refused as `Command "init" rejected by
+ * security policy.` Bodies with an unquoted delimiter still undergo command
+ * substitution, so those bodies are returned separately for substitution
+ * scanning; quoted bodies are literal and never scanned.
+ */
+function splitHeredocData(command: string): { code: string; expandedBodies: string[] } {
+  let code = ''
+  const expandedBodies: string[] = []
+  let pending: PendingHeredoc[] = []
+  let quote: '"' | "'" | null = null
+  let i = 0
+  while (i < command.length) {
+    const ch = command[i]!
+    if (quote === "'") {
+      code += ch
+      if (ch === "'") quote = null
+      i++
+      continue
+    }
+    if (quote === '"') {
+      code += ch
+      if (ch === '\\' && i + 1 < command.length) {
+        code += command[++i]
+      } else if (ch === '"') {
+        quote = null
+      }
+      i++
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      code += ch
+      i++
+      continue
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      code += ch + command[++i]
+      i++
+      continue
+    }
+    if (ch === '#' && (i === 0 || /[\s;&|()]/.test(command[i - 1]!))) {
+      while (i < command.length && command[i] !== '\n') code += command[i++]
+      continue
+    }
+    if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') {
+      const end = skipParenthesized(command, i + 1)
+      code += command.slice(i, end)
+      i = end
+      continue
+    }
+    if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
+      let j = i + 2
+      let stripLeadingTabs = false
+      if (command[j] === '-') {
+        stripLeadingTabs = true
+        j++
+      }
+      while (j < command.length && (command[j] === ' ' || command[j] === '\t')) j++
+      const parsed = parseHeredocDelimiter(command, j)
+      if (parsed) {
+        pending.push({
+          delimiter: parsed.delimiter,
+          stripLeadingTabs,
+          quoted: parsed.quoted,
+        })
+        code += command.slice(i, parsed.end)
+        i = parsed.end
+        continue
+      }
+    }
+    if (ch === '\n') {
+      code += ch
+      i++
+      if (pending.length > 0) {
+        for (const heredoc of pending) {
+          const body = readHeredocBody(command, i, heredoc)
+          if (!heredoc.quoted) expandedBodies.push(body.text)
+          i = body.end
+          if (body.terminated) code += '\n'
+        }
+        pending = []
+      }
+      continue
+    }
+    code += ch
+    i++
+  }
+  return { code, expandedBodies }
+}
+
 /**
  * The base command word of every simple command in `command`, including
  * commands run inside substitutions (recursively, depth-limited).
@@ -809,7 +1005,8 @@ function substitutionBodies(command: string): string[] {
  */
 export function commandWords(command: string, depth = 0): string[] {
   const words: string[] = []
-  for (const segment of splitUnquotedSegments(command)) {
+  const { code, expandedBodies } = splitHeredocData(command)
+  for (const segment of splitUnquotedSegments(code)) {
     const tokens = shellWords(segment)
     let i = 0
     for (;;) {
@@ -837,7 +1034,11 @@ export function commandWords(command: string, depth = 0): string[] {
   // A substitution can nest (`$( … $( … ) … )`); three levels is enough to
   // reach any spelling a guard needs to see, and bounds the recursion.
   if (depth < 3) {
-    for (const body of substitutionBodies(command)) {
+    const substitutions = substitutionBodies(code)
+    // In an unquoted heredoc the body is still expanded even inside single
+    // quotes — quote characters in the body are data, not shell syntax.
+    for (const body of expandedBodies) substitutions.push(...substitutionBodies(body, false))
+    for (const body of substitutions) {
       words.push(...commandWords(body, depth + 1))
     }
   }
