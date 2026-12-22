@@ -353,6 +353,11 @@ describe('findProgramExecutingArg', () => {
       'core.askpass',
     )
     expect(findProgramExecutingArg(['--config', 'alias.s=/tmp/x.sh', 's'])).toContain('alias.s')
+    expect(findProgramExecutingArg(['config', '--global', 'core.pager', '/tmp/x.sh'])).toContain(
+      'core.pager',
+    )
+    expect(findProgramExecutingArg(['config', '--local', 'alias.s', '!sh'])).toContain('alias.s')
+    expect(findProgramExecutingArg(['--config-env=alias.s=CMD', 's'])).toContain('alias.s')
   })
 
   it('leaves ordinary git commands alone', () => {
@@ -360,6 +365,8 @@ describe('findProgramExecutingArg', () => {
     expect(findProgramExecutingArg(['ls-remote', 'origin'])).toBeNull()
     expect(findProgramExecutingArg(['log', '--oneline', '-n', '5'])).toBeNull()
     expect(findProgramExecutingArg(['cat-file', '-p', 'HEAD'])).toBeNull()
+    expect(findProgramExecutingArg(['config', '--global', 'user.name'])).toBeNull()
+    expect(findProgramExecutingArg(['config', '--list'])).toBeNull()
     // `-c` also means "reuse this commit" for `git commit`, whose value has no
     // `=`; the config read must not swallow it.
     expect(findProgramExecutingArg(['commit', '-c', 'HEAD~1'])).toBeNull()
@@ -413,6 +420,20 @@ describe('Git tool: program-executing options', () => {
     for (const cmd of ['-c core.pager=cat log', 'config alias.s !sh']) {
       const result = await gitTool.execute({ command: cmd }, ctx)
       expect(result.success, `expected "${cmd}" to stay blocked`).toBe(false)
+    }
+  })
+
+  it('blocks program-executing config keys behind subcommand options', async () => {
+    for (const cmd of [
+      'config --global core.pager /tmp/x.sh',
+      'config --local alias.s !sh',
+      'config --global --unset credential.helper',
+      '-calias.s=!sh s',
+      '--config-env=core.pager=PAGER log',
+    ]) {
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success, `expected "${cmd}" to be blocked`).toBe(false)
+      expect(result.error).toContain('makes git run an arbitrary program')
     }
   })
 })

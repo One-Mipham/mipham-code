@@ -2,7 +2,12 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { sanitizeCommand } from '../../shared/sanitize.ts'
-import { DANGEROUS_GIT_PATTERNS, gitPatternSurface, detectSharedRefRewriteArgv } from './git.ts'
+import {
+  DANGEROUS_GIT_PATTERNS,
+  gitPatternSurface,
+  detectSharedRefRewriteArgv,
+  findProgramExecutingArg,
+} from './git.ts'
 import { getMetrics } from '../../core/metrics'
 import { isUncOrDevicePath, isWithin } from '../../security/path.ts'
 import { findWorktreeMarker } from '../../core/paths.ts'
@@ -250,13 +255,21 @@ function classifyBlocked(command: string): BlockVerdict | null {
   // Match only actual git invocations, tokenized so quoted commit messages or
   // grep patterns cannot trigger a rule for a different subcommand.
   for (const surface of surfaces) {
-    for (const gitSurface of gitInvocationPatternSurfaces(surface)) {
+    for (const tokens of gitInvocationTokenLists(surface)) {
+      const gitSurface = gitPatternSurface(tokens)
       for (const { pattern, description } of DANGEROUS_GIT_PATTERNS) {
         if (pattern.test(gitSurface)) {
           return {
             reason: 'dangerous-git',
             message: `Dangerous git command blocked: "${description}". Run manually if intended.`,
           }
+        }
+      }
+      const execArg = findProgramExecutingArg(tokens.slice(1))
+      if (execArg) {
+        return {
+          reason: 'dangerous-git',
+          message: `Dangerous git command blocked: "${execArg}" makes git run an arbitrary program. Run manually if intended.`,
         }
       }
     }
@@ -670,10 +683,6 @@ function gitInvocationTokenLists(surface: string, depth = 0): string[][] {
     }
   }
   return out
-}
-
-function gitInvocationPatternSurfaces(surface: string, depth = 0): string[] {
-  return gitInvocationTokenLists(surface, depth).map(gitPatternSurface)
 }
 
 /**

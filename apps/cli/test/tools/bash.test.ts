@@ -644,6 +644,37 @@ describe('bash git guardrail parity', () => {
       expect(isBlocked(cmd)).toContain('Dangerous git command blocked')
     })
   }
+
+  const blockedProgramExecution = [
+    'git -calias.x=!shutdown x',
+    'git -ccore.pager=/tmp/x.sh log',
+    'git config --global alias.x "!shutdown"',
+    'git config --local core.pager /tmp/x.sh',
+    'git config --global --unset credential.helper',
+    'git config --global core.sshCommand /tmp/x.sh',
+    'git --config-env=core.pager=PAGER log',
+    'git --upload-pack=/tmp/x.sh ls-remote /tmp/repo',
+    'git rebase --exec /tmp/x.sh main',
+  ]
+
+  for (const cmd of blockedProgramExecution) {
+    it(`blocks program-executing git option: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toContain('Dangerous git command blocked')
+    })
+  }
+
+  const allowedGitOptions = [
+    'git -c color.ui=always log',
+    'git commit -c HEAD~1',
+    'git config --global --list',
+    'git config --global user.name',
+  ]
+
+  for (const cmd of allowedGitOptions) {
+    it(`allows non-executing git option: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
 })
 
 // ============================================================

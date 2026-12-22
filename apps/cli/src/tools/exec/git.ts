@@ -283,6 +283,15 @@ export function findProgramExecutingArg(argv: string[]): string | null {
       if (arg.startsWith(`${opt}=`)) return arg
     }
 
+    // `--config-env=<key>=<env-var>` sets a config key from the environment;
+    // the key is still what decides whether git runs a program.
+    if (arg.startsWith('--config-env=')) {
+      const spec = arg.slice('--config-env='.length)
+      const eq = spec.indexOf('=')
+      const key = eq === -1 ? spec : spec.slice(0, eq)
+      if (PROGRAM_EXECUTING_CONFIG_KEY.test(key)) return arg
+    }
+
     // `-c<key>=<value>` / `--config=<key>=<value>`. `--config=…` is checked
     // first so `/^-c[^-]/` cannot swallow it.
     const attached = arg.startsWith('--config=')
@@ -300,6 +309,17 @@ export function findProgramExecutingArg(argv: string[]): string | null {
       if (next.includes('=') && PROGRAM_EXECUTING_CONFIG_KEY.test(next)) {
         return `${arg} ${next}`
       }
+    }
+  }
+
+  // `git config [--global|--local|…] <key> <value>`: options between the
+  // subcommand and the key used to break the spelling-based patterns, so
+  // `config --global alias.x !sh` slipped through. Inspect the parsed
+  // subcommand's arguments, where ordering/options cannot hide the key.
+  const at = subcommandIndex(argv)
+  if (at !== -1 && argv[at] === 'config') {
+    for (const arg of argv.slice(at + 1)) {
+      if (PROGRAM_EXECUTING_CONFIG_KEY.test(arg)) return `config ${arg}`
     }
   }
   return null
