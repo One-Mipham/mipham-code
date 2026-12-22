@@ -549,7 +549,13 @@ const WRAPPERS = new Set([
   'ionice',
   'stdbuf',
   'xargs',
+  'timeout',
+  'watch',
+  'setsid',
 ])
+
+/** `timeout`'s positional duration: `5` / `0.5` / `30s` / `2m` / `1h` / `1d`. */
+const TIMEOUT_DURATION_RE = /^\d+(?:\.\d+)?[smhd]?$/
 
 const WRAPPER_OPTIONS_WITH_ARG: Record<string, ReadonlySet<string>> = {
   sudo: new Set([
@@ -588,6 +594,8 @@ const WRAPPER_OPTIONS_WITH_ARG: Record<string, ReadonlySet<string>> = {
     '--uid',
   ]),
   stdbuf: new Set(['-i', '-o', '-e', '--input', '--output', '--error']),
+  timeout: new Set(['-k', '--kill-after', '-s', '--signal']),
+  watch: new Set(['-n', '--interval', '--equexit']),
   xargs: new Set([
     '-n',
     '--max-args',
@@ -623,8 +631,15 @@ function skipWrapperOptions(tokens: string[], start: number, wrapper: string): n
       i++
       break
     }
+    // `command -v name` / `-V name` only queries where a command would resolve;
+    // it does not execute `name`.
+    if (wrapper === 'command' && /^-[A-Za-z]*[vV]/.test(token)) return tokens.length
     if (!token.startsWith('-')) break
     i += withArg?.has(token) && i + 1 < tokens.length ? 2 : 1
+  }
+  // `timeout DURATION CMD` — the positional duration comes after options.
+  if (wrapper === 'timeout' && i < tokens.length && TIMEOUT_DURATION_RE.test(tokens[i]!)) {
+    i++
   }
   return i
 }
@@ -1171,7 +1186,8 @@ function changeDirectoryTargets(words: string[], depth = 0): string[] {
   }
 
   if (WRAPPERS.has(cmd)) {
-    return changeDirectoryTargets(words.slice(i + 1), depth + 1)
+    const next = skipWrapperOptions(words, i + 1, cmd)
+    return changeDirectoryTargets(words.slice(next), depth + 1)
   }
 
   if (!CD_COMMANDS.has(cmd)) return out

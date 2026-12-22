@@ -647,6 +647,47 @@ describe('bash git guardrail parity', () => {
 })
 
 // ============================================================
+// Wrapper commands (`timeout`, `watch`, `setsid`) run the next command.
+// Without skipping their own options (including timeout's positional
+// duration), the blocklist only saw the wrapper word itself.
+// ============================================================
+
+describe('bash security policy — wrapper commands unwrap', () => {
+  const blocked = [
+    'timeout 10 shutdown -h now',
+    'timeout 0.5s init 0',
+    'timeout --preserve-status shutdown -h now',
+    'timeout -s KILL 5 shutdown -h now',
+    'timeout 10 eval bad',
+    'watch -n 1 shutdown -h now',
+    'watch --interval=5 init 0',
+    'setsid shutdown -h now',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks wrapper payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toContain('rejected by security policy')
+    })
+  }
+
+  const allowed = [
+    'timeout 10 echo ok',
+    'timeout --preserve-status echo ok',
+    'watch -n 1 echo ok',
+    'setsid echo ok',
+    'timeout 10 python3 script.py',
+    'command -v shutdown',
+    'command -V init',
+  ]
+
+  for (const cmd of allowed) {
+    it(`allows benign wrapper payload: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
 // UNC / device-namespace blocking — NTLM credential-leak prevention
 // ============================================================
 
@@ -973,6 +1014,11 @@ describe('worktree 逃逸判定', () => {
     'env -C /etc pwd',
     'env --chdir=/etc pwd',
     'env A=1 -C /etc bash -c true',
+    'timeout 5 cd /etc',
+    'timeout --preserve-status cd /etc',
+    'watch -n 1 cd /etc',
+    'setsid cd /etc',
+    'sudo -u root cd /etc',
   ])('命令词拼法 %s 也被检查', (cmd) => {
     expect(escape(cmd)).toBe('/etc')
   })
@@ -1011,6 +1057,11 @@ describe('worktree 逃逸判定', () => {
 
   it('无 cd 时无事发生', () => {
     expect(escape('ls -la')).toBeNull()
+  })
+
+  it('command -v/-V 只查询命令位置，不执行 payload', () => {
+    expect(escape('command -v cd')).toBeNull()
+    expect(escape('command -V cd')).toBeNull()
   })
 
   // ── 语义锚点：边界是「项目根」，不是 cwd 的字符串前缀 ──
