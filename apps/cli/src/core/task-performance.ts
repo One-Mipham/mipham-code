@@ -2,9 +2,9 @@
 // CRSI 任务表现评估器：LLM 生成代码 + 冻结测试判定，输出随改动变化的分数。
 import { execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import tasksFile from './task-performance-tasks.json' with { type: 'json' }
 import type { Llm } from '../providers/llm'
 import { parseFrontmatter } from '../skills/loader'
@@ -22,6 +22,13 @@ export type TaskPool = 'gate' | 'sealed' | 'ood'
 /** 执行形态：`generate` 交代码，`select` 交字母。缺省即 `generate`。 */
 export type TaskKind = 'generate' | 'select'
 
+/** 仓库上下文文件：只读，写入判题临时目录并渲染进提示词。 */
+export interface RepoContextFile {
+  /** 相对仓库根（临时目录）的路径。 */
+  path: string
+  content: string
+}
+
 export interface GenerateTask {
   kind?: 'generate'
   id: string
@@ -37,6 +44,10 @@ export interface GenerateTask {
    * 而不是被测 skill 不好。
    */
   oracleCode: string
+  /** 多文件任务的只读仓库上下文；缺省 = 单文件纯函数任务。 */
+  contextFiles?: RepoContextFile[]
+  /** 生成代码写入临时目录的相对路径；缺省 `solution.ts`。 */
+  solutionPath?: string
   /** 分池，缺省 `'gate'`。 */
   split?: TaskPool
 }
@@ -95,6 +106,12 @@ export function performanceBatteryDigest(): string {
  */
 export type JudgeFailureClass = 'assertion' | 'timeout' | 'infrastructure'
 
+export interface JudgeOptions {
+  timeoutMs?: number
+  contextFiles?: RepoContextFile[]
+  solutionPath?: string
+}
+
 export interface JudgeResult {
   passed: boolean
   detail?: string
@@ -143,13 +160,24 @@ export function classifyJudgeExecError(error: unknown, stderr: string): JudgeFai
  */
 export const JUDGE_VERSION = 'judge/4' as const
 
+/** 解析临时目录内的相对路径；越界、绝对路径或空路径一律拒绝（返回 null）。 */
+function resolveSafeTempPath(dir: string, raw: string): string | null {
+  if (!raw || raw.includes('\0')) return null
+  const target = resolve(dir, raw)
+  const rel = relative(dir, target)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
+  return target
+}
+
 /** 把生成代码 + 冻结测试写入临时目录，子进程跑 `bun test`，exit 0 即 pass。 */
 export function judgeGeneratedCode(
   testCode: string,
   solutionCode: string,
-  opts?: { timeoutMs?: number },
+  opts?: JudgeOptions,
 ): JudgeResult {
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const contextFiles = opts?.contextFiles ?? []
+  const solutionPath = opts?.solutionPath ?? 'solution.ts'
   let dir: string
   try {
     dir = mkdtempSync(join(tmpdir(), 'mipham-task-perf-'))
@@ -163,8 +191,28 @@ export function judgeGeneratedCode(
   }
   try {
     try {
-      writeFileSync(join(dir, 'solution.ts'), solutionCode)
-      writeFileSync(join(dir, 'solution.test.ts'), testCode)
+      // 先校验全部路径，再落盘：非法路径不应留下半写的目录。
+      const pending: Array<{ path: string; content: string }> = [
+        ...contextFiles,
+        { path: solutionPath, content: solutionCode },
+        { path: 'solution.test.ts', content: testCode },
+      ]
+      const resolved = pending.map((file) => {
+        const target = resolveSafeTempPath(dir, file.path)
+        return { file, target }
+      })
+      const invalid = resolved.find((r) => r.target === null)
+      if (invalid) {
+        return {
+          passed: false,
+          failureClass: 'infrastructure',
+          detail: `判题器故障: 非法任务文件路径: ${invalid.file.path}`.slice(0, 300),
+        }
+      }
+      for (const { file, target } of resolved) {
+        mkdirSync(dirname(target!), { recursive: true })
+        writeFileSync(target!, file.content)
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return {
@@ -209,7 +257,18 @@ export function judgeGeneratedCode(
 
 /** 把题目渲染成真正发给模型的提示词。select 的隐藏套件**永不**渲染。 */
 export function renderTaskPrompt(task: PerformanceTask): string {
-  if (task.kind !== 'select') return task.prompt
+  if (task.kind !== 'select') {
+    const hasContext = (task.contextFiles?.length ?? 0) > 0
+    if (!hasContext && !task.solutionPath) return task.prompt
+    const sections: string[] = [`目标文件：${task.solutionPath ?? 'solution.ts'}`]
+    if (hasContext) {
+      const files = task
+        .contextFiles!.map((f) => `文件 ${f.path}:\n\`\`\`ts\n${f.content}\n\`\`\``)
+        .join('\n\n')
+      sections.push(`仓库上下文（只读文件，供解题参考）：\n\n${files}`)
+    }
+    return `${sections.join('\n\n')}\n\n${task.prompt}`
+  }
   const options = task.options.map((o) => `${o.label}:\n${o.code}`).join('\n\n')
   const labels = task.options.map((o) => o.label).join(' 或 ')
   return `${task.prompt}\n\n复现测试（所有候选都能通过）：\n\`\`\`ts\n${task.visibleTestCode}\n\`\`\`\n\n候选修复：\n${options}\n\n只输出正确候选的字母（${labels}），不要解释。`
@@ -236,9 +295,16 @@ export function parseSelection(text: string, labels: string[]): string | null {
 export function judgeTaskAnswer(
   task: PerformanceTask,
   text: string,
-  opts?: { timeoutMs?: number },
+  opts?: JudgeOptions,
 ): JudgeResult {
-  if (task.kind !== 'select') return judgeGeneratedCode(task.testCode, text, opts)
+  if (task.kind !== 'select') {
+    return judgeGeneratedCode(task.testCode, text, {
+      ...judgeOptionsForTask(task),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+      ...(opts?.contextFiles ? { contextFiles: opts.contextFiles } : {}),
+      ...(opts?.solutionPath ? { solutionPath: opts.solutionPath } : {}),
+    })
+  }
   return parseSelection(
     text,
     task.options.map((o) => o.label),
@@ -247,9 +313,19 @@ export function judgeTaskAnswer(
     : { passed: false, detail: '未选中正确候选' }
 }
 
+/** 从 generate 任务取判题所需的上下文选项（缺省不写键）。 */
+function judgeOptionsForTask(task: GenerateTask): JudgeOptions {
+  return {
+    ...(task.contextFiles ? { contextFiles: task.contextFiles } : {}),
+    ...(task.solutionPath ? { solutionPath: task.solutionPath } : {}),
+  }
+}
+
 /** 上界臂：参考解 / 正确候选能否通过本题的冻结测试。 */
 export function taskOraclePasses(task: PerformanceTask): boolean {
-  if (task.kind !== 'select') return judgeGeneratedCode(task.testCode, task.oracleCode).passed
+  if (task.kind !== 'select') {
+    return judgeGeneratedCode(task.testCode, task.oracleCode, judgeOptionsForTask(task)).passed
+  }
   const option = task.options.find((o) => o.label === task.correct)
   return option ? judgeGeneratedCode(task.testCode, option.code).passed : false
 }
@@ -541,7 +617,9 @@ export function countEmptySolutionPasses(tasks: PerformanceTask[]): NullModelChe
     // 混进来只会让一个对空解也通过的隐藏套件被误记成空模型缺口。
     if (task.kind === 'select') continue
     examined += 1
-    if (judgeGeneratedCode(task.testCode, '').passed) failures.push(task.id)
+    if (judgeGeneratedCode(task.testCode, '', judgeOptionsForTask(task)).passed) {
+      failures.push(task.id)
+    }
   }
   // 分母只数真正跑过的题：把未检查的 select 题算进去，会让 `X/N` 里的 N
   // 指向一个不存在的检查，读数看似完整实则虚高。

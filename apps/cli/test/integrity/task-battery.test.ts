@@ -62,10 +62,15 @@ describe('任务电池完整性', () => {
       } else {
         expect(typeof t.oracleCode, t.id).toBe('string')
         expect(t.oracleCode.length, t.id).toBeGreaterThan(0)
+        // 多文件任务必须带上下文/目标路径判题（与运行时 judgeTaskAnswer 同一条路径）。
+        const judgeOpts = {
+          ...(t.contextFiles ? { contextFiles: t.contextFiles } : {}),
+          ...(t.solutionPath ? { solutionPath: t.solutionPath } : {}),
+        }
         // 连续 3 次独立重放（每次新建临时目录）—— 抓 flaky 题：一次通过可能是偶合。
         // 来源：ArtRL 验收条件「参考解连续 3 次新鲜容器通过、空解失败」。
         for (let replay = 0; replay < 3; replay++) {
-          const verdict = judgeGeneratedCode(t.testCode, t.oracleCode)
+          const verdict = judgeGeneratedCode(t.testCode, t.oracleCode, judgeOpts)
           expect(verdict.passed, `${t.id} replay ${replay + 1}: ${verdict.detail ?? ''}`).toBe(true)
         }
       }

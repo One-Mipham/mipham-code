@@ -20,8 +20,14 @@ import {
   sanitizeFailureTraceDetail,
   FAILURE_TRACE_MAX_OUTPUT_CHARS,
   renderTaskPrompt,
+  judgeTaskAnswer,
+  taskOraclePasses,
 } from '../../src/core/task-performance'
-import type { PerformanceTask, TaskPerformanceResult } from '../../src/core/task-performance'
+import type {
+  GenerateTask,
+  PerformanceTask,
+  TaskPerformanceResult,
+} from '../../src/core/task-performance'
 
 /** 按真正发给模型的提示词找题（select 会渲染可见测试与候选）。 */
 function findTaskByPrompt(prompt: string): PerformanceTask | undefined {
@@ -1178,5 +1184,77 @@ describe('ArtRL 失败轨迹保留（有界、脱敏、仅 gate）', () => {
     expect(s!.baselineFailureTraces?.length).toBeGreaterThan(0)
     expect(s!.postFailureTraces?.length).toBeGreaterThan(0)
     expect(s!.postFailureTraces![0]!.output).toContain('broken')
+  })
+})
+
+describe('多文件仓库上下文任务', () => {
+  const multiFileTask = (): GenerateTask => ({
+    id: 'multi-file-demo',
+    category: 'bug-fix',
+    prompt: '修复 answer：读取 helper 的 BASE 并加 32。只输出目标文件代码。',
+    solutionPath: 'src/solution.ts',
+    contextFiles: [
+      { path: 'src/helper.ts', content: 'export const BASE = 10\n' },
+      { path: 'README.md', content: '# demo\n' },
+    ],
+    testCode:
+      "import { test, expect } from 'bun:test'\nimport { answer } from './src/solution'\ntest('answer', () => { expect(answer()).toBe(42) })",
+    oracleCode:
+      "import { BASE } from './helper'\nexport function answer(): number { return BASE + 32 }",
+  })
+
+  it('renderTaskPrompt 注入目标路径与只读上下文，且不含隐藏测试', () => {
+    const text = renderTaskPrompt(multiFileTask())
+    expect(text).toContain('目标文件：src/solution.ts')
+    expect(text).toContain('仓库上下文')
+    expect(text).toContain('src/helper.ts')
+    expect(text).toContain('export const BASE = 10')
+    expect(text).toContain('README.md')
+    expect(text).not.toContain("import { answer } from './src/solution'")
+  })
+
+  it('judgeGeneratedCode 写入上下文与自定义目标路径后判题', () => {
+    const task = multiFileTask()
+    const verdict = judgeGeneratedCode(task.testCode, task.oracleCode, {
+      contextFiles: task.contextFiles,
+      solutionPath: task.solutionPath,
+    })
+    expect(verdict.passed, verdict.detail).toBe(true)
+  })
+
+  it('judgeGeneratedCode 拒绝越界或绝对路径（判题器故障，不写盘）', () => {
+    for (const bad of ['../escape.ts', '/tmp/escape.ts', 'src/../../escape.ts']) {
+      const verdict = judgeGeneratedCode('', '', {
+        contextFiles: [{ path: bad, content: 'x' }],
+        solutionPath: 'src/solution.ts',
+      })
+      expect(verdict.passed).toBe(false)
+      expect(verdict.failureClass).toBe('infrastructure')
+      expect(verdict.detail).toContain('非法')
+    }
+  })
+
+  it('taskOraclePasses / judgeTaskAnswer / countEmptySolutionPasses 都应用多文件上下文', () => {
+    const task = multiFileTask()
+    expect(taskOraclePasses(task)).toBe(true)
+    expect(judgeTaskAnswer(task, task.oracleCode).passed).toBe(true)
+    expect(countEmptySolutionPasses([task])).toEqual({ total: 1, passed: 0, failures: [] })
+  })
+
+  it('runTaskPerformance 端到端渲染上下文并用同一份上下文判分', async () => {
+    const task = multiFileTask()
+    let seenPrompt = ''
+    const llm: Llm = {
+      chat: async function* (req: ChatRequest) {
+        seenPrompt = String(req.messages[0]?.content ?? '')
+        yield { type: 'text', content: task.oracleCode }
+      },
+    }
+    const report = await runTaskPerformance(llm, { tasks: [task] })
+    expect(seenPrompt).toContain('目标文件：src/solution.ts')
+    expect(seenPrompt).toContain('src/helper.ts')
+    expect(seenPrompt).toContain('export const BASE = 10')
+    expect(report.passed).toBe(1)
+    expect(report.score).toBe(100)
   })
 })
