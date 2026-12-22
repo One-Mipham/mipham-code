@@ -568,6 +568,38 @@ describe('bash git guardrail parity', () => {
     expect(result.success).toBe(false)
     expect(result.error).toContain('Dangerous git command blocked')
   })
+
+  const allowedConfigReads = [
+    'git config user.name',
+    'git config user.email',
+    'git config --get user.name',
+    'git config --global user.name',
+    'git config --list',
+    'cd /repo && git log --format=%s -3; git config user.name; git config user.email',
+  ]
+
+  for (const cmd of allowedConfigReads) {
+    it(`allows read-only config: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+
+  const blockedConfigWrites = [
+    'git config user.email attacker@example.com',
+    'git config --global user.name attacker',
+    'git config --local user.email attacker@example.com',
+    'git config --unset user.name',
+    'git config --replace-all user.email attacker@example.com',
+    'git config user.name=attacker',
+    'git config "user.name" "attacker"',
+    'git status && git config user.email attacker@example.com',
+  ]
+
+  for (const cmd of blockedConfigWrites) {
+    it(`blocks config write: ${cmd}`, () => {
+      expect(isBlocked(cmd)).toContain('Dangerous git command blocked')
+    })
+  }
 })
 
 // ============================================================

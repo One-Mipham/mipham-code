@@ -171,6 +171,26 @@ describe('Git tool execution', () => {
     }
   })
 
+  it('allows read-only git config user queries', async () => {
+    for (const cmd of ['config user.name', 'config --get user.email', 'config --list']) {
+      mockGitSpawn('value\n')
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success).toBe(true)
+    }
+  })
+
+  it('blocks git config user writes', async () => {
+    for (const cmd of [
+      'config user.name attacker',
+      'config --global user.email attacker@example.com',
+      'config --unset user.name',
+    ]) {
+      const result = await gitTool.execute({ command: cmd }, ctx)
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('Dangerous git command blocked')
+    }
+  })
+
   it('executes safe git commands', async () => {
     mockGitSpawn('On branch master\nnothing to commit')
     const result = await gitTool.execute({ command: 'status' }, ctx)

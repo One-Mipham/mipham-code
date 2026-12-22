@@ -37,8 +37,19 @@ export const DANGEROUS_GIT_PATTERNS: Array<{ pattern: RegExp; description: strin
   // Stash manipulation
   { pattern: /\bstash\s+drop\b/, description: 'stash drop' },
   { pattern: /\bstash\s+clear\b/, description: 'stash clear' },
-  // Identity spoofing via config
-  { pattern: /\bconfig\s+.*user\./, description: 'config user.* (identity spoofing)' },
+  // Identity spoofing via config — writes only. Reading (`git config user.name`,
+  // `git config --get user.email`, `--list`) is routine diagnostics, not spoofing;
+  // the old `config\s+.*user\.` refused every read of the identity too.
+  {
+    pattern:
+      /(?:^|\s)config\s+[^;&|\n]*\buser\.[A-Za-z0-9._-]+["']?(?:\s*=\s*[^\s;&|#]+|\s+(?!-{1,2}[A-Za-z])(?!\d*[<>])[^\s;&|#]+)/,
+    description: 'config user.* (identity spoofing)',
+  },
+  {
+    pattern:
+      /(?:^|\s)config\s+(?=[^;&|\n]*(?:--unset(?:-all)?|--replace-all|--add|--rename-section|--remove-section|--edit|-e)\b)[^;&|\n]*\buser\./,
+    description: 'config user.* (identity spoofing)',
+  },
   // Remote manipulation (repo redirection / exfiltration)
   { pattern: /\bremote\s+(?:add|set-url|rename)\b/, description: 'remote add/set-url/rename' },
   // History rewrite
