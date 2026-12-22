@@ -346,7 +346,12 @@ describe('StdioTransport', () => {
     const waitForFile = async (file: string, ms = 3000): Promise<string> => {
       const deadline = Date.now() + ms
       while (Date.now() < deadline) {
-        if (existsSync(file)) return readFileSync(file, 'utf-8').trim()
+        // A file created by writeFileSync exists before its bytes land; an
+        // empty read here became pid 0, and kill(0, 0) probes our own group.
+        if (existsSync(file)) {
+          const content = readFileSync(file, 'utf-8').trim()
+          if (content !== '') return content
+        }
         await new Promise((r) => setTimeout(r, 20))
       }
       throw new Error(`child never wrote ${file}`)
@@ -394,7 +399,7 @@ describe('StdioTransport', () => {
         transport = new StdioTransport()
         await transport.start('bun', ['-e', withPidFile], { MCP_PID_FILE: pidFile })
         const pid = Number(await waitForFile(pidFile))
-        expect(Number.isInteger(pid), `pidfile 内容不是 pid：${pid}`).toBe(true)
+        expect(Number.isInteger(pid) && pid > 0, `pidfile 内容不是 pid：${pid}`).toBe(true)
 
         await transport.close()
 
@@ -437,7 +442,10 @@ describe('StdioTransport', () => {
         transport = new StdioTransport()
         await transport.start('bun', [wrapperScript], { MCP_PID_FILE: pidFile })
         grandchild = Number(await waitForFile(pidFile))
-        expect(Number.isInteger(grandchild), `pidfile 内容不是 pid：${grandchild}`).toBe(true)
+        expect(
+          Number.isInteger(grandchild) && grandchild > 0,
+          `pidfile 内容不是 pid：${grandchild}`,
+        ).toBe(true)
 
         await transport.close()
 
