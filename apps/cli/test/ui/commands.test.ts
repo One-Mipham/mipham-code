@@ -5791,6 +5791,19 @@ describe('/crsi propose --session-failures', () => {
     expect(passed.map((i) => i.description)).toEqual(['会话工具失败：Glob（file-not-found）'])
   })
 
+  it('--session-failures 与 --prose 组合时无论标志顺序都走 prose 路径', async () => {
+    h.collectSessionFailureSignals.mockReturnValueOnce(REPORT)
+    h.produceCrsiProposal.mockClear()
+    h.produceProseProposal.mockClear()
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--session-failures',
+      '--prose',
+    ])
+    expect(result.content).toContain('已生成散文提议')
+    expect(h.produceProseProposal).toHaveBeenCalled()
+    expect(h.produceCrsiProposal).not.toHaveBeenCalled()
+  })
+
   it('无匹配时明确报错且不调用 producer', async () => {
     h.collectSessionFailureSignals.mockReturnValueOnce({
       ...REPORT,

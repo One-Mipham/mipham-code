@@ -2789,6 +2789,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return { content: '⚠️ 已有待批准的修改。先 /crsi modify --approve 或 --reject。' }
   }
 
+  // Mode flags are order-independent: `/crsi propose --session-failures --prose`
+  // must reach the prose branch instead of silently falling through to the
+  // default lessons path because the mode flag was not args[0].
+  const modeFlags = new Set(['--rule', '--pending', '--prose', '--crossover', '--explore'])
+  const modeIndex = args.findIndex((arg) => modeFlags.has(arg))
+  if (modeIndex > 0) {
+    args = [args[modeIndex]!, ...args.slice(0, modeIndex), ...args.slice(modeIndex + 1)]
+  }
+
   // 本次会话的洞察 + 收件箱里的历史信号：重启后 `accumulatedInsights` 为空，
   // 但收件箱不会 —— 否则「学习」仍然要求失败与 propose 发生在同一个进程里。
   // P2：收件箱这一路只吃**达到门槛**的信号；单次观测留在收件箱等下次复现。
@@ -10578,7 +10587,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi modify':
     'Run a code self-modification through the sandbox (worktree → tests → approve); --from <decisionId|commit> 从归档版本分支',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] [--list] 显式使用真实会话失败信号（默认跳过策略/预期类，--list 仅列候选）），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] [--list] 显式使用真实会话失败信号（默认跳过策略/预期类，--list 仅列候选；可与 --prose 等模式组合）），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval':
     'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',
