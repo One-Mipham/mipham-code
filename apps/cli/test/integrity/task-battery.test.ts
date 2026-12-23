@@ -27,18 +27,18 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 73 题，id 唯一', () => {
-    expect(tasks).toHaveLength(73)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(73)
+  it('共 75 题，id 唯一', () => {
+    expect(tasks).toHaveLength(75)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(75)
   })
 
-  it('每组题数（untagged 8 / safe-coding 43 / tdd 22）', () => {
+  it('每组题数（untagged 8 / safe-coding 45 / tdd 22）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 43, tdd: 22 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 45, tdd: 22 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -82,7 +82,7 @@ describe('任务电池完整性', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(70) // 73 题 − 3 道 select
+    expect(all.total).toBe(72) // 75 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
@@ -170,7 +170,7 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 33 gate + 10 sealed，tdd 17 + 5，untagged 4 + 1）', () => {
+  it('分组池形（safe-coding 33 gate + 12 sealed，tdd 17 + 5，untagged 4 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
       ['safe-coding', 33],
@@ -178,7 +178,7 @@ describe('sealed 池与选择路径隔离', () => {
     ]
     const sealedCounts: Array<[string | undefined, number]> = [
       [undefined, 1],
-      ['safe-coding', 10],
+      ['safe-coding', 12],
       ['tdd', 5],
     ]
     for (const [group, gateCount] of gateCounts) {

@@ -425,6 +425,8 @@ describe('sealed/ood 暴露记账', () => {
         'perf-safe-sealed-flag',
         'perf-safe-sealed-retry',
         'perf-safe-sealed-required',
+        'perf-safe-sealed-regex-nfa',
+        'perf-safe-sealed-content-type-rfc2231',
       ],
       k: 2,
       disclosed: true,
@@ -468,6 +470,8 @@ describe('sealed/ood 暴露记账', () => {
         'perf-safe-sealed-flag',
         'perf-safe-sealed-retry',
         'perf-safe-sealed-required',
+        'perf-safe-sealed-regex-nfa',
+        'perf-safe-sealed-content-type-rfc2231',
       ],
       k: 3,
     })
