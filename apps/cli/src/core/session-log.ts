@@ -358,6 +358,7 @@ export function sanitizeSessionName(name: string): string {
 export class SessionLog {
   private buf: SessionEvent[] = []
   private flushed = 0
+  private warnedSaveFailure = false
 
   /**
    * @param dir 落盘目录，**默认 `~/.mipham/sessions`**（CLI 的历史真源）。
@@ -437,12 +438,33 @@ export class SessionLog {
     return [...this.buf]
   }
 
+  /**
+   * Warn once, naming the folder, when a save cannot reach disk (a broken
+   * link, a file where the directory should be, ENOSPC, EACCES). The
+   * conversation keeps working; unflushed events stay buffered and the next
+   * save retries them.
+   */
+  private warnSaveFailure(path: string, err: unknown): void {
+    if (this.warnedSaveFailure) return
+    this.warnedSaveFailure = true
+    const message = err instanceof Error ? err.message : String(err)
+    process.stderr.write(
+      `⚠ Mipham Code: could not save conversation to ${this.dir} (${path}): ${message}. ` +
+        `The session is still open; unsaved events will retry on the next save.\n`,
+    )
+  }
+
   /** 追加写入 JSONL（只写上次 save 之后新增的事件，幂等）。 */
   save(): void {
     // Session logs contain full conversation + tool results (possibly credentials):
     // restrict to owner-only (dir 0700, file 0600).
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     const path = join(this.dir, `${sanitizeSessionName(this.name)}.jsonl`)
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    } catch (err) {
+      this.warnSaveFailure(path, err)
+      return
+    }
     this.rotateIfOversize(path)
 
     // A writer killed mid-append can leave a partial line with no trailing
@@ -450,14 +472,26 @@ export class SessionLog {
     // event onto it — corrupting both, and losing the first event after resume.
     // Close the partial line before appending (it stays a skippable bad line).
     if (this.buf.length > this.flushed && !endsWithNewline(path)) {
-      appendRegularFileSync(path, '\n', { mode: 0o600 })
+      try {
+        appendRegularFileSync(path, '\n', { mode: 0o600 })
+      } catch (err) {
+        this.warnSaveFailure(path, err)
+        return
+      }
     }
 
     let wrote = 0
     for (const e of this.buf.slice(this.flushed)) {
       // FIFO/socket 路径上「写不进去」而不是**干等**（`appendFileSync` 会打开目标写）。
       // 写失败时**不推进** flushed：这些事件还算未落盘，路径恢复后下一次 save 会补上。
-      if (!appendRegularFileSync(path, JSON.stringify(e) + '\n', { mode: 0o600 })) {
+      let appended: boolean
+      try {
+        appended = appendRegularFileSync(path, JSON.stringify(e) + '\n', { mode: 0o600 })
+      } catch (err) {
+        this.warnSaveFailure(path, err)
+        break
+      }
+      if (!appended) {
         if (!warnedNotAppendable) {
           warnedNotAppendable = true
           process.stderr.write(

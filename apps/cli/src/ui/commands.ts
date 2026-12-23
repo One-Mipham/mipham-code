@@ -5816,6 +5816,8 @@ const renameCmd: CommandHandler = async (ctx, args) => {
   return { content: t('commands.rename.confirmed', { name: finalName }) }
 }
 
+const MAX_GOAL_CHARS = 8000
+
 const goalCmd: CommandHandler = (ctx, args) => {
   if (ctx.engine.isRemote) {
     return {
@@ -5887,6 +5889,14 @@ const goalCmd: CommandHandler = (ctx, args) => {
   goal = goal.trim()
   if (!goal) {
     return { content: t('commands.goal.empty_set') }
+  }
+  if (goal.length > MAX_GOAL_CHARS) {
+    return {
+      content: t('commands.goal.too_long', {
+        length: String(goal.length),
+        max: String(MAX_GOAL_CHARS),
+      }),
+    }
   }
 
   ctx.setGoal(goal)
@@ -6549,16 +6559,39 @@ export interface GitChangeView {
   root: string
 }
 
-async function readGitChangeSummary(): Promise<GitChangeView> {
+/** Single-quote one shell argument (`--base` comes from the command line). */
+function shellQuoteArg(arg: string): string {
+  return "'" + arg.split("'").join("'\\''") + "'"
+}
+
+async function readGitChangeSummary(base?: string): Promise<GitChangeView> {
   const { execSync } = await import('node:child_process')
   let stat = ''
   let files: string[] = []
+  let comparison = 'HEAD'
+  if (base !== undefined) {
+    // Compare against the merge-base, not the branch tip: `git diff main`
+    // would reverse every commit main gained after this branch forked, and
+    // `/code-review --base main` would review those instead of our changes.
+    try {
+      const mergeBase = execSync(`git merge-base ${shellQuoteArg(base)} HEAD`, {
+        encoding: 'utf-8',
+        timeout: 5000,
+      }).trim()
+      if (!mergeBase) throw new Error('no merge base')
+      comparison = mergeBase
+    } catch {
+      throw new Error(`Base branch "${base}" could not be resolved.`)
+    }
+  }
+  const diffTarget = comparison === 'HEAD' ? 'HEAD' : shellQuoteArg(comparison)
   try {
-    stat = execSync('git diff --stat HEAD', { encoding: 'utf-8', timeout: 5000 }).trim()
-    files = execSync('git diff --name-only HEAD', { encoding: 'utf-8', timeout: 5000 })
+    stat = execSync(`git diff --stat ${diffTarget}`, { encoding: 'utf-8', timeout: 5000 }).trim()
+    files = execSync(`git diff --name-only ${diffTarget}`, { encoding: 'utf-8', timeout: 5000 })
       .split('\n')
       .filter(Boolean)
-  } catch {
+  } catch (err) {
+    if (base !== undefined) throw err
     // No HEAD yet (fresh repository) — fall back to the index/worktree diff.
     stat = execSync('git diff --stat', { encoding: 'utf-8', timeout: 5000 }).trim()
     try {
@@ -7770,19 +7803,22 @@ function gitDiffBridgeCmd(opts: {
 
 /**
  * `/code-review --max-findings <n>|all|default` — how many findings to report.
+ * `/code-review --base <branch>` — review the current branch against the
+ * merge-base with `<branch>` (plus uncommitted changes), not only the worktree.
  *
- * The choice is persisted like the effort level and reused by the next
- * `/code-review` until `--max-findings default` restores the usual limit.
- * `all` means "no cap"; a positive integer caps the count. An unusable value is
- * reported back rather than ignored: silently dropping it would leave the user
- * believing the cap took effect when it never left the command line.
+ * The max-findings choice is persisted like the effort level and reused by the
+ * next `/code-review` until `--max-findings default` restores the usual limit.
+ * `all` means "no cap"; a positive integer caps the count. `--base` is per
+ * invocation. An unusable value or unknown flag is reported back rather than
+ * ignored: silently dropping it would leave the user believing it took effect.
  */
-const CODE_REVIEW_FLAGS = '--max-findings <n>|all|default'
+const CODE_REVIEW_FLAGS = '--max-findings <n>|all|default, --base <branch>'
 
-function resolveMaxFindings(
+function resolveCodeReviewOptions(
   args: string[],
-): { ok: true; value: string } | { ok: false; error: string } {
+): { ok: true; maxFindings: string; base?: string } | { ok: false; error: string } {
   let token: string | undefined
+  let base: string | undefined
   const unknown: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
@@ -7804,6 +7840,29 @@ function resolveMaxFindings(
       token = a.slice('--max-findings='.length)
       continue
     }
+    if (a === '--base') {
+      const next = args[i + 1]
+      if (next === undefined || next === '' || next.startsWith('-')) {
+        return {
+          ok: false,
+          error: `--base expects a branch name. Valid flags: ${CODE_REVIEW_FLAGS}`,
+        }
+      }
+      base = next
+      i += 1
+      continue
+    }
+    if (a.startsWith('--base=')) {
+      const value = a.slice('--base='.length)
+      if (value === '' || value.startsWith('-')) {
+        return {
+          ok: false,
+          error: `--base expects a branch name. Valid flags: ${CODE_REVIEW_FLAGS}`,
+        }
+      }
+      base = value
+      continue
+    }
     if (a.startsWith('-')) unknown.push(a)
   }
   if (unknown.length > 0) {
@@ -7814,13 +7873,23 @@ function resolveMaxFindings(
         `Valid flags: ${CODE_REVIEW_FLAGS}`,
     }
   }
+  if (base !== undefined && /[\s\0]/.test(base)) {
+    return {
+      ok: false,
+      error: `--base expects a single branch name. Valid flags: ${CODE_REVIEW_FLAGS}`,
+    }
+  }
   if (token === undefined) {
     // No flag this time — reuse whatever was chosen last.
-    return { ok: true, value: getPreference('lastCodeReviewMaxFindings', 'default') }
+    return {
+      ok: true,
+      maxFindings: getPreference('lastCodeReviewMaxFindings', 'default'),
+      ...(base !== undefined ? { base } : {}),
+    }
   }
   if (token === 'all' || token === 'default' || /^[1-9]\d*$/.test(token)) {
     setPreference('lastCodeReviewMaxFindings', token)
-    return { ok: true, value: token }
+    return { ok: true, maxFindings: token, ...(base !== undefined ? { base } : {}) }
   }
   return {
     ok: false,
@@ -7843,47 +7912,71 @@ const securityReviewCmd = gitDiffBridgeCmd({
   forwardToAI: SECURITY_REVIEW_PROMPT,
 })
 
-const codeReviewCmd = gitDiffBridgeCmd({
-  label: 'Code Review',
-  noChangesKey: 'commands.code_review.no_changes',
-  runningKey: 'commands.code_review.running',
-  errorKey: 'commands.code_review.error',
-  forwardToAI: (args, change) => {
-    const maxFindings = resolveMaxFindings(args)
-    if (!maxFindings.ok) return { error: maxFindings.error }
-    const baseDir = change.root !== '' ? change.root : process.cwd()
-    const reviewDocs = formatReviewDocs(
-      collectReviewDocs(change.files, (rel) => {
-        try {
-          return readFileSync(join(baseDir, rel), 'utf-8')
-        } catch {
-          return null
-        }
-      }),
-    )
-    const cap =
-      maxFindings.value === 'all'
-        ? ' Report every finding, however many there are.'
-        : maxFindings.value === 'default'
-          ? ''
-          : ` Report at most ${maxFindings.value} findings, most severe first.`
-    // 档位放在**最前**：它是这一轮的工作量，后面那句「查哪七个维度」是它的宾语。
-    // 写成句末时模型容易先按默认深度铺开、再拿档位去追认。`max` 另有一句上限：
-    // 仓里存的可能是上一轮自己挑的，而不是用户这一轮要的 —— 只有**用户点名**才用。
-    const effort = getPreference('lastCodeReviewEffort', 'high')
-    // 范围与 `/simplify` 分开：整理（复用/简化/效率）有自己的命令，混进评审会让
-    // 「这次改动有没有 bug」这个唯一的问题被风格建议稀释。严重度三档是**归属**，
-    // 不是风险等级 —— 读的人先要判断的是「这是我这次弄坏的，还是本来就有的」。
-    return (
-      `Use effort level: ${effort} — settle this before you start; never pick max on your own, only when the user asked for it. ` +
-      `Then use the code-review skill to review all uncommitted changes for bugs and CLAUDE.md violations only. ` +
-      `Do not report reuse, simplification, efficiency, architecture or test-coverage cleanups — /simplify owns those. ` +
-      `Mark each finding with exactly one severity: important (this change introduced or worsened it), ` +
-      `pre_existing (it was already there before this change), or nit (minor). ` +
-      `End the summary with one suggested fix. If there is nothing to report, write exactly: "Code review found no issues."${cap}${reviewDocs}`
-    )
-  },
-})
+function buildCodeReviewPrompt(change: GitChangeView, maxFindings: string, base?: string): string {
+  const baseDir = change.root !== '' ? change.root : process.cwd()
+  const reviewDocs = formatReviewDocs(
+    collectReviewDocs(change.files, (rel) => {
+      try {
+        return readFileSync(join(baseDir, rel), 'utf-8')
+      } catch {
+        return null
+      }
+    }),
+  )
+  const cap =
+    maxFindings === 'all'
+      ? ' Report every finding, however many there are.'
+      : maxFindings === 'default'
+        ? ''
+        : ` Report at most ${maxFindings} findings, most severe first.`
+  // 档位放在**最前**：它是这一轮的工作量，后面那句「查哪七个维度」是它的宾语。
+  // 写成句末时模型容易先按默认深度铺开、再拿档位去追认。`max` 另有一句上限：
+  // 仓里存的可能是上一轮自己挑的，而不是用户这一轮要的 —— 只有**用户点名**才用。
+  const effort = getPreference('lastCodeReviewEffort', 'high')
+  const scope =
+    base !== undefined
+      ? `review the changes on the current branch since the merge-base with "${base}" (including uncommitted changes)`
+      : 'review all uncommitted changes'
+  // 范围与 `/simplify` 分开：整理（复用/简化/效率）有自己的命令，混进评审会让
+  // 「这次改动有没有 bug」这个唯一的问题被风格建议稀释。严重度三档是**归属**，
+  // 不是风险等级 —— 读的人先要判断的是「这是我这次弄坏的，还是本来就有的」。
+  return (
+    `Use effort level: ${effort} — settle this before you start; never pick max on your own, only when the user asked for it. ` +
+    `Then use the code-review skill to ${scope} for bugs and CLAUDE.md violations only. ` +
+    `Do not report reuse, simplification, efficiency, architecture or test-coverage cleanups — /simplify owns those. ` +
+    `Mark each finding with exactly one severity: important (this change introduced or worsened it), ` +
+    `pre_existing (it was already there before this change), or nit (minor). ` +
+    `End the summary with one suggested fix. If there is nothing to report, write exactly: "Code review found no issues."${cap}${reviewDocs}`
+  )
+}
+
+const codeReviewCmd: CommandHandler = async (ctx, args) => {
+  const t = resolveT(ctx)
+  const options = resolveCodeReviewOptions(args)
+  if (!options.ok) {
+    return { content: `─ Code Review ─\n\n${options.error}` }
+  }
+  try {
+    const change = await readGitChangeSummary(options.base)
+    const { stat, untracked } = change
+    if (!stat && untracked.length === 0) {
+      return { content: `─ Code Review ─\n\n${t('commands.code_review.no_changes')}` }
+    }
+    const forwarded = buildCodeReviewPrompt(change, options.maxFindings, options.base)
+    const untrackedBlock =
+      untracked.length > 0
+        ? `\n\nUntracked files:\n${untracked.map((f) => `  ${f}`).join('\n')}`
+        : ''
+    return {
+      content: `─ Code Review ─\n\n${t('commands.code_review.running')}\n\nChanged files:\n${stat}${untrackedBlock}`,
+      forwardToAI: forwarded,
+    }
+  } catch (err) {
+    const detail =
+      options.base !== undefined && err instanceof Error && err.message ? `${err.message}\n\n` : ''
+    return { content: `─ Code Review ─\n\n${detail}${t('commands.code_review.error')}` }
+  }
+}
 
 const simplifyCmd = gitDiffBridgeCmd({
   label: 'Simplify',

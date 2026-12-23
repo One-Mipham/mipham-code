@@ -209,3 +209,67 @@ describe('onFailure: "continue" — the Claude Code spelling of fail-open', () =
     expect(defs[0]!.failureMode).toBe('closed')
   })
 })
+
+describe('mcp_tool hook retries once after a lost transport (354-069/128)', () => {
+  it('reconnects and retries when the connection was marked lost', async () => {
+    const client = McpClient.getInstance()
+    const calls: string[] = []
+    vi.spyOn(client, 'waitUntilReady').mockResolvedValue(true)
+    vi.spyOn(client, 'getConnection').mockReturnValue({ status: 'error' } as never)
+    vi.spyOn(client, 'reconnect').mockImplementation(async () => {
+      calls.push('reconnect')
+    })
+    const call = vi.spyOn(client, 'callTool')
+    call
+      .mockImplementationOnce(async () => {
+        calls.push('call1')
+        return text('session expired', true)
+      })
+      .mockImplementationOnce(async () => {
+        calls.push('call2')
+        return text('ok')
+      })
+
+    const result = await executeHook(hook(), ctx())
+
+    expect(calls).toEqual(['call1', 'reconnect', 'call2'])
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(result.allowed).toBe(true)
+    expect(result.additionalContext).toBe('ok')
+  })
+
+  it('does not retry an ordinary tool error on a healthy connection', async () => {
+    const client = McpClient.getInstance()
+    vi.spyOn(client, 'waitUntilReady').mockResolvedValue(true)
+    vi.spyOn(client, 'getConnection').mockReturnValue({ status: 'connected' } as never)
+    const reconnect = vi.spyOn(client, 'reconnect').mockResolvedValue(undefined)
+    const call = vi.spyOn(client, 'callTool').mockResolvedValue(text('denied by tool', true))
+
+    const result = await executeHook(hook(), ctx())
+
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(reconnect).not.toHaveBeenCalled()
+    expect(result.allowed).toBe(false)
+  })
+
+  it('still blocks when the retry also fails (unless onFailure opts out)', async () => {
+    const client = McpClient.getInstance()
+    vi.spyOn(client, 'waitUntilReady').mockResolvedValue(true)
+    vi.spyOn(client, 'getConnection').mockReturnValue({ status: 'error' } as never)
+    vi.spyOn(client, 'reconnect').mockResolvedValue(undefined)
+    const call = vi.spyOn(client, 'callTool').mockResolvedValue(text('still down', true))
+
+    const blocked = await executeHook(hook(), ctx())
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(blocked.allowed).toBe(false)
+    expect(blocked.reason).toContain('still down')
+
+    call.mockClear()
+    const open = await executeHook(
+      { type: 'mcp_tool', mcpServer: 'guard', mcpTool: 'check', onFailure: 'continue' },
+      ctx(),
+    )
+    expect(open.allowed).toBe(true)
+    expect(open.additionalContext).toContain('still down')
+  })
+})

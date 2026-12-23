@@ -80,6 +80,7 @@
       "set": "✓ 目标已设置：\"{goal}\"",
       "usage": "用法: /goal <statement> [options]\n\n设置会话级别的完成条件，可附带验证。\n\n选项:\n  --decompose              自动将目标分解为子任务\n  --verify-script <path>   运行 Shell 脚本检查完成状态\n  --verify-skill <name>    使用技能进行验证\n  /goal clear              退出目标模式\n\n示例:\n  /goal 修复所有 TS 错误并让测试通过 --decompose\n  /goal 完成构建 --verify-script ./check-build.sh\n  /goal 安全审计通过 --verify-skill security-review",
       "empty_set": "需要输入目标文本。不带参数运行 /goal 查看用法。",
+      "too_long": "目标文本过长（{length} 字符；上限为 {max}）。请缩短目标后重试。",
       "decompose_enabled": "📋 任务分解：已启用 — AI 将目标分解为子任务",
       "status_title": "── 目标状态 ──",
       "status_goal": "🎯 目标: {goal}",

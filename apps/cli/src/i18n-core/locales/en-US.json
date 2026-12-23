@@ -80,6 +80,7 @@
       "set": "✓ Goal set: \"{goal}\"",
       "usage": "Usage: /goal <statement> [options]\n\nSet a session-level completion condition with optional verification.\n\nOptions:\n  --decompose              Auto-decompose goal into subtasks\n  --verify-script <path>   Run a shell script to check completion\n  --verify-skill <name>    Use a skill for verification\n  /goal clear              Stop goal mode\n\nExamples:\n  /goal Fix all TS errors and make tests pass --decompose\n  /goal Complete the build --verify-script ./check-build.sh\n  /goal Security audit passes --verify-skill security-review",
       "empty_set": "Goal text is required. Use /goal without arguments to see usage.",
+      "too_long": "Goal text is too long ({length} characters; the maximum is {max}). Shorten the goal and try again.",
       "decompose_enabled": "📋 Decomposition: enabled — AI will break goal into subtasks",
       "status_title": "── Goal Status ──",
       "status_goal": "🎯 Goal: {goal}",

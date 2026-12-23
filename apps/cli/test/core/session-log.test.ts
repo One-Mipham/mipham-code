@@ -868,3 +868,41 @@ describe('isValidEvent — usage/snapshot', () => {
     expect(isValidEvent({ type: 'usage/snapshot', at: 1 })).toBe(false)
   })
 })
+
+describe('SessionLog save failures (354-032)', () => {
+  it('warns once naming the folder, keeps events buffered, and writes them after recovery', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mipham-session-save-'))
+    const dir = join(root, 'sessions')
+    writeFileSync(dir, 'not a directory')
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      const log = new SessionLog('save-failure', dir)
+      expect(() =>
+        log.append({ type: 'session/start', at: 1, sessionId: 'save-failure' }),
+      ).not.toThrow()
+      const warnings = stderr.mock.calls
+        .map((c) => String(c[0]))
+        .filter((s) => s.includes('could not save conversation'))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain(dir)
+      expect(existsSync(join(dir, 'save-failure.jsonl'))).toBe(false)
+
+      // The path recovers; the buffered event is written on the next save.
+      rmSync(dir)
+      mkdirSync(dir, { recursive: true })
+      log.save()
+      expect(existsSync(join(dir, 'save-failure.jsonl'))).toBe(true)
+      expect(readFileSync(join(dir, 'save-failure.jsonl'), 'utf-8')).toContain('"session/start"')
+
+      // No repeat warning on later saves.
+      stderr.mockClear()
+      log.append({ type: 'session/start', at: 2, sessionId: 'save-failure' })
+      expect(
+        stderr.mock.calls.filter((c) => String(c[0]).includes('could not save conversation')),
+      ).toHaveLength(0)
+    } finally {
+      stderr.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

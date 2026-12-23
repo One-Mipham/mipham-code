@@ -1050,6 +1050,79 @@ describe('/code-review --max-findings', () => {
   })
 })
 
+describe('/code-review --base <branch>', () => {
+  const CHANGES = ' file.ts | 5 +++--\n 1 file changed, 3 insertions(+), 2 deletions(-)'
+
+  beforeEach(() => {
+    mockPrefStore.clear()
+    mockExecSync.mockReset()
+  })
+
+  it('diffs from the merge-base, not the base branch tip, and names the base', async () => {
+    mockExecSync.mockImplementation((command: string) => {
+      if (command === "git merge-base 'main' HEAD") return 'abc123\n'
+      if (command === "git diff --stat 'abc123'") return CHANGES
+      if (command === "git diff --name-only 'abc123'") return 'file.ts\n'
+      if (command === 'git ls-files --others --exclude-standard') return ''
+      if (command === 'git rev-parse --show-toplevel') return ''
+      throw new Error(`unexpected git command: ${command}`)
+    })
+
+    const result = await getCommand('/code-review')!(mkCtx(), ['--base', 'main'])
+
+    expect(result.forwardToAI).toContain('merge-base with "main"')
+    expect(result.forwardToAI).toContain('including uncommitted changes')
+    const commands = mockExecSync.mock.calls.map((c) => String(c[0]))
+    expect(commands).toContain("git merge-base 'main' HEAD")
+    expect(commands).toContain("git diff --stat 'abc123'")
+    expect(commands).not.toContain('git diff --stat HEAD')
+  })
+
+  it('accepts the --base=<branch> spelling', async () => {
+    mockExecSync.mockImplementation((command: string) => {
+      if (command === "git merge-base 'main' HEAD") return 'abc123\n'
+      if (command === "git diff --stat 'abc123'") return CHANGES
+      if (command.startsWith('git diff --name-only')) return 'file.ts\n'
+      return ''
+    })
+    const result = await getCommand('/code-review')!(mkCtx(), ['--base=main'])
+    expect(result.forwardToAI).toContain('merge-base with "main"')
+  })
+
+  it('reports a base that cannot be resolved and forwards nothing', async () => {
+    mockExecSync.mockImplementation((command: string) => {
+      if (command.startsWith('git merge-base')) throw new Error('fatal: Not a valid object name')
+      return ''
+    })
+    const result = await getCommand('/code-review')!(mkCtx(), ['--base', 'nope'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('Base branch "nope" could not be resolved')
+  })
+
+  it('reports a missing or malformed --base without running git', async () => {
+    for (const args of [['--base'], ['--base', '--main'], ['--base='], ['--base', 'a b']]) {
+      const result = await getCommand('/code-review')!(mkCtx(), args)
+      expect(result.forwardToAI).toBeUndefined()
+      expect(result.content).toContain('--base')
+    }
+    expect(mockExecSync).not.toHaveBeenCalled()
+  })
+
+  it('--base is per invocation and not persisted like --max-findings', async () => {
+    mockExecSync.mockImplementation((command: string) => {
+      if (command === "git merge-base 'main' HEAD") return 'abc123\n'
+      if (command.includes('--stat')) return CHANGES
+      if (command.includes('--name-only')) return 'file.ts\n'
+      return ''
+    })
+    await getCommand('/code-review')!(mkCtx(), ['--base', 'main'])
+    const next = await getCommand('/code-review')!(mkCtx(), [])
+    expect(next.forwardToAI).not.toContain('merge-base')
+    const commands = mockExecSync.mock.calls.map((c) => String(c[0]))
+    expect(commands.at(-1)).not.toContain('merge-base')
+  })
+})
+
 // ═══════════════════════════════════════════════════════════════
 // /code-review — 档位
 //
@@ -1252,6 +1325,21 @@ describe('/goal', () => {
     const result = handler(ctx, ['Fix', 'all', 'TypeScript', 'errors'])
     expect(result.content).toContain('✓ Goal set')
     expect(result.content).toContain('Fix all TypeScript errors')
+  })
+
+  it('accepts a goal up to 8,000 characters and rejects anything longer (354-113)', () => {
+    const okCtx = mkCtx()
+    const accepted = getCommand('/goal')!(okCtx, ['x'.repeat(8000)])
+    expect(accepted.content).toContain('✓ Goal set')
+
+    const ctx = mkCtx() as unknown as {
+      engine: { setGoal: ReturnType<typeof vi.fn> }
+      setGoal: ReturnType<typeof vi.fn>
+    }
+    const rejected = getCommand('/goal')!(ctx as never, ['x'.repeat(8001)])
+    expect(rejected.content).toContain('8000')
+    expect(ctx.engine.setGoal).not.toHaveBeenCalled()
+    expect(ctx.setGoal).not.toHaveBeenCalled()
   })
 
   it('/goal clear 清除目标（设了目标后每一轮都会走目标循环，必须有出口）', () => {

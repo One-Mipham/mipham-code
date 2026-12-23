@@ -662,12 +662,32 @@ async function executeMcpTool(cfg: HookConfig, ctx: HookContext): Promise<HookRe
     )
   }
 
-  const result = await client.callTool(cfg.mcpServer, cfg.mcpTool, {
+  const callParams = {
     event: ctx.event,
     toolName: ctx.toolName,
     toolInput: ctx.toolInput,
     sessionId: ctx.sessionId,
-  })
+  }
+  let result = await client.callTool(cfg.mcpServer, cfg.mcpTool, callParams)
+  // A dropped transport (or an expired HTTP session) makes the first call
+  // return an error even though the server is fine. Reconnect and try once
+  // more; a real tool error leaves the connection healthy and is not retried,
+  // so an idempotent guard is not run twice on an ordinary failure. If the
+  // retry still fails, the original failure policy (`onFailure: "block"` by
+  // default for PreToolUse guards) decides what happens (CC 2.1.354-069/128).
+  if (result.isError) {
+    const status = client.getConnection(cfg.mcpServer)?.status
+    if (status === 'error' || status === 'disconnected') {
+      try {
+        await client.reconnect(cfg.mcpServer)
+        if (await client.waitUntilReady(cfg.mcpServer)) {
+          result = await client.callTool(cfg.mcpServer, cfg.mcpTool, callParams)
+        }
+      } catch {
+        // Best effort: keep the original error result for the failure policy.
+      }
+    }
+  }
   const body = mcpResultText(result)
 
   if (result.isError) {
