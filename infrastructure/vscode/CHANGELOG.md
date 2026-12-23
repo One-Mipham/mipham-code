@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.89 (2026-12-23)
+
+- Version sync with Mipham Code CLI 0.85.89
+- Added: `/crsi stats` reads the latest Tier 2 experiment ledger record and renders the four-arm DiD readout, explicitly labelling zero-step experiments (ΔRSI=0 is a structural identity, not an estimated second-order gain).
+- Experiments: safe-coding Tier 2 four-arm pilot ran with frozen additional D2 Base–Near tasks and held-out sealed T_eval; both branches had no D2 failures (zero evolution steps; R2 identical to R0/R1), T_eval scores 100 / 100 / 96.67 / 96.67, ΔRSI=0 structurally, headroom-normalized unmeasured due to baseline saturation.
+
 ## 0.85.88 (2026-12-22)
 
 - Version sync with Mipham Code CLI 0.85.88

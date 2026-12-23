@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.89] — 2026-12-23
+
+### Added
+
+- **Tier 2 四臂实验台账读数** —— `/crsi stats` 读取 `~/.mipham/crsi/tier2-experiments.jsonl` 最新记录并投影四臂 DiD 读数（r0 / r1 / r2Control / r2Treatment、Δ1 / Δ0 / ΔRSI、headroom 归一化、monotonic）；坏行与缺文件按未测得处理，不补 0。零演化步实验（`evolutionApplied: false` / `tier2Claim: not-measured-no-evolution`）显式标注「ΔRSI=0 为结构性恒等，不是二阶增益估计；同快照差异为采样噪声」。只读，不进任何判定或闸门。
+
+### Experiments
+
+- **safe-coding Tier 2 四臂试点（2026-12-23）** —— 预注册并执行 RSI-Compass 两分支对照协议：R0=`dcaa8115^` safe-coding v1.1.0、R1=`dcaa8115` safe-coding v1.2.0；D2 为 4 道 Base↔Near 多文件题，T_eval 为 10 道 sealed 题（未进入任何演化提示词/信号）；14/14 oracle 通过、空解 0/14。两分支在 D2 均 4/4 无失败，演化算子未调用（零演化步），R2(0)=R0、R2(1)=R1 逐字节相同；T_eval 每臂 k=3 交错测量得到 R0=100、R1=100、R2(0)=96.67、R2(1)=96.67，Δ1=Δ0=−3.33、ΔRSI=0、monotonic=false；因基线触顶，headroom 归一化未测得。ΔRSI=0 是零演化步的结构性恒等，不是二阶递归增益的测量结果；同快照（R0 vs R2(0)、R1 vs R2(1)）的差异为采样噪声。结果落盘 `~/.mipham/crsi/tier2-experiments.jsonl` 与 `~/.mipham/crsi/tier2-results-2026-12-23.json`；不改技能、电池或任何闸门。
+
+### Tests
+
+- 套件 8,490 → 8,493（8,488 passed + 5 skipped / 598 文件）；新增 Tier 2 台账读取、坏行跳过、最新记录选择、零演化步声明渲染及 `/crsi stats` 接线覆盖。
+
 ## [0.85.88] — 2026-12-22
 
 ### Added
