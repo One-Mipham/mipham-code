@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.90] — 2026-12-23
+
+### Added
+
+- **实时回合状态与轮播提示** —— 回合执行时显示实时 spinner（已用时长 / token / 思考状态），页脚提示三则一组轮播并指向已接线功能（`/rewind`、Ctrl+G、Ctrl+F、Ctrl+O、`/loop`、Shift+Tab、Esc、`--continue`/`--resume`、`/statusline`、Ctrl+P）；中英文同步。
+- **CC 2.1.354–357 对齐项** —— `/code-review --base <branch>` 基于 merge-base 列出差异并标注基线；`SessionLog` 写盘失败只警告一次并重试缓冲事件；`mcp_tool` hook 在传输丢失后重试一次；`/goal` 目标文本上限 8,000 字符。
+- **CRSI 任务电池扩至 79 题** —— 新增 2 道高难 sealed safe-coding 题（`perf-safe-sealed-regex-nfa`、`perf-safe-sealed-content-type-rfc2231`），sealed 16 → 18、safe-coding sealed 10 → 12；新增 2 对 Base↔Near 多文件 gate 题（tags2 契约优先 bug-fix 与 grapheme `Extended_Pictographic` 边界），多文件题 8 → 12、Base↔Near 配对 4 → 6、safe-coding gate 37 题；电池 version 10，digest `a22dd401056fcc7d`。
+
+### Tests
+
+- 套件 8,493 → **8,513**（8,508 passed + 5 skipped / 599 文件）；新增回合状态、`--base`、会话日志写盘重试、MCP hook 重试与 `/goal` 上限测试。
+
 ## [0.85.89] — 2026-12-23
 
 ### Added

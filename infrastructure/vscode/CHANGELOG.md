@@ -3,6 +3,13 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.90 (2026-12-23)
+
+- Version sync with Mipham Code CLI 0.85.90
+- Added: live turn status spinner (elapsed / tokens / thinking) and rotating footer tips naming wired features.
+- Fixed: `/code-review --base <branch>` merge-base diffing; SessionLog save-failure warning and buffered retry; `mcp_tool` hook reconnect retry; `/goal` 8,000-character cap.
+- CRSI task battery expanded to 79 tasks (version 10, digest `a22dd401056fcc7d`) with two harder sealed safe-coding tasks and two new Base–Near multi-file D2 pairs.
+
 ## 0.85.89 (2026-12-23)
 
 - Version sync with Mipham Code CLI 0.85.89
