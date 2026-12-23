@@ -27,18 +27,18 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 75 题，id 唯一', () => {
-    expect(tasks).toHaveLength(75)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(75)
+  it('共 79 题，id 唯一', () => {
+    expect(tasks).toHaveLength(79)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(79)
   })
 
-  it('每组题数（untagged 8 / safe-coding 45 / tdd 22）', () => {
+  it('每组题数（untagged 8 / safe-coding 49 / tdd 22）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 45, tdd: 22 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 49, tdd: 22 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -82,11 +82,11 @@ describe('任务电池完整性', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(72) // 75 题 − 3 道 select
+    expect(all.total).toBe(76) // 79 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
-    expect(gate.total).toBe(51) // 54 gate − 3 道 select
+    expect(gate.total).toBe(55) // 58 gate − 3 道 select
   }, 60_000)
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {
@@ -115,9 +115,9 @@ describe('任务电池完整性', () => {
 describe('多文件任务与 Base→Near 配对', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('8 道多文件任务（4 对 Base↔Near），全部显式目标路径与仓库上下文', () => {
+  it('12 道多文件任务（6 对 Base↔Near），全部显式目标路径与仓库上下文', () => {
     const multi = tasks.filter((t) => t.kind !== 'select' && (t.contextFiles?.length ?? 0) > 0)
-    expect(multi).toHaveLength(8)
+    expect(multi).toHaveLength(12)
     for (const t of multi) {
       if (t.kind === 'select') continue
       expect(t.solutionPath, t.id).toBeTruthy()
@@ -128,7 +128,7 @@ describe('多文件任务与 Base→Near 配对', () => {
       ).toBe(true)
     }
     const pairing = collectBaseNearPairs(tasks)
-    expect(pairing.pairs).toHaveLength(4)
+    expect(pairing.pairs).toHaveLength(6)
     expect(pairing.unpaired).toEqual([])
     for (const p of pairing.pairs) {
       expect(p.base.transferSet).toBe('base')
@@ -142,7 +142,7 @@ describe('多文件任务与 Base→Near 配对', () => {
     }
   })
 
-  it('配对覆盖 safe-coding 与 tdd 各 2 对，且都在 gate 池', () => {
+  it('配对覆盖 safe-coding 4 对与 tdd 2 对，且都在 gate 池', () => {
     const pairing = collectBaseNearPairs(tasks)
     const bySkill = new Map<string, number>()
     for (const p of pairing.pairs) {
@@ -151,7 +151,7 @@ describe('多文件任务与 Base→Near 配对', () => {
       const skill = p.skill ?? 'unknown'
       bySkill.set(skill, (bySkill.get(skill) ?? 0) + 1)
     }
-    expect(Object.fromEntries(bySkill)).toEqual({ 'safe-coding': 2, tdd: 2 })
+    expect(Object.fromEntries(bySkill)).toEqual({ 'safe-coding': 4, tdd: 2 })
   })
 })
 
@@ -170,10 +170,10 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 33 gate + 12 sealed，tdd 17 + 5，untagged 4 + 1）', () => {
+  it('分组池形（safe-coding 37 gate + 12 sealed，tdd 17 + 5，untagged 4 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
-      ['safe-coding', 33],
+      ['safe-coding', 37],
       ['tdd', 17],
     ]
     const sealedCounts: Array<[string | undefined, number]> = [
