@@ -35,6 +35,7 @@ import { CopyPicker, type CopyPickerItem } from './copy-picker'
 import { ApprovalPrompt } from './approval-prompt'
 import type { ApprovalChoice, ApprovalRequest } from '../core/approval-prompt'
 import { AgentFooter, type AgentEntry } from './agent-footer'
+import type { ThinkingTiming } from './turn-status'
 import { GraftStatusLine } from './graft-status'
 import { checkForUpdatesAsync, type UpdateStatus } from '../shared/update'
 import { collapseNoopTicks } from './loop-noop'
@@ -518,6 +519,13 @@ export function App({
   const [reviewActive, setReviewActive] = useState(false)
   const thinkingRef = useRef('')
   const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const thinkingTimingActiveRef = useRef(false)
+  const [thinkingTiming, setThinkingTiming] = useState<ThinkingTiming>({
+    startedAt: null,
+    finishedMs: 0,
+  })
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null)
+  const [turnTokens, setTurnTokens] = useState(0)
   const [agentProgress, setAgentProgress] = useState<AgentProgress | null>(null)
   // Multi-agent tracking: keyed by agent/task ID, shows all running + recently completed agents
   const [runningAgents, setRunningAgents] = useState<Record<string, AgentEntry>>({})
@@ -536,6 +544,7 @@ export function App({
   // Uses refs so the timer doesn't stop between state batches.
   useEffect(() => {
     const hasRunning =
+      isLoading ||
       Object.values(runningAgents).some((a) => a.status === 'running') ||
       agentProgressRef.current !== null ||
       activeToolRef.current !== null
@@ -558,7 +567,7 @@ export function App({
       })
     }, 1000)
     return () => clearInterval(i)
-  }, [runningAgents, agentProgress, activeTool])
+  }, [runningAgents, agentProgress, activeTool, isLoading])
 
   // Sync running agents from BackgroundAgentRegistry into React state.
   // Called after Agent tool results and task notifications to keep the footer current.
@@ -729,6 +738,10 @@ export function App({
       // the duplicate is idempotent). Without this, the idle-drain effect can't tell
       // a loop turn is running and would drain the queue mid-turn.
       setIsLoading(true)
+      setTurnStartedAt(Date.now())
+      setTurnTokens(0)
+      thinkingTimingActiveRef.current = false
+      setThinkingTiming({ startedAt: null, finishedMs: 0 })
       const loopStartTokens =
         source === 'loop' && 'hasPendingWakeup' in engine
           ? engine.getUsageTracker().totalApiTokens
@@ -758,6 +771,19 @@ export function App({
           }
           return updated
         })
+      }
+
+      const finishThinkingTiming = () => {
+        if (!thinkingTimingActiveRef.current) return
+        thinkingTimingActiveRef.current = false
+        setThinkingTiming((prev) =>
+          prev.startedAt === null
+            ? prev
+            : {
+                startedAt: null,
+                finishedMs: prev.finishedMs + Math.max(0, Date.now() - prev.startedAt),
+              },
+        )
       }
 
       let assistantContent = ''
@@ -807,6 +833,8 @@ export function App({
               thinkingTimerRef.current = null
             }
             setThinkingText('')
+            thinkingTimingActiveRef.current = false
+            setThinkingTiming({ startedAt: null, finishedMs: 0 })
             if (streamBufferRef.current.timer) {
               clearTimeout(streamBufferRef.current.timer)
             }
@@ -818,6 +846,12 @@ export function App({
           // "thinking" indicator so long reasoning passes don't look like a stall.
           if (chunk.reasoning_content) {
             if (foldIdle) continue // folded idle turns never surface reasoning
+            if (!thinkingTimingActiveRef.current) {
+              thinkingTimingActiveRef.current = true
+              setThinkingTiming((prev) =>
+                prev.startedAt === null ? { ...prev, startedAt: Date.now() } : prev,
+              )
+            }
             thinkingRef.current += chunk.reasoning_content
             if (!thinkingTimerRef.current) {
               thinkingTimerRef.current = setTimeout(() => {
@@ -830,6 +864,7 @@ export function App({
 
           if (chunk.type === 'text' && chunk.content) {
             assistantContent += chunk.content
+            finishThinkingTiming()
             if (foldIdle) continue // suppress per-turn idle output; folded line already shown
             // New turn: push fresh assistant message, reset stream buffer
             if (isNewTurn) {
@@ -887,6 +922,7 @@ export function App({
           }
 
           if (chunk.type === 'tool_use' && chunk.toolUse) {
+            finishThinkingTiming()
             const toolName = chunk.toolUse.name
             const isAgent = toolName === 'Agent' || toolName === 'Task'
             const detail = formatToolDetail(toolName, chunk.toolUse.input)
@@ -1008,6 +1044,9 @@ export function App({
 
           if (chunk.type === 'usage') {
             const totalTokens = (chunk.inputTokens || 0) + (chunk.outputTokens || 0)
+            if (totalTokens > 0) {
+              setTurnTokens((prev) => prev + totalTokens)
+            }
             if (totalTokens > 0 && agentProgressRef.current) {
               agentProgressRef.current = {
                 ...agentProgressRef.current,
@@ -1060,6 +1099,10 @@ export function App({
           setAgentProgress(null)
           activeToolRef.current = null
           setActiveTool(null)
+          setTurnStartedAt(null)
+          setTurnTokens(0)
+          thinkingTimingActiveRef.current = false
+          setThinkingTiming({ startedAt: null, finishedMs: 0 })
           setAgentTick((t) => t + 1)
         }
         // No checkpoint here. The automatic one is taken in `engine.process`, right
@@ -1757,7 +1800,16 @@ export function App({
               agents={Object.values(runningAgents)}
               tick={agentTick}
               activeTool={activeTool}
-              agentProgress={agentProgress}
+              turnStatus={
+                isLoading && turnStartedAt !== null
+                  ? {
+                      startTime: turnStartedAt,
+                      tokens: turnTokens,
+                      thinking: thinkingTiming,
+                    }
+                  : null
+              }
+              showTip={statuslineSegments.hints}
             />
 
             {/* graft status line — mirrors graft's own "◤ graft · …" bar */}

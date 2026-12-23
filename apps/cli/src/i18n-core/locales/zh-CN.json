@@ -777,6 +777,7 @@
       "runs_in": "运行于 {cwd}"
     },
     "loading": {
+      "spinning": "旋转中",
       "doodling": "涂鸦中",
       "forging": "锻造中",
       "cerebrating": "深思中",
@@ -961,6 +962,18 @@
     "copy_picker": {
       "title": "/copy",
       "nav_help": "（↑↓ 移动，回车复制，Esc 取消）"
+    },
+    "tips": {
+      "rewind": "使用 /rewind 撤销上一轮 AI 回复并恢复其文件修改",
+      "agents": "按 Ctrl+G 打开代理视图面板",
+      "focus": "按 Ctrl+F 聚焦显示最近一轮对话",
+      "expand": "按 Ctrl+O 展开或折叠上一个工具调用",
+      "loop": "使用 /loop 定时重复运行提示词",
+      "permissions": "按 Shift+Tab 切换权限模式",
+      "interrupt": "按 Esc 中断正在运行的一轮回复",
+      "resume": "运行 mipham --continue 或 mipham --resume <name> 恢复会话",
+      "statusline": "使用 /statusline full|compact|off 配置页脚",
+      "model": "按 Ctrl+P 切换提供商或模型"
     }
   },
   "tools": {

@@ -2,6 +2,7 @@ import React from 'react'
 import { Box, Text } from 'ink'
 import { useI18n } from '../i18n-context'
 import { safeSlice, sanitizeInlineField } from '../shared/sanitize'
+import { TurnStatus, type ThinkingTiming } from './turn-status'
 
 /**
  * 页脚也是本文件通往终端的一道口 —— 且它内插的字全是**模型写出来的**：
@@ -23,23 +24,19 @@ export interface AgentEntry {
   status: 'running' | 'completed'
 }
 
-export interface AgentProgress {
-  name: string
-  description: string
-  startTime: number
-  tokensUsed?: number
-  isTask?: boolean
-  id?: string
-}
-
 interface AgentFooterProps {
   agents: AgentEntry[]
   /** Tick counter for live elapsed-time re-renders. */
   tick: number
   /** Active foreground tool: shown as [ToolName detail...] before agent lines. */
   activeTool?: { name: string; detail: string; startTime: number } | null
-  /** Inline agent progress from tool_use streaming: ✻ Gerund… (elapsed · tokens). */
-  agentProgress?: AgentProgress | null
+  /** Live turn status (spinner elapsed/tokens/thinking) plus rotating tips, shown below the tool line. */
+  turnStatus?: {
+    startTime: number
+    tokens?: number
+    thinking?: ThinkingTiming | null
+  } | null
+  showTip?: boolean
 }
 
 /** Format elapsed seconds into human-readable string (e.g. "2m 51s", "38s"). */
@@ -88,41 +85,22 @@ function animatedDots(tick: number): string {
   return '.'.repeat(n)
 }
 
-/** Gerund verbs for agent progress — rotated every 2 seconds for visual liveliness. */
-const GERUNDS = [
-  'Pondering',
-  'Contemplating',
-  'Cerebrating',
-  'Ruminating',
-  'Deliberating',
-  'Cogitating',
-  'Perambulating',
-  'Computing',
-  'Processing',
-  'Analyzing',
-  'Synthesizing',
-  'Orchestrating',
-  'Forging',
-  'Illuminating',
-  'Manifesting',
-  'Transmogrifying',
-]
-
-/** Pick a gerund that changes every 2 seconds (driven by tick). */
-function rotatingGerund(tick: number): string {
-  return GERUNDS[Math.floor(tick / 2) % GERUNDS.length]!
-}
-
 /** Max agent lines to render before collapsing the rest into "↓ N more". */
 const MAX_AGENT_LINES = 5
 
-export function AgentFooter({ agents, tick, activeTool, agentProgress }: AgentFooterProps) {
+export function AgentFooter({
+  agents,
+  tick,
+  activeTool,
+  turnStatus,
+  showTip = true,
+}: AgentFooterProps) {
   const { t } = useI18n()
   const hasAgents = agents.length > 0
   const hasTool = !!activeTool
-  const hasProgress = !!agentProgress
+  const hasStatus = !!turnStatus
 
-  if (!hasAgents && !hasTool && !hasProgress) return null
+  if (!hasAgents && !hasTool && !hasStatus) return null
 
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -142,22 +120,15 @@ export function AgentFooter({ agents, tick, activeTool, agentProgress }: AgentFo
         </Box>
       )}
 
-      {/* Inline agent progress — ✻ Gerund… (elapsed · ↓ tokens) in orange */}
-      {hasProgress && (
-        <Box>
-          <Text color="#FFA500">
-            {'  '}✻ {rotatingGerund(tick)}…
-          </Text>
-          <Box flexGrow={1} />
-          <Text dimColor>
-            {' ('}
-            {formatElapsed(Math.floor((Date.now() - agentProgress!.startTime) / 1000))}
-            {agentProgress!.tokensUsed && agentProgress!.tokensUsed > 0
-              ? ` · ↓ ${formatTokens(agentProgress!.tokensUsed)} tokens`
-              : ''}
-            {')'}
-          </Text>
-        </Box>
+      {/* Live turn spinner + tips — ✻ Gerund… (elapsed · ↓ tokens · thinking) below the tool line */}
+      {hasStatus && (
+        <TurnStatus
+          startTime={turnStatus!.startTime}
+          tokens={turnStatus!.tokens}
+          thinking={turnStatus!.thinking}
+          tick={tick}
+          showTip={showTip}
+        />
       )}
 
       {/* Agent status lines — collapse to MAX_AGENT_LINES + "↓ N more" */}

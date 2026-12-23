@@ -777,6 +777,7 @@
       "runs_in": "in {cwd}"
     },
     "loading": {
+      "spinning": "Spinning",
       "doodling": "Doodling",
       "forging": "Forging",
       "cerebrating": "Cerebrating",
@@ -961,6 +962,18 @@
     "copy_picker": {
       "title": "/copy",
       "nav_help": "(↑↓ to move, Enter to copy, Esc to cancel)"
+    },
+    "tips": {
+      "rewind": "Use /rewind to undo the last AI turn and restore its file edits",
+      "agents": "Press Ctrl+G to open the agent view dashboard",
+      "focus": "Press Ctrl+F to focus on the latest exchange",
+      "expand": "Press Ctrl+O to expand or collapse the last tool call",
+      "loop": "Use /loop to run a prompt on a schedule",
+      "permissions": "Press Shift+Tab to cycle permission modes",
+      "interrupt": "Press Esc to interrupt a running turn",
+      "resume": "Run mipham --continue or mipham --resume <name> to resume a session",
+      "statusline": "Use /statusline full|compact|off to configure the footer",
+      "model": "Press Ctrl+P to switch provider or model"
     }
   },
   "tools": {
