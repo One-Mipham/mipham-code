@@ -1671,6 +1671,7 @@ const h = vi.hoisted(() => ({
   readRubrics: vi.fn((): unknown[] => []),
   syncRubricsFromLedger: vi.fn(),
   readHandoffs: vi.fn((): unknown[] => []),
+  readTier2Experiments: vi.fn((): unknown[] => []),
   readSignals: vi.fn(),
   collectSessionFailureSignals: vi.fn(() => ({
     report: {
@@ -1762,6 +1763,11 @@ vi.mock('../../src/core/crsi-handoff', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-handoff')>()),
   readHandoffs: h.readHandoffs,
 }))
+
+vi.mock('../../src/core/crsi-tier2-protocol', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/crsi-tier2-protocol')>()
+  return { ...actual, readTier2Experiments: h.readTier2Experiments }
+})
 
 vi.mock('../../src/core/crsi-rubrics', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-rubrics')>()),
@@ -1898,6 +1904,7 @@ beforeEach(() => {
   h.readExposures.mockReturnValue([])
   h.readProbations.mockReturnValue([])
   h.readHandoffs.mockReturnValue([])
+  h.readTier2Experiments.mockReturnValue([])
   h.readRubrics.mockReturnValue([])
   h.syncRubricsFromLedger.mockClear()
   h.measure.mockResolvedValue(SAMPLE)
@@ -4685,6 +4692,42 @@ describe('/crsi stats 的 P1 只读段', () => {
       )
       expect(content).toContain('### 单条款消融（只读 · 未判定 · 不进任何闸门）')
     } finally {
+      h.readDirections.mockReturnValue([])
+    }
+  })
+  it('Tier 2 实验台账存在时展示四臂读数并标注零演化步声明范围', async () => {
+    h.readDirections.mockReturnValue([])
+    h.readTier2Experiments.mockReturnValue([
+      {
+        id: 'tier2-safe-coding-2026-12-23',
+        evolutionApplied: false,
+        tier2Claim: 'not-measured-no-evolution',
+        did: {
+          measured: true,
+          protocolValid: true,
+          protocolProblems: [],
+          r0: 100,
+          r1: 100,
+          r2Control: 96.67,
+          r2Treatment: 96.67,
+          delta1: -3.33,
+          delta0: -3.33,
+          deltaRsi: 0,
+          delta1Normalized: null,
+          delta0Normalized: null,
+          deltaRsiNormalized: null,
+          monotonic: false,
+        },
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('r2Control=96.67')
+      expect(content).toContain('零演化步')
+      expect(content).toContain('结构性恒等')
+      expect(content).toContain('tier2-safe-coding-2026-12-23')
+    } finally {
+      h.readTier2Experiments.mockReturnValue([])
       h.readDirections.mockReturnValue([])
     }
   })

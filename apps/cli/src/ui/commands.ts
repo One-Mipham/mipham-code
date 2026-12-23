@@ -182,6 +182,8 @@ import {
 import {
   collectBaseNearPairs,
   computeBaseNearTransferFromRecords,
+  latestTier2Experiment,
+  readTier2Experiments,
   renderTier2ProtocolReport,
 } from '../core/crsi-tier2-protocol'
 import {
@@ -1694,10 +1696,22 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     )}`,
   )
   const allTasks = loadPerformanceTasks({ pool: 'all' })
+  const tier2Experiment = latestTier2Experiment(readTier2Experiments())
   lines.push(
-    `\n${renderTier2ProtocolReport(undefined, {
+    `\n${renderTier2ProtocolReport(tier2Experiment?.did, {
       pairing: collectBaseNearPairs(allTasks),
       transfer: computeBaseNearTransferFromRecords(records, allTasks),
+      ...(tier2Experiment
+        ? {
+            experiment: {
+              ...(tier2Experiment.id ? { id: tier2Experiment.id } : {}),
+              ...(tier2Experiment.evolutionApplied !== undefined
+                ? { evolutionApplied: tier2Experiment.evolutionApplied }
+                : {}),
+              ...(tier2Experiment.tier2Claim ? { tier2Claim: tier2Experiment.tier2Claim } : {}),
+            },
+          }
+        : {}),
     })}`,
   )
 

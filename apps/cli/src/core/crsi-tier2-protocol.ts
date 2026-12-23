@@ -9,6 +9,8 @@
  */
 import type { ImprovementRecord } from './improvement-track'
 import type { PerformanceTask } from './task-performance'
+import { miphamHome } from './paths'
+import { readRegularFileSync } from '../shared/regular-file'
 
 export const TIER2_SCORE_MAX = 100
 
@@ -65,6 +67,55 @@ export interface Tier2DiDResult {
 function armMean(scores: number[]): number | null {
   if (scores.length === 0 || !scores.every((s) => Number.isFinite(s))) return null
   return scores.reduce((a, b) => a + b, 0) / scores.length
+}
+
+export interface Tier2ExperimentRecord {
+  id?: string
+  timestamp?: string
+  batteryDigest?: string
+  judge?: string
+  protocolStatus?: string
+  evolutionApplied?: boolean
+  tier2Claim?: string
+  did?: Tier2DiDResult
+}
+
+/** 实验台账路径：`~/.mipham/crsi/tier2-experiments.jsonl`。 */
+export function tier2ExperimentsPath(): string {
+  return miphamHome('crsi', 'tier2-experiments.jsonl')
+}
+
+/** 读实验台账；坏行/非对象行跳过（与 handoff 台账同一口径）。 */
+export function readTier2Experiments(path = tier2ExperimentsPath()): Tier2ExperimentRecord[] {
+  const raw = readRegularFileSync(path)
+  if (!raw) return []
+  const out: Tier2ExperimentRecord[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        out.push(parsed as Tier2ExperimentRecord)
+      }
+    } catch {
+      // ignore malformed line
+    }
+  }
+  return out
+}
+
+/** 最新一条带 `did` 对象的实验记录；没有则 undefined（未测得）。 */
+export function latestTier2Experiment(
+  records: Tier2ExperimentRecord[],
+): Tier2ExperimentRecord | undefined {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const rec = records[i]!
+    if (rec.did && typeof rec.did === 'object' && typeof rec.did.measured === 'boolean') {
+      return rec
+    }
+  }
+  return undefined
 }
 
 function normalizeGain(pre: number, post: number, max: number): number | null {
@@ -305,7 +356,15 @@ function signed(value: number | null, digits = 2): string {
 
 export function renderTier2ProtocolReport(
   result?: Tier2DiDResult,
-  opts?: { pairing?: BaseNearPairing; transfer?: BaseNearTransferProjection },
+  opts?: {
+    pairing?: BaseNearPairing
+    transfer?: BaseNearTransferProjection
+    experiment?: {
+      id?: string
+      evolutionApplied?: boolean
+      tier2Claim?: string
+    }
+  },
 ): string {
   const lines = ['### Tier 2 DiD / Base→Near 协议骨架（只读 · 未判定 · 不进任何闸门）']
   if (opts?.pairing) {
@@ -350,6 +409,16 @@ export function renderTier2ProtocolReport(
   } else {
     lines.push(
       `- Tier 2 DiD: 未测得 —— ${result.reason ?? '协议不完整'}；问题：${result.protocolProblems.join('；')}`,
+    )
+  }
+  const exp = opts?.experiment
+  if (
+    result?.measured &&
+    exp &&
+    (exp.evolutionApplied === false || exp.tier2Claim === 'not-measured-no-evolution')
+  ) {
+    lines.push(
+      `- Tier 2 声明范围: 零演化步（两分支在 D2 均无失败，R2=父本）；ΔRSI=0 为结构性恒等，不是二阶增益估计；同快照差异为采样噪声${exp.id ? ` · 实验 ${exp.id}` : ''}`,
     )
   }
   lines.push(

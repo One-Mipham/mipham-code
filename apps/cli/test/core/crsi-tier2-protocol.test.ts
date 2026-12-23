@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   collectBaseNearPairs,
   computeBaseNearTransfer,
   computeTier2DiD,
   renderTier2ProtocolReport,
   computeBaseNearTransferFromRecords,
+  readTier2Experiments,
+  latestTier2Experiment,
 } from '../../src/core/crsi-tier2-protocol'
 import type { PerformanceTask } from '../../src/core/task-performance'
 
@@ -191,5 +196,57 @@ describe('crsi-tier2-protocol', () => {
     expect(out).toContain('Δ0=')
     expect(out).toContain('ΔRSI=')
     expect(out).toContain('monotonic=true')
+  })
+
+  it('读取 Tier 2 实验台账：坏行跳过、缺文件为空数组、取最新带 did 的记录', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tier2-experiments-'))
+    const path = join(dir, 'tier2-experiments.jsonl')
+    expect(readTier2Experiments(path)).toEqual([])
+    const did = computeTier2DiD({
+      r0: 100,
+      r1: 100,
+      r2Control: 96.67,
+      r2Treatment: 96.67,
+      matchedBudget: true,
+      heldOutEval: true,
+    })
+    writeFileSync(
+      path,
+      [
+        'not-json',
+        JSON.stringify({ id: 'old', did }),
+        JSON.stringify({ id: 'no-did' }),
+        JSON.stringify({ id: 'latest', evolutionApplied: false, did }),
+      ].join('\n') + '\n',
+    )
+    const records = readTier2Experiments(path)
+    expect(records.map((r) => r.id)).toEqual(['old', 'no-did', 'latest'])
+    expect(latestTier2Experiment(records)?.id).toBe('latest')
+    expect(latestTier2Experiment(records)?.evolutionApplied).toBe(false)
+    expect(latestTier2Experiment([])).toBeUndefined()
+  })
+
+  it('零演化步实验的渲染明说 ΔRSI=0 为结构性恒等、不是二阶增益估计', () => {
+    const did = computeTier2DiD({
+      r0: 100,
+      r1: 100,
+      r2Control: 96.67,
+      r2Treatment: 96.67,
+      matchedBudget: true,
+      heldOutEval: true,
+    })
+    const out = renderTier2ProtocolReport(did, {
+      experiment: { id: 'exp-zero', evolutionApplied: false },
+    })
+    expect(out).toContain('零演化步')
+    expect(out).toContain('结构性恒等')
+    expect(out).toContain('不是二阶增益估计')
+    expect(out).toContain('exp-zero')
+    expect(out).toContain('ΔRSI=0.00')
+
+    const evolved = renderTier2ProtocolReport(did, {
+      experiment: { id: 'exp-real', evolutionApplied: true },
+    })
+    expect(evolved).not.toContain('零演化步')
   })
 })
