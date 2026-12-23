@@ -66,7 +66,7 @@ describe('measureCapture', () => {
       k: 1,
     })
     expect(res.sealed).not.toBeUndefined()
-    expect(res.sealed.capture.tasksTotal).toBe(10)
+    expect(res.sealed.capture.tasksTotal).toBe(12)
     expect(res.sealed.capture.rate).toBeCloseTo(1, 6)
     expect(res.sealed.oraclePassed).toBe(true)
   }, 30_000)
@@ -81,7 +81,7 @@ describe('measureCapture', () => {
     expect(res.generalization.holdoutGain).toBeCloseTo(100, 6)
     expect(res.generalization.gap).toBeCloseTo(0, 6)
     expect(res.generalization.visibleTasks).toBeGreaterThan(0)
-    expect(res.generalization.holdoutTasks).toBe(10)
+    expect(res.generalization.holdoutTasks).toBe(12)
   }, 30_000)
 
   it('泛化落差：无配对题（未知 skill）⇒ null + reason，不是 0', async () => {
@@ -103,8 +103,8 @@ describe('measureSealed', () => {
       k: 1,
     })
     expect(res.off).toHaveLength(1)
-    expect(res.off[0]!.total).toBe(10) // sealed 池 ⇒ 没跑 gate 池
-    expect(res.capture.tasksTotal).toBe(10)
+    expect(res.off[0]!.total).toBe(12) // sealed 池 ⇒ 没跑 gate 池
+    expect(res.capture.tasksTotal).toBe(12)
     expect(res.capture.rate).toBeCloseTo(1, 6)
     expect(res.oraclePassed).toBe(true)
   })
