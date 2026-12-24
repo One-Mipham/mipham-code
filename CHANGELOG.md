@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.91] — 2026-12-24
+
+### Added
+
+- **通用实验尝试超时 + 流错误块处理** —— `core/task-performance.ts` 新增 `runTaskPerformanceAttempt`：默认 12 分钟墙钟超时（`EXPERIMENT_ATTEMPT_TIMEOUT_MS`），超时经 `AbortController` 把中止信号传到 `llm.chat`（不是只丢下未中止的 `Promise.race`），拒以 `ExperimentAttemptTimeoutError`，调用方按无效轮次整轮丢弃；`runTaskPerformance` 支持 `signal`，并在已中止时把剩余题记 `uncertain`、不再发起新请求。provider 的 `error` chat chunk（如流 stall guard）现在按生成流异常处理：重试一次，仍异常记 `uncertain` + `generationErrors`，不再把部分文本判成答错。
+- **D2 稳定失败 Base↔Near 多文件题** —— 任务电池 79 → 81 题（version 11，digest `a5c3354bf3481f2e`；gate 60 / sealed 18 / ood 3；多文件 14 / Base↔Near 7 对；safe-coding gate 39）。新增 `perf-safe-multi-cluster-split-base/near`：`splitClusters` 按码点切分简化字素簇（CR/LF、ZWJ、`Extended_Pictographic`、组合标记、区域指示符、Hangul jamo 与边界优先规则）。oracle 通过、空解失败；R1 v1.2.0 k=5 gate-only 探针 `base` 0/5 通过（5/5 失败）、`near` 5/5 通过，提供稳定 D2 演化入口（不改 skill、不触碰 sealed）。
+
+### Fixed
+
+- **发布 workflow 去 macOS runner 关键路径** —— darwin arm64/x64 二进制改在 `ubuntu-latest` 由 Bun 交叉编译（Mach-O `file` 校验；不可执行的 darwin 跳过 native smoke），linux/windows 仍 native smoke；macOS runner 仅剩可选 DMG 渠道，队列取消不再使 `GitHub Release` 因 build 失败而跳过；矩阵 `fail-fast: false`。
+- **provider stream 挂起排查** —— 2026-12-24 attempt 1 T_eval 的约 49 分钟停滞定位为宿主 clamshell sleep（17:16:32–17:56:46 休眠；进程在唤醒后约 70 秒被终止，短于 90 秒清醒流闲置预算），并非流闲置守卫失效；以通用 12 分钟尝试超时与流错误块处理收口，不改变流闲置预算语义。
+
+### Tests
+
+- 套件 8,513 → **8,519**（8,514 passed + 5 skipped / 599 文件）；新增 error chunk 重试/uncertain、尝试超时与中止信号测试；电池完整性守卫与配对计数更新到 81/14/7/39。
+
 ## [0.85.90] — 2026-12-23
 
 ### Added

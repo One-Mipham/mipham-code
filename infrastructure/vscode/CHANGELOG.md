@@ -3,6 +3,13 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.91 (2026-12-24)
+
+- Version sync with Mipham Code CLI 0.85.91
+- Added: abortable 12-minute attempt timeout and provider error-chunk handling in `runTaskPerformanceAttempt`.
+- Added: stable R1-failing D2 Base–Near task pair (`perf-safe-multi-cluster-split-base/near`); task battery 81 tasks (version 11, digest `a5c3354bf3481f2e`).
+- Fixed: release workflow cross-compiles darwin binaries on Linux so macOS runner queue cancellations no longer block GitHub Release.
+
 ## 0.85.90 (2026-12-23)
 
 - Version sync with Mipham Code CLI 0.85.90

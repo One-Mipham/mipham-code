@@ -1,6 +1,6 @@
 {
   "PACKAGE_NAME": "@miphamai/cli",
-  "PACKAGE_VERSION": "0.85.90",
+  "PACKAGE_VERSION": "0.85.91",
   "NPM_INSTALL_COMMAND": "npm install -g @miphamai/cli",
   "NPM_UPDATE_COMMAND": "npm update -g @miphamai/cli",
   "NPM_URL": "https://www.npmjs.com/package/@miphamai/cli",
@@ -18,5 +18,5 @@
   "SLASH_COMMAND_COUNT": 153,
   "PROVIDER_COUNT": 12,
   "TOOL_COUNT": 33,
-  "TEST_COUNT": 8513
+  "TEST_COUNT": 8519
 }
