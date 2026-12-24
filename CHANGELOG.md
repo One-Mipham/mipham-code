@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CC 2.1.354–357 对齐项** —— `/code-review --base <branch>` 基于 merge-base 列出差异并标注基线；`SessionLog` 写盘失败只警告一次并重试缓冲事件；`mcp_tool` hook 在传输丢失后重试一次；`/goal` 目标文本上限 8,000 字符。
 - **CRSI 任务电池扩至 79 题** —— 新增 2 道高难 sealed safe-coding 题（`perf-safe-sealed-regex-nfa`、`perf-safe-sealed-content-type-rfc2231`），sealed 16 → 18、safe-coding sealed 10 → 12；新增 2 对 Base↔Near 多文件 gate 题（tags2 契约优先 bug-fix 与 grapheme `Extended_Pictographic` 边界），多文件题 8 → 12、Base↔Near 配对 4 → 6、safe-coding gate 37 题；电池 version 10，digest `a22dd401056fcc7d`。
 
+### Experiments
+
+- **safe-coding Tier 2 四臂演化复跑（2026-12-23）** —— 预注册 `tier2-preregistration-2026-12-23-evolution-r2.md`（电池 version 10 / digest `a22dd401056fcc7d`，D2 8 道多文件 Base↔Near 题，T_eval 12 道 sealed 题 k=3 交错）。attempt 1 因 R0 演化候选正文出现 D2 题 id 被既有内容闸 `suite-specific (2)` 拒绝，协议记 `invalid_submission` 且未执行 T_eval（记录保留）。r2：D2 R0 通过 5/8（失败 tags2-base、tags2-near、grapheme-base；演化调用 1 步，候选通过校验，token 10,884）；D2 R1 通过 8/8（无失败信号，演化步 0，R2(1)=R1）。T_eval 读数：R0=90.28、R1=91.67、R2(0)=75.00、R2(1)=90.28，Δ1=−1.39（同快照 R1=R2(1) 的采样噪声）、Δ0=−15.28（R0 演化候选在 T_eval 上大幅退化）、ΔRSI=+13.89（normalized 1.405）、monotonic=false。协议按预注册判据记 `completed_valid`，但第 3 轮 `deepseek-flash` 出现仪器/网络异常（R0 10 题 `uncertain` + 2 题部分畸形输出，R1 10 题 `uncertain`；无题 seen=0，部分题有效见数为 2），且 R1 未发生演化；因此 +13.89 来自控制臂伤害而非治疗臂二阶增益，不能读作递归自改进。结果落盘 `~/.mipham/crsi/tier2-results-2026-12-23-evolution-r2.json` 与 `tier2-experiments.jsonl`；不改 skill、电池或任何闸门。
+
 ### Tests
 
 - 套件 8,493 → **8,513**（8,508 passed + 5 skipped / 599 文件）；新增回合状态、`--base`、会话日志写盘重试、MCP hook 重试与 `/goal` 上限测试。

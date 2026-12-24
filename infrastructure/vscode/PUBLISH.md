@@ -157,6 +157,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.89 实测（2026-12-23）：`.vsix` **108,309 B** / sha256 `e63d1e69…` / **10** 文件 / 包内 `0.85.89`（本地 `npx vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 Tier 2 四臂实验台账读数与安全依赖 override，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.89`、`LastUpdatedDateString` = `Wed, 23 Dec 2026 03:26:34 GMT`、`0.85.89` 命中 **6** 次、内嵌 `"version":"0.85.89"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 140 → **141 条**、`versions[0].version` = `0.85.89`、`flags` = `validated`、`lastUpdated` = `2026-12-23T03:26:34.403Z`。上传时刻未被探针捕获 ⇒ 不记校验窗口。
 
+0.85.90 实测（2026-12-23）：`.vsix` **108,652 B** / sha256 `c2a1c9d5…` / **10** 文件 / 包内 `0.85.90`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为实时回合状态 / 轮播提示、CC 2.1.354–357 对齐项与 CRSI 任务电池 79 题，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.90`、`LastUpdatedDateString` = `Wed, 23 Dec 2026 14:57:32 GMT`、`0.85.90` 命中 **6** 次、内嵌 `"version":"0.85.90"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 141 → **142 条**、`versions[0].version` = `0.85.90`、`flags` = `validated`、`lastUpdated` = `2026-12-23T14:57:32.383Z`。上传登记 `14:50:31Z`（形态②：公开页 `LastUpdatedDateString` = `14:50:31 GMT`、`Version` 仍 `0.85.89`、`0.85.90` 命中 0）→ 校验窗口 ≈ **7 分 1 秒**。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
