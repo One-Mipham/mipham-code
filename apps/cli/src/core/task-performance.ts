@@ -737,6 +737,7 @@ async function collectGeneratedCode(
   llm: Llm,
   prompt: string,
   systemPrompt?: string,
+  signal?: AbortSignal,
 ): Promise<{
   code: string
   truncated: boolean
@@ -753,9 +754,18 @@ async function collectGeneratedCode(
     messages: [{ role: 'user' as const, content: prompt }],
     temperature: 0, // 温度 0，近确定
     ...(systemPrompt ? { systemPrompt } : {}),
+    // Attempt-level timeout (non-stream callers) has to reach the transport:
+    // aborting only the outer promise leaves the provider stream running.
+    ...(signal ? { signal } : {}),
   }
   try {
     for await (const chunk of llm.chat(req)) {
+      // A provider stream failure arrives as an error chunk rather than a throw
+      // (e.g. the idle-stall guard). Treat it like a thrown stream error: retry
+      // once, then mark the task uncertain — never score partial text as wrong.
+      if (chunk.type === 'error') {
+        throw new Error(chunk.error || 'provider stream error')
+      }
       if (chunk.type === 'text' && chunk.content) text += chunk.content
       // 验证成本（RSI Tax）：provider 在流中报的 usage 就是这次测量烧掉的 token。
       // `usageReported` 与数值分开：报 0 和「没报」不是同一件事，0 会被读成免费。
@@ -795,6 +805,8 @@ export interface TaskPerformanceOptions {
   /** 旧参数：既选题又注入。保留为薄包装，既有调用点零改动。 */
   skill?: { name: string; text: string }
   timeoutMs?: number
+  /** 中止信号：由 `runTaskPerformanceAttempt` 的尝试超时传入。 */
+  signal?: AbortSignal
 }
 
 export async function runTaskPerformance(
@@ -812,18 +824,36 @@ export async function runTaskPerformance(
   let emptyRetries = 0
   let generationErrors = 0
   const models: string[] = []
-  for (const task of tasks) {
+  for (let taskIndex = 0; taskIndex < tasks.length; taskIndex++) {
+    const task = tasks[taskIndex]!
+    if (opts?.signal?.aborted) {
+      // Attempt timeout/abort: record the remaining tasks as unmeasured instead
+      // of starting fresh provider requests that the aborted attempt would drop.
+      for (const remaining of tasks.slice(taskIndex)) {
+        results.push({
+          id: remaining.id,
+          description: remaining.prompt,
+          passed: false,
+          detail: '未测得结果：测量尝试已中止',
+          uncertain: true,
+        })
+      }
+      break
+    }
     // 每次请求前观测解析模型：臂内若换模型（多值）或两臂不同 ⇒ 测量仪器不一致。
     const beforeModel = resolveLlmModel(llm)
     if (beforeModel && !models.includes(beforeModel)) models.push(beforeModel)
     const prompt = renderTaskPrompt(task)
-    const first = await collectGeneratedCode(llm, prompt, systemPrompt)
+    const first = await collectGeneratedCode(llm, prompt, systemPrompt, opts?.signal)
     let generation = first
     // 一次瞬时空回答 / 生成流异常不该直接中止测量或记成模型答错：空且未截断，
     // 或 provider 抛出时，重试一次。重试仍空时保留原语义（usageReported ⇒
     // noOutput/答错；无 usage ⇒ uncertain）；重试仍异常则本题记 uncertain。
-    if (first.error !== undefined || (!first.code && !first.truncated)) {
-      const retry = await collectGeneratedCode(llm, prompt, systemPrompt)
+    if (
+      !opts?.signal?.aborted &&
+      (first.error !== undefined || (!first.code && !first.truncated))
+    ) {
+      const retry = await collectGeneratedCode(llm, prompt, systemPrompt, opts?.signal)
       if (first.error === undefined) emptyRetries++
       anyUsageReported = anyUsageReported || first.usageReported
       generation = { ...retry, tokens: first.tokens + retry.tokens }
@@ -913,6 +943,53 @@ export async function runTaskPerformance(
     ...(generationErrors > 0 ? { generationErrors } : {}),
     ...(anyUsageReported ? { tokensUsed } : {}),
     ...(failureTraces ? { failureTraces } : {}),
+  }
+}
+
+/**
+ * 通用实验工具链的**单次尝试硬超时**：12 分钟（墙钟）。
+ *
+ * 为什么不能只在脚本里 `Promise.race`：那只让调用方不再等，底下的 provider
+ * 请求没有收到中止信号，会继续占着连接/额度；而且超时后若进程仍在跑下一题，
+ * 还会发出新请求。这里用 AbortController 把中止信号一路传到 `llm.chat`，
+ * 超时即拒以 `ExperimentAttemptTimeoutError`，调用方按无效轮次整轮丢弃
+ * （不补 0、不重采样该轮分数）。墙钟而非清醒时间：实验在后台跑，机器休眠
+ * 期间不应让一次尝试无限挂起。
+ */
+export const EXPERIMENT_ATTEMPT_TIMEOUT_MS = 12 * 60 * 1000
+
+export class ExperimentAttemptTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`Task performance attempt timed out after ${Math.round(timeoutMs / 1000)}s`)
+    this.name = 'ExperimentAttemptTimeoutError'
+  }
+}
+
+export async function runTaskPerformanceAttempt(
+  llm: Llm,
+  opts?: TaskPerformanceOptions & { attemptTimeoutMs?: number },
+): Promise<TaskPerformanceReport> {
+  const timeoutMs = opts?.attemptTimeoutMs ?? EXPERIMENT_ATTEMPT_TIMEOUT_MS
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError('attemptTimeoutMs must be a positive finite number')
+  }
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new ExperimentAttemptTimeoutError(timeoutMs))
+    }, timeoutMs)
+  })
+  // The run may settle first or lose the race; silence the losing rejection so
+  // it never surfaces as an unhandled rejection.
+  timeout.catch(() => {})
+  const run = runTaskPerformance(llm, { ...opts, signal: controller.signal })
+  run.catch(() => {})
+  try {
+    return await Promise.race([run, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

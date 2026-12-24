@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import type { Llm } from '../../src/providers/llm'
 import {
+  EXPERIMENT_ATTEMPT_TIMEOUT_MS,
+  ExperimentAttemptTimeoutError,
   runTaskPerformance,
+  runTaskPerformanceAttempt,
   measureSkillDeltaRepeated,
   type PerformanceTask,
 } from '../../src/core/task-performance'
@@ -192,5 +195,96 @@ describe('生成流异常：一次瞬时异常不中止整轮测量', () => {
     expect(r.results[0]!.uncertain).toBe(true)
     expect(r.results[1]!.passed).toBe(true)
     expect(l.calls()).toBe(3)
+  })
+})
+
+describe('provider error chunk：流错误块按生成流异常处理', () => {
+  it('首次 error chunk、重试成功 ⇒ 通过；两次 error chunk ⇒ uncertain + generationErrors', async () => {
+    let calls = 0
+    const llm: Llm = {
+      chat: async function* () {
+        calls++
+        if (calls === 1) {
+          yield { type: 'error', error: 'Stream stalled: timeout' }
+          return
+        }
+        yield { type: 'usage', inputTokens: 5, outputTokens: 2 }
+        yield { type: 'text', content: RETRY_TASK.oracleCode }
+        yield { type: 'stop' }
+      },
+    }
+    const ok = await runTaskPerformance(llm, { tasks: [RETRY_TASK] })
+    expect(ok.passed).toBe(1)
+    expect(ok.generationErrors).toBeUndefined()
+    expect(calls).toBe(2)
+
+    calls = 0
+    const failing: Llm = {
+      chat: async function* () {
+        calls++
+        yield { type: 'text', content: 'export function f() { return 2 }' }
+        yield { type: 'usage', inputTokens: 5, outputTokens: 2 }
+        yield { type: 'error', error: 'Stream stalled: timeout' }
+      },
+    }
+    const bad = await runTaskPerformance(failing, { tasks: [RETRY_TASK] })
+    expect(bad.results[0]!.uncertain).toBe(true)
+    expect(bad.results[0]!.passed).toBe(false)
+    expect(bad.generationErrors).toBe(1)
+    expect(bad.uncertain).toBe(1)
+    expect(bad.tokensUsed).toBe(14)
+    expect(calls).toBe(2)
+  })
+})
+
+describe('runTaskPerformanceAttempt：尝试级超时', () => {
+  it('默认 12 分钟', () => {
+    expect(EXPERIMENT_ATTEMPT_TIMEOUT_MS).toBe(12 * 60 * 1000)
+  })
+
+  it('超时抛 ExperimentAttemptTimeoutError，并向 provider 传中止信号', async () => {
+    let signal: AbortSignal | undefined
+    const hanging: Llm = {
+      chat: async function* (req) {
+        signal = req.signal
+        yield { type: 'text', content: RETRY_TASK.oracleCode }
+        await new Promise<void>((_, reject) => {
+          req.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      },
+    }
+    const started = Date.now()
+    await expect(
+      runTaskPerformanceAttempt(hanging, { tasks: [RETRY_TASK], attemptTimeoutMs: 25 }),
+    ).rejects.toBeInstanceOf(ExperimentAttemptTimeoutError)
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('忽略中止信号的挂起生成也会在超时后返回（不会无限等待）', async () => {
+    const neverSettles: Llm = {
+      chat: async function* () {
+        await new Promise<void>(() => {})
+      },
+    }
+    await expect(
+      runTaskPerformanceAttempt(neverSettles, { tasks: [RETRY_TASK], attemptTimeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(ExperimentAttemptTimeoutError)
+  })
+
+  it('正常完成时返回报告并清除定时器', async () => {
+    const l = scriptedLlm([{ text: RETRY_TASK.oracleCode, usage: true }])
+    const r = await runTaskPerformanceAttempt(l.llm, {
+      tasks: [RETRY_TASK],
+      attemptTimeoutMs: 1000,
+    })
+    expect(r.passed).toBe(1)
+    expect(r.uncertain).toBe(0)
+  })
+
+  it('非正数超时被拒绝（不是立即/永不超时）', async () => {
+    await expect(
+      runTaskPerformanceAttempt(silentLlm, { tasks: [RETRY_TASK], attemptTimeoutMs: 0 }),
+    ).rejects.toBeInstanceOf(RangeError)
   })
 })

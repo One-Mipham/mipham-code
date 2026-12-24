@@ -10,14 +10,19 @@ jobs:
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    # macOS hosted runners are the bottleneck on release night: queue timeouts
+    # cancelled the darwin builds twice (0.85.90) and skipped the whole release.
+    # Bun cross-compiles Mach-O targets from Linux, so only the optional DMG job
+    # still needs a macOS runner.
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: bun-darwin-arm64
-            runner: macos-latest
+            runner: ubuntu-latest
             binary: mipham-darwin-arm64
           - target: bun-darwin-x64
-            runner: macos-latest
+            runner: ubuntu-latest
             binary: mipham-darwin-x64
           - target: bun-linux-x64
             runner: ubuntu-latest
@@ -41,9 +46,17 @@ jobs:
         run: bun run scripts/generate-bundled-skills.ts && bun build --compile --minify --target=${{ matrix.target }} ./bin/mipham.ts --outfile dist/${{ matrix.binary }}
 
       - name: Smoke test binary
+        if: matrix.target == 'bun-linux-x64' || matrix.target == 'bun-windows-x64'
         working-directory: apps/cli
         shell: bash
         run: ./dist/${{ matrix.binary }} --version
+
+      - name: Verify cross-compiled Mach-O binary
+        if: startsWith(matrix.target, 'bun-darwin')
+        working-directory: apps/cli
+        run: |
+          file "dist/${{ matrix.binary }}" | tee /tmp/mipham-file.txt
+          grep -q 'Mach-O' /tmp/mipham-file.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -177,8 +190,9 @@ jobs:
     needs: [build, test, dmg, jetbrains]
     # dmg / jetbrains 都不列入条件：单个分发渠道失败不该抹掉用户已经拿到的那部分产物。
     # 两者仍留在 needs 里，保证 release 等它们跑完再取 artifact（去掉会与上传竞态）。
-    # 0.85.66 事故：DMG 排队超时被 cancelled ⇒ 整个 GitHub Release skipped；现在只要
-    # 四平台二进制与 Test 成功就发，缺哪个渠道就少哪个资产，发布本身不再被拖住。
+    # 0.85.66 / 0.85.90 事故：macOS 队列取消 darwin 构建与 DMG ⇒ GitHub Release skipped。
+    # 现在四平台二进制构建全部落在 Linux/Windows runner（darwin 交叉编译），macOS
+    # 队列只影响可选的 DMG 渠道；只要二进制与 Test 成功就发。
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.test.result == 'success' }}
     permissions:
       contents: write
