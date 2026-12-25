@@ -662,34 +662,57 @@ describe('open() 与并发写入的尾部半行', () => {
   const head = '{"type":"assistant/message","at":2,"message":{"role":"assistant"'
   const tail = ',"content":"ok"}}\n'
 
-  function paths(name: string): { path: string; tailFile: string } {
+  function paths(name: string): {
+    path: string
+    tailFile: string
+    readyFile: string
+    triggerFile: string
+  } {
+    const base = sanitizeSessionName(name)
     return {
-      path: join(SESSIONS_DIR, `${sanitizeSessionName(name)}.jsonl`),
-      tailFile: join(SESSIONS_DIR, `${sanitizeSessionName(name)}.tail.tmp`),
+      path: join(SESSIONS_DIR, `${base}.jsonl`),
+      tailFile: join(SESSIONS_DIR, `${base}.tail.tmp`),
+      readyFile: join(SESSIONS_DIR, `${base}.ready.tmp`),
+      triggerFile: join(SESSIONS_DIR, `${base}.trigger.tmp`),
     }
   }
 
   function cleanup(name: string): void {
-    const { path, tailFile } = paths(name)
-    if (existsSync(path)) rmSync(path)
-    if (existsSync(tailFile)) rmSync(tailFile)
+    const { path, tailFile, readyFile, triggerFile } = paths(name)
+    for (const f of [path, tailFile, readyFile, triggerFile]) {
+      if (existsSync(f)) rmSync(f)
+    }
   }
 
   it('写入方在重试窗口内补完最后一行 —— 该行不丢', () => {
     const name = 'open-tail-completes'
     cleanup(name)
     mkdirSync(SESSIONS_DIR, { recursive: true })
-    const { path, tailFile } = paths(name)
+    const { path, tailFile, readyFile, triggerFile } = paths(name)
     // 盘上：一条完整行 + 半行（正写到一半）。
     writeFileSync(path, complete + head, 'utf-8')
-    // 另一个进程在 ~20ms 后把半行补完（在 5×20ms = 100ms 窗口内）。
+    // 写入子进程先启动并等到就绪（ready），再由 trigger 放行 —— 不能把 shell
+    // 启动延迟算进 5×20ms 的重试窗口：CI 上 loader 里 spawn 一次 `sh` 本身就可能
+    // 超过 100ms，旧版 `sleep 0.02; cat …` 因此是竞态。就绪后用纯内建命令
+    // （read + printf，不再 fork cat）把半行补完。
     writeFileSync(tailFile, tail, 'utf-8')
+    const q = JSON.stringify
     const child = spawn(
       'sh',
-      ['-c', `sleep 0.02; cat ${JSON.stringify(tailFile)} >> ${JSON.stringify(path)}`],
+      [
+        '-c',
+        `: > ${q(readyFile)}; while [ ! -f ${q(triggerFile)} ]; do :; done; ` +
+          `IFS= read -r t < ${q(tailFile)}; printf '%s\\n' "$t" >> ${q(path)}`,
+      ],
       { stdio: 'ignore' },
     )
     try {
+      const deadline = Date.now() + 5000
+      while (!existsSync(readyFile) && Date.now() < deadline) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+      }
+      expect(existsSync(readyFile)).toBe(true)
+      writeFileSync(triggerFile, '', 'utf-8')
       const log = SessionLog.open(name)
       expect(deriveMessages(log.events())).toEqual([
         { role: 'user', content: 'hi' },
