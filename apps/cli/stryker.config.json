@@ -22,6 +22,7 @@
     "src/core/crsi-commitment.ts",
     "src/core/crsi-dual-candidates.ts",
     "src/core/crsi-failure-map.ts",
+    "src/core/crsi-files.ts",
     "src/core/crsi-target-ledger.ts",
     "src/core/crsi-peer-memory.ts",
     "src/core/crsi-plateau.ts",

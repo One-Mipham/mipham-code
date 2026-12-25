@@ -25,9 +25,11 @@ import {
   signalPriorityScore,
   signalSpreadEntropy,
 } from '../../src/core/crsi-inbox'
-import type { CrsiSignal } from '../../src/core/crsi-producer'
+import { LESSONS_FILE, type CrsiSignal } from '../../src/core/crsi-producer'
 import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
 import { loadRevoked } from '../../src/core/crsi-revocation'
+import { validateProposalContent } from '../../src/core/crsi-screener'
+import { loadPerformanceTasks } from '../../src/core/task-performance'
 
 function signal(
   category: string,
@@ -533,6 +535,45 @@ describe('S1-8 独立事故证据（distinctTasks）', () => {
     }
     const md = pendingLessonsMarkdown([many], '', 'ts')
     expect(md).toContain('- 独立事故 (distinctTasks): 6（k1, k2, k3, k4, k5 …）')
+  })
+})
+
+describe('内容闸兼容：pending 教训不携带基准标识与判题私有片段', () => {
+  it('distinctTasks 的基准题 id 与含任务 id 的证据不进入教训文本，且整体过内容闸', () => {
+    const taskId = loadPerformanceTasks({ pool: 'all' })[0]!.id
+    const sig: CrsiSignal = {
+      category: 'validation',
+      title: '外部输入契约',
+      severity: 'warning',
+      suggestion: '在 safe-coding 规则中补充外部输入契约',
+      evidence: [`${taskId} baseline 0/1`, 'off 臂失败 2 道 gate 题'],
+      distinctTasks: [taskId, 'other-incident-key'],
+      occurrences: 2,
+    }
+    const md = pendingLessonsMarkdown([sig], '', '2026-12-25T00:00:00.000Z')
+    expect(md).not.toContain(taskId)
+    expect(md).toContain('- 独立事故 (distinctTasks): 2')
+    // 安全证据行照常保留（不是一刀切丢证据），只省略触发内容闸的那一行
+    expect(md).toContain('- off 臂失败 2 道 gate 题')
+    expect(md).toContain('另有 1 条原始证据含内容闸敏感片段')
+    expect(md).toContain('signal-inbox.jsonl')
+
+    const original = '# CRSI Lessons\n'
+    const newContent = `${original.trimEnd()}\n\n${md}`
+    expect(
+      validateProposalContent({ filePath: LESSONS_FILE, newContent, originalContent: original }),
+    ).toBeNull()
+  })
+
+  it('安全证据与安全键仍按原样渲染（不是一刀切删证据）', () => {
+    const sig: CrsiSignal = {
+      ...signal('timeout', '安全键', 'warning', 2),
+      evidence: ['通用观察行'],
+      distinctTasks: ['safe-key-a'],
+    }
+    const md = pendingLessonsMarkdown([sig], '', '2026-12-25T00:00:00.000Z')
+    expect(md).toContain('- 通用观察行')
+    expect(md).toContain('（safe-key-a）')
   })
 })
 

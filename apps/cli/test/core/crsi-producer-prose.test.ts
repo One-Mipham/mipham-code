@@ -385,11 +385,23 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.15.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.16.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
   // 不是领域词汇。提示词是版本化资源 —— 加这句话同时必须动版本号。
+  it('提示词要求正文隔离基准标识与判题私有片段（内容闸会拒绝），并前进到 v1.16.0', async () => {
+    const seen: string[] = []
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: ['perf-a'],
+    })
+    expect(seen[0]).toContain('producer-prose-generate v1.16.0')
+    expect(seen[0]).toContain('正文隔离')
+    expect(seen[0]).toContain('不得出现题 id')
+    expect(seen[0]).toContain('内容闸')
+  })
+
   it('提示词要求结构探针优先于领域词汇', async () => {
     const seen: string[] = []
     await generateProseContent(
@@ -859,7 +871,7 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.15.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.16.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')

@@ -21,7 +21,7 @@
 
 import { stripDangerousUnicode } from '../shared/sanitize'
 import { SecurityGate } from '../security/gate'
-import { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-producer'
+import { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-files'
 import { isSkillFile, loadPerformanceTasks } from './task-performance'
 import type { CrsiProposalOrigin } from './improvement-track'
 
@@ -215,6 +215,17 @@ export function screenProposalContent(
   }
 
   return { ok: issues.length === 0, issues }
+}
+
+/**
+ * 渲染前探针：一段将写进 prompt-facing 教训文本的片段，是否过得了内容闸。
+ * 与 {@link validateProposalContent} 同一套检查（空原内容）。producer 在渲染
+ * `distinctTasks` 键列表与证据块前先问它 —— 会触发闸的内容不嵌入提示文本，
+ * 只保留计数与收件箱指针（`signal-inbox.jsonl` 里仍有原文）。闸门本身仍原样
+ * 保留为最终裁决，这里不放松任何一条规则。
+ */
+export function isLessonTextSafe(text: string): boolean {
+  return screenProposalContent(text, '', LESSONS_FILE).ok
 }
 
 /**

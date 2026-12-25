@@ -16,6 +16,7 @@ import {
 import type { CrsiInsight } from '../../src/core/auto-memory'
 import type { MetaRule } from '../../src/core/meta-rule-engine'
 import { revocationKeyForSignal } from '../../src/core/crsi-lesson-key'
+import { loadPerformanceTasks } from '../../src/core/task-performance'
 
 function insight(overrides: Partial<CrsiInsight> = {}): CrsiInsight {
   return {
@@ -202,6 +203,24 @@ describe('buildLessonContent', () => {
       'warning',
     )
     expect(without).not.toContain('distinctTasks')
+  })
+
+  it('触发内容闸的 distinctTasks 键与证据行不嵌入提示文本（保留计数与收件箱指针）', () => {
+    const taskId = loadPerformanceTasks({ pool: 'all' })[0]!.id
+    const content = buildLessonContent(
+      {
+        category: 'c',
+        title: 't',
+        suggestion: 's',
+        evidence: [`${taskId} baseline 0/1`],
+        distinctTasks: [taskId],
+      },
+      '2026-08-17T00:00:00Z',
+      'warning',
+    )
+    expect(content).not.toContain(taskId)
+    expect(content).toContain('- 独立事故 (distinctTasks): 1')
+    expect(content).toContain('signal-inbox.jsonl')
   })
 })
 

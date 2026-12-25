@@ -26,7 +26,9 @@ import { clearTasks, getTasks, taskTool } from '../../src/tools/exec/task'
 import type { SessionFailureSignal } from '../../src/core/crsi-session-failures'
 
 // ── Mock node:child_process before importing the module under test ──
-const mockExecSync = vi.fn()
+// 必须 hoisted：vi.mock 工厂在 import 求值期就会跑（本文件经 crsi-producer →
+// crsi-screener → task-performance 触达 child_process），普通 const 那时还在 TDZ。
+const { mockExecSync } = vi.hoisted(() => ({ mockExecSync: vi.fn() }))
 // 只替换 execSync；其余导出（整合算子要用的 `execFileSync`）保留真身 ——
 // 「整模块返回一个对象」会让被测代码在别的导出上拿到 undefined，
 // 而那种失败会以「功能没生效」的形状出现，不是「mock 太窄」。
@@ -2344,7 +2346,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.15.0')
+      expect(record.promptVersion).toBe('1.16.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {

@@ -23,9 +23,10 @@ import {
   filterProposalChecksToAllowed,
   type MechanismCheck,
 } from './crsi-proposal-checks'
+import { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-files'
+import { isLessonTextSafe } from './crsi-screener'
 
-/** 教训文件（相对仓库根）。预建，沙箱只能改已存在文件。 */
-export const LESSONS_FILE = 'apps/cli/crsi-lessons.md'
+export { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-files'
 
 /** 组件归因（修复决策，非因果断言）：失败最可能被哪个记忆组件的局部干预修复。 */
 export type MemoryComponent = 'experiential' | 'working' | 'invocation' | 'checker'
@@ -132,16 +133,30 @@ export function buildLessonContent(
     `- 严重度: ${severity}`,
   ]
   // 独立事故证据（S1-8）：只在新信号（有本字段）时多一行 —— 旧信号/合并教训逐字不变。
+  // 键列表只有在过得了内容闸时才嵌入（基准题 id 会触发 suite-specific，被闸门拒绝）；
+  // 不过闸时保留计数，原文留在收件箱。
   if (signal.distinctTasks !== undefined) {
+    const countLine = `- 独立事故 (distinctTasks): ${signal.distinctTasks.length}`
     const shown = signal.distinctTasks.slice(0, 5)
     const more = signal.distinctTasks.length > shown.length ? ' …' : ''
-    lines.push(
-      `- 独立事故 (distinctTasks): ${signal.distinctTasks.length}` +
-        (shown.length > 0 ? `（${shown.join(', ')}${more}）` : ''),
-    )
+    const withKeys = countLine + (shown.length > 0 ? `（${shown.join(', ')}${more}）` : '')
+    lines.push(isLessonTextSafe(withKeys) ? withKeys : countLine)
   }
   lines.push(`- 生成时间: ${timestamp}`, `- 来源: ${source}`, '', '### 证据')
-  for (const e of signal.evidence) lines.push(`- ${e}`)
+  const evidenceLines = signal.evidence.filter((e) => e.trim() !== '')
+  // 逐行过闸：安全的证据行照常渲染，会触发内容闸的行（基准任务 id / 判题私有窗口 /
+  // 凭据形状 / 提示注入）不进入提示文本；合并后的整块再过一次闸兜底（跨行组合），
+  // 仍不安全则整体退回计数行。原文始终留在 signal-inbox.jsonl 里可审计。
+  const safeLines = evidenceLines.filter((e) => isLessonTextSafe(`- ${e}`))
+  const safeBlock = safeLines.map((e) => `- ${e}`).join('\n')
+  const renderedLines = safeLines.length > 0 && isLessonTextSafe(safeBlock) ? safeLines : []
+  for (const e of renderedLines) lines.push(`- ${e}`)
+  const omitted = evidenceLines.length - renderedLines.length
+  if (omitted > 0) {
+    lines.push(
+      `- 另有 ${omitted} 条原始证据含内容闸敏感片段（基准标识 / 判题私有窗口等），不内嵌提示文本；原文见收件箱 \`signal-inbox.jsonl\``,
+    )
+  }
   lines.push('')
   return lines.join('\n')
 }
@@ -612,9 +627,6 @@ export function produceCrsiProposal(
 
 // ── Producer 毕业：固化受管理规则（行为，非教训） ──
 
-/** 受管理规则文件（相对仓库根）。 */
-export const MANAGED_RULES_FILE = 'apps/cli/src/core/crsi-managed-rules.ts'
-
 /** 追加点标记（与 crsi-managed-rules.ts 内注释一致）。 */
 export const MANAGED_RULE_MARKER = '  // ── CRSI producer 追加点（勿删此标记）──'
 
@@ -813,7 +825,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.15.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.16.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -885,6 +897,10 @@ function buildGenerateProsePrompt(
     // Harness²（2610.14224）证据纪律：每条改动要有失败信号/执行对比支持，事实与流程
     // 分开写，证据不足时保留原文；Evo²（2610.13025）Reflector 的 keep 是合法动作。
     '证据纪律：只写有失败信号或实测对比支持的改动；已核实的事实写成事实并标明出处，可迁移的流程写成流程；证据不足以支持改动时保留当前内容不改，不要为改而改。',
+    // 内容闸（crsi-screener）会拒绝正文里出现基准任务 id / 判题私有窗口的提案；
+    // 此前提示词把题 id 清单与失败轨迹喂给模型却没说不许抄进正文 —— 真实演化
+    // 步骤曾因此以 `Content screen rejected: suite-specific (2)` 作废。
+    '正文隔离：第 2 行起的 markdown 正文不得出现题 id、基准任务名或判题测试/参考解源码片段 —— 内容闸会按基准标识与判题私有窗口拒绝此类提案。',
     '',
     '返回格式（严格遵守，两段）：',
     '第 1 行：一行 JSON，写下你对这次改动的**预期效果**与**风险**：',
@@ -898,6 +914,7 @@ function buildGenerateProsePrompt(
     ...(taskIds.length > 0
       ? [
           '- expectedFixes 是你预测这次改动会**修好**的题 id 列表（从上面清单里选；没把握写 []）。',
+          '- 题 id 只允许出现在第 1 行 JSON（expectedFixes / contrastTaskIds / mechanismChecks）；正文不得出现题 id。',
           '- contrastTaskIds（可选，E4）：预计**不会被弄坏**的对比题 id 列表（从上面清单里选；只记录检查，不进任何判定）。',
           '- mechanismChecks（可选，E4）：事前写下的机制读数预期，每项 {taskId, metric: basePassRate|postPassRate|delta, op: >=|<=|==|>|<, value}（value 为百分点 0..100）；只记录检查，不进任何判定。',
         ]
