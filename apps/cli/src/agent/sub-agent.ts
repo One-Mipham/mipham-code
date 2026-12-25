@@ -580,6 +580,15 @@ export class SubAgent {
           throw new DOMException('Aborted', 'AbortError')
         }
 
+        // The last permitted turn is reserved for the answer. A tool call on
+        // this turn would produce results the model never gets to read — the
+        // loop ends right after executing them — and leaves the caller with a
+        // partial result. That is exactly how the review gate's reviewer spent
+        // all 8 turns inside Read/Grep and returned no VERDICT. Withhold the
+        // tools here and say so; a model that still emits a tool call is
+        // handled by the existing hitMaxTurns path.
+        const isFinalTurn = turn === MAX_TOOL_TURNS - 1
+
         // Opt-in shrink for agents that declared `autoCompactWindow`. The engine
         // compacts through `ContextManager`, but this loop keeps `currentMessages`
         // locally and never calls it — so without this line the field would be
@@ -616,8 +625,9 @@ export class SubAgent {
           if (isDeferredTool(t.name)) return false
           return true
         })
-        const toolDefs =
-          allowedNow.length > 0
+        const toolDefs = isFinalTurn
+          ? undefined
+          : allowedNow.length > 0
             ? allowedNow.map((t) => ({
                 name: t.name,
                 description: t.description,
@@ -625,6 +635,13 @@ export class SubAgent {
                 input_schema: t.parameters,
               }))
             : undefined
+        const finalTurnNotice =
+          'You have reached the final turn; no tools are available. Do not call any tools — give your final answer now with what you have.'
+        const requestSystemPrompt = isFinalTurn
+          ? currentSystemPrompt
+            ? `${currentSystemPrompt}\n\n${finalTurnNotice}`
+            : finalTurnNotice
+          : currentSystemPrompt
 
         // ── PreInference DLP checkpoint ──
         //
@@ -658,7 +675,7 @@ export class SubAgent {
         for await (const chunk of (this.llm ?? this.registry).chat({
           model: finalModel,
           messages: currentMessages,
-          systemPrompt: currentSystemPrompt,
+          systemPrompt: requestSystemPrompt,
           tools: toolDefs,
           maxTokens: 4096,
           // Scales the provider's streaming idle timeout (fetch-utils

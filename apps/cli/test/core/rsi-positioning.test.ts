@@ -171,7 +171,7 @@ describe('B0–L5 递归证据表（结构 vs 有效）', () => {
     )
     expect(s).toContain('#### 🪜 B0–L5 递归证据表（结构 vs 有效，只读）')
     expect(s).toContain(
-      '| L1 执行（sandbox / modify） | structural | effective | sandbox/modify 已接线；改进台账 3 条（improved 2）',
+      '| L1 执行（sandbox / modify） | structural | effective | sandbox/modify 模块在位（静态存在；非调用计数）；改进台账 3 条（improved 2）',
     )
     expect(s).toContain('| L2 策略（producer / explore / crossover） | structural | effective |')
     expect(s).toContain('已见机制族 origin: prose、rule；方向台账 2 条')
@@ -251,6 +251,15 @@ describe('B0–L5 递归证据表（结构 vs 有效）', () => {
   it('buildRecursionEvidenceTable 可单独调用（纯函数）', () => {
     const lines = buildRecursionEvidenceTable(input())
     expect(lines[0]).toBe('#### 🪜 B0–L5 递归证据表（结构 vs 有效，只读）')
-    expect(lines).toHaveLength(13)
+    expect(lines).toHaveLength(14)
+  })
+
+  it('结构列明确标为静态在位（不是调用或激活证据），并指向 activation 一栏', () => {
+    const s = buildRsiPositioning(input({ recursion: { wiring: wiringAll } }))
+    expect(s).toContain('sandbox/modify 模块在位（静态存在；非调用计数）')
+    expect(s).toContain('producer/explore/crossover 模块在位（静态存在；非调用计数）')
+    expect(s).toContain('试用期/退休/台账 模块在位（静态存在；非调用计数）')
+    expect(s).toContain('不是调用次数或激活证据')
+    expect(s).toContain('activation（firing / dormant / missing）')
   })
 })

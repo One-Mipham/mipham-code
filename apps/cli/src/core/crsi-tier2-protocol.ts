@@ -78,6 +78,8 @@ export interface Tier2ExperimentRecord {
   evolutionApplied?: boolean
   tier2Claim?: string
   did?: Tier2DiDResult
+  /** 结果文件路径（网格格数 / 逐轮方差读数的来源）。 */
+  resultsFile?: string
 }
 
 /** 实验台账路径：`~/.mipham/crsi/tier2-experiments.jsonl`。 */
@@ -116,6 +118,161 @@ export function latestTier2Experiment(
     }
   }
   return undefined
+}
+
+/** 每臂的逐轮分数（0–100，来自结果文件的 armReports）。 */
+export interface Tier2ArmRoundScores {
+  r0: number[]
+  r1: number[]
+  r2Control: number[]
+  r2Treatment: number[]
+}
+
+/** 让 ΔRSI 读数自带分辨率所需的输入：任务数 / 每任务轮数 / 逐轮分数。 */
+export interface Tier2Resolution {
+  taskCount: number | null
+  roundsPerTask: number | null
+  roundScores?: Tier2ArmRoundScores
+}
+
+export interface Tier2Uncertainty {
+  se: number | null
+  ci95Low: number | null
+  ci95High: number | null
+  reason?: string
+}
+
+/**
+ * ΔRSI 折算成任务轮网格的「格数」：一格 = TIER2_SCORE_MAX / (tasks × k)。
+ * 小样本下 1 格差不是证据；这个数让读数自带分辨率。只读、纯函数、不判 verdict。
+ */
+export function deltaRsiInGridUnits(
+  deltaRsi: number | null,
+  taskCount: number | null | undefined,
+  roundsPerTask: number | null | undefined,
+): number | null {
+  if (deltaRsi === null || !Number.isFinite(deltaRsi)) return null
+  if (taskCount == null || roundsPerTask == null) return null
+  const grid = taskCount * roundsPerTask
+  if (!Number.isFinite(grid) || grid <= 0) return null
+  return Math.round((deltaRsi / (TIER2_SCORE_MAX / grid)) * 100) / 100
+}
+
+/**
+ * ΔRSI 的近似 95% 置信区间：把四臂视为独立样本，
+ * SE = √Σ(各臂样本方差 / 轮数)，CI = ΔRSI ± 1.96·SE（正态近似）。
+ * 任一臂少于 2 轮有效分数 ⇒ 全部 null（未测得，不补 0）。只读、纯函数、不判 verdict。
+ */
+export function computeTier2Uncertainty(
+  deltaRsi: number | null,
+  roundScores: Tier2ArmRoundScores | null | undefined,
+): Tier2Uncertainty {
+  if (deltaRsi === null || !Number.isFinite(deltaRsi)) {
+    return { se: null, ci95Low: null, ci95High: null, reason: 'ΔRSI 未测得' }
+  }
+  if (!roundScores) {
+    return { se: null, ci95Low: null, ci95High: null, reason: '缺少逐轮分数（未测得）' }
+  }
+  let sumVar = 0
+  for (const arm of [
+    roundScores.r0,
+    roundScores.r1,
+    roundScores.r2Control,
+    roundScores.r2Treatment,
+  ]) {
+    if (arm.length < 2 || !arm.every((s) => Number.isFinite(s))) {
+      return {
+        se: null,
+        ci95Low: null,
+        ci95High: null,
+        reason: '每臂至少需 2 轮有效分数（未测得）',
+      }
+    }
+    const mean = arm.reduce((a, b) => a + b, 0) / arm.length
+    const variance = arm.reduce((a, b) => a + (b - mean) ** 2, 0) / (arm.length - 1)
+    sumVar += variance / arm.length
+  }
+  const se = Math.sqrt(sumVar)
+  return { se, ci95Low: deltaRsi - 1.96 * se, ci95High: deltaRsi + 1.96 * se }
+}
+
+function roundScoreFromReport(report: unknown): number | null {
+  if (!report || typeof report !== 'object') return null
+  const r = report as { passed?: unknown; total?: unknown; score?: unknown }
+  if (
+    typeof r.passed === 'number' &&
+    typeof r.total === 'number' &&
+    Number.isFinite(r.passed) &&
+    Number.isFinite(r.total) &&
+    r.total > 0
+  ) {
+    return (r.passed / r.total) * TIER2_SCORE_MAX
+  }
+  return typeof r.score === 'number' && Number.isFinite(r.score) ? r.score : null
+}
+
+/**
+ * 从 Tier 2 结果文件（实验记录的 `resultsFile`）读取分辨率输入：任务数取
+ * `pre.tEval.length`，每臂轮数取 `pre.validRoundsPerArm`（旧文件缺席时取 armReports
+ * 长度），逐轮分数取 `armReports` 各轮的 passed/total（旧文件缺 passed/total 时退回
+ * score）。文件缺失 / 坏 JSON / 形状不符 ⇒ null（未测得）。
+ */
+export function readTier2Resolution(resultsFile: string | undefined): Tier2Resolution | null {
+  if (!resultsFile) return null
+  const raw = readRegularFileSync(resultsFile)
+  if (!raw) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const data = parsed as { pre?: unknown; armReports?: unknown }
+  const pre =
+    data.pre && typeof data.pre === 'object' && !Array.isArray(data.pre)
+      ? (data.pre as Record<string, unknown>)
+      : {}
+  const tEval = pre['tEval']
+  const taskCount = Array.isArray(tEval) && tEval.length > 0 ? tEval.length : null
+  const validRounds = pre['validRoundsPerArm']
+  const reports =
+    data.armReports && typeof data.armReports === 'object' && !Array.isArray(data.armReports)
+      ? (data.armReports as Record<string, unknown>)
+      : {}
+  const collect = (key: string): number[] => {
+    const list = reports[key]
+    if (!Array.isArray(list)) return []
+    const out: number[] = []
+    for (const item of list) {
+      const score = roundScoreFromReport(item)
+      if (score !== null) out.push(score)
+    }
+    return out
+  }
+  const roundScores: Tier2ArmRoundScores = {
+    r0: collect('R0'),
+    r1: collect('R1'),
+    r2Control: collect('R2_control'),
+    r2Treatment: collect('R2_treatment'),
+  }
+  const maxRounds = Math.max(
+    roundScores.r0.length,
+    roundScores.r1.length,
+    roundScores.r2Control.length,
+    roundScores.r2Treatment.length,
+  )
+  const roundsPerTask =
+    typeof validRounds === 'number' && Number.isInteger(validRounds) && validRounds > 0
+      ? validRounds
+      : maxRounds > 0
+        ? maxRounds
+        : null
+  return {
+    taskCount,
+    roundsPerTask,
+    ...(maxRounds > 0 ? { roundScores } : {}),
+  }
 }
 
 function normalizeGain(pre: number, post: number, max: number): number | null {
@@ -359,6 +516,7 @@ export function renderTier2ProtocolReport(
   opts?: {
     pairing?: BaseNearPairing
     transfer?: BaseNearTransferProjection
+    resolution?: Tier2Resolution | null
     experiment?: {
       id?: string
       evolutionApplied?: boolean
@@ -401,10 +559,31 @@ export function renderTier2ProtocolReport(
       '- Tier 2 DiD 四臂读数: 未测得 —— 需要匹配预算的两分支协议 + 独立留出集 T_eval + 四臂快照 (R0, R1, R2(0), R2(1))',
     )
   } else if (result.measured) {
+    const resolution = opts?.resolution
+    const gridUnits = deltaRsiInGridUnits(
+      result.deltaRsi,
+      resolution?.taskCount,
+      resolution?.roundsPerTask,
+    )
+    const gridScore =
+      resolution?.taskCount && resolution?.roundsPerTask
+        ? TIER2_SCORE_MAX / (resolution.taskCount * resolution.roundsPerTask)
+        : null
+    const gridText =
+      gridUnits !== null && gridScore !== null
+        ? `${signed(gridUnits, 2)} 格（1 格=${gridScore.toFixed(2)} 分）`
+        : '未测得'
+    const uncertainty = computeTier2Uncertainty(result.deltaRsi, resolution?.roundScores)
+    const ciText =
+      uncertainty.ci95Low !== null && uncertainty.ci95High !== null && uncertainty.se !== null
+        ? `[${signed(uncertainty.ci95Low)}, ${signed(uncertainty.ci95High)}]` +
+          `（SE=${uncertainty.se.toFixed(2)}，逐轮方差法 · 近似 · 未判定）`
+        : '未测得'
     lines.push(
       `- Tier 2 DiD: r0=${fmt(result.r0)} · r1=${fmt(result.r1)} · r2Control=${fmt(result.r2Control)} · r2Treatment=${fmt(result.r2Treatment)} · ` +
         `Δ1=${signed(result.delta1)} · Δ0=${signed(result.delta0)} · ΔRSI=${signed(result.deltaRsi)} · ` +
-        `normalized ΔRSI=${signed(result.deltaRsiNormalized, 3)} · monotonic=${String(result.monotonic)}`,
+        `normalized ΔRSI=${signed(result.deltaRsiNormalized, 3)} · monotonic=${String(result.monotonic)} · ` +
+        `网格=${gridText} · 95% CI=${ciText}`,
     )
   } else {
     lines.push(

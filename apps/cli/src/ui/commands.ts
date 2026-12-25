@@ -186,6 +186,7 @@ import {
   computeBaseNearTransferFromRecords,
   latestTier2Experiment,
   readTier2Experiments,
+  readTier2Resolution,
   renderTier2ProtocolReport,
 } from '../core/crsi-tier2-protocol'
 import {
@@ -1700,10 +1701,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   )
   const allTasks = loadPerformanceTasks({ pool: 'all' })
   const tier2Experiment = latestTier2Experiment(readTier2Experiments())
+  const tier2Resolution = readTier2Resolution(tier2Experiment?.resultsFile)
   lines.push(
     `\n${renderTier2ProtocolReport(tier2Experiment?.did, {
       pairing: collectBaseNearPairs(allTasks),
       transfer: computeBaseNearTransferFromRecords(records, allTasks),
+      ...(tier2Resolution ? { resolution: tier2Resolution } : {}),
       ...(tier2Experiment
         ? {
             experiment: {
@@ -2074,7 +2077,9 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
     }
   }
 
-  // B0–L5 递归证据表（RSI-Exam S1-9）：结构列按接线/保护域/激活样本，有效列只读 handoff/试用期。
+  // B0–L5 递归证据表（RSI-Exam S1-9）：结构列只按静态在位（保护域 / 模块在场），
+  // 不传恒真的 `typeof import === 'function'` wiring（编译通过即真，无信息量）；
+  // 激活读数单看 activation（inspectActivation）；有效列只读 handoff/试用期。
   const directions = readDirections()
   const directionsLedger =
     directions.length > 0
@@ -2106,19 +2111,6 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
     handoffs: handoffLedger,
     ...(humanBaselineLedger ? { humanBaseline: humanBaselineLedger } : {}),
     recursion: {
-      wiring: {
-        execution: typeof runCrsiModification === 'function' && typeof hasPending === 'function',
-        strategy:
-          typeof produceProseProposal === 'function' &&
-          typeof produceCrossoverProposal === 'function' &&
-          typeof produceRuleProposal === 'function',
-        experience: typeof readSignals === 'function' && typeof readySignals === 'function',
-        retention:
-          typeof settleProbation === 'function' &&
-          typeof readProbations === 'function' &&
-          typeof buildRetirementReport === 'function',
-        mechanismRevision: typeof inspectActivation === 'function',
-      },
       ...(probationLedger ? { probation: probationLedger } : {}),
       ...(directionsLedger ? { directions: directionsLedger } : {}),
       inbox: {

@@ -944,6 +944,52 @@ describe('SubAgent', () => {
     expect(result).toContain('partial')
   })
 
+  it('reserves the final permitted turn for an answer: withholds tools and asks the model to answer', async () => {
+    // 前两轮正常给工具，模型一直调用；最后一轮必须不再给工具，否则模型把
+    // 最后一轮也花在工具上，循环结束时连答案都没有（review gate 的 reviewer
+    // 就是这样把 8 轮全部用完、产出 partial 而没有 VERDICT）。
+    const captured: ChatRequest[] = []
+    const provider: ProviderInstance = {
+      config: { id: 'mock', name: 'Mock', protocol: 'openai-compatible', apiKey: '', models: [] },
+      async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
+        captured.push(req)
+        if (captured.length < 3) {
+          yield {
+            type: 'tool_use',
+            toolUse: { type: 'tool_use', id: String(captured.length), name: 'Bash', input: {} },
+          }
+        } else {
+          yield { type: 'text', content: 'final answer' }
+        }
+        yield { type: 'stop' }
+      },
+      async listModels() {
+        return []
+      },
+      async healthCheck() {
+        return true
+      },
+    }
+    const bashTool: ToolDefinition = {
+      name: 'Bash',
+      description: 'bash',
+      category: 'exec',
+      permission: 'self',
+      parameters: {},
+      execute: async () => ({ success: true, content: 'ran' }),
+    }
+    const sub = new SubAgent(createMockRegistry(provider), new Map([['Bash', bashTool]]))
+
+    const result = await sub.execute('do work', 'task', { maxTurns: 3 })
+
+    expect(captured).toHaveLength(3)
+    expect(captured[0]!.tools).toBeDefined()
+    expect(captured[2]!.tools).toBeUndefined()
+    expect(captured[2]!.systemPrompt).toContain('final turn')
+    expect(result).toContain('final answer')
+    expect(result).not.toContain('partial result')
+  })
+
   it('feeds a failed tool back to the model with is_error set', async () => {
     const captured: ChatRequest[] = []
     const provider: ProviderInstance = {

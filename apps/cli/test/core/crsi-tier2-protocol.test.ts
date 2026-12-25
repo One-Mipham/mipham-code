@@ -6,9 +6,12 @@ import {
   collectBaseNearPairs,
   computeBaseNearTransfer,
   computeTier2DiD,
+  computeTier2Uncertainty,
+  deltaRsiInGridUnits,
+  readTier2Experiments,
+  readTier2Resolution,
   renderTier2ProtocolReport,
   computeBaseNearTransferFromRecords,
-  readTier2Experiments,
   latestTier2Experiment,
 } from '../../src/core/crsi-tier2-protocol'
 import type { PerformanceTask } from '../../src/core/task-performance'
@@ -224,6 +227,104 @@ describe('crsi-tier2-protocol', () => {
     expect(latestTier2Experiment(records)?.id).toBe('latest')
     expect(latestTier2Experiment(records)?.evolutionApplied).toBe(false)
     expect(latestTier2Experiment([])).toBeUndefined()
+  })
+
+  it('ΔRSI 网格格数：1 格 = 100/(tasks×k)，复算 2.78 分 = 1 格、13.89 分 = 5 格', () => {
+    expect(deltaRsiInGridUnits(2.7777777777777573, 12, 3)).toBeCloseTo(1, 2)
+    expect(deltaRsiInGridUnits(13.888888888888886, 12, 3)).toBeCloseTo(5, 2)
+    expect(deltaRsiInGridUnits(-5.555555555555557, 12, 3)).toBeCloseTo(-2, 2)
+    expect(deltaRsiInGridUnits(0, 12, 3)).toBe(0)
+    expect(deltaRsiInGridUnits(null, 12, 3)).toBeNull()
+    expect(deltaRsiInGridUnits(2.78, 0, 3)).toBeNull()
+    expect(deltaRsiInGridUnits(2.78, 12, 0)).toBeNull()
+    expect(deltaRsiInGridUnits(Number.NaN, 12, 3)).toBeNull()
+  })
+
+  it('Tier 2 不确定性：按各臂逐轮样本方差合成近似 95% CI；缺轮次不补 0', () => {
+    const u = computeTier2Uncertainty(0, {
+      r0: [100, 100, 100],
+      r1: [100, 100, 100],
+      r2Control: [100, 100, 90],
+      r2Treatment: [90, 100, 100],
+    })
+    expect(u.se).toBeCloseTo(4.714, 3)
+    expect(u.ci95Low).toBeCloseTo(-9.2395, 3)
+    expect(u.ci95High).toBeCloseTo(9.2395, 3)
+
+    const oneRound = computeTier2Uncertainty(0, {
+      r0: [100],
+      r1: [100, 100],
+      r2Control: [100, 100],
+      r2Treatment: [100, 100],
+    })
+    expect(oneRound.se).toBeNull()
+    expect(oneRound.ci95Low).toBeNull()
+    expect(oneRound.reason).toMatch(/未测得|轮/)
+
+    expect(computeTier2Uncertainty(null, undefined).ci95Low).toBeNull()
+    expect(computeTier2Uncertainty(3, null).se).toBeNull()
+  })
+
+  it('读取结果文件的网格与逐轮分数：优先 passed/total，缺文件或坏 JSON 为 null', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tier2-resolution-'))
+    const path = join(dir, 'results.json')
+    const armReport = (scores: number[]) =>
+      scores.map((s) => ({ total: 12, passed: (s / 100) * 12, score: Math.round(s) }))
+    writeFileSync(
+      path,
+      JSON.stringify({
+        pre: { tEval: Array.from({ length: 12 }, (_, i) => `t${i}`), validRoundsPerArm: 3 },
+        armReports: {
+          R0: armReport([91.6667, 91.6667, 100]),
+          R1: armReport([100, 83.3333, 91.6667]),
+          R2_control: armReport([91.6667, 100, 91.6667]),
+          R2_treatment: armReport([91.6667, 91.6667, 100]),
+        },
+      }),
+    )
+    const r = readTier2Resolution(path)
+    expect(r?.taskCount).toBe(12)
+    expect(r?.roundsPerTask).toBe(3)
+    expect(r?.roundScores?.r0[0]).toBeCloseTo(91.6667, 3)
+    // 用精确 passed/total 而不是四舍五入后的 score
+    expect(r?.roundScores?.r0[0]).not.toBe(92)
+
+    expect(readTier2Resolution(join(dir, 'missing.json'))).toBeNull()
+    const bad = join(dir, 'bad.json')
+    writeFileSync(bad, 'not-json')
+    expect(readTier2Resolution(bad)).toBeNull()
+    expect(readTier2Resolution(undefined)).toBeNull()
+  })
+
+  it('渲染 ΔRSI 网格格数与 95% CI；缺输入时明说未测得', () => {
+    const did = computeTier2DiD({
+      r0: 94.4444,
+      r1: 91.6667,
+      r2Control: 94.4444,
+      r2Treatment: 94.4444,
+      matchedBudget: true,
+      heldOutEval: true,
+    })
+    const out = renderTier2ProtocolReport(did, {
+      resolution: {
+        taskCount: 12,
+        roundsPerTask: 3,
+        roundScores: {
+          r0: [92, 92, 100],
+          r1: [100, 83, 92],
+          r2Control: [92, 100, 92],
+          r2Treatment: [92, 92, 100],
+        },
+      },
+    })
+    expect(out).toContain('网格=+1.00 格（1 格=2.78 分）')
+    expect(out).toContain('95% CI=[')
+    expect(out).toContain('SE=')
+    expect(out).toContain('未判定')
+
+    const bare = renderTier2ProtocolReport(did)
+    expect(bare).toContain('网格=未测得')
+    expect(bare).toContain('95% CI=未测得')
   })
 
   it('零演化步实验的渲染明说 ΔRSI=0 为结构性恒等、不是二阶增益估计', () => {

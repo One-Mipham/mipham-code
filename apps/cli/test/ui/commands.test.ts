@@ -4783,6 +4783,59 @@ describe('/crsi stats 的 P1 只读段', () => {
       h.readDirections.mockReturnValue([])
     }
   })
+  it('Tier 2 实验结果文件存在时展示网格格数与 95% CI', async () => {
+    h.readDirections.mockReturnValue([])
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-tier2-res-'))
+    const resultsFile = join(dir, 'results.json')
+    const armReport = (scores: number[]) =>
+      scores.map((s) => ({ total: 12, passed: (s / 100) * 12 }))
+    writeFileSync(
+      resultsFile,
+      JSON.stringify({
+        pre: { tEval: Array.from({ length: 12 }, (_, i) => `t${i}`), validRoundsPerArm: 3 },
+        armReports: {
+          R0: armReport([91.6667, 91.6667, 100]),
+          R1: armReport([100, 83.3333, 91.6667]),
+          R2_control: armReport([91.6667, 100, 91.6667]),
+          R2_treatment: armReport([91.6667, 91.6667, 100]),
+        },
+      }),
+    )
+    h.readTier2Experiments.mockReturnValue([
+      {
+        id: 'tier2-with-resolution',
+        resultsFile,
+        evolutionApplied: true,
+        did: {
+          measured: true,
+          protocolValid: true,
+          protocolProblems: [],
+          r0: 94.4444,
+          r1: 91.6667,
+          r2Control: 94.4444,
+          r2Treatment: 94.4444,
+          delta1: 2.7777,
+          delta0: 0,
+          deltaRsi: 2.7777,
+          delta1Normalized: 0.3333,
+          delta0Normalized: 0,
+          deltaRsiNormalized: 0.3333,
+          monotonic: false,
+        },
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('网格=+1.00 格（1 格=2.78 分）')
+      expect(content).toContain('95% CI=[')
+      expect(content).toContain('SE=')
+    } finally {
+      h.readTier2Experiments.mockReturnValue([])
+      h.readDirections.mockReturnValue([])
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('Tier 2 实验台账存在时展示四臂读数并标注零演化步声明范围', async () => {
     h.readDirections.mockReturnValue([])
     h.readTier2Experiments.mockReturnValue([
@@ -6579,6 +6632,8 @@ describe('/crsi inventory 的 B0–L5 递归证据表', () => {
       expect(content).toContain('已见机制族 origin: prose')
       expect(content).toContain('| L3 经验选择（收件箱过滤） | partial | unmeasured |')
       expect(content).toContain('更高层级 ≠ 更好的改进过程')
+      expect(content).toContain('sandbox/modify 模块在位（静态存在；非调用计数）')
+      expect(content).toContain('不是调用次数或激活证据')
     } finally {
       h.readImprovements.mockReturnValue([])
     }

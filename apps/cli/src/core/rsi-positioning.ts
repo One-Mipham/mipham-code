@@ -26,7 +26,11 @@ export interface RsiLedgerSummary {
   latestTimestamp: string
 }
 
-/** 机制接线（命令层按 import 的导出是否在位计算）—— 结构列的回答不是猜的。 */
+/**
+ * 机制在位性（静态）：模块/保护域/输入是否在场。**不是**调用次数或激活证据 ——
+ * 静态 import 在编译通过时恒真，所以表格里如实标为「模块在位（静态存在；非调用计数）」，
+ * 激活读数看 L5 的 activation（firing / dormant / missing）。
+ */
 export interface RecursionWiring {
   execution: boolean
   strategy: boolean
@@ -145,6 +149,8 @@ export function buildRecursionEvidenceTable(input: RsiPositioningInput): string[
 
   const structuralState = (wired: boolean, anchor: boolean): string =>
     !wired ? 'absent' : anchor ? 'structural' : 'partial'
+  const presentText = (wired: boolean): string =>
+    wired ? '模块在位（静态存在；非调用计数）' : '模块缺失'
 
   const handoffOrProbationEffective = (): string => {
     if (hfBetter > 0 || prImproved > 0) return 'effective'
@@ -170,7 +176,7 @@ export function buildRecursionEvidenceTable(input: RsiPositioningInput): string[
   const l1Structural = structuralState(wiring.execution, l1Anchor)
   const l1Effective = !im ? 'unmeasured' : improved > 0 ? 'effective' : 'inconclusive'
   const l1Basis =
-    `sandbox/modify ${wiring.execution ? '已接线' : '未接线'}；` +
+    `sandbox/modify ${presentText(wiring.execution)}；` +
     (im
       ? `改进台账 ${im.count} 条（improved ${improved}）${ledgerSuffix('improvements.jsonl', im.latestTimestamp)}`
       : '改进台账 无记录')
@@ -180,7 +186,7 @@ export function buildRecursionEvidenceTable(input: RsiPositioningInput): string[
   const l2Structural = structuralState(wiring.strategy, l2Anchor)
   const l2Effective = handoffOrProbationEffective()
   const l2Basis =
-    `producer/explore/crossover ${wiring.strategy ? '已接线' : '未接线'}；` +
+    `producer/explore/crossover ${presentText(wiring.strategy)}；` +
     `已见机制族 origin: ${aiOrigins.length > 0 ? aiOrigins.join('、') : '无'}；` +
     `${dirText}；${handoffText}；${probationText}`
 
@@ -197,7 +203,7 @@ export function buildRecursionEvidenceTable(input: RsiPositioningInput): string[
   const l4Structural = structuralState(wiring.retention, l4Anchor)
   const l4Effective =
     !pr || prCount === 0 ? 'unmeasured' : prImproved > 0 ? 'effective' : 'inconclusive'
-  const l4Basis = `试用期/退休/台账 ${wiring.retention ? '已接线' : '未接线'}；${probationText}；${handoffText}；退休/pruner 只列不删`
+  const l4Basis = `试用期/退休/台账 ${presentText(wiring.retention)}；${probationText}；${handoffText}；退休/pruner 只列不删`
 
   // ── L5 机制修订（经验层可改 + 激活验证；改进器/评估器代码在保护域只读） ──
   const actStrong =
@@ -226,6 +232,7 @@ export function buildRecursionEvidenceTable(input: RsiPositioningInput): string[
     '',
     '> 结构 = 机制在位且有调用锚点；有效 = 在匹配预算 / 独立评估下读到后继增益读数（handoff / 试用期），否则未测得或 inconclusive。',
     '> 层级是责任分类、不是能力或质量排序：更高层级 ≠ 更好的改进过程；结构递归 ≠ 有效递归（survey）。',
+    '> 结构列的「模块在位」是静态存在性（保护域 / 模块在场 / 输入可得），不是调用次数或激活证据；激活读数看 L5 的 activation（firing / dormant / missing）。',
   ]
 }
 

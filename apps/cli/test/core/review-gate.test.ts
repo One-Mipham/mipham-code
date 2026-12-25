@@ -208,6 +208,47 @@ describe('createReviewRunner', () => {
     await expect(runner(request)).resolves.toMatchObject({ status: 'error' })
   })
 
+  it('still obtains a verdict after the reviewer spends its tool turns reading', async () => {
+    // 评审者前 7 轮都在调 Read；第 8 轮（最后一轮）不再拿到工具，模型据此作答并给
+    // VERDICT —— 这正是之前「reviewer produced no VERDICT line (… 8-turn limit)」的成因。
+    let calls = 0
+    const provider: ProviderInstance = {
+      config: { id: 'mock', name: 'Mock', protocol: 'openai-compatible', apiKey: '', models: [] },
+      async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
+        calls++
+        if (req.tools && req.tools.length > 0) {
+          yield {
+            type: 'tool_use',
+            toolUse: { type: 'tool_use', id: `c${calls}`, name: 'Read', input: {} },
+          }
+        } else {
+          yield { type: 'text', content: 'looks fine\n\nVERDICT: PASS' }
+        }
+        yield { type: 'stop' }
+      },
+      async listModels() {
+        return []
+      },
+      async healthCheck() {
+        return true
+      },
+    }
+    const readTool = {
+      name: 'Read',
+      description: 'read',
+      category: 'file' as const,
+      permission: 'self' as const,
+      parameters: {},
+      execute: async () => ({ success: true, content: 'file body' }),
+    }
+    const runner = createReviewRunner({
+      registry: runnerRegistry(provider),
+      toolRegistry: new Map([['Read', readTool]]),
+    })
+    await expect(runner(request)).resolves.toEqual({ status: 'pass' })
+    expect(calls).toBe(8)
+  })
+
   it('names a turn-limit partial result instead of the generic missing-verdict error', async () => {
     const runner = createReviewRunner({
       registry: runnerRegistry(
