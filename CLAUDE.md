@@ -120,7 +120,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **ABBA 配对臂序 + 臂序平衡读数**（RSI-Kernel 2612.33075，只读）— `task-performance.ts` `abbaArmPlan` 令 `measureSkillDeltaRepeated` 与 `capture-measure.ts` 每对重复按 `base→post→post→base` 交错（奇数 k 最后一轮 `base→post`），抵消时间漂移（模型滚动 / 限流 / 缓存）；样本与改进记录带 `armOrder: 'abba'`（旧记录 / 单次测量缺席 = 未反平衡）；`crsi-resolution.ts` `summarizeArmOrder` 在「评估分辨率诊断」段报 base-first vs post-first 均值、序差与两序同号计数（旧记录记 legacy、不入配对）
 - **政策获取成本摊销**（RSI-Kernel 2612.33075 等预算记账，只读）— `crsi-funnel.ts` `summarizePolicyAmortization` / `formatPolicyAmortizationLine`：决定 ∪ 记录按 id 去重求 `proposalTokens` 合计（含闸门拒绝提案）÷ 去重测量记录数，RSI Tax 段打一行；0 条已报记未测得（不补 0），不进任何判定
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,538 测试（8,533 passed + 5 skipped，600 文件）
+  测试：8,566 测试（8,561 passed + 5 skipped，600 文件）
 
 ---
 
@@ -158,7 +158,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 600 个测试文件，8538 个测试
+│   │   ├── test/               # 600 个测试文件，8566 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -184,7 +184,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8538 个测试）
+pnpm test         # vitest run（8566 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -397,7 +397,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | core            | 233     | 3987     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 46      | 1050     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| tools           | 46      | 1078     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 70      | 896      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 194      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
@@ -419,7 +419,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 28      | 193      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **600** | **8538** | 0 失败（8,533 passed + 5 skipped，600 文件）                                                                                                                                                                                         |
+| **合计**        | **600** | **8566** | 0 失败（8,561 passed + 5 skipped，600 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
@@ -493,7 +493,7 @@ GitHub Actions 10 个 job 流水线：`typecheck → lint → format → build-c
 - 工具实现必须通过 permission 层审核
 - Skills 文件后缀：standard 为 `.SKILL.md`，mipham 为 `.mipham-skill.md`
 - 代码风格：ESLint（flat config）+ Prettier，CI 强制执行
-- **Windows 原生**：`Bash` 按平台解析 shell（POSIX `bash -c`；Windows `pwsh` → `powershell` → `cmd`，见 `tools/exec/shell.ts`）；`Grep` 在 rg 缺失时 Windows 走 `findstr`（模式经 `/G:` 临时文件，避开命令行二次解析）；进程树清理 Windows 用 `taskkill /T`（`security/process-kill.ts`）；系统提示含 Platform/Shell 段。CI 的 `windows-smoke` job 在 windows-latest 真跑 PowerShell / taskkill / findstr。OS 沙箱在 win32 **fail-closed**（`--sandbox` 会被拒绝，不假装有沙箱）
+- **Windows 原生**：`Bash` 按平台解析 shell（POSIX `bash -c`；Windows `pwsh` → `powershell` → `cmd`，见 `tools/exec/shell.ts`）；`Bash` 静态守卫同时覆盖 PowerShell/`cmd` 的递归删除写法（`Remove-Item -Recurse`、`rd /s`，目标集合与 POSIX `rm` 对齐）；`Grep` 在 rg 缺失时 Windows 走 `findstr`（模式经 `/G:` 临时文件，避开命令行二次解析）；进程树清理 Windows 用 `taskkill /T`（`security/process-kill.ts`）；系统提示含 Platform/Shell 段。CI 的 `windows-smoke` job 在 windows-latest 真跑 PowerShell / taskkill / findstr。OS 沙箱在 win32 **fail-closed**（`--sandbox` 会被拒绝，不假装有沙箱）
 - **ESLint 已开 type-checked**：`@typescript-eslint/no-floating-promises` 钉在 **`error`**（根 lint 脚本是裸 `eslint .`、**无 `--max-warnings`** ⇒ 写成 `warn` 等于零强制）；type-aware 规则依赖 `parserOptions.projectService`，`scripts/`、`vitest.config.ts` 等不在任何 tsconfig 里的入口须列进 `allowDefaultProject`（否则该文件抛解析错、**所有规则对它静默失效**）。仓库绿证明不了规则能触发（fixture 被 `eslint .` 忽略），生效证明在 `test/integrity/lint-rules.test.ts`
 - 提交信息遵循 Conventional Commits
 - **评审策略（solo 例外，经批准）**：本仓库当前只有一名常规贡献者，因此**不启用**集团 `CLAUDE.md` §三 的「PR + 至少一名资深工程师审批」门禁，变更直接提交 main。这是**显式例外**，不是遗忘。补偿控制：Conventional Commits + 本地门禁（typecheck / lint / 全量测试 / 覆盖率阈值 / integrity 守卫）+ pre-push 钩子 + CI 10 个 job 全跑。**例外失效条件**：第二位常规贡献者加入，或一次事故复盘指向「缺少评审」，即恢复 PR + 审批流程

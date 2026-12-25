@@ -43,6 +43,47 @@ function rmRecursiveOn(target: string, flags = ''): RegExp {
   return new RegExp(RM_LEAD + target, flags)
 }
 
+// ── Windows native recursive deletion ──
+//
+// The `rm` patterns above match a POSIX spelling. On Windows the Bash tool runs
+// PowerShell (pwsh / powershell.exe) or falls back to cmd (tools/exec/shell.ts),
+// where the same deletion is `Remove-Item -Recurse` or `rd /s`. Before these
+// patterns, `Remove-Item -Recurse -Force C:\Users\me` and `rd /s /q C:\` passed
+// `isBlocked` with no guard at all while the POSIX spelling of the same target
+// was refused.
+//
+// PowerShell cmdlets are case-insensitive, accept the `-r` prefix, and let the
+// target sit on either side of the switches; cmd spells the recursive switch
+// `/s`. The targets mirror the `rm` set: root, home, cwd glob / cwd, drive root,
+// profile directory, and the cmd home variables.
+const WIN_RM_COMMAND = String.raw`\b(?:Remove-Item|ri|rd|rmdir|del|erase)\b`
+const WIN_RM_RECURSIVE = String.raw`(?:-recurse\b|-rec\b|-r\b|\s\/s\b)`
+
+function winRecursiveOn(target: string): RegExp {
+  // The switch and the target may appear in either order within one command
+  // segment; the lookahead keeps both inside that segment so a `;` cannot
+  // borrow a switch from a preceding command.
+  return new RegExp(
+    WIN_RM_COMMAND + `(?=[^\\n;&|]*(?:${WIN_RM_RECURSIVE}))[^\\n;&|]*?` + target,
+    'i',
+  )
+}
+
+const WINDOWS_RM_PATTERNS = [
+  winRecursiveOn(String.raw`['"]?\*(?=["'\s;&|>]|$)`),
+  winRecursiveOn(String.raw`['"]?\.\.?(?:[\\/])?(?=["'\s;&|>]|$)`),
+  winRecursiveOn(String.raw`['"]?~(?:["'\s\\/]|$)`),
+  winRecursiveOn(String.raw`['"]?\$\{?HOME\}?(?:["'\s\\/]|$)`),
+  winRecursiveOn(String.raw`['"]?\$env:(?:USERPROFILE|HOME)(?:["'\s\\/]|$)`),
+  winRecursiveOn(String.raw`['"]?%(?:USERPROFILE|HOMEPATH|HOMEDRIVE)%`),
+  winRecursiveOn(String.raw`['"]?[A-Za-z]:(?:[\\/](?=["'\s;&|>]|$)|(?=["'\s;&|>]|$))`),
+  winRecursiveOn(
+    String.raw`['"]?[A-Za-z]:[\\/]Users(?:[\\/](?:[^\\/\s"']+(?:[\\/])?)?)?(?=["'\s;&|>*]|$)`,
+  ),
+  winRecursiveOn(String.raw`['"]?\/(?=["'\s]|$)`),
+  winRecursiveOn(String.raw`['"]?\\+(?=["'\s;&|>]|$)`),
+]
+
 const BLOCKED_PATTERNS = [
   // Recursive root deletion without preserve-root safeguard.
   // The operand may be quoted: `rm -rf '/'` reaches the same path as `rm -rf /`, so
@@ -74,6 +115,7 @@ const BLOCKED_PATTERNS = [
   // cmd.exe spells the same directories with percent signs; in scope whenever a
   // command hands off to cmd (`cmd /c …`).
   rmRecursiveOn(String.raw`['"]?%(?:USERPROFILE|HOMEPATH|HOMEDRIVE)%`, 'i'),
+  ...WINDOWS_RM_PATTERNS,
   // Filesystem manipulation
   /\bmkfs\./,
   // A `dd` whose *source* is a raw disk reads the whole device (exfiltration);

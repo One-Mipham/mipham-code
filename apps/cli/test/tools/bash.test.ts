@@ -588,6 +588,66 @@ describe('rm -rf 家目录的其他写法', () => {
 })
 
 // ============================================================
+// Windows native recursive deletion.
+//
+// Windows Bash runs PowerShell or cmd (tools/exec/shell.ts), not Git Bash. The
+// POSIX `rm` patterns above did not match the spellings those shells actually
+// use: `Remove-Item -Recurse` and `rd /s`. PowerShell accepts the parameters
+// case-insensitively, abbreviated (`-r`), and on either side of the target.
+// ============================================================
+
+describe('Windows native recursive deletion guards', () => {
+  const blocked = [
+    'Remove-Item -Recurse -Force C:\\Users',
+    'Remove-Item -Recurse -Force C:\\',
+    'Remove-Item -Recurse -Force C:',
+    'Remove-Item -Recurse -Force $env:USERPROFILE',
+    'Remove-Item -Recurse -Force $env:USERPROFILE\\project',
+    'Remove-Item C:\\Users\\guohua -Recurse',
+    'remove-item -recurse -force "$HOME"',
+    'Remove-Item -Recurse -Force *',
+    'Remove-Item -Recurse -Force .',
+    'Remove-Item -Recurse -Force ~',
+    'Remove-Item -Recurse -Force \\',
+    'rd /s /q C:\\Users\\guohua',
+    'rd /s /q %USERPROFILE%',
+    'del /s /q /f C:\\Users\\guohua',
+    'erase /s /q C:\\',
+    'ri -Recurse -Force C:\\Users\\guohua\\*',
+    'rmdir /s /q C:/Users/guohua',
+  ]
+
+  for (const cmd of blocked) {
+    it(`blocks ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).not.toBeNull()
+    })
+  }
+
+  // Positive controls: ordinary relative deletions (including named cwds and
+  // globs that do not target the whole directory) stay allowed, and the env-var
+  // pattern does not swallow a longer variable name.
+  const allowed = [
+    'Remove-Item -Recurse -Force build',
+    'Remove-Item -Recurse -Force ./build',
+    'Remove-Item -Recurse -Force .\\build',
+    'Remove-Item -Recurse -Force node_modules',
+    'Remove-Item -Recurse -Force *.log',
+    'Remove-Item -Recurse -Force C:\\Users\\guohua\\project\\dist',
+    'Remove-Item -Recurse -Force $env:USERPROFILE_DIR',
+    'Remove-Item -Recurse -Force %TEMP%',
+    'rd /s /q build',
+    'del /s /q *.log',
+    'Remove-Item file.txt',
+  ]
+
+  for (const cmd of allowed) {
+    it(`allows ${JSON.stringify(cmd)}`, () => {
+      expect(isBlocked(cmd)).toBeNull()
+    })
+  }
+})
+
+// ============================================================
 // Git guardrail parity — dangerous git commands must be blocked when
 // invoked via Bash (the Git tool blocks these; Bash previously allowed a bypass)
 // ============================================================
