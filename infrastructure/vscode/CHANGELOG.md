@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.93 (2026-12-25)
+
+- Version sync with Mipham Code CLI 0.85.93
+- Added: Tier 2 readout resolution in `/crsi stats` — ΔRSI in task-round grid units plus an approximate 95% CI from per-round scores.
+- Fixed: review gate reserves the reviewer's final turn for an answer; inbox pending lessons render screen-safe and prose generation prompt v1.16.0 keeps benchmark ids out of markdown bodies; `/crsi propose` ranks ready signals by E7 priority; `/crsi inventory` drops its tautological wiring block.
+
 ## 0.85.92 (2026-12-25)
 
 - Version sync with Mipham Code CLI 0.85.92

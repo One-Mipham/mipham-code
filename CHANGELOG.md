@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.93] — 2026-12-25
+
+### Added
+
+- **Tier 2 读数自带分辨率（只读）** —— `core/crsi-tier2-protocol.ts` 新增 `deltaRsiInGridUnits`（ΔRSI 折算成任务轮网格格数，1 格 = 100/(tasks×k)）、`computeTier2Uncertainty`（四臂逐轮样本方差合成近似 95% CI，任一臂少于 2 轮 ⇒ null 不补 0）、`readTier2Resolution`（从实验记录 `resultsFile` 读任务数 / 每臂轮数 / 逐轮分数，优先 `passed/total`）；`/crsi stats` 的 Tier 2 DiD 行追加 `网格=N 格（1 格=X 分） · 95% CI=[lo, hi]（SE=…，逐轮方差法 · 近似 · 未判定）`；历史实验复用该读数（只读，不进任何 verdict / 闸门）。
+- **CRSI 收件箱 pending 教训合并** —— 真 CLI `/crsi propose --pending` 过沙箱全测并经 `/crsi modify --approve` 合并 2 条收件箱教训（`56d39ae9`，决定 human approved merged、试用期 `noInstrument`）；`crsi-lessons.md` 更新。
+
+### Fixed
+
+- **review gate 末轮保留作答** —— `agent/sub-agent.ts` 最后一轮不再下发工具并注入 final-turn 提示，避免 reviewer 把全部轮次花在 Read/Grep 后返回 `partial result — 8-turn limit` 且无 VERDICT（`⚠ Review gate could not run: reviewer produced no VERDICT line` 告警根因）；模型仍强行调工具时走既有 hitMaxTurns 路径。
+- **收件箱 pending 教训可安全渲染 + prose 提示词基准隔离** —— 新增 `core/crsi-files.ts`（`LESSONS_FILE` / `MANAGED_RULES_FILE`，打破 producer ↔ screener import 环）；`crsi-screener.ts` 新增 `isLessonTextSafe`；`buildLessonContent` 仅渲染过内容闸的 `distinctTasks` 键与证据行（敏感键退回仅计数、敏感证据行省略并给计数 + 收件箱指针，安全证据保留）；prose 生成提示词 v1.16.0 要求 markdown 正文不得出现题 id / 基准任务名 / 判题源码片段（题 id 仅限首行 JSON 声明字段），修复真实 pending / Tier 2 演化候选被 `judge-private-leak` / `suite-specific` 拒绝导致链路最后一步断掉的问题。
+- **prose 信号选择按 E7 优先级排序** —— `ui/commands.ts` 把收件箱 ready 信号经 `rankPendingSignals` 排序后再交 `selectCrsiSignal`（此前沿用文件顺序，已合并的 tdd 信号会占住选择位，挡住仍有 open 方向的高优先级 safe-coding 信号继续修订）。
+- **`/crsi inventory` 移除恒真 wiring 块** —— 不再传 `typeof import === 'function'` 恒真值；`core/rsi-positioning.ts` 把依据措辞改为「模块在位（静态存在；非调用计数）」，并注明静态存在性不是调用/激活证据（激活读数看 L5 activation）。
+
+### Tests
+
+- 套件 8,566 → **8,582**（8,577 passed + 5 skipped / 601 文件）；新增 Tier 2 网格格数 / 近似 CI / 逐轮方差测试、review gate 末轮作答测试、内容闸自洽与 producer 渲染 integrity 守卫（`test/integrity/crsi-prompt-surface.test.ts`）、E7 信号优先级测试；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.92] — 2026-12-25
 
 ### Added
