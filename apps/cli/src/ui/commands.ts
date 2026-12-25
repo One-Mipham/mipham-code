@@ -102,6 +102,7 @@ import {
   splitLessonBlocks,
   pendingToInsights,
   pendingLessonsMarkdown,
+  rankPendingSignals,
   renderInboxReport,
 } from '../core/crsi-inbox'
 import {
@@ -3045,9 +3046,16 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // 但收件箱不会 —— 否则「学习」仍然要求失败与 propose 发生在同一个进程里。
   // P2：收件箱这一路只吃**达到门槛**的信号；单次观测留在收件箱等下次复现。
   // 本次会话的洞察不走门槛 —— 那是用户显式执行 propose 时手上的现场证据。
+  // E7 优先级排序同样适用于这里：多个 ready 信号时 `selectCrsiSignal` 取第一个，
+  // 若沿用收件箱文件顺序，低优先级/已被合并的信号会占住选择位，挡住仍有 open
+  // 方向的高优先级信号继续修订（实测：tdd 信号挡住 safe-coding 的 open 方向）。
+  const rankedReadySignals = rankPendingSignals(
+    readySignals(readSignals()),
+    Number.MAX_SAFE_INTEGER,
+  ).map((r) => r.signal)
   let insights = [
     ...(ctx.engine.getAutoMemory?.()?.accumulatedInsights ?? []),
-    ...pendingToInsights(readySignals(readSignals())),
+    ...pendingToInsights(rankedReadySignals),
   ]
   let metaRules: Parameters<typeof produceCrsiProposal>[1] = []
   try {

@@ -5170,6 +5170,34 @@ describe('/crsi propose 的收件箱门槛', () => {
       rmSync(path, { force: true })
     }
   })
+
+  it('多个 ready 信号按 E7 优先级送入 selectCrsiSignal（不沿用收件箱文件顺序）', async () => {
+    const { signalInboxPath } = await import('../../src/core/crsi-inbox')
+    const path = signalInboxPath()
+    mkdirSync(dirname(path), { recursive: true })
+    const backup = existsSync(path) ? readFileSync(path, 'utf8') : null
+    const signalLine = (title: string, occurrences: number) =>
+      JSON.stringify({
+        category: 'validation',
+        title,
+        severity: 'warning',
+        suggestion: 's',
+        evidence: ['e'],
+        occurrences,
+      }) + '\n'
+    try {
+      // 低优先级放前面：若沿用文件顺序，selectCrsiSignal 会选中低优先级信号，
+      // 挡住仍有 open 方向的高优先级信号继续修订。
+      writeFileSync(path, signalLine('低优先', 2) + signalLine('高优先', 8), { mode: 0o600 })
+      h.selectCrsiSignal.mockClear()
+      await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+      const insights = h.selectCrsiSignal.mock.calls.at(-1)![0] as Array<{ description: string }>
+      expect(insights[0]?.description).toBe('高优先')
+    } finally {
+      if (backup === null) rmSync(path, { force: true })
+      else writeFileSync(path, backup, { mode: 0o600 })
+    }
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════
