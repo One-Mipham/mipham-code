@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RSI-Kernel 借鉴的 CRSI 只读读数** —— 配对臂序 `abbaArmPlan` 让 `measureSkillDeltaRepeated` 与 `capture-measure.ts` 按 `base→post→post→base` 交错（奇数 k 最后一轮 `base→post`），抵消时间漂移；样本与改进记录带 `armOrder: 'abba'`，`crsi-resolution.ts` 的「评估分辨率诊断」段新增臂序平衡（base-first vs post-first 均值、序差、两序同号计数；旧记录记 legacy、不入配对）。新只读 `core/crsi-plateau.ts` 按 skill 时间序把连续 ≥3 次未 improved 的测量划为平台期，后续首次 improved 记为逃脱，报逃脱步数、token 成本（任一尝试缺 token 记未测得，不补 0）与中位数 / 均值；`/crsi stats` 新增只读段。`crsi-funnel.ts` 新增政策获取成本摊销：决定 ∪ 记录按 id 去重求 `proposalTokens` 合计（含闸门拒绝提案）÷ 去重测量记录数，RSI Tax 段打一行；0 条已报记未测得。均只读，不改 verdict / 闸门 / 试用期或路由。
 - **Windows 原生递归删除守卫** —— `tools/exec/bash.ts` 的 `BLOCKED_PATTERNS` 新增 PowerShell / cmd 写法：`Remove-Item` / `ri` / `rd` / `rmdir` / `del` / `erase`（大小写不敏感）配 `-Recurse` / `-rec` / `-r` 或 `/s`（开关与目标可在同 segment 任意顺序），目标集镜像 POSIX `rm`（root / home / cwd glob·dot / 盘符根 / `C:\Users` / `$env:USERPROFILE` / `%USERPROFILE%` 等）。普通相对删除继续放行；POSIX `rm -rf *` 硬拒不变。
 
+### Experiments
+
+- **safe-coding Tier 2 四臂 D2 扩题演化（2026-12-25）** —— 任务电池 v11（81 题 / digest `2606c4fd1bb70153`，含新增 `cluster-split` Base↔Near 对）下 D2 10 题、每分支 k=5 有效轮次：R0/R1 均 5/5 有效轮次、0 丢弃，各演化 1 步（候选 sha `88250da8…` / `38dcd2c5…`）；R0 失败 7 题（setting-base、tags2-base/near、grapheme-base/near、cluster-split-base/near），R1 失败 `grapheme-base` 与 `cluster-split-base`。T_eval 12 道 sealed 题 k=3：首跑因 R2_treatment 槽位 3 次无效（1 timeout + 2 truncated-or-uncertain）按预注册记 `completed_invalid`（did null）；按续跑预注册 `tier2-preregistration-2026-12-25-teval-continuation.md` 复用冻结 D2/候选、T_eval 从零重跑得 `completed_valid`：R0=100、R1=97.22、R2(0)=88.89、R2(1)=88.89，Δ1=−8.33、Δ0=−11.11、ΔRSI=+2.78（=1 格，近似 95% CI [−7.04,+12.60]，normalized 未测得（R0=100 → headroom 0）、monotonic=false）；两个候选在 T_eval 均相对父本回退，正 ΔRSI 仅因 control 回退更多，小样本非二阶增益证据。结果落盘 `~/.mipham/crsi/tier2-results-2026-12-25-teval-continuation.json` 与 `tier2-experiments.jsonl`；不改 skill、电池或任何闸门。
+
 ### Tests
 
 - 套件 8,538 → **8,566**（8,561 passed + 5 skipped / 600 文件）；新增 Windows 原生递归删除 28 条（17 blocked + 11 allowed）与 ABBA 臂序 / 臂序平衡 / 平台期逃脱 / 政策摊销读数的测试；CLAUDE.md 测试表与三份 package-info 同步。
