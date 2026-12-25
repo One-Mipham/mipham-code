@@ -89,7 +89,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **技能散文激活 / 如实用法读数**（survey §6 / S3-3，只读）— `core/crsi-clause-effect.ts`：`computeClauseEffect` 确定性提取 `originalContent → newContent` 的新增/变更条款行（trim、按出现次数计、只删不改返回 null），记录 `clauseLines`/`clauseChars`/`clauseHash`、`activated`（条款出现在 on 臂提示词 newContent 中）与 `benefit`（两臂失败签名 `wrong/seen` 变化：benefited / worsened / unchanged / unmeasured；任一臂未见 = null 不补 0），写入改进记录可选字段 `clauseEffect`（prose 与手工/整合两条测量路径都接，无新增条款不写键）；`/crsi stats` 新增「技能散文激活 / 如实用法（只读）」段，分开报 activated 与 benefited、activated 但未 benefited 条数、逐条条款摘要与失败签名 delta，缺字段记录计为未测得；无 LLM 判断、不进 verdict / 闸门 / 试用期
 - **producer 泛化计划字段**（RSI-Exam S1-7，只记录、不进闸门）— prose 生成提示词 v1.10.0 要求首行 JSON 必写 `generalizationPlan`（(i) 留出/重复检查计划；(ii) 预期修好/预期改善行为；(iii) 仅可见或选择池增益即拒绝/回退的规则），写侧 500 字符有界截断并标原长；`parseProsePrediction` / `ProsePrediction` / `ProseProposalResult` 透传，prose 提议把 plan 带入待决定目标与闸门拒绝的 `CrsiDecision.generalizationPlan`；批准/拒绝的决定记录均保存该字段（缺席 = 未测得，不当作空声明），`/crsi modify --approve` 回执以「📋 泛化声明（未验证，只记录）」展示；无任何闸门读取该字段（survey 证据仅相关性，按卫生项处理）
 - **收件箱独立事故证据**（survey「experience corruption」/ S1-8，只读）— `core/crsi-inbox.ts`：信号可携带 `problemKey`/`taskIds`，`appendSignals` 把每次出现的事故键并入去重列表 `distinctTasks`（有 taskIds 用 taskIds，否则用 problemKey，都缺时退回 `category: title` 规范化键；相同键重复出现仍只算 1；旧记录缺该字段 = 未测得、不回填）；`buildLessonContent` 在 `distinctTasks` 存在时多渲染「独立事故 (distinctTasks): N（前 5 个键）」行（缺席逐字不变）；`/crsi stats` 新增只读段「信号收件箱（只读 · 独立事故证据）」汇总 ready/belowThreshold 与带/缺 distinctTasks 计数、逐信号 occurrences 与 distinctTasks；入库门槛（≥2 次复现）与逐字 `critical` 豁免不变，distinctTasks 不参与门槛判断、不进任何闸门
-- **教训正文内容闸自洽 + prose 提示词基准隔离** — `core/crsi-files.ts`（`LESSONS_FILE`/`MANAGED_RULES_FILE`，打破 producer ↔ screener import 环，producer 重导出不变）+ `crsi-screener.ts` `isLessonTextSafe`：`buildLessonContent` 渲染的 `distinctTasks` 键与原始证据行若含基准题 id / 判题私有窗口，则退回仅计数行并指回收件箱原文（安全内容照常渲染，不是一刀切删证据）—— 此前收件箱派生的 pending 教训会被内容闸拒（`judge-private-leak`/`suite-specific`），自动链路断在最后一步；prose 生成提示词 **v1.16.0** 要求 markdown 正文不得出现题 id / 基准任务名 / 判题源码片段（题 id 仅限首行 JSON 声明字段），避免真实演化运行因 `invalid_submission` 被拒
+- **教训正文内容闸自洽 + prose 提示词基准隔离** — `core/crsi-files.ts`（`LESSONS_FILE`/`MANAGED_RULES_FILE`，打破 producer ↔ screener import 环，producer 重导出不变）+ `crsi-screener.ts` `isLessonTextSafe`：`buildLessonContent` 渲染的 `distinctTasks` 键与原始证据行若含基准题 id / 判题私有窗口，则退回仅计数行并指回收件箱原文（安全内容照常渲染，不是一刀切删证据）—— 此前收件箱派生的 pending 教训会被内容闸拒（`judge-private-leak`/`suite-specific`），自动链路断在最后一步；prose 生成提示词 **v1.16.0** 要求 markdown 正文不得出现题 id / 基准任务名 / 判题源码片段（题 id 仅限首行 JSON 声明字段），避免真实演化运行因 `invalid_submission` 被拒；integrity 守卫 `test/integrity/crsi-prompt-surface.test.ts` 用五类敏感样本（另配负控）钉住「producer 渲染进常驻提示的文本必须过闸」；2026-12-25 真 CLI 重跑 `/crsi propose --pending` → 沙箱全测通过 → `/crsi modify --approve` 合并 2 条收件箱教训（commit `56d39ae9`，决定 human approved merged、试用期 `noInstrument`）
 - **判题器崩溃/超时分类**（A4 / K2）— `core/task-performance.ts`：`judgeGeneratedCode` 区分 `assertion`（正常非零退出）/ `timeout`（ETIMEDOUT）/ `infrastructure`（临时目录/写文件失败、spawn errno、无退出码被信号杀、shell 127 not found），`classifyJudgeExecError` 纯函数可合成夹具；`JUDGE_VERSION` `judge/1` → `judge/2` → `judge/3` → `judge/4`（旧证据按仪器变更失效；judge/3 起空输出且未截断的生成重试一次，首次瞬时空回答不直接记错；judge/4 起生成流异常重试一次，仍异常记 `uncertain` 并继续其余题，`generationErrors` 只记录）；基础设施故障记 `uncertain` + `judgeError`（不进 seen/分数、无失败轨迹），超时仍按内容失败计为 `wrong`（`judgeTimeout` 单列、保留失败轨迹 —— 模型死循环也会超时，不盲目掩蔽）；`FailureComposition` 增可选 `judgeErrors`/`judgeTimeouts`（零计数不写键、旧记录形状不变），构成摘要/轨迹把 timeout 与 wrong 同列、排除 judgeError；`GenerateTask` 支持可选 `contextFiles`/`solutionPath`（多文件仓库上下文：渲染进提示词并写入判题临时目录，越界/绝对路径按基础设施故障拒绝；缺省字段时提示词/判题逐字不变；任务电池 81 题（含 14 道多文件任务 / 7 对 Base→Near 配对）/ digest `a5c3354bf3481f2e`）；`runTaskPerformanceAttempt` 默认 12 分钟墙钟尝试超时（`EXPERIMENT_ATTEMPT_TIMEOUT_MS`，`AbortController` 传 `signal` 到 `llm.chat`，超时抛 `ExperimentAttemptTimeoutError`），`runTaskPerformance` 对 provider `error` chunk 按生成流异常重试一次后记 `uncertain`；`/crsi bench`（基础 / `--capture` / `--sealed` / `--ood`）与构成展示行在有计数时打判题器读数（只读、不进任何闸门）
 - **简化读数**（K3 / autoresearch simplicity criterion，只读）— `improvement-track.ts` `classifySimplicity`/`formatSimplicityReadout` + `crsi-producer.ts` `computeNetChange`：把机械净变化（字符/行）与实测 verdict 并列，`简化胜利`（净删行 + improved）、`复杂度成本提示`（净增行 + 非 improved）或中性读数，标签恒带「未判定/只读」；`ImprovementReport` 增可选 `netLines`/`netChars`（手工/整合与 prose 两条测量路径都写，缺席 = 旧记录/未测），`/crsi modify --approve` 回执并列显示净变化与 verdict，`/crsi stats` 退休候选报表新增「简化读数（只读 · 未判定）」段统计 improved 且净删行 / 非 improved 且净增行（旧记录缺读数计未测得）；不进任何闸门
 - **失败机制地图**（N1 / EnvOpt TBM 类比，只读）— `core/crsi-failure-map.ts`：`buildFailureMap` 把 signal-inbox / improvements / decisions / crsi-lessons 按确定性键（problemKey / 失败摘要 / 教训标题）聚合成机制，保留来源链接 `{kind, id, taskId?, decisionId?, timestamp?}` 与不同失败条件（不合并掉条件）；`verifyFailureMap` 做确定性可追溯性检查（引用不存在来源 / 输入来源缺失 / 计数不符 / 重复机制丢失 ⇒ 告警）；`renderFailureMapReport` 进 `/crsi stats` 只读段（前 12 机制、来源链接、独立事故、显式省略计数），`renderFailureMapBlock` 给 prose 提议者注入有界（≤2000 字符、超长显式标原长与省略机制数）只读先验（空地图返回空串、提示词逐字不变）；prose 生成提示词 **v1.11.0**；不进任何闸门
@@ -124,7 +124,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **结构列诚实措辞 + wiring 恒真块移除**（只读）— `commands.ts` 不再传 `typeof import === 'function'` 的恒真 wiring；`rsi-positioning.ts` 把依据里的「已接线」改为「模块在位（静态存在；非调用计数）」，并在表下注明静态存在性不是调用/激活证据、激活读数看 L5 的 activation（firing / dormant / missing）
 - **review gate 末轮保留作答** — `sub-agent.ts` 最后一轮不再下发工具并注入 final-turn 提示（此前 reviewer 把 8 轮全花在 Read/Grep，返回 `partial result — 8-turn limit` 且无 VERDICT，闸门只能报「reviewer produced no VERDICT line」）；模型仍强行调工具时走既有 hitMaxTurns 路径
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,578 测试（8,573 passed + 5 skipped，600 文件）
+  测试：8,581 测试（8,576 passed + 5 skipped，601 文件）
 
 ---
 
@@ -162,7 +162,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 600 个测试文件，8578 个测试
+│   │   ├── test/               # 601 个测试文件，8581 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -188,7 +188,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8578 个测试）
+pnpm test         # vitest run（8581 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -421,9 +421,9 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | e2e             | 1       | 8        | full-pipeline                                                                                                                                                                                                                        |
 | integration     | 3       | 18       | 跨仓接线：VS Code 扩展的遥测开关 + 编辑器上下文（选区/诊断 → `.mipham/editor-context/` → 单行预填，不自动回车）                                                                                                                      |
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
-| integrity       | 28      | 193      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
+| integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **600** | **8578** | 0 失败（8,573 passed + 5 skipped，600 文件）                                                                                                                                                                                         |
+| **合计**        | **601** | **8581** | 0 失败（8,576 passed + 5 skipped，601 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
