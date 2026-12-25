@@ -602,3 +602,32 @@
 
 - 2026-12-20 实测 `/crsi bench --skill safe-coding` 100/100（8/8）、`/crsi bench --skill tdd` 100/100（5/5）：两池均已饱和、无 headroom
 - 在饱和池上做 modify 测量时，基础臂与候选臂同分 ⇒ delta 0、噪声 0、minEffect 20 ⇒ 判定 inconclusive；这只说明量具没有余量，不说明改动有效或无效
+
+## validation: safe-coding 外部输入约定题在无 skill 臂失败（gate 6 题有 headroom）
+
+- 建议: 在 safe-coding skill 现有校验规则中补充外部输入契约的显式覆盖（金额/除法/JSON 对象/端口/十六进制/IPv4 等）与错误类型/消息一致性；保持现有标题结构，只在既有规则追加条目。
+- 组件: experiential
+- 严重度: warning
+- 独立事故 (distinctTasks): 6
+- 生成时间: 2026-12-25T06:17:35.017Z
+- 来源: CRSI inbox (auto-collected)
+
+### 证据
+
+- P4 扩池基线 /crsi bench --capture --skill safe-coding --k 1：off 均分 79.0/100，on 均分 100.0/100；6/29 题有 headroom，rate 100.0%
+- safe-coding on 臂重复诊断 3 轮：100/100（29/29）、100/100（29/29）、93/100（27/29；2 次 LLM 空输出，非内容失败）
+- 另有 1 条原始证据含内容闸敏感片段（基准标识 / 判题私有窗口等），不内嵌提示文本；原文见收件箱 `signal-inbox.jsonl`
+
+## skill-output: tdd skill 在单文件生成任务中附带测试文件导致重复声明
+
+- 建议: 在 tdd skill 现有 Test Design Rules / 语言段补充：题面要求“只输出 TypeScript 代码/单个实现文件”时，只输出一个自包含实现模块，不要附加测试文件、vitest/bun:test import、文件路径注释或 import ../src/...；把题面契约逐条当作验收清单（不可变性/深拷贝、边界、错误类型与错误消息），不要以“最小实现”跳过显式契约。保持现有标题结构，只在既有章节追加规则条目。
+- 组件: experiential
+- 严重度: warning
+- 独立事故 (distinctTasks): 2
+- 生成时间: 2026-12-25T06:17:35.017Z
+- 来源: CRSI inbox (auto-collected)
+
+### 证据
+
+- P4 基线 /crsi bench --capture --skill tdd --k 1：off 100.0 / on 85.0（13 题中 2 题失败）
+- 另有 4 条原始证据含内容闸敏感片段（基准标识 / 判题私有窗口等），不内嵌提示文本；原文见收件箱 `signal-inbox.jsonl`
