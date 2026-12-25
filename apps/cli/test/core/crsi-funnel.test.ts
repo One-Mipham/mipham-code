@@ -8,6 +8,8 @@ import {
   summarizeProposalFunnel,
   formatEndToEndCostLines,
   renderProposalFunnelReport,
+  summarizePolicyAmortization,
+  formatPolicyAmortizationLine,
 } from '../../src/core/crsi-funnel'
 import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
 import type { CascadeSkipRecord } from '../../src/core/crsi-cascade'
@@ -379,5 +381,52 @@ describe('end-to-end cost', () => {
     expect(text).toContain('early-stop（方向台账已结束、< 3 次尝试即放弃、0 improved）: 1 个')
     expect(text).toContain('[slow-timeout] 尝试 1 次 · 耗时 1.0m · token 未测得')
     expect(text).toContain('token 缺席记未测得、不补 0')
+  })
+})
+
+describe('政策获取成本摊销（RSI-Kernel 2612.33075 等预算记账，只读）', () => {
+  it('决定 ∪ 记录按 id 去重求和；除以测量部署数；缺席不补 0', () => {
+    const a = summarizePolicyAmortization({
+      records: [
+        record({ id: 'r1', proposalTokens: 100 }),
+        record({ id: 'r2', proposalTokens: 300 }),
+      ],
+      decisions: [
+        decision({ id: 'r1', proposalTokens: 999 }), // 与记录同 id：取记录值、不重复计
+        decision({ id: 'g1', proposalTokens: 50 }), // 仅决定上有（被闸门拒绝的获取成本）
+        decision({ id: 'g2' }), // 未报 usage ⇒ 未测
+      ],
+    })
+    expect(a.acquisitionTokens).toBe(450)
+    expect(a.acquisitionReported).toBe(3)
+    expect(a.acquisitionUnmeasured).toBe(1)
+    expect(a.deployments).toBe(2)
+    expect(a.amortizedPerDeployment).toBe(225)
+    const line = formatPolicyAmortizationLine(a)
+    expect(line).toContain('政策获取成本摊销')
+    expect(line).toContain('450 token')
+    expect(line).toContain('每次约 225 token')
+    expect(line).toContain('未报按未测得、不补 0')
+    expect(line).toContain('不是裁定')
+  })
+
+  it('零条已报 ⇒ 未测得（不是 0）；无部署时摊销为 null', () => {
+    const none = summarizePolicyAmortization({
+      records: [record({ id: 'r1' })],
+      decisions: [decision({ id: 'g1' })],
+    })
+    expect(none.acquisitionReported).toBe(0)
+    expect(none.acquisitionUnmeasured).toBe(2)
+    expect(none.amortizedPerDeployment).toBeNull()
+    expect(formatPolicyAmortizationLine(none)).toContain('未测得')
+    expect(formatPolicyAmortizationLine(none)).toContain('未测得 ≠ 免费')
+
+    const noDeploy = summarizePolicyAmortization({
+      records: [],
+      decisions: [decision({ id: 'g1', proposalTokens: 40 })],
+    })
+    expect(noDeploy.deployments).toBe(0)
+    expect(noDeploy.amortizedPerDeployment).toBeNull()
+    expect(formatPolicyAmortizationLine(noDeploy)).toContain('每次约 未测得')
   })
 })

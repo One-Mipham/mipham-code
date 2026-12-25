@@ -6020,6 +6020,60 @@ describe('/crsi stats 的负结果登记与自适应停止提示', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
+// 平台期逃脱读数 + 政策获取摊销 + 臂序平衡（RSI-Kernel 2612.33075）—— /crsi stats 只读段
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的平台期逃脱读数与政策获取摊销', () => {
+  it('渲染平台期段、政策获取摊销行与臂序平衡行（只读）', async () => {
+    const ctx = mkCrsiStatsCtx()
+    const engine = (ctx as unknown as { engine: Record<string, unknown> }).engine
+    engine.getLlm = () => undefined
+    engine.getRegistry = () => ({ getActiveModel: () => 'model-x' })
+    const base = (i: number, over: Record<string, unknown> = {}) => ({
+      id: `pl-${i}`,
+      timestamp: `2026-12-18T04:0${i}:00.000Z`,
+      skillName: 'safe-coding',
+      changeSet: ['apps/cli/skills/standard/safe-coding/SKILL.md'],
+      causal: true,
+      baselineScores: [40, 40, 40],
+      postScores: [40, 40, 40],
+      deltaMean: 0,
+      noise: 0,
+      minEffect: 20,
+      verdict: 'inconclusive',
+      origin: 'prose',
+      baselineTokens: [100],
+      postTokens: [100],
+      proposalTokens: 50,
+      armOrder: 'abba',
+      ...over,
+    })
+    h.readImprovements.mockReturnValue([
+      base(0),
+      base(1),
+      base(2),
+      base(3, { verdict: 'improved', deltaMean: 20, postScores: [60, 60, 60], origin: 'rule' }),
+    ])
+    h.readDecisions.mockReturnValue([])
+    try {
+      const content = (await getCommand('/crsi stats')!(ctx, [])).content
+      expect(content).toContain(
+        '### 平台期逃脱读数（RSI-Kernel 2612.33075 RQ2，只读 · 未判定 · 不进闸门）',
+      )
+      expect(content).toContain('平台期 1 个: 逃脱 1')
+      expect(content).toContain('逃脱（步数 4 · 来源 rule）')
+      expect(content).toContain('政策获取成本摊销')
+      expect(content).toContain('每次约 50 token')
+      expect(content).toContain('臂序平衡（ABBA 配对，只读）')
+      expect(content).toContain('4 条带臂序标识')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
 // 技能散文激活 / 如实用法（S3-3）—— /crsi stats 只读段
 // ═══════════════════════════════════════════════════════════════
 

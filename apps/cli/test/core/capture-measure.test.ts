@@ -93,6 +93,29 @@ describe('measureCapture', () => {
     expect(res.generalization.gap).toBeNull()
     expect(res.generalization.reason).toBe('missing-arm')
   })
+
+  it('ABBA 配对臂序：k=2 时 gate 臂按 off→on→on→off 交错（RSI-Kernel 2612.33075）', async () => {
+    const arms: string[] = []
+    const llm: Llm = {
+      chat: async function* (req) {
+        const prompt = String(req.messages[0]?.content ?? '')
+        arms.push(req.systemPrompt ? 'on' : 'off')
+        yield {
+          type: 'text',
+          content: req.systemPrompt ? oracleForPrompt(prompt) : 'export const nothing = 1',
+        }
+      },
+    }
+    const gateCount = loadPerformanceTasks({ pool: 'gate' }).filter(
+      (t) => t.skill === 'safe-coding',
+    ).length
+    await measureCapture(llm, { skillName: 'safe-coding', skillText: '校验输入', k: 2 })
+    const gateArms = arms.slice(0, gateCount * 4)
+    expect(gateArms.slice(0, gateCount)).toEqual(Array(gateCount).fill('off'))
+    expect(gateArms.slice(gateCount, gateCount * 2)).toEqual(Array(gateCount).fill('on'))
+    expect(gateArms.slice(gateCount * 2, gateCount * 3)).toEqual(Array(gateCount).fill('on'))
+    expect(gateArms.slice(gateCount * 3)).toEqual(Array(gateCount).fill('off'))
+  }, 60_000)
 })
 
 describe('measureSealed', () => {

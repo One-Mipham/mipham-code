@@ -24,6 +24,7 @@
     "src/core/crsi-failure-map.ts",
     "src/core/crsi-target-ledger.ts",
     "src/core/crsi-peer-memory.ts",
+    "src/core/crsi-plateau.ts",
     "src/core/crsi-proposal-checks.ts",
     "src/core/crsi-proposal-diversity.ts",
     "src/core/crsi-negative-results.ts",

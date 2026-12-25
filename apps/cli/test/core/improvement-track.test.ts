@@ -2994,3 +2994,25 @@ describe('E4 一次性新鲜确认（只读，不改写入闸门）', () => {
     expect(freshConfirmationsPath()).toContain('fresh-confirmations.jsonl')
   })
 })
+
+describe('臂序出处（RSI-Kernel 2612.33075 ABBA）', () => {
+  it('sample.armOrder=abba 原样写进报告；缺席不写键（不冒充已反平衡）', () => {
+    const withOrder = buildImprovementReport(
+      {
+        skillName: 'safe-coding',
+        baselineScores: [50, 50],
+        postScores: [70, 72],
+        armOrder: 'abba',
+      },
+      ['f.md'],
+    )
+    expect(withOrder.armOrder).toBe('abba')
+    expect(withOrder.verdict).toBe('improved')
+
+    const legacy = buildImprovementReport(
+      { skillName: 'safe-coding', baselineScores: [50, 50], postScores: [70, 72] },
+      ['f.md'],
+    )
+    expect('armOrder' in legacy).toBe(false)
+  })
+})

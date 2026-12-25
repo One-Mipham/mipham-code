@@ -145,7 +145,9 @@ import {
 } from '../core/crsi-cascade'
 import {
   formatEndToEndCostLines,
+  formatPolicyAmortizationLine,
   renderProposalFunnelReport,
+  summarizePolicyAmortization,
   summarizeProposalFunnel,
 } from '../core/crsi-funnel'
 import {
@@ -214,6 +216,7 @@ import {
   renderNegativeResultsBlock,
   renderNegativeResultsReport,
 } from '../core/crsi-negative-results'
+import { detectPlateauEpisodes, renderPlateauEscapeReport } from '../core/crsi-plateau'
 import {
   computeClauseEffect,
   renderClauseEffectReport,
@@ -1797,6 +1800,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 负结果登记 + 自适应停止提示（survey §6，只读）：登记失败读数与停止候选 ──
   const negativeRegistry = buildNegativeRegistry(records, decisions)
   lines.push('', renderNegativeResultsReport(negativeRegistry))
+
+  // ── 平台期逃脱读数（RSI-Kernel 2612.33075 RQ2，只读）：停滞 → 逃脱的步数与 token 成本 ──
+  lines.push('', renderPlateauEscapeReport(detectPlateauEpisodes(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
@@ -1914,6 +1920,8 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   if (taxPerImproved) lines.push(taxPerImproved)
   // 端到端成本（S1-4）：测量两臂 + 预筛 + 提案产出 + 判题；缺席分量记未测得。
   lines.push(...formatEndToEndCostLines(funnelSummary.endToEndCost))
+  // 政策获取成本摊销（RSI-Kernel 2612.33075 等预算记账，只读）：获取 token ÷ 测量部署数。
+  lines.push(formatPolicyAmortizationLine(summarizePolicyAmortization({ records, decisions })))
 
   // ── 试用期：未结窗口也打出来（「开了没读数」与「从未开窗」不同形） ──
   lines.push(...formatProbationLines())

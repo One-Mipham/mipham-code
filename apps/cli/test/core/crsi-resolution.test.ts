@@ -4,6 +4,7 @@ import {
   RESOLUTION_Z_BETA,
   computeResolutionReport,
   renderResolutionReport,
+  summarizeArmOrder,
 } from '../../src/core/crsi-resolution'
 import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
 import type { FreshConfirmationRecord } from '../../src/core/improvement-track'
@@ -269,5 +270,76 @@ describe('crsi-resolution', () => {
     })
     expect(report.reevaluation.freshPairs).toBe(1)
     expect(report.reevaluation.inLoopMeanDelta).toBeCloseTo(15, 6)
+  })
+})
+
+describe('臂序平衡读数（RSI-Kernel 2612.33075 ABBA 配对，只读）', () => {
+  it('旧记录 / 单次测量无臂序标识 ⇒ 记 legacy，序效应未测得（null 不是 0）', () => {
+    const s = summarizeArmOrder([record({ id: 'old-1' }), record({ id: 'old-2' })])
+    expect(s.abbaRecords).toBe(0)
+    expect(s.legacyRecords).toBe(2)
+    expect(s.pairedRecords).toBe(0)
+    expect(s.baseFirstMeanDelta).toBeNull()
+    expect(s.postFirstMeanDelta).toBeNull()
+    expect(s.orderGap).toBeNull()
+    const out = renderResolutionReport(
+      computeResolutionReport({ records: [record({ id: 'old-1' })], decisions: [] }),
+    )
+    expect(out).toContain('臂序平衡（ABBA 配对，只读）')
+    expect(out).toContain('可配对 0 条 ⇒ 序效应未测得')
+  })
+
+  it('ABBA 记录：偶数重复为 base-first、奇数重复为 post-first；序差 = 两组均值之差', () => {
+    const s = summarizeArmOrder([
+      record({
+        id: 'abba-1',
+        armOrder: 'abba',
+        baselineScores: [50, 50, 50, 50],
+        postScores: [60, 52, 54, 58],
+      }),
+    ])
+    expect(s.abbaRecords).toBe(1)
+    expect(s.legacyRecords).toBe(0)
+    expect(s.pairedRecords).toBe(1)
+    // base-first: (10 + 4) / 2 = 7；post-first: (2 + 8) / 2 = 5
+    expect(s.baseFirstMeanDelta).toBeCloseTo(7, 6)
+    expect(s.postFirstMeanDelta).toBeCloseTo(5, 6)
+    expect(s.orderGap).toBeCloseTo(2, 6)
+    expect(s.bothPositive).toBe(1)
+    expect(s.bothNegative).toBe(0)
+    expect(s.mixedSigns).toBe(0)
+  })
+
+  it('两序异号 ⇒ mixedSigns 计数；k=1 的 abba 记录无配对不入序效应', () => {
+    const s = summarizeArmOrder([
+      record({ id: 'mix', armOrder: 'abba', baselineScores: [50, 50], postScores: [60, 40] }),
+      record({ id: 'single', armOrder: 'abba', baselineScores: [50], postScores: [100] }),
+    ])
+    expect(s.abbaRecords).toBe(2)
+    expect(s.pairedRecords).toBe(1)
+    expect(s.mixedSigns).toBe(1)
+    expect(s.bothPositive).toBe(0)
+    expect(s.baseFirstMeanDelta).toBeCloseTo(10, 6)
+    expect(s.postFirstMeanDelta).toBeCloseTo(-10, 6)
+    expect(s.orderGap).toBeCloseTo(20, 6)
+  })
+
+  it('多记录聚合按记录等权；重复 id 取最新一条', () => {
+    const s = summarizeArmOrder([
+      record({ id: 'r', armOrder: 'abba', baselineScores: [50, 50], postScores: [60, 60] }),
+      record({ id: 'r', armOrder: 'abba', baselineScores: [50, 50], postScores: [50, 50] }),
+      record({
+        id: 'r2',
+        armOrder: 'abba',
+        baselineScores: [50, 50, 50, 50],
+        postScores: [60, 52, 54, 58],
+      }),
+    ])
+    expect(s.abbaRecords).toBe(2)
+    expect(s.pairedRecords).toBe(2)
+    // r 取最新为 0/0；r2 为 7/5 ⇒ base-first 均值 3.5、post-first 2.5
+    expect(s.baseFirstMeanDelta).toBeCloseTo(3.5, 6)
+    expect(s.postFirstMeanDelta).toBeCloseTo(2.5, 6)
+    expect(s.orderGap).toBeCloseTo(1, 6)
   })
 })

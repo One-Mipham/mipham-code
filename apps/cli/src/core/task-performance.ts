@@ -1114,6 +1114,33 @@ export async function measureSkillDelta(
   }
 }
 
+/**
+ * ABBA 配对臂序计划（RSI-Kernel 2612.33075 的 paired ABBA schedule）——
+ * 每对重复按 `A → B → B → A` 交错（奇数 k 的最后一轮为 `A → B`），让线性时间漂移
+ * （上游模型滚动 / 限流 / 缓存预热）在配对内相互抵消，而不是整块跑完 A 再整块跑 B。
+ * 返回按**执行顺序**排列的步骤；`index` 是重复序号（该次的分数 / 耗时 / token 按它对齐）。
+ */
+export function abbaArmPlan<T extends string>(
+  k: number,
+  a: T,
+  b: T,
+): Array<{ index: number; arm: T }> {
+  const plan: Array<{ index: number; arm: T }> = []
+  for (let j = 0; j < k; j += 2) {
+    if (j + 1 < k) {
+      plan.push(
+        { index: j, arm: a },
+        { index: j, arm: b },
+        { index: j + 1, arm: b },
+        { index: j + 1, arm: a },
+      )
+    } else {
+      plan.push({ index: j, arm: a }, { index: j, arm: b })
+    }
+  }
+  return plan
+}
+
 /** 逐题两臂计数：pass/seen 分开记 —— 「没量到」不能混进分母。 */
 export interface TaskEvidence {
   id: string
@@ -1183,6 +1210,13 @@ export interface SkillDeltaSample {
   /** ArtRL 失败轨迹（去重、最多 3 题、仅 gate 池）；缺席 = 没有可列失败。 */
   baselineFailureTraces?: FailureTrace[]
   postFailureTraces?: FailureTrace[]
+  /**
+   * 重复采样的臂序（RSI-Kernel 2612.33075 paired ABBA schedule）：`'abba'` = 每对重复按
+   * `base → post → post → base` 交错执行（奇数 k 最后一轮 `base → post`），让时间漂移
+   * 在配对内抵消。缺席 = 旧记录 / 单次测量（整块 base 后 post，未反平衡）。
+   * 只记录、不进任何判定。
+   */
+  armOrder?: 'abba'
 }
 
 /**
@@ -1199,12 +1233,13 @@ export async function measureSkillDeltaRepeated(
   if (!resolved) return null
 
   const k = opts?.k ?? 5
-  const baselineScores: number[] = []
-  const postScores: number[] = []
-  const baselineDurations: number[] = []
-  const postDurations: number[] = []
-  const baselineTokens: number[] = []
-  const postTokens: number[] = []
+  const baselineScores: number[] = new Array(k)
+  const postScores: number[] = new Array(k)
+  const baselineDurations: number[] = new Array(k)
+  const postDurations: number[] = new Array(k)
+  // token 逐项对齐：只有 k 次**全部**报了 usage 才落成数组（缺席 = 未测得，不补 0）。
+  const baselineTokens: Array<number | undefined> = new Array(k)
+  const postTokens: Array<number | undefined> = new Array(k)
   // 构成与摘要在**原始 results** 上算；`perTask` 只收真的量到的采样，
   // 不能拿来算构成（会把 truncated / uncertain 静默丢掉）。
   const baselineResults: TaskPerformanceResult[] = []
@@ -1230,31 +1265,33 @@ export async function measureSkillDeltaRepeated(
       perTask.set(r.id, s)
     }
   }
-  for (let i = 0; i < k; i++) {
+  // ABBA 配对臂序（RSI-Kernel 2612.33075）：每对重复 base→post→post→base 交错，
+  // 让时间漂移（模型滚动 / 限流 / 缓存）在配对内抵消；数组仍按重复序号对齐。
+  for (const step of abbaArmPlan(k, 'base' as const, 'post' as const)) {
+    const isBase = step.arm === 'base'
     const r = await runTaskPerformance(llm, {
-      skill: { name: resolved.skillName, text: resolved.baselineText },
+      skill: {
+        name: resolved.skillName,
+        text: isBase ? resolved.baselineText : resolved.postText,
+      },
     })
     // 没测到的一轮不许折成 100 塞进样本：那会把「上游挂了」变成「基线满分」，
     // 进而产出假的 regressed（拦掉一次合法合并）或假的 improved。
     if (!r.measurable) return null
-    acc('base', r)
-    baselineResults.push(...r.results)
-    baselineScores.push(r.score)
-    baselineDurations.push(r.durationMs)
-    if (r.tokensUsed !== undefined) baselineTokens.push(r.tokensUsed)
-    for (const m of r.models ?? []) baselineModels.push(m)
-  }
-  for (let i = 0; i < k; i++) {
-    const r = await runTaskPerformance(llm, {
-      skill: { name: resolved.skillName, text: resolved.postText },
-    })
-    if (!r.measurable) return null
-    acc('post', r)
-    postResults.push(...r.results)
-    postScores.push(r.score)
-    postDurations.push(r.durationMs)
-    if (r.tokensUsed !== undefined) postTokens.push(r.tokensUsed)
-    for (const m of r.models ?? []) postModels.push(m)
+    acc(step.arm, r)
+    if (isBase) {
+      baselineResults.push(...r.results)
+      baselineScores[step.index] = r.score
+      baselineDurations[step.index] = r.durationMs
+      if (r.tokensUsed !== undefined) baselineTokens[step.index] = r.tokensUsed
+      for (const m of r.models ?? []) baselineModels.push(m)
+    } else {
+      postResults.push(...r.results)
+      postScores[step.index] = r.score
+      postDurations[step.index] = r.durationMs
+      if (r.tokensUsed !== undefined) postTokens[step.index] = r.tokensUsed
+      for (const m of r.models ?? []) postModels.push(m)
+    }
   }
   // 各臂仪器身份（RSI-Exam App. A）：两臂模型不同或臂内多变 ⇒ 测量无效，不产出 delta。
   // 未知（llm 不暴露模型）不当作一致也不当作不同；两侧都已知且不同才拦。
@@ -1289,8 +1326,8 @@ export async function measureSkillDeltaRepeated(
     baselineDurations,
     postDurations,
     // 完整 k 次才写：少数几次没报 usage 时补 0 等于把「没测」写成「免费」。
-    ...(baselineTokens.length === k && postTokens.length === k
-      ? { baselineTokens, postTokens }
+    ...(baselineTokens.every((v) => v !== undefined) && postTokens.every((v) => v !== undefined)
+      ? { baselineTokens: baselineTokens as number[], postTokens: postTokens as number[] }
       : {}),
     nullModelPassed: nullCheck.passed,
     nullModelTotal: nullCheck.total,
@@ -1299,6 +1336,7 @@ export async function measureSkillDeltaRepeated(
     taskEvidence,
     ...(armIdentity.baselineModel ? { baselineModel: armIdentity.baselineModel } : {}),
     ...(armIdentity.postModel ? { postModel: armIdentity.postModel } : {}),
+    armOrder: 'abba',
     judge: JUDGE_VERSION,
     baselineComposition: composeFailureComposition(baselineResults),
     postComposition: composeFailureComposition(postResults),

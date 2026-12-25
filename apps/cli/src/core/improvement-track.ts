@@ -209,6 +209,12 @@ export interface ImprovementReport {
   baselineModel?: string
   postModel?: string
   /**
+   * 重复采样的臂序（RSI-Kernel 2612.33075 paired ABBA schedule）：`'abba'` = 每对重复
+   * `base → post → post → base` 交错。缺席 = 旧记录 / 单次测量（整块、未反平衡）。
+   * 只记录、不进任何判定。
+   */
+  armOrder?: 'abba'
+  /**
    * 提案侧成本（S1-4）：产出这份候选的 LLM 生成调用 token（prose 选目标+生成、
    * crossover 合并）；模板/手工路径无 LLM 调用记 0。
    * 缺席 = 旧记录 / provider 未报 usage（**未测得 ≠ 0**）。只记录、不进判定。
@@ -753,6 +759,8 @@ export function buildImprovementReport(
     ...((context?.postModel ?? sample.postModel) !== undefined
       ? { postModel: context?.postModel ?? sample.postModel }
       : {}),
+    // 臂序（RSI-Kernel 2612.33075）：只记录样本自带的 'abba'；缺席 = 旧记录 / 未反平衡。
+    ...(sample.armOrder ? { armOrder: sample.armOrder } : {}),
     // 端到端成本（S1-4）：提案侧与判题侧 token；缺席 = 未测得（不补 0）。
     ...(context?.proposalTokens !== undefined ? { proposalTokens: context.proposalTokens } : {}),
     ...(context?.judgeTokens !== undefined ? { judgeTokens: context.judgeTokens } : {}),

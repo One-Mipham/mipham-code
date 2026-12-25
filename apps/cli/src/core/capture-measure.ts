@@ -8,6 +8,7 @@
 
 import type { Llm } from '../providers/llm'
 import {
+  abbaArmPlan,
   collectReportModels,
   loadPerformanceTasks,
   runTaskPerformance,
@@ -56,12 +57,19 @@ async function runArms(
   k: number,
   timeoutMs?: number,
 ): Promise<Arms> {
-  const off: TaskPerformanceReport[] = []
-  const on: TaskPerformanceReport[] = []
+  const off: TaskPerformanceReport[] = new Array(k)
+  const on: TaskPerformanceReport[] = new Array(k)
   const timeout = timeoutMs ? { timeoutMs } : {}
-  for (let i = 0; i < k; i++) off.push(await runTaskPerformance(llm, { tasks, ...timeout }))
-  for (let i = 0; i < k; i++) {
-    on.push(await runTaskPerformance(llm, { tasks, skillText, ...timeout }))
+  // ABBA 配对臂序（RSI-Kernel 2612.33075）：每对重复 off→on→on→off 交错，
+  // 让时间漂移在配对内抵消；数组仍按重复序号对齐。
+  for (const step of abbaArmPlan(k, 'off' as const, 'on' as const)) {
+    const report = await runTaskPerformance(llm, {
+      tasks,
+      ...(step.arm === 'on' ? { skillText } : {}),
+      ...timeout,
+    })
+    if (step.arm === 'off') off[step.index] = report
+    else on[step.index] = report
   }
 
   const toArm = (values: Map<string, number | null>) =>

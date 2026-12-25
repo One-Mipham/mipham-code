@@ -69,10 +69,28 @@ export interface ReevaluationGap {
   probationGap: number | null
 }
 
+export interface ArmOrderSummary {
+  /** 带 `armOrder: 'abba'` 的测量记录数。 */
+  abbaRecords: number
+  /** 旧记录 / 单次测量（未反平衡，臂序未测得）的条数。 */
+  legacyRecords: number
+  /** 两种臂序都有读数的记录数（可估序效应）。 */
+  pairedRecords: number
+  baseFirstMeanDelta: number | null
+  postFirstMeanDelta: number | null
+  /** base-first 均值 − post-first 均值（接近 0 = 未见明显序偏；只读，不成判据）。 */
+  orderGap: number | null
+  /** 两种臂序下均值为正的记录数（RSI-Kernel「两序都赢」的只读类比）。 */
+  bothPositive: number
+  bothNegative: number
+  mixedSigns: number
+}
+
 export interface ResolutionReport {
   skills: ResolutionSkillSummary[]
   selector: SelectorCalibration
   reevaluation: ReevaluationGap
+  armOrder: ArmOrderSummary
 }
 
 function mean(xs: number[]): number | null {
@@ -255,6 +273,66 @@ function summarizeReevaluation(
   }
 }
 
+/**
+ * 臂序效应读数（RSI-Kernel 2612.33075 的 paired ABBA schedule，只读）：
+ * ABBA 记录里偶数重复是 base-first、奇数重复是 post-first（奇数 k 的最后一轮单跑
+ * base-first）。同记录两组的平均 delta 之差即观测到的序偏；两组同号才算「两序都赢」。
+ * 旧记录 / 单次测量无臂序标识 ⇒ 不入配对、记 legacy（未测得，不补 0）。
+ */
+export function summarizeArmOrder(records: ImprovementRecord[]): ArmOrderSummary {
+  const recs = dedupeLatestById(records)
+  const baseDeltas: number[] = []
+  const postDeltas: number[] = []
+  let abbaRecords = 0
+  let legacyRecords = 0
+  let pairedRecords = 0
+  let bothPositive = 0
+  let bothNegative = 0
+  let mixedSigns = 0
+  for (const r of recs) {
+    if (r.armOrder !== 'abba') {
+      legacyRecords++
+      continue
+    }
+    abbaRecords++
+    const n = Math.min(r.baselineScores.length, r.postScores.length)
+    const baseFirst: number[] = []
+    const postFirst: number[] = []
+    for (let i = 0; i < n; i++) {
+      const d = r.postScores[i]! - r.baselineScores[i]!
+      if (!Number.isFinite(d)) continue
+      if (i % 2 === 0) baseFirst.push(d)
+      else postFirst.push(d)
+    }
+    if (baseFirst.length === 0 || postFirst.length === 0) continue
+    pairedRecords++
+    const bm = mean(baseFirst)
+    const pm = mean(postFirst)
+    if (bm === null || pm === null) continue
+    baseDeltas.push(bm)
+    postDeltas.push(pm)
+    if (bm > 0 && pm > 0) bothPositive++
+    else if (bm < 0 && pm < 0) bothNegative++
+    else if ((bm > 0 && pm < 0) || (bm < 0 && pm > 0)) mixedSigns++
+  }
+  const baseFirstMeanDelta = mean(baseDeltas)
+  const postFirstMeanDelta = mean(postDeltas)
+  return {
+    abbaRecords,
+    legacyRecords,
+    pairedRecords,
+    baseFirstMeanDelta,
+    postFirstMeanDelta,
+    orderGap:
+      baseFirstMeanDelta !== null && postFirstMeanDelta !== null
+        ? baseFirstMeanDelta - postFirstMeanDelta
+        : null,
+    bothPositive,
+    bothNegative,
+    mixedSigns,
+  }
+}
+
 export function computeResolutionReport(input: {
   records: ImprovementRecord[]
   decisions: CrsiDecision[]
@@ -275,6 +353,7 @@ export function computeResolutionReport(input: {
     skills,
     selector: summarizeSelector(input.records, input.decisions),
     reevaluation: summarizeReevaluation(input.freshConfirmations ?? [], input.probations ?? []),
+    armOrder: summarizeArmOrder(input.records),
   }
 }
 
@@ -334,8 +413,17 @@ export function renderResolutionReport(report: ResolutionReport): string {
         `（差值 ${re.probationGap === null ? '未测得' : signed(re.probationGap)}）`,
     )
   }
+  const ao = report.armOrder
+  const signedOrUnmeasured = (v: number | null) => (v === null ? '未测得' : signed(v))
   lines.push(
-    '只读近似：σ² 为两臂合并组内方差、τ² = max(0, 跨记录后臂均值方差 − σ²/k)；缺席一律未测得、不补 0。不进任何判定、闸门或试用期。',
+    `- 臂序平衡（ABBA 配对，只读）: ${ao.abbaRecords} 条带臂序标识 · 旧记录/单次测量 ${ao.legacyRecords} 条（未反平衡，不入配对）` +
+      (ao.pairedRecords === 0
+        ? ' · 可配对 0 条 ⇒ 序效应未测得'
+        : ` · 可配对 ${ao.pairedRecords} 条 · base-first 均值 ${signedOrUnmeasured(ao.baseFirstMeanDelta)} vs post-first 均值 ${signedOrUnmeasured(ao.postFirstMeanDelta)}` +
+          `（序差 ${signedOrUnmeasured(ao.orderGap)}）· 两序同号: 正 ${ao.bothPositive} / 负 ${ao.bothNegative} / 异号 ${ao.mixedSigns}`),
+  )
+  lines.push(
+    '只读近似：σ² 为两臂合并组内方差、τ² = max(0, 跨记录后臂均值方差 − σ²/k)；臂序（ABBA）源于 RSI-Kernel 2612.33075，序差接近 0 只是未见序偏、不是无偏证明；缺席一律未测得、不补 0。不进任何判定、闸门或试用期。',
   )
   return lines.join('\n')
 }

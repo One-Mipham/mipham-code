@@ -22,6 +22,7 @@ import {
   renderTaskPrompt,
   judgeTaskAnswer,
   taskOraclePasses,
+  abbaArmPlan,
 } from '../../src/core/task-performance'
 import type {
   GenerateTask,
@@ -1257,4 +1258,60 @@ describe('多文件仓库上下文任务', () => {
     expect(report.passed).toBe(1)
     expect(report.score).toBe(100)
   })
+})
+
+describe('ABBA 配对臂序（RSI-Kernel 2612.33075）', () => {
+  it('abbaArmPlan：每对重复 A→B→B→A；奇数 k 最后一轮 A→B', () => {
+    expect(abbaArmPlan(1, 'base', 'post')).toEqual([
+      { index: 0, arm: 'base' },
+      { index: 0, arm: 'post' },
+    ])
+    expect(abbaArmPlan(4, 'base', 'post')).toEqual([
+      { index: 0, arm: 'base' },
+      { index: 0, arm: 'post' },
+      { index: 1, arm: 'post' },
+      { index: 1, arm: 'base' },
+      { index: 2, arm: 'base' },
+      { index: 2, arm: 'post' },
+      { index: 3, arm: 'post' },
+      { index: 3, arm: 'base' },
+    ])
+    const five = abbaArmPlan(5, 'base', 'post')
+    expect(five).toHaveLength(10)
+    expect(five.slice(-2)).toEqual([
+      { index: 4, arm: 'base' },
+      { index: 4, arm: 'post' },
+    ])
+  })
+
+  it('measureSkillDeltaRepeated k=2 实际调用顺序为 base→post→post→base，并标 armOrder=abba', async () => {
+    const body = (text: string) => `---\nname: safe-coding\ndescription: x\n---\n${text}`
+    const arms: string[] = []
+    const llm: Llm = {
+      chat: async function* (req) {
+        const sys = String((req as { systemPrompt?: string }).systemPrompt ?? '')
+        arms.push(sys.includes('POSTBODY') ? 'post' : 'base')
+        yield { type: 'text', content: oracleForRequest(req) }
+      },
+    }
+    const s = await measureSkillDeltaRepeated(
+      llm,
+      {
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        originalContent: body('BASEBODY'),
+        newContent: body('POSTBODY'),
+      },
+      { k: 2 },
+    )
+    expect(s).not.toBeNull()
+    expect(s!.armOrder).toBe('abba')
+    expect(arms).toHaveLength(SAFE_COUNT * 4)
+    expect(arms.slice(0, SAFE_COUNT)).toEqual(Array(SAFE_COUNT).fill('base'))
+    expect(arms.slice(SAFE_COUNT, SAFE_COUNT * 2)).toEqual(Array(SAFE_COUNT).fill('post'))
+    expect(arms.slice(SAFE_COUNT * 2, SAFE_COUNT * 3)).toEqual(Array(SAFE_COUNT).fill('post'))
+    expect(arms.slice(SAFE_COUNT * 3)).toEqual(Array(SAFE_COUNT).fill('base'))
+    // 分数数组仍按重复序号对齐（两臂皆满分）。
+    expect(s!.baselineScores).toEqual([100, 100])
+    expect(s!.postScores).toEqual([100, 100])
+  }, 120_000)
 })

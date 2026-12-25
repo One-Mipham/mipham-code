@@ -449,6 +449,76 @@ export function formatEndToEndCostLines(cost: EndToEndCostSummary): string[] {
   return lines
 }
 
+export interface PolicyAmortizationSummary {
+  /** 政策获取（提案产出）token 合计：去重后的决定 ∪ 测量记录上已报的 proposalTokens。 */
+  acquisitionTokens: number
+  acquisitionReported: number
+  acquisitionUnmeasured: number
+  /** 部署数 = 去重测量记录数。 */
+  deployments: number
+  /** acquisitionTokens ÷ deployments；无部署或 0 条已报 ⇒ null（未测得，不是 0）。 */
+  amortizedPerDeployment: number | null
+}
+
+/**
+ * 政策获取成本摊销（RSI-Kernel 2612.33075 的等预算记账，只读）：
+ * 论文把策略学习成本（全量开发搜索 + 规则合成）在部署前一次性计入预算，并摊到每次部署上
+ * （16M ÷ 两次部署 = 8M 每次）；这里把 CRSI 的「政策获取」取成提案产出 token
+ * （proposalTokens，含被闸门拒绝的提案），除以测量记录数给出每次部署的摊销读数。
+ * 缺席按未测得、不补 0；只读、不进任何判定。
+ */
+export function summarizePolicyAmortization(input: {
+  records: ImprovementRecord[]
+  decisions: CrsiDecision[]
+}): PolicyAmortizationSummary {
+  const recs = dedupeLatestById(input.records)
+  const decisions = dedupeLatestById(input.decisions)
+  const recById = new Map(recs.map((r) => [r.id, r]))
+  const decById = new Map(decisions.map((d) => [d.id, d]))
+  const ids = new Set([...decisions.map((d) => d.id), ...recs.map((r) => r.id)])
+  let acquisitionTokens = 0
+  let acquisitionReported = 0
+  let acquisitionUnmeasured = 0
+  for (const id of ids) {
+    const p = recById.get(id)?.proposalTokens ?? decById.get(id)?.proposalTokens
+    if (p === undefined) acquisitionUnmeasured++
+    else {
+      acquisitionTokens += p
+      acquisitionReported++
+    }
+  }
+  const deployments = recs.length
+  return {
+    acquisitionTokens,
+    acquisitionReported,
+    acquisitionUnmeasured,
+    deployments,
+    amortizedPerDeployment:
+      deployments > 0 && acquisitionReported > 0
+        ? Math.round(acquisitionTokens / deployments)
+        : null,
+  }
+}
+
+/** 政策获取成本摊销行（挂进 RSI Tax 段，只读）。 */
+export function formatPolicyAmortizationLine(a: PolicyAmortizationSummary): string {
+  if (a.acquisitionReported === 0) {
+    return (
+      `📉 政策获取成本摊销（只读 · RSI-Kernel 等预算记账）: 未测得` +
+      `（0 条提案 token 读数 / ${a.acquisitionUnmeasured} 条未测；未测得 ≠ 免费）`
+    )
+  }
+  const per =
+    a.amortizedPerDeployment === null
+      ? '未测得'
+      : `${a.amortizedPerDeployment.toLocaleString()} token`
+  return (
+    `📉 政策获取成本摊销（只读 · RSI-Kernel 等预算记账）: 获取 ${a.acquisitionTokens.toLocaleString()} token` +
+    `（${a.acquisitionReported} 条已报 / ${a.acquisitionUnmeasured} 条未测）` +
+    ` ÷ ${a.deployments} 次测量部署 ⇒ 每次约 ${per}（未报按未测得、不补 0；不是裁定）`
+  )
+}
+
 const MAX_LISTED_FAILURES = 10
 
 /** `/crsi stats` 的「提案漏斗」只读段。 */
