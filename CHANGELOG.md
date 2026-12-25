@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.92] — 2026-12-25
+
+### Added
+
+- **RSI-Kernel 借鉴的 CRSI 只读读数** —— 配对臂序 `abbaArmPlan` 让 `measureSkillDeltaRepeated` 与 `capture-measure.ts` 按 `base→post→post→base` 交错（奇数 k 最后一轮 `base→post`），抵消时间漂移；样本与改进记录带 `armOrder: 'abba'`，`crsi-resolution.ts` 的「评估分辨率诊断」段新增臂序平衡（base-first vs post-first 均值、序差、两序同号计数；旧记录记 legacy、不入配对）。新只读 `core/crsi-plateau.ts` 按 skill 时间序把连续 ≥3 次未 improved 的测量划为平台期，后续首次 improved 记为逃脱，报逃脱步数、token 成本（任一尝试缺 token 记未测得，不补 0）与中位数 / 均值；`/crsi stats` 新增只读段。`crsi-funnel.ts` 新增政策获取成本摊销：决定 ∪ 记录按 id 去重求 `proposalTokens` 合计（含闸门拒绝提案）÷ 去重测量记录数，RSI Tax 段打一行；0 条已报记未测得。均只读，不改 verdict / 闸门 / 试用期或路由。
+- **Windows 原生递归删除守卫** —— `tools/exec/bash.ts` 的 `BLOCKED_PATTERNS` 新增 PowerShell / cmd 写法：`Remove-Item` / `ri` / `rd` / `rmdir` / `del` / `erase`（大小写不敏感）配 `-Recurse` / `-rec` / `-r` 或 `/s`（开关与目标可在同 segment 任意顺序），目标集镜像 POSIX `rm`（root / home / cwd glob·dot / 盘符根 / `C:\Users` / `$env:USERPROFILE` / `%USERPROFILE%` 等）。普通相对删除继续放行；POSIX `rm -rf *` 硬拒不变。
+
+### Tests
+
+- 套件 8,538 → **8,566**（8,561 passed + 5 skipped / 600 文件）；新增 Windows 原生递归删除 28 条（17 blocked + 11 allowed）与 ABBA 臂序 / 臂序平衡 / 平台期逃脱 / 政策摊销读数的测试；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.91] — 2026-12-24
 
 ### Added

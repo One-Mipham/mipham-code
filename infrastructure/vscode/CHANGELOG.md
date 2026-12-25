@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.92 (2026-12-25)
+
+- Version sync with Mipham Code CLI 0.85.92
+- Added: CRSI read-only RSI-Kernel readouts — ABBA paired arm ordering and arm-order balance, plateau-escape steps/token cost, and policy acquisition amortization in `/crsi stats`.
+- Fixed: Windows-native recursive deletes (`Remove-Item -Recurse`, `rd /s`, `del /s`, …) on root/home/profile/cwd-glob targets are rejected by the Bash static guard.
+
 ## 0.85.91 (2026-12-24)
 
 - Version sync with Mipham Code CLI 0.85.91
