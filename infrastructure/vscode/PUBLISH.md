@@ -161,6 +161,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.91 实测（2026-12-24）：`.vsix` **109,023 B** / sha256 `c22c48e4…` / **10** 文件 / 包内 `0.85.91`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为实验尝试 12 分钟超时 `runTaskPerformanceAttempt`、provider error chunk 处理、R1 稳定失败 cluster-split 配对题与 release workflow darwin Linux 交叉编译，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.91`、`LastUpdatedDateString` = `Thu, 24 Dec 2026 12:52:35 GMT`、`0.85.91` 命中 **6** 次、内嵌 `"version":"0.85.91"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 142 → **143 条**、`versions[0].version` = `0.85.91`、`flags` = `validated`、`lastUpdated` = `2026-12-24T12:52:35.367Z`。上传时刻与形态②未被探针捕获 ⇒ 不记校验窗口。
 
+0.85.92 实测（2026-12-25）：`.vsix` **109,397 B** / sha256 `42183f25…` / **10** 文件 / 包内 `0.85.92`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 RSI-Kernel 只读读数（ABBA 臂序 / 平台期逃脱 / 政策摊销）与 Windows 原生递归删除守卫，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.92`、`LastUpdatedDateString` = `Fri, 25 Dec 2026 04:51:41 GMT`、`0.85.92` 命中 **6** 次、内嵌 `"version":"0.85.92"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 143 → **144 条**、`versions[0].version` = `0.85.92`、`flags` = `validated`、`lastUpdated` = `2026-12-25T04:51:41.987Z`。上传登记 `04:45:26Z`（形态②：公开页 `LastUpdatedDateString` = `04:45:26 GMT`，`Version` 仍上一版；API 143 条）→ 校验窗口 ≈ **6 分 16 秒**（`04:45:26` → `04:51:41.987`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
