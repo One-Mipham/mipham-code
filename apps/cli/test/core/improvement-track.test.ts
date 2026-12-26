@@ -3016,3 +3016,120 @@ describe('臂序出处（RSI-Kernel 2612.33075 ABBA）', () => {
     expect('armOrder' in legacy).toBe(false)
   })
 })
+
+describe('饱和电池判定回退：headroom < minEffect 时看逐题区间分离', () => {
+  const ev = (
+    id: string,
+    basePass: number,
+    baseSeen: number,
+    postPass: number,
+    postSeen: number,
+  ) => ({ id, basePass, baseSeen, postPass, postSeen })
+  // baseline 均值 96 → 剩余 headroom 4 < minEffect 20（绝对阈值在变好方向不可达）。
+  const saturated = {
+    skillName: 'safe-coding',
+    baselineScores: [96, 96, 96, 96, 96],
+    postScores: [99, 99, 99, 99, 99],
+    fixedTasks: ['perf-a'],
+    taskEvidence: [ev('perf-a', 0, 5, 5, 5)],
+  }
+
+  it('delta 低于绝对阈值但区间分离修好 1 题 ⇒ improved（basis=paired-separation）', () => {
+    const r = buildImprovementReport(saturated, ['f.md'])
+    expect(r.deltaMean).toBe(3)
+    expect(r.minEffect).toBe(20)
+    expect(r.fixedSeparated).toEqual(['perf-a'])
+    expect(r.verdict).toBe('improved')
+    expect(r.verdictBasis).toBe('paired-separation')
+  })
+
+  it('headroom 足够时同一逐题证据不算 improved（原判据不变）', () => {
+    const r = buildImprovementReport(
+      {
+        ...saturated,
+        baselineScores: [50, 50, 50, 50, 50],
+        postScores: [53, 53, 53, 53, 53],
+      },
+      ['f.md'],
+    )
+    expect(r.verdict).toBe('inconclusive')
+    expect('verdictBasis' in r).toBe(false)
+  })
+
+  it('没有区间分离（k=3 全翻转仍然相交）⇒ 仍 inconclusive', () => {
+    const r = buildImprovementReport(
+      {
+        skillName: 'safe-coding',
+        baselineScores: [96, 96, 96],
+        postScores: [99, 99, 99],
+        fixedTasks: ['perf-a'],
+        taskEvidence: [ev('perf-a', 0, 3, 3, 3)],
+      },
+      ['f.md'],
+    )
+    expect(r.fixedSeparated).toEqual([])
+    expect(r.verdict).toBe('inconclusive')
+    expect('verdictBasis' in r).toBe(false)
+  })
+
+  it('修好与弄坏打平（各 1 题区间分离）⇒ 不 improved', () => {
+    const r = buildImprovementReport(
+      {
+        ...saturated,
+        brokenTasks: ['perf-b'],
+        taskEvidence: [ev('perf-a', 0, 5, 5, 5), ev('perf-b', 5, 5, 0, 5)],
+      },
+      ['f.md'],
+    )
+    expect(r.fixedSeparated).toEqual(['perf-a'])
+    expect(r.brokenSeparated).toEqual(['perf-b'])
+    expect(r.verdict).toBe('inconclusive')
+  })
+
+  it('饱和电池上区间分离弄坏 1 题且 delta 为负 ⇒ regressed', () => {
+    const r = buildImprovementReport(
+      {
+        skillName: 'safe-coding',
+        baselineScores: [99, 99, 99, 99, 99],
+        postScores: [96, 96, 96, 96, 96],
+        brokenTasks: ['perf-a'],
+        taskEvidence: [ev('perf-a', 5, 5, 0, 5)],
+      },
+      ['f.md'],
+    )
+    expect(r.deltaMean).toBe(-3)
+    expect(r.verdict).toBe('regressed')
+    expect(r.verdictBasis).toBe('paired-separation')
+  })
+
+  it('delta 与分离方向不一致 ⇒ 不判定', () => {
+    const r = buildImprovementReport(
+      {
+        skillName: 'safe-coding',
+        baselineScores: [99, 99, 99, 99, 99],
+        postScores: [98, 98, 98, 98, 98],
+        fixedTasks: ['perf-a'],
+        taskEvidence: [ev('perf-a', 0, 5, 5, 5)],
+      },
+      ['f.md'],
+    )
+    expect(r.verdict).toBe('inconclusive')
+  })
+
+  it('空模型闸仍把 improved 降回 inconclusive（basis 缺席）', () => {
+    const r = buildImprovementReport({ ...saturated, nullModelPassed: 1, nullModelTotal: 1 }, [
+      'f.md',
+    ])
+    expect(r.verdict).toBe('inconclusive')
+    expect('verdictBasis' in r).toBe(false)
+  })
+
+  it('绝对阈值达标时 basis = delta-floor', () => {
+    const r = buildImprovementReport(
+      { skillName: 's', baselineScores: [0, 0, 0], postScores: [100, 100, 100] },
+      ['f.md'],
+    )
+    expect(r.verdict).toBe('improved')
+    expect(r.verdictBasis).toBe('delta-floor')
+  })
+})

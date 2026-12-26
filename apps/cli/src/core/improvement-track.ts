@@ -71,6 +71,13 @@ export interface ImprovementReport {
   noise: number
   minEffect: number
   verdict: ImprovementVerdict
+  /**
+   * 判定依据（只读出处）：`delta-floor` = `classifyDelta(deltaMean, minEffect)`；
+   * `paired-separation` = 饱和电池回退 —— baseline 剩余 headroom < minEffect
+   * 时绝对阈值结构上不可达，改看逐题配对证据（两臂 Wilson 95% 区间分离的
+   * 修好题数严格多于弄坏题数且 deltaMean 同号）。缺席 = 旧记录 / inconclusive。
+   */
+  verdictBasis?: 'delta-floor' | 'paired-separation'
   /** ε：提交者事前写下的预期提升点数。缺席 = 该记录没有预登记。 */
   predictedDelta?: number
   /** 预测是否命中。与 predictedDelta 同时出现、同时缺席（JSON 序列化会丢掉 undefined 键）。 */
@@ -130,24 +137,28 @@ export interface ImprovementReport {
   predictedFixes?: string[]
   /**
    * P4：实测中真的从「基线测到过且全败」变「改动后测到过且至少过一次」的题 id。
-   * 缺席 = 旧样本没有逐题读数；空数组 = 测得、一题都没修好。只记录、不进判定。
+   * 缺席 = 旧样本没有逐题读数；空数组 = 测得、一题都没修好。
+   * 本字段只记录；其区间分离子集 `fixedSeparated` 在饱和电池上参与判定（见 verdictBasis）。
    */
   fixedTasks?: string[]
   /**
    * P4+：`fixedTasks` 中两臂 Wilson 95% 区间**不相交**的题 —— 区间支持「真的变了」的那部分。
    * k 小时通常为空（k=3 连 0/3→3/3 都相交；默认 k=5 起完美翻转可分离），
-   * 这是读数不是故障。缺席 = 没有逐题计数。
+   * 这是读数不是故障。饱和电池（剩余 headroom < minEffect）时与 `brokenSeparated`
+   * 共同构成 paired-separation 判定回退；headroom 足够时只记录。缺席 = 没有逐题计数。
    */
   fixedSeparated?: string[]
   /**
    * P1：实测中从「基线测到过且至少过一次」变「改动后测到过且全败」的题 id。
-   * 与 `fixedTasks` 完全镜像；**只记录、不进判定**（broken 不拦合并）。
+   * 与 `fixedTasks` 完全镜像；本字段只记录（批准闸另看 `brokenSeparated` 的方向性闸）。
    * 缺席 = 旧样本没有逐题读数；空数组 = 测得、一题都没弄坏。
    */
   brokenTasks?: string[]
   /**
    * P1+：`brokenTasks` 中两臂 Wilson 95% 区间**不相交**的题（base.lo > post.hi）。
-   * 与 `fixedSeparated` 对称；k 小时通常为空。缺席 = 没有逐题计数。
+   * 与 `fixedSeparated` 对称；饱和电池时参与 paired-separation 判定回退，并供
+   * 批准闸的方向性闸（brokenSeparated > fixedSeparated ⇒ 拒）。k 小时通常为空。
+   * 缺席 = 没有逐题计数。
    */
   brokenSeparated?: string[]
   /**
@@ -682,7 +693,54 @@ export function buildImprovementReport(
   const deltaMean = mean(sample.postScores) - mean(sample.baselineScores)
   const noise = stdDev(sample.baselineScores)
   const minEffect = computeMinEffect(noise)
-  const rawVerdict = classifyDelta(deltaMean, minEffect)
+
+  // P4+ 区间分离 = 两臂的 Wilson 95% 区间不重叠。用 Wilson 而不是自助重采样，因为在
+  // 小样本（如 k=3）上自助会**退化**（0/3 与 3/3 各自重采样只会抽到同一个值 ⇒ 区间
+  // 塌成 [1,1]，把「三发三中」误报成「确定」）。Wilson 在 n=3 就给得出宽区间。
+  // 先算出来供判定使用（饱和电池回退，见下）；同一对数组也原样写进记录。
+  const fixedSeparated =
+    sample.fixedTasks !== undefined && sample.taskEvidence !== undefined
+      ? sample.fixedTasks.filter((id) => {
+          const e = sample.taskEvidence!.find((x) => x.id === id)
+          if (!e) return false
+          const base = wilsonInterval(e.basePass, e.baseSeen)
+          const post = wilsonInterval(e.postPass, e.postSeen)
+          return post.lo > base.hi
+        })
+      : undefined
+  const brokenSeparated =
+    sample.brokenTasks !== undefined && sample.taskEvidence !== undefined
+      ? sample.brokenTasks.filter((id) => {
+          const e = sample.taskEvidence!.find((x) => x.id === id)
+          if (!e) return false
+          const base = wilsonInterval(e.basePass, e.baseSeen)
+          const post = wilsonInterval(e.postPass, e.postSeen)
+          return base.lo > post.hi
+        })
+      : undefined
+
+  const deltaVerdict = classifyDelta(deltaMean, minEffect)
+  // 饱和电池回退：剩余 headroom（100 − baseline 均值）小于 minEffect 时，绝对阈值在
+  // 「变好」方向结构上不可达（例如 baseline 95.4 → headroom 4.6 < 20，全修好也到不了），
+  // 此时改看逐题配对证据：区间分离的修好题严格多于弄坏题、且 deltaMean 同号。
+  // 只在 headroom 受限时启用 —— headroom 足够时原判据不变。
+  const headroomLimited = 100 - mean(sample.baselineScores) < minEffect
+  const fixedCount = fixedSeparated?.length ?? 0
+  const brokenCount = brokenSeparated?.length ?? 0
+  const pairedVerdict: ImprovementVerdict =
+    headroomLimited && deltaMean > 0 && fixedCount > brokenCount
+      ? 'improved'
+      : headroomLimited && deltaMean < 0 && brokenCount > fixedCount
+        ? 'regressed'
+        : 'inconclusive'
+  const rawVerdict: ImprovementVerdict =
+    deltaVerdict !== 'inconclusive' ? deltaVerdict : pairedVerdict
+  const verdictBasis: ImprovementReport['verdictBasis'] =
+    rawVerdict === 'inconclusive'
+      ? undefined
+      : deltaVerdict === rawVerdict
+        ? 'delta-floor'
+        : 'paired-separation'
 
   // 空模型闸：只拦「假赢」。空程序能通过的题不测模型，故 improved 不可归因；
   // regressed 照旧 —— 它说的是「变差了」，与题是不是真空题无关。
@@ -695,6 +753,7 @@ export function buildImprovementReport(
     : undefined
   const verdict =
     nullModelGate === 'failed' && rawVerdict === 'improved' ? 'inconclusive' : rawVerdict
+  const finalBasis = verdict === 'inconclusive' ? undefined : verdictBasis
 
   return {
     skillName: sample.skillName,
@@ -706,6 +765,7 @@ export function buildImprovementReport(
     noise,
     minEffect,
     verdict,
+    ...(finalBasis ? { verdictBasis: finalBasis } : {}),
     // 两个字段同生同灭：缺席预测必须**键不存在**，而不是 predictionHit: false。
     // 理由**不是**「predictionHit: false 会被算进分母」—— 分母只认 `predictedDelta !== undefined`
     //（只写 `predictionHit: false` 而不写 `predictedDelta` 会被整条忽略）。真正的风险是**反过来的半条**：
@@ -769,34 +829,12 @@ export function buildImprovementReport(
     // 只有**两者都在**时才谈得上「漏判」。空数组是合法读数（预测了「一题都不修好」）。
     ...(context?.expectedFixes !== undefined ? { predictedFixes: context.expectedFixes } : {}),
     ...(sample.fixedTasks !== undefined ? { fixedTasks: sample.fixedTasks } : {}),
-    // P4+：区间分离 = 两臂的 Wilson 区间不重叠。用 Wilson 而不是自助重采样，因为在
-    // 小样本（如 k=3）上自助会**退化**（0/3 与 3/3 各自重采样只会抽到同一个值 ⇒ 区间
-    // 塌成 [1,1]，把「三发三中」误报成「确定」）。Wilson 在 n=3 就给得出宽区间。
-    ...(sample.fixedTasks !== undefined && sample.taskEvidence !== undefined
-      ? {
-          fixedSeparated: sample.fixedTasks.filter((id) => {
-            const e = sample.taskEvidence!.find((x) => x.id === id)
-            if (!e) return false
-            const base = wilsonInterval(e.basePass, e.baseSeen)
-            const post = wilsonInterval(e.postPass, e.postSeen)
-            return post.lo > base.hi
-          }),
-        }
-      : {}),
+    // P4+：区间分离数组（计算见函数开头，判定回退与记录共用同一对数组）。
+    ...(fixedSeparated !== undefined ? { fixedSeparated } : {}),
     // P1：和 fixed 同一套区间语义，方向相反 —— 原本过、现在全败。
     ...(sample.brokenTasks !== undefined ? { brokenTasks: sample.brokenTasks } : {}),
     ...(sample.taskEvidence !== undefined ? { taskEvidence: sample.taskEvidence } : {}),
-    ...(sample.brokenTasks !== undefined && sample.taskEvidence !== undefined
-      ? {
-          brokenSeparated: sample.brokenTasks.filter((id) => {
-            const e = sample.taskEvidence!.find((x) => x.id === id)
-            if (!e) return false
-            const base = wilsonInterval(e.basePass, e.baseSeen)
-            const post = wilsonInterval(e.postPass, e.postSeen)
-            return base.lo > post.hi
-          }),
-        }
-      : {}),
+    ...(brokenSeparated !== undefined ? { brokenSeparated } : {}),
     ...(context?.netChars !== undefined ? { netChars: context.netChars } : {}),
     ...(context?.netLines !== undefined ? { netLines: context.netLines } : {}),
     ...(context?.contrastTaskIds !== undefined && context.contrastTaskIds.length > 0

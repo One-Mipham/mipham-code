@@ -2437,8 +2437,14 @@ async function measureModification(
       const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
+      // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
+      // 回执必须说清，否则「delta 1.8 / 阈值 20 / improved」读起来像自相矛盾。
+      const basisNote =
+        report.verdictBasis === 'paired-separation'
+          ? '，判定依据: 逐题区间分离回退（headroom < 阈值）'
+          : ''
       improvementLine =
-        `\n📊 改进判定: ${label} (delta ${sign}${report.deltaMean.toFixed(1)}, 噪声 ${report.noise.toFixed(1)}, 阈值 ${report.minEffect.toFixed(1)})` +
+        `\n📊 改进判定: ${label} (delta ${sign}${report.deltaMean.toFixed(1)}, 噪声 ${report.noise.toFixed(1)}, 阈值 ${report.minEffect.toFixed(1)}${basisNote})` +
         `\n   改进率: ${rate.improved}/${rate.total} (${(rate.rate * 100).toFixed(0)}%, Wilson 95% [${(rate.lo * 100).toFixed(0)}%, ${(rate.hi * 100).toFixed(0)}%])` +
         (costLine ? `\n${costLine}` : '') +
         (taxLine ? `\n${taxLine}` : '') +

@@ -27,18 +27,18 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 87 题，id 唯一', () => {
-    expect(tasks).toHaveLength(87)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(87)
+  it('共 95 题，id 唯一', () => {
+    expect(tasks).toHaveLength(95)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(95)
   })
 
-  it('每组题数（untagged 8 / safe-coding 51 / tdd 28）', () => {
+  it('每组题数（untagged 8 / safe-coding 59 / tdd 28）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 51, tdd: 28 })
+    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 59, tdd: 28 })
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -82,11 +82,11 @@ describe('任务电池完整性', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(84) // 87 题 − 3 道 select
+    expect(all.total).toBe(92) // 95 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
-    expect(gate.total).toBe(63) // 66 gate − 3 道 select
+    expect(gate.total).toBe(71) // 74 gate − 3 道 select
   }, 60_000)
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {
@@ -170,10 +170,10 @@ describe('sealed 池与选择路径隔离', () => {
     }
   })
 
-  it('分组池形（safe-coding 39 gate + 12 sealed，tdd 23 + 5，untagged 4 + 1）', () => {
+  it('分组池形（safe-coding 47 gate + 12 sealed，tdd 23 + 5，untagged 4 + 1）', () => {
     const gateCounts: Array<[string | undefined, number]> = [
       [undefined, 4],
-      ['safe-coding', 39],
+      ['safe-coding', 47],
       ['tdd', 23],
     ]
     const sealedCounts: Array<[string | undefined, number]> = [
