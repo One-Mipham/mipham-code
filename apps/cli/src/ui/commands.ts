@@ -206,6 +206,18 @@ import {
   type ValidityEvent,
 } from '../core/crsi-validity-events'
 import {
+  appendRecoveryEvents,
+  buildManualRecoveryEvent,
+  buildRecoveryReport,
+  findDuplicateRecoveryEvent,
+  isRecoveryMethod,
+  readRecoveryEvents,
+  recoveryPath,
+  renderRecoveryReport,
+  renderRecoveryStats,
+  syncRecoveryFromGit,
+} from '../core/crsi-recovery'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -1972,6 +1984,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 试用期：未结窗口也打出来（「开了没读数」与「从未开窗」不同形） ──
   lines.push(...formatProbationLines())
+  lines.push(
+    '',
+    renderRecoveryStats(
+      buildRecoveryReport({ probations: readProbations(), events: readRecoveryEvents() }),
+    ),
+  )
 
   // ── 退休候选（只列不删）：教训 + 受管理规则 ──
   // 台账数字在这里读，报表保持纯函数（与 `/crsi inventory` 同一纪律）。
@@ -4855,6 +4873,114 @@ const crsiValidityCmd: CommandHandler = async (_ctx, args) => {
 
   const report = buildRetainedValidity({ lessonsContent })
   return { content: renderValidityReport(report) }
+}
+
+const CRSI_RECOVERY_USAGE =
+  '用法：/crsi recovery [--sync | --record --method <git-revert|manual-edit|rule-disable|rule-restore|archived-branch|other> (--commit <sha> | --proposal <id> | --restored-to <target>) [--kind rollback|recovery] [--revert-commit <sha>] [--reason <text>]]'
+
+function recoveryFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag)
+  if (idx < 0) return undefined
+  const value = args[idx + 1]
+  return value && !value.startsWith('--') ? value : undefined
+}
+
+/**
+ * `/crsi recovery` —— 回滚 / 恢复事件记账（论文 arXiv 2611 §10.2 / §10.5）。
+ * 试用期只打印 `git revert` 建议；实际动作经 `--record` 或 `--sync`（只读扫 git log）入账。
+ * 本命令不执行任何 git 写操作。
+ */
+const crsiRecoveryCmd: CommandHandler = async (_ctx, args) => {
+  const ledgerLine = (written: boolean): string =>
+    written
+      ? `台账: ${recoveryPath()}`
+      : `台账未写入: ${recoveryPath()} 不是普通文件（本次改动未落盘）`
+
+  if (args.includes('--sync')) {
+    let root = process.cwd()
+    try {
+      root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+    } catch {
+      // 非 git 目录 → 回退 cwd（syncRecoveryFromGit 会返回错误）
+    }
+    const repoIdx = args.indexOf('--repo')
+    if (repoIdx >= 0) {
+      const repoArg = args[repoIdx + 1]
+      if (!repoArg || repoArg.startsWith('--')) return { content: CRSI_RECOVERY_USAGE }
+      root = repoArg
+    }
+    const probations = readProbations()
+    const result = syncRecoveryFromGit({
+      repoRoot: root,
+      probations,
+      events: readRecoveryEvents(),
+    })
+    if (result.error) return { content: `❌ ${result.error}` }
+    const report = buildRecoveryReport({ probations, events: readRecoveryEvents() })
+    return {
+      content:
+        `✅ 回滚 / 恢复同步（git log）: 扫到 revert ${result.scanned} 条 · 新增 ${result.appended} · 跳过重复 ${result.skipped}\n` +
+        `${ledgerLine(result.written)}\n\n${renderRecoveryReport(report)}`,
+    }
+  }
+
+  if (args.includes('--record')) {
+    const method = recoveryFlagValue(args, '--method')
+    if (!method || !isRecoveryMethod(method)) return { content: CRSI_RECOVERY_USAGE }
+    const kindRaw = recoveryFlagValue(args, '--kind')
+    if (kindRaw !== undefined && kindRaw !== 'rollback' && kindRaw !== 'recovery') {
+      return { content: CRSI_RECOVERY_USAGE }
+    }
+    const commit = recoveryFlagValue(args, '--commit')
+    const proposal = recoveryFlagValue(args, '--proposal')
+    const revertCommit = recoveryFlagValue(args, '--revert-commit')
+    const restoredTo = recoveryFlagValue(args, '--restored-to')
+    const reasonIdx = args.indexOf('--reason')
+    const reason =
+      reasonIdx >= 0
+        ? args
+            .slice(reasonIdx + 1)
+            .join(' ')
+            .trim() || undefined
+        : undefined
+    const built = buildManualRecoveryEvent(
+      {
+        method,
+        ...(kindRaw ? { kind: kindRaw } : {}),
+        ...(commit ? { commit } : {}),
+        ...(proposal ? { proposal } : {}),
+        ...(revertCommit ? { revertCommitHash: revertCommit } : {}),
+        ...(restoredTo ? { restoredTo } : {}),
+        ...(reason ? { reason } : {}),
+      },
+      readProbations(),
+    )
+    if (!built.ok) return { content: `❌ ${built.error}` }
+    const existing = findDuplicateRecoveryEvent(readRecoveryEvents(), built.event)
+    if (existing) {
+      return {
+        content: `❌ 已记录过同一回滚 / 恢复事件（${existing.kind} · ${existing.method} · ${existing.commitHash ?? existing.restoredTo ?? existing.proposalId ?? '?'}）。`,
+      }
+    }
+    const written = appendRecoveryEvents([built.event])
+    if (!written) return { content: ledgerLine(false) }
+    const matchedNote = built.matched
+      ? `\n关联试用期：${built.matched.skillName} @ ${built.matched.commitHash}`
+      : '\n未匹配到试用期台账（按通用回滚 / 恢复记录）'
+    return {
+      content:
+        `✅ 已记录 ${built.event.kind}：${built.event.method}` +
+        `${built.event.commitHash ? ` · ${built.event.commitHash}` : ''}` +
+        `${built.event.restoredTo ? ` → ${built.event.restoredTo}` : ''}\n` +
+        `${ledgerLine(true)}${matchedNote}`,
+    }
+  }
+
+  const report = buildRecoveryReport({
+    probations: readProbations(),
+    events: readRecoveryEvents(),
+  })
+  return { content: renderRecoveryReport(report) }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -10819,6 +10945,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi prior-ablation': 'Tools & Skills',
     '/crsi retention-loo': 'Tools & Skills',
     '/crsi validity': 'Tools & Skills',
+    '/crsi recovery': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -11056,6 +11183,7 @@ registry.set('/crsi handoff', crsiHandoffCmd)
 registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
 registry.set('/crsi retention-loo', crsiRetentionLooCmd)
 registry.set('/crsi validity', crsiValidityCmd)
+registry.set('/crsi recovery', crsiRecoveryCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11338,6 +11466,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     '整库 leave-one-out 保留检验：受管理规则（确定性）与常驻教训（需 --skill）逐项移除后与全量比较（只读诊断，不删除、不进任何闸门）',
   '/crsi validity':
     'retained 实体时效元数据（validFrom/validTo/supersededBy/lastValidatedAt，作废而非删除）：报告 / --sync / --validate / --invalidate / --supersede',
+  '/crsi recovery':
+    '回滚 / 恢复事件记账：列出 regressed 建议与实际事件，--record 登记动作，--sync 只读扫 git revert 提交（不进任何闸门）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',

@@ -63,6 +63,8 @@ export interface ProbationRecord {
   judge?: string
   /** 窗口未满时**缺席**（与 `inconclusive` 不同形）。 */
   verdict?: ImprovementVerdict
+  /** 裁定 / 作废写出时刻（回滚恢复时间从检出起算）；缺席 = 旧记录 / 窗口未结（未测得）。 */
+  settledAt?: string
   /**
    * 观察窗内仪器变了 ⇒ 窗口作废，**不出** `improved`/`regressed`。
    * 与 `verdict: 'inconclusive'` 不同形：「没测出效果」≠「前后不是同一台仪器」。
@@ -260,6 +262,9 @@ export function settleProbation(
   if (!invalidated && checks.length >= PROBATION_WINDOW) {
     const minEffect = probationMinEffect(rec.baselineScores, checks, rec.poolSize)
     updated.verdict = classifyDelta(mean(checks) - mean(rec.baselineScores), minEffect)
+  }
+  if (invalidated || updated.verdict !== undefined) {
+    updated.settledAt = new Date().toISOString()
   }
   records[idx] = updated
   writeProbations(records)

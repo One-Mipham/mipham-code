@@ -50,6 +50,7 @@ describe('试用期生命周期', () => {
     settleProbation('safe-coding', 100)
     settleProbation('safe-coding', 100)
     expect('verdict' in readProbations()[0]!).toBe(false)
+    expect('settledAt' in readProbations()[0]!).toBe(false)
   })
 
   it('三次同分 ⇒ inconclusive（噪声为 0，地板仍是两题步长）', () => {
@@ -58,6 +59,7 @@ describe('试用期生命周期', () => {
     settleProbation('safe-coding', 100)
     const rec = settleProbation('safe-coding', 100)
     expect(rec!.verdict).toBe('inconclusive')
+    expect(typeof rec!.settledAt).toBe('string')
   })
 
   it('单题翻转（−25 分）不判退化', () => {
