@@ -4784,6 +4784,7 @@ describe('/crsi stats 的 P1 只读段', () => {
         '### 跨组件归因（Prompt / Memory / Skill / Harness，只读 · 未判定 · 不进任何闸门）',
       )
       expect(content).toContain('### 单条款消融（只读 · 未判定 · 不进任何闸门）')
+      expect(content).toContain('### 整库 LOO 保留检验（只读 · 未判定 · 不进任何闸门）')
     } finally {
       h.readDirections.mockReturnValue([])
     }

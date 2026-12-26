@@ -181,6 +181,17 @@ import {
   renderComponentAttributionReport,
 } from '../core/crsi-component-attribution'
 import {
+  appendRetentionLooRecord,
+  prepareRetentionLoo,
+  readRetentionLooRecords,
+  renderRetentionLooPreview,
+  renderRetentionLooReport,
+  renderRetentionLooStatsSummary,
+  retentionLooPath,
+  runRetentionLoo,
+  summarizeRetentionLoo,
+} from '../core/crsi-retention-loo'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -1904,6 +1915,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   const clauseSummary = summarizeClauseEffects(records)
   lines.push('', renderClauseEffectReport(clauseSummary))
   lines.push('', renderClauseAblationReport(summarizeClauseAblations(readClauseAblations())))
+  lines.push('', renderRetentionLooStatsSummary(summarizeRetentionLoo(readRetentionLooRecords())))
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──
   const tax = measurementTaxSummary(records)
@@ -4628,6 +4640,54 @@ const crsiPriorAblationCmd: CommandHandler = async (ctx, args) => {
     ? `台账: ${proposerAblationPath()}`
     : `台账未写入: ${proposerAblationPath()} 不是普通文件（本次读数只在上方）`
   return { content: `${renderProposerAblationReport(record)}\n${ledgerLine}` }
+}
+
+const crsiRetentionLooCmd: CommandHandler = async (ctx, args) => {
+  const skillIdx = args.indexOf('--skill')
+  const skillName = skillIdx >= 0 ? args[skillIdx + 1] : undefined
+  if (skillIdx >= 0 && !skillName) {
+    return {
+      content:
+        '用法：/crsi retention-loo [--skill <name>] [--k K] [--max-lessons N] [--budget <tokens>] [--dry-run]',
+    }
+  }
+  const k = positiveIntArg(args, '--k', 3)
+  const maxLessons = optionalPositiveIntArg(args, '--max-lessons')
+  const budget = optionalPositiveIntArg(args, '--budget')
+
+  let root = process.cwd()
+  try {
+    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+  } catch {
+    // 非 git 目录 → 回退 cwd
+  }
+
+  const preparedResult = prepareRetentionLoo({
+    root,
+    ...(skillName ? { skillName } : {}),
+    ...(maxLessons !== undefined ? { maxLessons } : {}),
+  })
+  if (!preparedResult.ok) return { content: `❌ ${preparedResult.error}` }
+
+  if (args.includes('--dry-run')) {
+    return { content: renderRetentionLooPreview(preparedResult.prepared, k) }
+  }
+
+  const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  const model = measurementModel(ctx)
+  const modelTier = measurementModelTier(ctx, model)
+  const record = await runRetentionLoo(preparedResult.prepared, llm, {
+    k,
+    ...(budget !== undefined ? { budget } : {}),
+    ...(model ? { model } : {}),
+    ...(modelTier ? { modelTier } : {}),
+    now: new Date().toISOString(),
+  })
+  const written = appendRetentionLooRecord(record)
+  const ledgerLine = written
+    ? `台账: ${retentionLooPath()}`
+    : `台账未写入: ${retentionLooPath()} 不是普通文件（本次读数只在上方）`
+  return { content: `${renderRetentionLooReport(record)}\n${ledgerLine}` }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -10590,6 +10650,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi bench': 'Tools & Skills',
     '/crsi handoff': 'Tools & Skills',
     '/crsi prior-ablation': 'Tools & Skills',
+    '/crsi retention-loo': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -10825,6 +10886,7 @@ registry.set('/crsi eval', crsiEvalCmd)
 registry.set('/crsi bench', crsiBenchCmd)
 registry.set('/crsi handoff', crsiHandoffCmd)
 registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
+registry.set('/crsi retention-loo', crsiRetentionLooCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11103,6 +11165,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
   '/crsi prior-ablation':
     'proposer 注入先验 A/B 消融：同一信号/模型下比较先验块 on/off 两臂产出的任务表现差（只记台账，不拦合并）',
+  '/crsi retention-loo':
+    '整库 leave-one-out 保留检验：受管理规则（确定性）与常驻教训（需 --skill）逐项移除后与全量比较（只读诊断，不删除、不进任何闸门）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',

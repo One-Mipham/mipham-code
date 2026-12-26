@@ -49,6 +49,7 @@
     "src/core/crsi-proposer-priors.ts",
     "src/core/crsi-prompt-eval.ts",
     "src/core/crsi-resolution.ts",
+    "src/core/crsi-retention-loo.ts",
     "src/core/crsi-retirement.ts",
     "src/core/crsi-review.ts",
     "src/core/crsi-rsi-compass.ts",
