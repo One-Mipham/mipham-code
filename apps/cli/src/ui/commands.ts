@@ -56,7 +56,6 @@ import {
   formatDirectionLine,
   readDirections,
   recordDirectionAttempt,
-  renderDirectionBlock,
   type CrsiDirection,
 } from '../core/crsi-direction'
 import {
@@ -168,6 +167,15 @@ import {
   classifyCarrierCommitment,
   renderCarrierCommitmentReport,
 } from '../core/crsi-carrier-commitment'
+import { buildProposerPriors, parseProposerPriorBlocks } from '../core/crsi-proposer-priors'
+import {
+  appendProposerAblationRecord,
+  prepareProposerAblation,
+  proposerAblationPath,
+  renderProposerAblationPreview,
+  renderProposerAblationReport,
+  runProposerAblation,
+} from '../core/crsi-proposer-ablation'
 import {
   classifyComponentAttribution,
   renderComponentAttributionReport,
@@ -204,7 +212,6 @@ import {
 } from '../core/crsi-battery-admission'
 import { evaluatePolicyAudit, renderPolicyAuditReport } from '../core/crsi-policy-audit'
 import {
-  buildRubricBlockForProposal,
   readRubrics,
   selectRubricsForProposal,
   syncRubricsFromLedger,
@@ -228,14 +235,8 @@ import {
   renderClauseEffectReport,
   summarizeClauseEffects,
 } from '../core/crsi-clause-effect'
-import {
-  buildFailureMap,
-  verifyFailureMap,
-  renderFailureMapBlock,
-  renderFailureMapReport,
-} from '../core/crsi-failure-map'
+import { buildFailureMap, verifyFailureMap, renderFailureMapReport } from '../core/crsi-failure-map'
 import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
-import { computePeerMemory, renderPeerMemoryBlock } from '../core/crsi-peer-memory'
 import { formatProposalChecksBlock, type ProposalCheckOutcome } from '../core/crsi-proposal-checks'
 import {
   assessPrescriptiveLoad,
@@ -304,10 +305,7 @@ import {
   fixedSummary,
   brokenSummary,
   attributionSummary,
-  renderSimBlock,
   renderProblemHistory,
-  latestFailureTraces,
-  renderFailureTracesBlock,
   contentHash,
   resolveParentDecisionId,
   SIM_MAX_ATTEMPTS,
@@ -3402,86 +3400,19 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       // （= 只有根因的弱条件）。空台账渲染成空串 ⇒ 提示词逐字不变。
       // 规则 8：块**延迟到选完目标之后**才渲染 —— 那时才拿得到目标 skill，两个轴
       // （skill + model）都齐；提前渲染就只能比模型一个轴。
-      (filePath, originalContent) => {
-        const skill = resolveSkillName(filePath, originalContent)
-        const directions = readDirections()
-        const directionForBlock =
-          continuedDirection ?? findOpenDirection(directions, targetKey, filePath)
-        const improvements = readImprovements()
-        const currentDecisions = readDecisions()
-        // ArtRL：最近一次该 skill 测量保留的失败轨迹（有界摘录，不可信证据）。
-        // 没有轨迹时渲染成空串 ⇒ 提示词逐字不变。
-        const failureTracesBlock = skill
-          ? renderFailureTracesBlock(latestFailureTraces(improvements, skill))
-          : ''
-        // N1：跨台账失败机制地图（有界只读先验）；空地图返回空串 ⇒ 提示词逐字不变。
-        let lessonsForMap = ''
-        try {
-          const lessonsPath = findLessonsFile(root)
-          if (lessonsPath) lessonsForMap = readFileSync(lessonsPath, 'utf-8')
-        } catch {
-          // 教训文件不可读不阻断提议；地图仍由其余台账构建
-        }
-        const failureMapBlock = renderFailureMapBlock(
-          buildFailureMap({
-            signals: readSignals(),
-            records: improvements,
-            decisions: currentDecisions,
-            lessons: lessonsForMap,
-          }),
-        )
-        const peerMemoryBlock = skill
-          ? renderPeerMemoryBlock(
-              computePeerMemory(
-                improvements,
-                skill,
-                loadPerformanceTasks().filter((t) => t.skill === skill),
-              ),
-            )
-          : ''
-        const rubricsBlock = buildRubricBlockForProposal({
-          directions,
-          records: improvements,
-          decisions: currentDecisions,
-          stored: readRubrics(),
-          ...(skill ? { skillName: skill } : {}),
+      // 先验块组装收在 `crsi-proposer-priors.ts` 的共享实现里（与
+      // `/crsi prior-ablation` 的「有先验」臂同一份逻辑，避免实验与生产漂移）。
+      (filePath, originalContent) =>
+        buildProposerPriors({
+          root,
           filePath,
-          signalTitle: signal.title,
-          signalSuggestion: signal.suggestion,
-        })
-        return {
-          simBlock: renderSimBlock(
-            improvements,
-            undefined,
-            {
-              model: measurementModel(ctx),
-              modelTier: measurementModelTier(ctx),
-              skill,
-              batteryDigest: performanceBatteryDigest(),
-              judge: JUDGE_VERSION,
-              promptVersion: PROSE_GENERATE_PROMPT_VERSION,
-            },
-            currentDecisions,
-          ),
-          // P4：该 skill 绑定的可测任务 —— 提议者只能从这些 id 里预测会被修好的题。
-          // 非 skill 文件 / 未绑定任务 ⇒ 空数组（不是「没预测」，是「无从预测」）。
-          taskIds: skill
-            ? loadPerformanceTasks()
-                .filter((t) => t.skill === skill)
-                .map((t) => t.id)
-            : [],
-          // EvalOpt：同一方向上的历史尝试与诊断；无方向历史时不传（提示词逐字不变）。
-          ...(directionForBlock ? { directionBlock: renderDirectionBlock(directionForBlock) } : {}),
-          // ArtRL：失败轨迹块；缺席/空串都不占提示词行。
-          ...(failureTracesBlock ? { failureTracesBlock } : {}),
-          // N1：失败机制地图块；缺席/空串都不占提示词行。
-          ...(failureMapBlock ? { failureMapBlock } : {}),
-          // A5：同伴记忆块；无逐题读数时不占提示词行。
-          ...(peerMemoryBlock ? { peerMemoryBlock } : {}),
-          // RHE：行为 rubric 块；无相关 rubric 时不占提示词行。
-          ...(rubricsBlock ? { rubricsBlock } : {}),
-        }
-      },
+          originalContent,
+          signal,
+          targetKey,
+          ...(continuedDirection ? { continuedDirection } : {}),
+          model: measurementModel(ctx),
+          modelTier: measurementModelTier(ctx),
+        }),
     )
     if (!proposal) {
       return { content: '散文提议生成失败（LLM 未返回有效结果）。' }
@@ -4639,6 +4570,64 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
     ? `台账: ${handoffPath()}`
     : `台账未写入: ${handoffPath()} 不是普通文件（本次读数只在上方）`
   return { content: `${renderHandoffReport(record)}\n${ledgerLine}` }
+}
+
+/**
+ * `/crsi prior-ablation`：proposer 注入先验的 A/B 消融（论文 arXiv 2611 §9.4 / §10.1
+ * Table 7「Repeated updates」）—— retain 的经验是否让下一次改进更有效？
+ * 只记台账、不拦合并、不进任何闸门。
+ */
+const crsiPriorAblationCmd: CommandHandler = async (ctx, args) => {
+  const skillIdx = args.indexOf('--skill')
+  const skillName = skillIdx >= 0 ? args[skillIdx + 1] : undefined
+  if (!skillName) {
+    return {
+      content:
+        '用法：/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks sim,direction,failureTraces,failureMap,peerMemory,rubrics] [--dry-run]',
+    }
+  }
+
+  const requested = positiveIntArg(args, '--signals', 3)
+  const k = positiveIntArg(args, '--k', 5)
+  const budget = optionalPositiveIntArg(args, '--budget')
+  const blocksIdx = args.indexOf('--blocks')
+  const parsedBlocks = parseProposerPriorBlocks(blocksIdx >= 0 ? args[blocksIdx + 1] : undefined)
+  if (!parsedBlocks.ok) return { content: `❌ ${parsedBlocks.error}` }
+
+  let root = process.cwd()
+  try {
+    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+  } catch {
+    // 非 git 目录 → 回退 cwd
+  }
+
+  const preparedResult = prepareProposerAblation({
+    root,
+    skillName,
+    requested,
+    blocks: parsedBlocks.blocks,
+  })
+  if (!preparedResult.ok) return { content: `❌ ${preparedResult.error}` }
+
+  if (args.includes('--dry-run')) {
+    return { content: renderProposerAblationPreview(preparedResult.prepared, k) }
+  }
+
+  const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+  const model = measurementModel(ctx)
+  const modelTier = measurementModelTier(ctx, model)
+  const record = await runProposerAblation(preparedResult.prepared, llm, {
+    k,
+    ...(budget !== undefined ? { budget } : {}),
+    ...(model ? { model } : {}),
+    ...(modelTier ? { modelTier } : {}),
+    now: new Date().toISOString(),
+  })
+  const written = appendProposerAblationRecord(record)
+  const ledgerLine = written
+    ? `台账: ${proposerAblationPath()}`
+    : `台账未写入: ${proposerAblationPath()} 不是普通文件（本次读数只在上方）`
+  return { content: `${renderProposerAblationReport(record)}\n${ledgerLine}` }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -10600,6 +10589,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi eval': 'Tools & Skills',
     '/crsi bench': 'Tools & Skills',
     '/crsi handoff': 'Tools & Skills',
+    '/crsi prior-ablation': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -10834,6 +10824,7 @@ registry.set('/crsi review', crsiReviewCmd)
 registry.set('/crsi eval', crsiEvalCmd)
 registry.set('/crsi bench', crsiBenchCmd)
 registry.set('/crsi handoff', crsiHandoffCmd)
+registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11110,6 +11101,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时；--advisory <targetId> <note...> 记录建议性评审轮次（advisory、非闸门）',
   '/crsi handoff':
     'Weco L2 点火量具：比较合并前后两版常驻教训块作为改进器的产出（只记台账，不拦合并）',
+  '/crsi prior-ablation':
+    'proposer 注入先验 A/B 消融：同一信号/模型下比较先验块 on/off 两臂产出的任务表现差（只记台账，不拦合并）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',

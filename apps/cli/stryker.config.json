@@ -45,6 +45,8 @@
     "src/core/crsi-process-metrics.ts",
     "src/core/crsi-protocol-integrity.ts",
     "src/core/crsi-producer.ts",
+    "src/core/crsi-proposer-ablation.ts",
+    "src/core/crsi-proposer-priors.ts",
     "src/core/crsi-prompt-eval.ts",
     "src/core/crsi-resolution.ts",
     "src/core/crsi-retirement.ts",
