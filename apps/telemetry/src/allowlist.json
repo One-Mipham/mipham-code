@@ -33,6 +33,7 @@
       "/crsi analyze",
       "/crsi bench",
       "/crsi critique",
+      "/crsi dependencies",
       "/crsi direction",
       "/crsi disable",
       "/crsi eval",

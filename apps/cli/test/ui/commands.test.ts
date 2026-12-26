@@ -4787,6 +4787,7 @@ describe('/crsi stats 的 P1 只读段', () => {
       expect(content).toContain('### 整库 LOO 保留检验（只读 · 未判定 · 不进任何闸门）')
       expect(content).toContain('### retained 实体时效元数据（只读 · 作废而非删除）')
       expect(content).toContain('### 回滚 / 恢复事件记账（只读 · 实际动作）')
+      expect(content).toContain('### 依赖新鲜度 / 协同更新提醒（只读 · 未判定）')
     } finally {
       h.readDirections.mockReturnValue([])
     }

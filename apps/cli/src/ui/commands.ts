@@ -218,6 +218,15 @@ import {
   syncRecoveryFromGit,
 } from '../core/crsi-recovery'
 import {
+  buildDependencyReport,
+  dependencySnapshotsPath,
+  findDependencyRepoRoot,
+  rebaselineDependency,
+  renderDependencyReport,
+  renderDependencyStats,
+  syncDependencySnapshots,
+} from '../core/crsi-dependencies'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -1954,6 +1963,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     }
     lines.push('', renderValidityStats(buildRetainedValidity({ lessonsContent })))
   }
+  lines.push(
+    '',
+    renderDependencyStats(
+      buildDependencyReport({ root: findDependencyRepoRoot(process.cwd()) ?? process.cwd() }),
+    ),
+  )
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──
   const tax = measurementTaxSummary(records)
@@ -4981,6 +4996,63 @@ const crsiRecoveryCmd: CommandHandler = async (_ctx, args) => {
     events: readRecoveryEvents(),
   })
   return { content: renderRecoveryReport(report) }
+}
+
+const CRSI_DEPENDENCIES_USAGE =
+  '用法：/crsi dependencies [--sync | --rebaseline <kind:id|id|前缀≥4> [--reason <text>]]'
+
+function dependenciesFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag)
+  if (idx < 0) return undefined
+  const value = args[idx + 1]
+  return value && !value.startsWith('--') ? value : undefined
+}
+
+/**
+ * `/crsi dependencies` —— 依赖图上的协同更新提醒（论文 arXiv 2611 §9.2 Table 6）。
+ * 只读报告；`--sync` 只为无基线的实体建立基线；`--rebaseline` 在人复验后重建基线。
+ * 不自动改 rubric / 规则 / 闸门。
+ */
+const crsiDependenciesCmd: CommandHandler = async (_ctx, args) => {
+  const root = findDependencyRepoRoot(process.cwd()) ?? process.cwd()
+  const ledgerLine = (written: boolean): string =>
+    written
+      ? `台账: ${dependencySnapshotsPath()}`
+      : `台账未写入: ${dependencySnapshotsPath()} 不是普通文件（本次改动未落盘）`
+
+  if (args.includes('--sync')) {
+    const result = syncDependencySnapshots({ root })
+    const report = buildDependencyReport({ root })
+    return {
+      content:
+        `✅ 依赖基线同步：新建 ${result.observed} · 一致 ${result.unchanged} · 依赖已变待复验 ${result.changed} · ` +
+        `无依赖 ${result.untracked} · skill 缺失 ${result.missingSkill}\n` +
+        `${ledgerLine(result.written)}\n\n${renderDependencyReport(report)}`,
+    }
+  }
+
+  if (args.includes('--rebaseline')) {
+    const selector = dependenciesFlagValue(args, '--rebaseline')
+    if (!selector) return { content: CRSI_DEPENDENCIES_USAGE }
+    const reasonIdx = args.indexOf('--reason')
+    const reason =
+      reasonIdx >= 0
+        ? args
+            .slice(reasonIdx + 1)
+            .join(' ')
+            .trim() || undefined
+        : undefined
+    const result = rebaselineDependency(selector, { root }, { ...(reason ? { reason } : {}) })
+    if (!result.ok) return { content: `❌ ${result.error}` }
+    const report = buildDependencyReport({ root })
+    return {
+      content:
+        `✅ 已重建依赖基线：${result.snapshot.entityKind}:${result.snapshot.entityId}（${result.snapshot.deps.length} 个 skill 依赖）\n` +
+        `${ledgerLine(true)}\n\n${renderDependencyReport(report)}`,
+    }
+  }
+
+  return { content: renderDependencyReport(buildDependencyReport({ root })) }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -10946,6 +11018,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi retention-loo': 'Tools & Skills',
     '/crsi validity': 'Tools & Skills',
     '/crsi recovery': 'Tools & Skills',
+    '/crsi dependencies': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -11184,6 +11257,7 @@ registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
 registry.set('/crsi retention-loo', crsiRetentionLooCmd)
 registry.set('/crsi validity', crsiValidityCmd)
 registry.set('/crsi recovery', crsiRecoveryCmd)
+registry.set('/crsi dependencies', crsiDependenciesCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11468,6 +11542,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     'retained 实体时效元数据（validFrom/validTo/supersededBy/lastValidatedAt，作废而非删除）：报告 / --sync / --validate / --invalidate / --supersede',
   '/crsi recovery':
     '回滚 / 恢复事件记账：列出 regressed 建议与实际事件，--record 登记动作，--sync 只读扫 git revert 提交（不进任何闸门）',
+  '/crsi dependencies':
+    '依赖图上的协同更新提醒：rubric / rule 依赖的 skill 版本或条款变化后标「依赖已变待复验」；--sync 建基线，--rebaseline 复验后重建（只读诊断，不进闸门）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',
