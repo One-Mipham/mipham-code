@@ -51,6 +51,7 @@
     "src/core/crsi-resolution.ts",
     "src/core/crsi-recovery.ts",
     "src/core/crsi-dependencies.ts",
+    "src/core/crsi-repro-report.ts",
     "src/core/crsi-retention-loo.ts",
     "src/core/crsi-retirement.ts",
     "src/core/crsi-review.ts",

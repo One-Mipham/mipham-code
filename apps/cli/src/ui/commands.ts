@@ -227,6 +227,12 @@ import {
   syncDependencySnapshots,
 } from '../core/crsi-dependencies'
 import {
+  buildReproReport,
+  collectReproReportInput,
+  defaultReproReportPath,
+  formatReproSummary,
+} from '../core/crsi-repro-report'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -5053,6 +5059,38 @@ const crsiDependenciesCmd: CommandHandler = async (_ctx, args) => {
   }
 
   return { content: renderDependencyReport(buildDependencyReport({ root })) }
+}
+
+const CRSI_REPORT_USAGE = '用法：/crsi report --repro [path]'
+
+/**
+ * `/crsi report --repro [path]` —— 可复现报告包（论文 arXiv 2611 §10.5 清单）。
+ * 只读导出：把模型/组件/任务、经验来源、每轮编辑、候选选择、各阶段可用数据、
+ * 组件版本、成本、变化度、失败与回滚方法写进一份 0600 JSON；不改任何台账或判定。
+ */
+const crsiReportCmd: CommandHandler = async (ctx, args) => {
+  if (!args.includes('--repro')) return { content: CRSI_REPORT_USAGE }
+  const idx = args.indexOf('--repro')
+  const candidatePath = args[idx + 1]
+  const pathArg = candidatePath && !candidatePath.startsWith('--') ? candidatePath : undefined
+  const root = findDependencyRepoRoot(process.cwd()) ?? process.cwd()
+  const now = new Date().toISOString()
+  const input = collectReproReportInput({
+    root,
+    now,
+    packageVersion: ctx.version ?? null,
+  })
+  const report = buildReproReport(input)
+  const path = pathArg ?? defaultReproReportPath(now)
+  try {
+    const { atomicWriteFileSync } = await import('../shared/atomic-write')
+    atomicWriteFileSync(path, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 })
+  } catch (err) {
+    return {
+      content: `❌ 报告未写入：${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  return { content: formatReproSummary(report, path) }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -11019,6 +11057,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi validity': 'Tools & Skills',
     '/crsi recovery': 'Tools & Skills',
     '/crsi dependencies': 'Tools & Skills',
+    '/crsi report': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -11258,6 +11297,7 @@ registry.set('/crsi retention-loo', crsiRetentionLooCmd)
 registry.set('/crsi validity', crsiValidityCmd)
 registry.set('/crsi recovery', crsiRecoveryCmd)
 registry.set('/crsi dependencies', crsiDependenciesCmd)
+registry.set('/crsi report', crsiReportCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11544,6 +11584,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     '回滚 / 恢复事件记账：列出 regressed 建议与实际事件，--record 登记动作，--sync 只读扫 git revert 提交（不进任何闸门）',
   '/crsi dependencies':
     '依赖图上的协同更新提醒：rubric / rule 依赖的 skill 版本或条款变化后标「依赖已变待复验」；--sync 建基线，--rebaseline 复验后重建（只读诊断，不进闸门）',
+  '/crsi report':
+    '导出可复现报告包（--repro [path]）：模型/组件/任务、经验来源、每轮编辑、候选选择、成本、变化度、失败与回滚方法（只读，0600 JSON）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',
