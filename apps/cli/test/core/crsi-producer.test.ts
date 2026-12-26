@@ -133,6 +133,18 @@ describe('selectCrsiSignal', () => {
       selectCrsiSignal([insight({ autoApplicable: false })], [metaRule({ confidence: 'low' })]),
     ).toBeNull()
   })
+
+  it('skips blocked autoApplicable insights and returns the next eligible one', () => {
+    const first = insight({ severity: 'critical', description: 'first' })
+    const second = insight({ severity: 'warning', description: 'second' })
+    const signal = selectCrsiSignal([first, second], [], (s) => s.title === 'first')
+    expect(signal?.title).toBe('second')
+  })
+
+  it('returns null when every autoApplicable insight is blocked (no meta-rule fallthrough)', () => {
+    const first = insight({ description: 'first' })
+    expect(selectCrsiSignal([first], [metaRule()], () => true)).toBeNull()
+  })
 })
 
 describe('buildLessonContent', () => {

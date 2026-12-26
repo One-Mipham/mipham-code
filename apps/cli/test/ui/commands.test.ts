@@ -1709,8 +1709,8 @@ const h = vi.hoisted(() => ({
   produceProseProposal: vi.fn(),
   collectSkillFiles: vi.fn(),
   selectCrsiSignal: vi.fn(),
-  proseProposalId: vi.fn(() => 'prose-id-1'),
-  hasProposedProse: vi.fn(() => false),
+  proseProposalId: vi.fn((_signal: { category: string; title: string }) => 'prose-id-1'),
+  hasProposedProse: vi.fn((_id: string) => false),
   prefilterProposal: vi.fn(() => ({ pass: true, reasons: [] })),
   setPendingDecisionTarget: vi.fn(),
   setPendingProbation: vi.fn(),
@@ -4268,7 +4268,7 @@ describe('/crsi modify --approve 的方向性闸', () => {
     const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
     expect(result.content).toContain('📏 选择集复用')
     expect(result.content).toContain('已用于 2 次测量')
-    expect(result.content).toContain('gate 池（17 题）')
+    expect(result.content).toContain('gate 池（23 题）')
     expect(result.content).toContain('🧩 构成:')
     expect(result.content).toContain('截断未减少')
     expect(result.content).not.toContain('禁止固化')
@@ -5197,6 +5197,134 @@ describe('/crsi propose 的收件箱门槛', () => {
       if (backup === null) rmSync(path, { force: true })
       else writeFileSync(path, backup, { mode: 0o600 })
     }
+  })
+})
+
+describe('/crsi propose --prose 幂等去重不阻塞后续 ready 信号', () => {
+  const readySignal = (category: string, title: string, occurrences = 2) => ({
+    category,
+    title,
+    severity: 'warning' as const,
+    suggestion: 's',
+    evidence: ['e'],
+    occurrences,
+  })
+
+  beforeEach(() => {
+    h.findOpenDirection.mockReturnValue(undefined)
+    h.readDirections.mockReturnValue([])
+    h.hasProposedProse.mockReturnValue(false)
+    h.proseProposalId.mockImplementation(
+      (s: { category: string; title: string }) => `${s.category}:${s.title}`,
+    )
+    h.selectCrsiSignal.mockImplementation(
+      (
+        insights: Array<{
+          autoApplicable?: boolean
+          category: string
+          description: string
+          severity?: 'critical' | 'warning' | 'info'
+          suggestion: string
+          evidence: string[]
+        }>,
+        _metaRules: unknown,
+        skip?: (signal: { category: string; title: string }) => boolean,
+      ) => {
+        for (const first of insights) {
+          if (!first.autoApplicable) continue
+          const signal = {
+            category: first.category,
+            title: first.description,
+            ...(first.severity ? { severity: first.severity } : {}),
+            suggestion: first.suggestion,
+            evidence: first.evidence,
+          }
+          if (!skip?.(signal)) return signal
+        }
+        return null
+      },
+    )
+  })
+
+  afterEach(() => {
+    h.readSignals.mockReset()
+    h.selectCrsiSignal.mockReset()
+    h.proseProposalId.mockReset()
+    h.hasProposedProse.mockReset()
+    h.findOpenDirection.mockReset()
+  })
+
+  it('跳过已提议且无 open 方向的顶层信号，选中下一个 ready 信号', async () => {
+    const blocked = readySignal('validation', '已提议', 10)
+    const next = readySignal('skill-output', '待处理')
+    h.readSignals.mockReturnValue([blocked, next])
+    h.hasProposedProse.mockImplementation((id: string) => id === 'validation:已提议')
+    h.produceProseProposal.mockClear()
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+
+    expect(result.content).toContain('✅ 已生成散文提议并跑过测试')
+    const seen = h.produceProseProposal.mock.calls.at(-1)?.[0] as { title?: string }
+    expect(seen.title).toBe('待处理')
+  })
+
+  it('所有 ready 信号都已提议且无 open 方向 ⇒ 幂等跳过，不生成提案', async () => {
+    h.readSignals.mockReturnValue([readySignal('validation', '已提议')])
+    h.hasProposedProse.mockReturnValue(true)
+    h.produceProseProposal.mockClear()
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+
+    expect(result.content).toContain('已生成过散文提议')
+    expect(h.produceProseProposal).not.toHaveBeenCalled()
+  })
+
+  it('已提议但仍有 open 方向 ⇒ 不被幂等挡住', async () => {
+    const openDir = {
+      id: 'dir-open',
+      target: 'validation: 已提议',
+      correction: '继续',
+      status: 'open',
+      consecutiveRejections: 0,
+      attempts: [],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    h.readSignals.mockReturnValue([readySignal('validation', '已提议')])
+    h.hasProposedProse.mockReturnValue(true)
+    h.findOpenDirection.mockReturnValue(openDir)
+    h.produceProseProposal.mockClear()
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--prose'])
+
+    expect(result.content).toContain('✅ 已生成散文提议并跑过测试')
+    expect(h.produceProseProposal).toHaveBeenCalled()
+  })
+
+  it('--continue 显式续接时仍允许已提议信号（幂等过滤不生效）', async () => {
+    const openDir = {
+      id: 'dir-block',
+      target: 'validation: 已提议',
+      correction: '继续',
+      status: 'open',
+      consecutiveRejections: 0,
+      attempts: [],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    h.readSignals.mockReturnValue([readySignal('validation', '已提议')])
+    h.hasProposedProse.mockReturnValue(true)
+    h.readDirections.mockReturnValue([openDir])
+    h.produceProseProposal.mockClear()
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), [
+      '--prose',
+      '--continue',
+      'dir-block',
+    ])
+
+    expect(result.content).toContain('✅ 已生成散文提议并跑过测试')
+    expect(h.produceProseProposal).toHaveBeenCalled()
   })
 })
 

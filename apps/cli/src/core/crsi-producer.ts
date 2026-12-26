@@ -75,18 +75,23 @@ const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2
 
 /**
  * 选一条「最该固化成教训」的信号：
- *   1. 优先 autoApplicable 的 insight，按严重度排序（critical > warning > info）。
- *   2. 没有 insight 时，回退到高置信、autoApplicable 的元规则。
+ *   1. 优先 autoApplicable 的 insight，按严重度排序（critical > warning > info）；
+ *      若传入 `skip`，则逐条跳过被它判为不可用的 insight（如已提议且无 open 方向的散文信号）。
+ *   2. 没有 autoApplicable insight 时，回退到高置信、autoApplicable 的元规则。
+ *
+ * 注意：所有 autoApplicable insight 都被 `skip` 跳过时返回 null，**不**回落到元规则——
+ * 「全部已提议」不等于「需要换元规则提案」。
  */
 export function selectCrsiSignal(
   insights: CrsiInsight[],
   metaRules: MetaRule[],
+  skip?: (signal: CrsiSignal) => boolean,
 ): CrsiSignal | null {
-  const best = insights
+  const ranked = insights
     .filter((i) => i.autoApplicable)
-    .sort((a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3))[0]
-  if (best) {
-    return {
+    .sort((a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3))
+  for (const best of ranked) {
+    const signal: CrsiSignal = {
       category: best.category,
       title: best.description,
       severity: best.severity,
@@ -95,7 +100,9 @@ export function selectCrsiSignal(
       ...(best.problemKey ? { problemKey: best.problemKey } : {}),
       ...(best.taskIds !== undefined ? { taskIds: best.taskIds } : {}),
     }
+    if (!skip || !skip(signal)) return signal
   }
+  if (ranked.length > 0) return null
 
   const mr = metaRules.find((m) => m.autoApplicable && m.confidence === 'high')
   if (mr) {

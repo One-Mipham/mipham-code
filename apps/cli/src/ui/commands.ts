@@ -3324,20 +3324,41 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return { content: '没有可改的 skill 文件。' }
     }
 
-    const signal = selectCrsiSignal(insights, metaRules)
+    const continueIdx = args.indexOf('--continue')
+    const continueId = continueIdx >= 0 ? (args[continueIdx + 1] ?? '').trim() : ''
+    const directionsForProse = readDirections()
+    // 幂等去重只在「同一信号 + 没有可延续的 open 方向」时生效 —— 否则 EvalOpt 的
+    // 方向延续（同一信号上的多次修订）会被去重 ledger 直接挡死。
+    // 同时在选择器内逐条跳过被挡的信号：若只在选中后再判幂等，已提议的高优先级信号
+    // 会永远占住选择位，挡住后面的 ready 信号。`--continue` 显式续接时不启用过滤。
+    const signal = selectCrsiSignal(
+      insights,
+      metaRules,
+      continueIdx >= 0
+        ? undefined
+        : (candidate) => {
+            const candidateKey = normalizeProblemKey(`${candidate.category}: ${candidate.title}`)
+            return (
+              hasProposedProse(proseProposalId(candidate)) &&
+              !findOpenDirection(directionsForProse, candidateKey)
+            )
+          },
+    )
     if (!signal) {
-      return { content: '没有足够的失败信号来生成散文提议。' }
+      return {
+        content: insights.some((i) => i.autoApplicable)
+          ? '该失败信号已生成过散文提议（幂等去重，跳过）。'
+          : '没有足够的失败信号来生成散文提议。',
+      }
     }
 
     const targetKey = normalizeProblemKey(`${signal.category}: ${signal.title}`)
-    const continueIdx = args.indexOf('--continue')
-    const continueId = continueIdx >= 0 ? (args[continueIdx + 1] ?? '').trim() : ''
     if (continueIdx >= 0 && !continueId) {
       return { content: '❌ `--continue` 需要方向 id：`/crsi propose --prose --continue <id>`。' }
     }
     let continuedDirection: CrsiDirection | undefined
     if (continueId) {
-      continuedDirection = readDirections().find((d) => d.id === continueId)
+      continuedDirection = directionsForProse.find((d) => d.id === continueId)
       if (!continuedDirection) {
         return { content: `❌ 找不到方向 ${continueId}。用 /crsi direction 查看。` }
       }
@@ -3349,9 +3370,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     }
 
     const id = proseProposalId(signal)
-    // 幂等去重只在「同一信号 + 没有可延续的 open 方向」时生效 —— 否则 EvalOpt 的
-    // 方向延续（同一信号上的多次修订）会被去重 ledger 直接挡死。
-    if (hasProposedProse(id) && !continueId && !findOpenDirection(readDirections(), targetKey)) {
+    if (hasProposedProse(id) && !continueId && !findOpenDirection(directionsForProse, targetKey)) {
       return { content: '该失败信号已生成过散文提议（幂等去重，跳过）。' }
     }
 
