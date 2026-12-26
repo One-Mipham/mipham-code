@@ -169,6 +169,10 @@ import {
   renderCarrierCommitmentReport,
 } from '../core/crsi-carrier-commitment'
 import {
+  classifyComponentAttribution,
+  renderComponentAttributionReport,
+} from '../core/crsi-component-attribution'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -1689,6 +1693,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
         handoffs: readHandoffs(),
       }),
     )}`,
+  )
+  lines.push(
+    `\n${renderComponentAttributionReport(classifyComponentAttribution({ records, decisions }))}`,
   )
   lines.push(
     `\n${renderProcessMetricsReport(

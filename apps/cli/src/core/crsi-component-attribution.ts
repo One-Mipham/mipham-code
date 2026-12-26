@@ -1,0 +1,327 @@
+/**
+ * 跨组件归因（cross-component attribution）只读诊断 —— 永不进任何 verdict / 闸门 /
+ * 试用期。
+ *
+ * 论文《When, Where, and How Experience Becomes Structure》(arXiv 2611) §3 把可编辑
+ * 的 agent 状态按「保留内容如何影响执行」分为四类：
+ *   - Prompt  = 直接进入上下文的指令/示例（我们的常驻教训块 crsi-lessons.md、指令文件）
+ *   - Memory  = 可寻址、按条件召回的记录（rubrics.jsonl、memory 目录）
+ *   - Skill   = 被选中并调用的过程（apps/cli/skills/** 的 SKILL.md）
+ *   - Harness = 运行时结构 / 接口 / 编排 / 治理（源码、受管理规则、配置等）
+ * §3.1：评估一次更新必须识别**哪个组件变了**；§7.4：一次任务表现提高可能来自
+ * Skill 内容、选择、执行器或组合，必须分开看。本模块只把改进记录与决定台账按
+ * 文件路径（changeSet / filePath）+ origin 做确定性归类，报告各组件
+ * improved / regressed / inconclusive 与均值 Δ，并给两类混杂提示：
+ *   1. 同一次编辑跨 ≥2 组件（changeSet 覆盖多个组件）——效果不可归因到单一组件；
+ *   2. 同一 skill 的测量记录跨 ≥2 组件 —— 该 skill 的累计读数不可归因到单一组件。
+ * 缺路径且 origin 不足以判定 ⇒ unknown（未测得，不补 0）；只读、不进任何闸门。
+ */
+import type {
+  CrsiDecision,
+  CrsiProposalOrigin,
+  ImprovementRecord,
+  ImprovementVerdict,
+} from './improvement-track'
+
+export type ComponentKind = 'prompt' | 'memory' | 'skill' | 'harness'
+export type ComponentBucket = ComponentKind | 'mixed' | 'unknown'
+
+export const COMPONENT_KINDS: readonly ComponentKind[] = ['prompt', 'memory', 'skill', 'harness']
+const BUCKETS: readonly ComponentBucket[] = [
+  'prompt',
+  'memory',
+  'skill',
+  'harness',
+  'mixed',
+  'unknown',
+]
+
+export interface ComponentOutcomeStats {
+  attempts: number
+  improved: number
+  regressed: number
+  inconclusive: number
+  meanDelta: number | null
+}
+
+export interface ComponentAttributionRow {
+  id: string
+  skillName: string
+  timestamp: string
+  bucket: ComponentBucket
+  components: ComponentKind[]
+  origin?: CrsiProposalOrigin
+  verdict: ImprovementVerdict
+  deltaMean: number
+}
+
+export interface CrossComponentSkill {
+  skillName: string
+  components: ComponentKind[]
+  recordIds: string[]
+}
+
+export interface ComponentAttributionReport {
+  rows: ComponentAttributionRow[]
+  byBucket: Record<ComponentBucket, ComponentOutcomeStats>
+  /** 决定台账（含闸门拒绝 / 人类拒绝 / 未测量）按组件计数；未提供决定台账 = null。 */
+  decisionCounts: Record<ComponentBucket, number> | null
+  /** 同一次编辑跨 ≥2 组件的记录（效果不可归因到单一组件）。 */
+  multiComponentEdits: ComponentAttributionRow[]
+  /** 测量记录横跨 ≥2 组件的 skill（累计读数不可归因到单一组件）。 */
+  crossComponentSkills: CrossComponentSkill[]
+  /** 至少有一条记录能映射到已知组件。 */
+  measured: boolean
+  reason?: string
+}
+
+function isSkillPath(path: string): boolean {
+  return /\.(?:SKILL|mipham-skill)\.md$/.test(path) || /(?:^|\/)skills\//.test(path)
+}
+
+function isPromptPath(path: string): boolean {
+  return (
+    /(?:^|\/)crsi-lessons\.md$/.test(path) ||
+    /(?:^|\/)(?:CLAUDE|MIPHAM|AGENTS)(?:\.[\w-]+)?\.md$/.test(path)
+  )
+}
+
+function isMemoryPath(path: string): boolean {
+  return /(?:^|\/)rubrics\.jsonl$/.test(path) || /(?:^|\/)memory\//.test(path)
+}
+
+/**
+ * 单路径确定性分类：Skill / Prompt / Memory 按文件名与目录识别；其余仓库内路径
+ * （源码、受管理规则、配置等）⇒ Harness（运行时结构 / 接口 / 编排 / 治理）。
+ */
+export function classifyComponentPath(path: string): ComponentKind {
+  if (isSkillPath(path)) return 'skill'
+  if (isPromptPath(path)) return 'prompt'
+  if (isMemoryPath(path)) return 'memory'
+  return 'harness'
+}
+
+function componentsForOrigin(origin?: CrsiProposalOrigin): ComponentKind[] {
+  switch (origin) {
+    case 'lessons':
+    case 'pending':
+    case 'crossover':
+      return ['prompt']
+    case 'rule':
+      return ['harness']
+    case 'prose':
+      return ['skill']
+    default:
+      return []
+  }
+}
+
+/**
+ * 把一次编辑映射到四组件（按规范顺序去重）。路径优先（changeSet，其次 filePath）；
+ * 没有可用路径时退回 origin；两者都不足以判定 ⇒ 空数组（unknown，未测得）。
+ */
+export function classifyComponents(input: {
+  changeSet?: string[]
+  filePath?: string
+  origin?: CrsiProposalOrigin
+}): ComponentKind[] {
+  const paths = [...(input.changeSet ?? []), ...(input.filePath ? [input.filePath] : [])]
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+  const set = new Set<ComponentKind>()
+  if (paths.length > 0) {
+    for (const p of paths) set.add(classifyComponentPath(p))
+  } else {
+    for (const c of componentsForOrigin(input.origin)) set.add(c)
+  }
+  return COMPONENT_KINDS.filter((k) => set.has(k))
+}
+
+export function classifyComponentBucket(components: ComponentKind[]): ComponentBucket {
+  if (components.length === 0) return 'unknown'
+  if (components.length === 1) return components[0]!
+  return 'mixed'
+}
+
+function emptyStats(): ComponentOutcomeStats {
+  return { attempts: 0, improved: 0, regressed: 0, inconclusive: 0, meanDelta: null }
+}
+
+function emptyBuckets<T>(make: () => T): Record<ComponentBucket, T> {
+  return {
+    prompt: make(),
+    memory: make(),
+    skill: make(),
+    harness: make(),
+    mixed: make(),
+    unknown: make(),
+  }
+}
+
+export function classifyComponentAttribution(input: {
+  records: ImprovementRecord[]
+  decisions?: CrsiDecision[]
+}): ComponentAttributionReport {
+  const rows: ComponentAttributionRow[] = input.records
+    .map((r) => {
+      const components = classifyComponents({ changeSet: r.changeSet, origin: r.origin })
+      return {
+        id: r.id,
+        skillName: r.skillName,
+        timestamp: r.timestamp,
+        bucket: classifyComponentBucket(components),
+        components,
+        ...(r.origin ? { origin: r.origin } : {}),
+        verdict: r.verdict,
+        deltaMean: r.deltaMean,
+      }
+    })
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.id.localeCompare(b.id))
+
+  const byBucket = emptyBuckets(emptyStats)
+  const deltaSums = emptyBuckets(() => 0)
+  for (const row of rows) {
+    const s = byBucket[row.bucket]
+    s.attempts += 1
+    s[row.verdict] += 1
+    deltaSums[row.bucket] += row.deltaMean
+  }
+  for (const bucket of BUCKETS) {
+    if (byBucket[bucket].attempts > 0) {
+      byBucket[bucket].meanDelta = deltaSums[bucket] / byBucket[bucket].attempts
+    }
+  }
+
+  const decisionCounts: Record<ComponentBucket, number> | null = input.decisions
+    ? emptyBuckets(() => 0)
+    : null
+  if (input.decisions && decisionCounts) {
+    for (const d of input.decisions) {
+      const components = classifyComponents({ filePath: d.filePath, origin: d.origin })
+      decisionCounts[classifyComponentBucket(components)] += 1
+    }
+  }
+
+  const multiComponentEdits = rows.filter((r) => r.components.length > 1)
+
+  const bySkill = new Map<string, { components: Set<ComponentKind>; recordIds: string[] }>()
+  for (const row of rows) {
+    if (row.components.length === 0) continue
+    const entry = bySkill.get(row.skillName) ?? { components: new Set(), recordIds: [] }
+    for (const c of row.components) entry.components.add(c)
+    entry.recordIds.push(row.id)
+    bySkill.set(row.skillName, entry)
+  }
+  const crossComponentSkills: CrossComponentSkill[] = [...bySkill.entries()]
+    .filter(([, entry]) => entry.components.size > 1)
+    .map(([skillName, entry]) => ({
+      skillName,
+      components: COMPONENT_KINDS.filter((k) => entry.components.has(k)),
+      recordIds: entry.recordIds,
+    }))
+    .sort((a, b) => a.skillName.localeCompare(b.skillName))
+
+  const measured = rows.some((r) => r.components.length > 0)
+  if (rows.length === 0) {
+    return {
+      rows,
+      byBucket,
+      decisionCounts,
+      multiComponentEdits,
+      crossComponentSkills,
+      measured: false,
+      reason: '暂无改进记录（跨组件归因未测得 —— 缺席 ≠ 0）',
+    }
+  }
+  if (!measured) {
+    return {
+      rows,
+      byBucket,
+      decisionCounts,
+      multiComponentEdits,
+      crossComponentSkills,
+      measured: false,
+      reason: '改进记录缺少可分类路径与 origin（跨组件归因未测得 —— 不补 0）',
+    }
+  }
+  return {
+    rows,
+    byBucket,
+    decisionCounts,
+    multiComponentEdits,
+    crossComponentSkills,
+    measured: true,
+  }
+}
+
+function fmt(value: number | null, digits = 2): string {
+  return value === null ? '未测得' : value.toFixed(digits)
+}
+
+const COMPONENT_LABEL: Record<ComponentKind, string> = {
+  prompt: 'Prompt（直接入上下文的指令/示例）',
+  memory: 'Memory（可寻址、按条件召回的经验记录）',
+  skill: 'Skill（被选中并调用的过程）',
+  harness: 'Harness（运行时结构/接口/治理）',
+}
+
+function bucketLine(bucket: ComponentBucket, s: ComponentOutcomeStats): string {
+  const label = bucket === 'mixed' || bucket === 'unknown' ? bucket : COMPONENT_LABEL[bucket]
+  return (
+    `- ${label}: 尝试 ${s.attempts}（improved ${s.improved} / regressed ${s.regressed} / ` +
+    `inconclusive ${s.inconclusive}）· gate 均 Δ=${fmt(s.meanDelta)}`
+  )
+}
+
+export function renderComponentAttributionReport(report: ComponentAttributionReport): string {
+  const lines = [
+    '### 跨组件归因（Prompt / Memory / Skill / Harness，只读 · 未判定 · 不进任何闸门）',
+  ]
+  if (report.rows.length === 0 || !report.measured) {
+    lines.push(`- ${report.reason ?? '未测得'}`)
+  }
+  if (report.rows.length > 0) {
+    lines.push(
+      `- 测量记录 ${report.rows.length} 条：prompt ${report.byBucket.prompt.attempts} · memory ${report.byBucket.memory.attempts} · ` +
+        `skill ${report.byBucket.skill.attempts} · harness ${report.byBucket.harness.attempts} · ` +
+        `mixed ${report.byBucket.mixed.attempts} · unknown ${report.byBucket.unknown.attempts}`,
+    )
+    for (const bucket of BUCKETS) {
+      lines.push(bucketLine(bucket, report.byBucket[bucket]))
+    }
+  }
+  if (report.decisionCounts) {
+    const c = report.decisionCounts
+    const total = BUCKETS.reduce((sum, b) => sum + c[b], 0)
+    lines.push(
+      `- 决定记录（含未测量/拒绝）${total} 条：prompt ${c.prompt} · memory ${c.memory} · skill ${c.skill} · ` +
+        `harness ${c.harness} · mixed ${c.mixed} · unknown ${c.unknown}`,
+    )
+  }
+  if (report.multiComponentEdits.length > 0) {
+    const list = report.multiComponentEdits
+      .slice(0, 5)
+      .map((r) => `${r.id}[${r.components.join('+')}]`)
+      .join('、')
+    const more =
+      report.multiComponentEdits.length > 5 ? ` …等 ${report.multiComponentEdits.length} 条` : ''
+    lines.push(
+      `⚠️ 同次编辑跨 ≥2 组件 ${report.multiComponentEdits.length} 条（效果不可归因到单一组件）：${list}${more}`,
+    )
+  }
+  if (report.crossComponentSkills.length > 0) {
+    const list = report.crossComponentSkills
+      .slice(0, 5)
+      .map((s) => `${s.skillName}[${s.components.join('+')}]`)
+      .join('、')
+    const more =
+      report.crossComponentSkills.length > 5 ? ` …等 ${report.crossComponentSkills.length} 个` : ''
+    lines.push(
+      `⚠️ 同一 skill 的测量跨 ≥2 组件 ${report.crossComponentSkills.length} 个（累计读数不可归因到单一组件）：${list}${more}`,
+    )
+  }
+  lines.push(
+    '只读：不改判定、不进任何闸门；路径映射为确定性规则（其余仓库内路径 ⇒ Harness）；缺路径且 origin 不足以判定 ⇒ unknown（未测得，不补 0）。',
+  )
+  return lines.join('\n')
+}
