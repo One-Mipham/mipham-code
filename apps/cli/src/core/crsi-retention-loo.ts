@@ -44,10 +44,11 @@ import { judgeBehaviorTask, loadBehaviorTasks, type BehaviorTask } from './behav
 import { resolveHandoffTarget } from './crsi-handoff'
 import {
   buildImprovementReport,
-  contentHash,
   normalizeProblemKey,
   type ImprovementVerdict,
 } from './improvement-track'
+import { revocationKey } from './crsi-lesson-key'
+import { closedLessonKeys } from './crsi-validity-events'
 import {
   JUDGE_VERSION,
   loadPerformanceTasks,
@@ -208,11 +209,14 @@ export function prepareRetentionLoo(input: {
     }
   }
 
-  const summaries = extractCrsiLessonSummaries(lessonsContent)
+  const closed = closedLessonKeys()
+  const summaries = extractCrsiLessonSummaries(lessonsContent).filter(
+    (s) => !closed.has(revocationKey(s.title, s.suggestion)),
+  )
   const selected = selectResidentLessons(summaries).resident
   const residentAll: RetentionLessonItem[] = selected.map((s, residentIndex) => ({
     residentIndex,
-    id: contentHash(`${s.title}\n${s.suggestion}`),
+    id: revocationKey(s.title, s.suggestion),
     title: s.title,
     suggestion: s.suggestion,
     severity: s.severity,

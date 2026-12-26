@@ -61,6 +61,8 @@
     "src/core/crsi-screener.ts",
     "src/core/crsi-session-failures.ts",
     "src/core/crsi-tier2-protocol.ts",
+    "src/core/crsi-validity-events.ts",
+    "src/core/crsi-validity.ts",
     "src/core/permission-audit.ts",
     "src/core/permission-classifier.ts",
     "src/core/permission-config.ts",

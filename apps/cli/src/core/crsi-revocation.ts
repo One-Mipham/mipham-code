@@ -88,6 +88,27 @@ export function recordRevocations(
   return fresh.length
 }
 
+/** 读撤回台账的完整条目（at / key / title）；坏行跳过。供时效元数据等只读消费方使用。 */
+export function readRevoked(path = revocationLedgerPath()): RevokedLesson[] {
+  const raw = readRegularFileSync(path) ?? ''
+  const out: RevokedLesson[] = []
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const entry = JSON.parse(line) as Partial<RevokedLesson>
+      if (typeof entry.key !== 'string' || !entry.key) continue
+      out.push({
+        at: typeof entry.at === 'string' ? entry.at : '',
+        key: entry.key,
+        title: typeof entry.title === 'string' ? entry.title : '',
+      })
+    } catch {
+      // 坏行：跳过
+    }
+  }
+  return out
+}
+
 /** 读常驻快照（供复核等只读消费方）。文件缺失/损坏时返回空数组。 */
 export function readResidentSnapshot(path = residentSnapshotPath()): SnapshotEntry[] {
   return readSnapshot(path)?.lessons ?? []

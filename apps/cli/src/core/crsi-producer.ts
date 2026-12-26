@@ -17,7 +17,8 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:f
 import { join } from 'node:path'
 import { appendRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
-import { revocationKeyForSignal } from './crsi-lesson-key'
+import { revocationKey, revocationKeyForSignal } from './crsi-lesson-key'
+import { closedLessonKeys } from './crsi-validity-events'
 import {
   sanitizeMechanismChecks,
   filterProposalChecksToAllowed,
@@ -584,7 +585,10 @@ export function buildResidentLessonReport(
 export function loadAlwaysOnLessonsBlock(lessonsPath: string): string {
   if (!existsSync(lessonsPath)) return ''
   try {
-    const summaries = extractCrsiLessonSummaries(readFileSync(lessonsPath, 'utf-8'))
+    const closed = closedLessonKeys()
+    const summaries = extractCrsiLessonSummaries(readFileSync(lessonsPath, 'utf-8')).filter(
+      (s) => !closed.has(revocationKey(s.title, s.suggestion)),
+    )
     return buildCrsiLessonsBlock(selectResidentLessons(summaries).resident)
   } catch {
     return ''

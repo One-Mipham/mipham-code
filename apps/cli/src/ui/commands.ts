@@ -192,6 +192,20 @@ import {
   summarizeRetentionLoo,
 } from '../core/crsi-retention-loo'
 import {
+  buildRetainedValidity,
+  formatValidityRow,
+  renderValidityReport,
+  renderValidityStats,
+  resolveEntitySelector,
+  syncValidity,
+  type RetainedValidityRow,
+} from '../core/crsi-validity'
+import {
+  appendValidityEvents,
+  validityPath,
+  type ValidityEvent,
+} from '../core/crsi-validity-events'
+import {
   CLAUSE_ABLATION_MAX_CLAUSES,
   appendClauseAblationRecord,
   clauseAblationsPath,
@@ -1916,6 +1930,18 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push('', renderClauseEffectReport(clauseSummary))
   lines.push('', renderClauseAblationReport(summarizeClauseAblations(readClauseAblations())))
   lines.push('', renderRetentionLooStatsSummary(summarizeRetentionLoo(readRetentionLooRecords())))
+  {
+    const lessonsForValidity = findLessonsFile(process.cwd())
+    let lessonsContent = ''
+    if (lessonsForValidity) {
+      try {
+        lessonsContent = readFileSync(lessonsForValidity, 'utf-8')
+      } catch {
+        // 读不了 → 教训为空，规则/rubric 仍可读
+      }
+    }
+    lines.push('', renderValidityStats(buildRetainedValidity({ lessonsContent })))
+  }
 
   // ── RSI Tax：验证成本（只记录、只展示，不进任何判定） ──
   const tax = measurementTaxSummary(records)
@@ -4688,6 +4714,147 @@ const crsiRetentionLooCmd: CommandHandler = async (ctx, args) => {
     ? `台账: ${retentionLooPath()}`
     : `台账未写入: ${retentionLooPath()} 不是普通文件（本次读数只在上方）`
   return { content: `${renderRetentionLooReport(record)}\n${ledgerLine}` }
+}
+
+const CRSI_VALIDITY_USAGE =
+  '用法：/crsi validity [--sync | --validate <id> | --invalidate <id> [--reason <text>] | --supersede <oldId> --by <newId> [--reason <text>]]'
+
+function validityFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag)
+  if (idx < 0) return undefined
+  const value = args[idx + 1]
+  return value && !value.startsWith('--') ? value : undefined
+}
+
+function validityRowLabel(row: RetainedValidityRow): string {
+  return `${row.kind}:${row.id.length > 16 ? row.id.slice(0, 12) : row.id}`
+}
+
+const crsiValidityCmd: CommandHandler = async (_ctx, args) => {
+  let root = process.cwd()
+  try {
+    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+  } catch {
+    // 非 git 目录 → 回退 cwd
+  }
+  let lessonsContent: string
+  try {
+    lessonsContent = readFileSync(join(root, LESSONS_FILE), 'utf-8')
+  } catch {
+    return { content: `❌ 读不了 ${LESSONS_FILE}：${root} 不是 mipham-code 仓库？` }
+  }
+  const now = new Date().toISOString()
+  const reasonIdx = args.indexOf('--reason')
+  const reason =
+    reasonIdx >= 0
+      ? args
+          .slice(reasonIdx + 1)
+          .join(' ')
+          .trim() || undefined
+      : undefined
+  const ledgerLine = (written: boolean): string =>
+    written
+      ? `台账: ${validityPath()}`
+      : `台账未写入: ${validityPath()} 不是普通文件（本次改动未落盘）`
+
+  if (args.includes('--sync')) {
+    const result = syncValidity({ lessonsContent }, { now })
+    const report = buildRetainedValidity({ lessonsContent })
+    return {
+      content:
+        `✅ 时效同步：observed ${result.observed} · invalidated ${result.invalidated}\n` +
+        `${ledgerLine(result.written)}\n\n${renderValidityReport(report)}`,
+    }
+  }
+
+  if (args.includes('--validate')) {
+    const selector = validityFlagValue(args, '--validate')
+    if (!selector) return { content: CRSI_VALIDITY_USAGE }
+    const report = buildRetainedValidity({ lessonsContent })
+    const resolved = resolveEntitySelector(report.rows, selector)
+    if (!resolved.ok) return { content: `❌ ${resolved.error}` }
+    const row = resolved.row
+    const event: ValidityEvent = {
+      at: now,
+      kind: row.kind,
+      id: row.id,
+      title: row.title,
+      event: 'validated',
+    }
+    const written = appendValidityEvents([event])
+    if (!written) return { content: ledgerLine(false) }
+    const updated = buildRetainedValidity({ lessonsContent }).rows.find(
+      (r) => r.kind === row.kind && r.id === row.id,
+    )
+    return {
+      content: `✅ 已记录验证：${updated ? formatValidityRow(updated) : validityRowLabel(row)}\n${ledgerLine(true)}`,
+    }
+  }
+
+  if (args.includes('--invalidate')) {
+    const selector = validityFlagValue(args, '--invalidate')
+    if (!selector) return { content: CRSI_VALIDITY_USAGE }
+    const report = buildRetainedValidity({ lessonsContent })
+    const resolved = resolveEntitySelector(report.rows, selector)
+    if (!resolved.ok) return { content: `❌ ${resolved.error}` }
+    const row = resolved.row
+    if (!row.current)
+      return { content: `❌ 实体已关闭（已作废 / 被取代）：${validityRowLabel(row)}` }
+    const event: ValidityEvent = {
+      at: now,
+      kind: row.kind,
+      id: row.id,
+      title: row.title,
+      event: 'invalidated',
+      ...(reason ? { reason } : {}),
+    }
+    const written = appendValidityEvents([event])
+    if (!written) return { content: ledgerLine(false) }
+    const note =
+      row.kind === 'rule' && row.inLibrary
+        ? '\n（注意：规则仍在 MANAGED_RULES 中 —— 时效元数据只记录作废，不替人停规则；生效请显式改 enabled）'
+        : row.inLibrary
+          ? '\n（注意：实体仍在库文件里 —— 检索/注入会跳过已关闭项，但文件本身未删除；作废而非删除）'
+          : ''
+    return {
+      content: `✅ 已作废（关闭当前区间，记录保留）：${validityRowLabel(row)}\n${ledgerLine(true)}${note}`,
+    }
+  }
+
+  if (args.includes('--supersede')) {
+    const oldSelector = validityFlagValue(args, '--supersede')
+    const newSelector = validityFlagValue(args, '--by')
+    if (!oldSelector || !newSelector) return { content: CRSI_VALIDITY_USAGE }
+    const report = buildRetainedValidity({ lessonsContent })
+    const oldResolved = resolveEntitySelector(report.rows, oldSelector)
+    if (!oldResolved.ok) return { content: `❌ ${oldResolved.error}` }
+    const newResolved = resolveEntitySelector(report.rows, newSelector)
+    if (!newResolved.ok) return { content: `❌ ${newResolved.error}` }
+    const oldRow = oldResolved.row
+    const newRow = newResolved.row
+    if (oldRow.kind === newRow.kind && oldRow.id === newRow.id) {
+      return { content: '❌ 被取代者与取代者不能是同一实体。' }
+    }
+    const event: ValidityEvent = {
+      at: now,
+      kind: oldRow.kind,
+      id: oldRow.id,
+      title: oldRow.title,
+      event: 'superseded',
+      supersededBy: newRow.id,
+      ...(reason ? { reason } : {}),
+    }
+    const written = appendValidityEvents([event])
+    if (!written) return { content: ledgerLine(false) }
+    return {
+      content:
+        `✅ 已记录取代：${validityRowLabel(oldRow)} → supersededBy ${validityRowLabel(newRow)}\n` +
+        `${ledgerLine(true)}（旧记录与旧区间保留 —— 作废而非删除）`,
+    }
+  }
+
+  const report = buildRetainedValidity({ lessonsContent })
+  return { content: renderValidityReport(report) }
 }
 
 const crsiProseClearCmd: CommandHandler = () => {
@@ -10651,6 +10818,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi handoff': 'Tools & Skills',
     '/crsi prior-ablation': 'Tools & Skills',
     '/crsi retention-loo': 'Tools & Skills',
+    '/crsi validity': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -10887,6 +11055,7 @@ registry.set('/crsi bench', crsiBenchCmd)
 registry.set('/crsi handoff', crsiHandoffCmd)
 registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
 registry.set('/crsi retention-loo', crsiRetentionLooCmd)
+registry.set('/crsi validity', crsiValidityCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11167,6 +11336,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     'proposer 注入先验 A/B 消融：同一信号/模型下比较先验块 on/off 两臂产出的任务表现差（只记台账，不拦合并）',
   '/crsi retention-loo':
     '整库 leave-one-out 保留检验：受管理规则（确定性）与常驻教训（需 --skill）逐项移除后与全量比较（只读诊断，不删除、不进任何闸门）',
+  '/crsi validity':
+    'retained 实体时效元数据（validFrom/validTo/supersededBy/lastValidatedAt，作废而非删除）：报告 / --sync / --validate / --invalidate / --supersede',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',

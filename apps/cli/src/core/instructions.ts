@@ -16,6 +16,8 @@ import {
   type CrsiLessonSummary,
 } from './crsi-producer'
 import { miphamHome } from './paths.ts'
+import { revocationKey } from './crsi-lesson-key'
+import { closedLessonKeys } from './crsi-validity-events'
 import { safeSlice } from '../shared/sanitize'
 import { readRegularFileSync } from '../shared/regular-file'
 
@@ -653,7 +655,11 @@ Never omit it or present the work as purely human-authored.`)
       const content = readFileSync(path, 'utf-8')
       // Remember where the recalled text came from — `sizeReport` names it.
       this.lessonsPath = path
-      return extractCrsiLessonSummaries(content)
+      const closed = closedLessonKeys()
+      const summaries = extractCrsiLessonSummaries(content)
+      return closed.size === 0
+        ? summaries
+        : summaries.filter((s) => !closed.has(revocationKey(s.title, s.suggestion)))
     } catch {
       // 文件被删：指针必须同时清空。否则「删了教训」与「从来没有过」在 sizeReport
       // 里同形 —— 报告会继续点名一个不存在来源。

@@ -19,6 +19,7 @@ import type { CrsiDecision, ImprovementRecord } from './improvement-track'
 import type { ProbationRecord } from './probation'
 import type { HandoffRecord } from './crsi-handoff'
 import { classifyRealizationKind } from './crsi-dual-candidates'
+import { closedRubricIds } from './crsi-validity-events'
 
 export const RUBRIC_RETRIEVAL_LIMIT = 3
 export const RUBRICS_BLOCK_MAX_CHARS = 1800
@@ -545,7 +546,9 @@ export function selectRubricsForProposal(input: RubricProposalQueryInput): Behav
     ...(input.handoffs ? { handoffs: input.handoffs } : {}),
     ...(input.stored ? { stored: input.stored } : {}),
   })
-  return retrieveRubrics(memory, {
+  const closed = closedRubricIds()
+  const active = closed.size === 0 ? memory : memory.filter((r) => !closed.has(r.id))
+  return retrieveRubrics(active, {
     ...(input.skillName ? { skillName: input.skillName } : {}),
     ...(input.filePath ? { filePath: input.filePath } : {}),
     ...(input.signalTitle ? { signalTitle: input.signalTitle } : {}),
