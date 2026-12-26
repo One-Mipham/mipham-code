@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.94 (2026-12-26)
+
+- Version sync with Mipham Code CLI 0.85.94
+- Added: six harder tdd gate tasks in the task battery (SemVer, expression evaluator, glob, range set, RFC 3986 URI resolve, strict JSON decode) — battery v13 / 87 tasks.
+- Fixed: `/crsi propose --prose` signal selection skips already-proposed signals without open directions instead of blocking later ready signals.
+
 ## 0.85.93 (2026-12-25)
 
 - Version sync with Mipham Code CLI 0.85.93

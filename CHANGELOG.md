@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.94] — 2026-12-26
+
+### Added
+
+- **任务电池扩池：6 道更难的 tdd gate 题** —— `core/task-performance-tasks.json` 从 81 题扩至 **87 题**（battery v11 → **v13**，digest `e71a36d7d6d0d401`）：`perf-tdd-semver`（SemVer 2.0.0 解析与比较，prerelease 数值 BigInt 比较）、`perf-tdd-expression`（递归下降表达式求值）、`perf-tdd-glob`（`*` / `**` / `?` / 字符类 / 转义 + 多项式对抗用例）、`perf-tdd-range-set`（半开安全整数区间集合 add/remove/contains/ranges）、`perf-tdd-uri-resolve`（RFC 3986 §5.2/5.2.4/5.3 严格解析与合并，含 §5.4 正常/异常用例）、`perf-tdd-json-decode`（RFC 8259 手写严格解析，重复键非法、surrogate pair、深度上限 100）；tdd gate 17 → **23**、gate 总数 66、sealed 18、ood 3；首跑 22/23（`perf-tdd-uri-resolve` 失败）、次跑 23/23，重建了可选失败面。
+
+### Fixed
+
+- **prose 信号选择幂等跳过不再阻塞后续 ready 信号** —— `core/crsi-producer.ts` 的 `selectCrsiSignal` 新增可选 `skip` 谓词：逐条按严重度检查 autoApplicable 信号，被跳过者继续试下一条，全部被跳过返回 `null`（不回落 metaRule）；`ui/commands.ts` 的 prose 分支传入「已提议且无 open 方向」谓词（`--continue` 时禁用，保留 `--continue` 续接语义），此前顶层已提议信号会挡住后续 ready 信号；所有 ready 信号均已提议时仍返回原幂等跳过文案。
+
+### Tests
+
+- 套件 8,582 → **8,588**（8,583 passed + 5 skipped / 601 文件）；新增 `selectCrsiSignal` skip 谓词测试（跳过后选中下一条 / 全部跳过返回 null）、`/crsi propose --prose` 幂等去重不阻塞后续 ready 信号测试、任务电池计数与 6 道新题 oracle 校验；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.93] — 2026-12-25
 
 ### Added
