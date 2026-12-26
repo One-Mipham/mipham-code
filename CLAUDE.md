@@ -132,7 +132,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **结构列诚实措辞 + wiring 恒真块移除**（只读）— `commands.ts` 不再传 `typeof import === 'function'` 的恒真 wiring；`rsi-positioning.ts` 把依据里的「已接线」改为「模块在位（静态存在；非调用计数）」，并在表下注明静态存在性不是调用/激活证据、激活读数看 L5 的 activation（firing / dormant / missing）
 - **review gate 末轮保留作答** — `sub-agent.ts` 最后一轮不再下发工具并注入 final-turn 提示（此前 reviewer 把 8 轮全花在 Read/Grep，返回 `partial result — 8-turn limit` 且无 VERDICT，闸门只能报「reviewer produced no VERDICT line」）；模型仍强行调工具时走既有 hitMaxTurns 路径
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,732 测试（8,727 passed + 5 skipped，613 文件）
+  测试：8,742 测试（8,737 passed + 5 skipped，614 文件）
 
 ---
 
@@ -170,7 +170,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 613 个测试文件，8732 个测试
+│   │   ├── test/               # 614 个测试文件，8742 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -196,7 +196,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8732 个测试）
+pnpm test         # vitest run（8742 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -278,7 +278,7 @@ pnpm format       # Prettier
 
 **「双轨运行时」已于 T4 删除**：`src/skills/{standard,mipham}/runtime.ts` 自 v0.1.0（`27609bf`）起生产零引用 —— `loader.ts` **从不加载它们**，是又一例「有定义、无施加点」。Skills 的实际生效路径只有 `loader.ts` 一条。
 
-**市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。**上游漂移（`/skill-doctor --check-upstream`）**：`skills/upstream.ts` 按记录里的 `owner/repo` + `path` 查 GitHub tree API 的当前 blob 摘要（每仓库一次 listing），分型 `current` / `changed` / `gone` / `unreachable` / `not-checkable` —— 网络失败不能读成「上游没变」，URL 安装没有可比较对象也不能读成「已是最新」；默认 doctor 路径不联网，显式 flag 才查，且比较对象是默认分支 tip 而非安装时的那个提交。
+**市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。**上游漂移（`/skill-doctor --check-upstream`）**：`skills/upstream.ts` 按记录里的 `owner/repo` + `path` 查 GitHub tree API 的当前 blob 摘要（每仓库一次 listing），分型 `current` / `changed` / `gone` / `unreachable` / `not-checkable` —— 网络失败不能读成「上游没变」，URL 安装没有可比较对象也不能读成「已是最新」；默认 doctor 路径不联网，显式 flag 才查，且比较对象是默认分支 tip 而非安装时的那个提交。**安装内容闸（SKILL-INJECT §7.5 / §10.3）**：三条外部安装路径（社区注册表 / marketplace / 直接 URL）在写盘前都过 `validateExternalSkillContent`（与 CRSI 同一套确定性筛查：隐藏 Unicode / 凭据形状 / 判题私有内容 / 基准任务 id / 提示注入，skill 代码段豁免注入检查），拒绝时不落盘、不记溯源，错误串只报类别与计数。
 
 ### Slash 命令系统（158 个）
 
@@ -421,7 +421,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | vajra           | 6       | 55       | context / events / service / compose / leaf（自建内核）                                                                                                                                                                              |
 | shared          | 12      | 200      | arg-validation / deleted-cwd / sanitize / graft / update-async                                                                                                                                                                       |
 | commands        | 21      | 176      | keys / cd-suggest / loop-scaffold / autoloop-journal / permissions / init-providers / provider-model-flags / **print-mode（非交互）** / **stream-json 多轮** / **CI flag 接线** / **audit-export**                                   |
-| skills          | 17      | 141      | sanitizer / marketplace / provenance / upstream / fork-executor / skill-assets                                                                                                                                                       |
+| skills          | 18      | 151      | sanitizer / marketplace / provenance / upstream / fork-executor / skill-assets                                                                                                                                                       |
 | config          | 14      | 168      | credential-crypto / loader-encryption / defaults / settings-json / preferences / model-context-window / sandbox-mode                                                                                                                 |
 | plugin          | 6       | 127      | claude-plugin / claude-commands / plugin-manager                                                                                                                                                                                     |
 | artifacts       | 1       | 6        | manifest                                                                                                                                                                                                                             |
@@ -431,7 +431,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **613** | **8732** | 0 失败（8,727 passed + 5 skipped，613 文件）                                                                                                                                                                                         |
+| **合计**        | **614** | **8742** | 0 失败（8,737 passed + 5 skipped，614 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

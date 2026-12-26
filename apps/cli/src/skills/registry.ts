@@ -23,6 +23,7 @@ import {
   isValidSkillName,
 } from './marketplace'
 import { miphamHome } from '../core/paths.ts'
+import { validateExternalSkillContent } from '../core/crsi-screener'
 import { blobShaOf, forgetProvenance, recordProvenance } from './provenance'
 
 const SKILLS_DIR = miphamHome('skills')
@@ -200,6 +201,15 @@ export async function installSkill(
       }
     }
 
+    const screened = validateExternalSkillContent(content, skillName)
+    if (screened) {
+      return {
+        success: false,
+        name: skillName,
+        message: `Refusing to install "${skillName}": ${screened}. Nothing was written.`,
+      }
+    }
+
     writeFileSync(destPath, content, 'utf-8')
     const note = rememberInstall(skillName, content, entry.url)
 
@@ -311,6 +321,14 @@ async function installFromMarketplace(
         message: `Downloaded file does not appear to be a valid skill (missing frontmatter).`,
       }
     }
+    const screened = validateExternalSkillContent(content, found.name)
+    if (screened) {
+      return {
+        success: false,
+        name: found.name,
+        message: `Refusing to install "${found.name}": ${screened}. Nothing was written.`,
+      }
+    }
     writeFileSync(destPath, content, 'utf-8')
     const note = rememberInstall(
       found.name,
@@ -377,6 +395,15 @@ export async function installSkillFromUrl(
         success: false,
         name,
         message: `Downloaded file does not appear to be a valid skill (missing frontmatter).`,
+      }
+    }
+
+    const screened = validateExternalSkillContent(content, name)
+    if (screened) {
+      return {
+        success: false,
+        name,
+        message: `Refusing to install "${name}": ${screened}. Nothing was written.`,
       }
     }
 

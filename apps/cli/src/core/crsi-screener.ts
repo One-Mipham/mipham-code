@@ -243,6 +243,25 @@ export function validateProposalContent(proposal: ScreenableProposal): string | 
 }
 
 /**
+ * 外部 skill 安装的内容闸（SKILL-INJECT §7.5 / §10.3）：下载的 skill 正文
+ * 会进入每次请求的提示文本，故写盘前过同一套确定性筛查（隐藏 Unicode / 凭据形状 /
+ * 判题私有内容 / 基准任务 id / 提示注入；skill 正文的代码段按既有口径豁免注入检查）。
+ * 用虚拟的 `apps/cli/skills/external/...` 路径让 D 检查生效（真实安装目录在
+ * `~/.mipham/skills/`，不在 `isPromptTextFile` 作用域内）。`null` = 通过；
+ * 否则只含类别与计数、不含匹配文本。
+ */
+export function validateExternalSkillContent(
+  content: string,
+  skillName = 'external-skill',
+): string | null {
+  const safe = skillName.replace(/[^A-Za-z0-9._-]+/g, '_') || 'external-skill'
+  const result = screenProposalContent(content, '', `apps/cli/skills/external/${safe}.SKILL.md`)
+  if (result.ok) return null
+  const detail = result.issues.map((issue) => `${issue.kind} (${issue.count})`).join(', ')
+  return `content screen rejected: ${detail}`
+}
+
+/**
  * P1b：声明组件必须与改动目标一致。
  *
  * `origin` 是提案的组件轴 —— 它决定归因、试用期与退休报表指向谁。声明 `rule`
