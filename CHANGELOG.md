@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.95] — 2026-12-27
+
+### Added
+
+- **跨组件归因（只读）** —— `core/crsi-component-attribution.ts` 把改进记录与决定台账按 `changeSet` / `filePath` + `origin` 确定性映射到 Prompt / Memory / Skill / Harness 四组件，`/crsi stats` 新增「跨组件归因」段（attempts / improved / regressed / inconclusive / gate 均 Δ 与决定计数）；同次编辑跨 ≥2 组件记 mixed 桶并给混杂警告，缺路径且 origin 不足记 unknown（未测得，不补 0）。
+- **proposer 先验 A/B 消融** —— `core/crsi-proposer-priors.ts` 收拢共享 `buildProposerPriors`，`core/crsi-proposer-ablation.ts` 新增 `/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks ...] [--dry-run]`：同信号同模型下比较先验块 on/off 两臂产出的任务表现差（`better|not-better|inconclusive|unmeasurable`，覆盖不完整上限 inconclusive），台账 `~/.mipham/crsi/prior-ablations.jsonl`（0600），不拦合并。
+- **整库 leave-one-out 保留检验** —— `core/crsi-retention-loo.ts` 新增 `/crsi retention-loo [--skill <name>] [--k K] [--max-lessons N] [--budget <tokens>] [--dry-run]`：受管理规则在冻结行为任务上确定性比较，常驻教训需 `--skill` 做配对测量；verdict `retains|candidate|inconclusive|unmeasured`，台账 `~/.mipham/crsi/retention-loo.jsonl`（0600），`/crsi stats` 只读段，不做删除决定。
+- **retained 实体时效元数据** —— `core/crsi-validity-events.ts` + `core/crsi-validity.ts` 新增 `/crsi validity [--sync|--validate|--invalidate|--supersede]`，以 append-only 事件回放区间 `[validFrom, validTo)` 给教训 / 受管理规则 / rubric 统一时效元数据；关闭项从系统提示与 rubric 检索跳过（作废而非删除），`/crsi stats` 只读段。
+- **回滚 / 恢复事件记账** —— `core/crsi-recovery.ts` 新增 `/crsi recovery [--sync | --record --method <...> ...]`，append-only 台账 `~/.mipham/crsi/recovery.jsonl`（0600）；`--sync` 只读扫 `git log` 标准 revert（revert 的 revert 记 recovery + restoredTo），不执行 git 写；与试用期 `regressed` 建议 join 出回滚/恢复/未记录与 recovery time（试用期新增可选 `settledAt`），`/crsi stats` 只读段。
+- **依赖图上的协同更新提醒** —— `core/crsi-dependencies.ts` 建立 rubric→skill / rule→skill 显式依赖图（skill `version` / 内容 sha256 / 条款摘要），基线落 `~/.mipham/crsi/dependency-snapshots.jsonl`（0600）；`/crsi dependencies [--sync | --rebaseline <id>]` 标「依赖已变待复验」；`--sync` 不覆盖已变实体，`--rebaseline` 人工复验后重建；`/crsi stats` 只读段。
+- **可复现报告包** —— `core/crsi-repro-report.ts` 新增 `/crsi report --repro [path]`：写 `mipham-crsi-repro/v1` 0600 JSON（仪器 / 任务电池 / 组件版本 / 经验来源 / 每轮编辑 / 候选选择 / 变化度 / 失败 / 成本 / 回滚方法 / 台账清单 + `unmeasured` 缺口列表）。
+
+### Security
+
+- **外部 skill 安装内容闸** —— `skills/registry.ts` 的社区注册表 / marketplace / 直接 URL 三条安装路径在写盘前统一过 `validateExternalSkillContent`（与 CRSI 同一套确定性筛查：隐藏 Unicode、凭据形状、判题私有内容、基准任务 id、提示注入；skill 代码段豁免注入检查）；拒绝时不落盘、不记溯源，错误串只报类别与计数。
+
+### Tests
+
+- 套件 8,588 → **8,753**（8,748 passed + 5 skipped / 616 文件），命令 153 → **159**；新增 cross-component attribution、proposer prior ablation、retention-loo、validity、recovery、dependencies、skill install content gate、repro report 测试；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.94] — 2026-12-26
 
 ### Added

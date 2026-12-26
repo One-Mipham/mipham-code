@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.95 (2026-12-27)
+
+- Version sync with Mipham Code CLI 0.85.95
+- Added: CRSI diagnostic/reporting suite — cross-component attribution, proposer prior A/B ablation (`/crsi prior-ablation`), whole-library leave-one-out (`/crsi retention-loo`), retained entity validity metadata (`/crsi validity`), rollback/recovery event accounting (`/crsi recovery`), dependency-graph stale reminders (`/crsi dependencies`), and reproducible report export (`/crsi report --repro`).
+- Security: community / marketplace / direct-URL skill installs pass the deterministic content screen before any bytes are written.
+
 ## 0.85.94 (2026-12-26)
 
 - Version sync with Mipham Code CLI 0.85.94
