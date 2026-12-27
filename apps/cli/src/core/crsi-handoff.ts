@@ -69,6 +69,13 @@ export interface HandoffPairReading {
   damageDiff: number | null
 }
 
+export interface HandoffResetTarget {
+  ref: string
+  filePath: string
+  /** 基线内容字符数（不落原文；只记录长度）。 */
+  chars: number
+}
+
 export interface HandoffRecord {
   id: string
   timestamp: string
@@ -76,6 +83,8 @@ export interface HandoffRecord {
   sinceCommit: string
   /** 消融模式：`lessons-on-vs-off` = 旧臂为空教训块、新臂为当前常驻块。缺席 = 常规新旧对比。 */
   ablation?: HandoffAblation
+  /** ClinEvolve meta-level reset：两臂都从该基线任务程序内容生成新提案。缺席 = 未重置。 */
+  resetTarget?: HandoffResetTarget
   oldLessons: { count: number; chars: number }
   newLessons: { count: number; chars: number; dirty: boolean }
   requested: number
@@ -278,6 +287,8 @@ export interface PreparedHandoff {
   requested: number
   tasks: PerformanceTask[]
   ablation?: HandoffAblation
+  /** ClinEvolve meta-level reset：目标 skill 基线内容（两臂共用；不落台账原文）。 */
+  resetTarget?: { ref: string; filePath: string; content: string }
 }
 
 export type PrepareResult = { ok: true; prepared: PreparedHandoff } | { ok: false; error: string }
@@ -330,6 +341,31 @@ export function readLessonsAt(root: string, commit: string): LessonsAtRef {
   }
 }
 
+/**
+ * 读取 `ref:filePath` 的目标 skill 基线（ClinEvolve meta-level reset 用）。
+ * 失败返回 error，不静默当空。
+ */
+export function readSkillAt(root: string, ref: string, filePath: string): LessonsAtRef {
+  try {
+    git(root, ['cat-file', '-e', `${ref}^{commit}`])
+  } catch {
+    return { content: null, error: `reset-target ref 不在本仓或不存在：${ref}` }
+  }
+  try {
+    git(root, ['cat-file', '-e', `${ref}:${filePath}`])
+  } catch {
+    return { content: null, error: `reset-target 该提交没有目标文件：${ref}:${filePath}` }
+  }
+  try {
+    return { content: git(root, ['show', `${ref}:${filePath}`]) }
+  } catch (err) {
+    return {
+      content: null,
+      error: `读取 reset-target 失败：${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+}
+
 /** 按 frontmatter `name` 找目标 skill 文件；0 个或多个同名都报错。 */
 export function resolveHandoffTarget(
   root: string,
@@ -365,14 +401,18 @@ export function prepareHandoff(input: {
   requested: number
   /** Freehand 消融：旧臂改用空常驻教训块（新臂仍为当前块）。 */
   ablateLessons?: boolean
+  /** ClinEvolve meta-level reset：两臂都从 `ref:targetFile` 的基线内容生成新提案。 */
+  resetTargetRef?: string
   deps?: {
     readLessonsAt?: typeof readLessonsAt
     readSignals?: typeof readSignals
+    readSkillAt?: typeof readSkillAt
     isDirty?: (root: string, path: string) => boolean
   }
 }): PrepareResult {
   const readOld = input.deps?.readLessonsAt ?? readLessonsAt
   const readSig = input.deps?.readSignals ?? readSignals
+  const readReset = input.deps?.readSkillAt ?? readSkillAt
   const isDirty = input.deps?.isDirty ?? defaultIsDirty
 
   const old = readOld(input.root, input.sinceCommit)
@@ -383,6 +423,19 @@ export function prepareHandoff(input: {
     newContent = readFileSync(join(input.root, LESSONS_FILE), 'utf-8')
   } catch {
     return { ok: false, error: `读不了 ${LESSONS_FILE}：${input.root} 不是 mipham-code 仓库？` }
+  }
+
+  let resetTarget: PreparedHandoff['resetTarget']
+  if (input.resetTargetRef) {
+    const reset = readReset(input.root, input.resetTargetRef, input.targetFile)
+    if (reset.error) return { ok: false, error: reset.error }
+    if (reset.content === null) {
+      return {
+        ok: false,
+        error: `reset-target 该提交没有目标文件：${input.resetTargetRef}:${input.targetFile}`,
+      }
+    }
+    resetTarget = { ref: input.resetTargetRef, filePath: input.targetFile, content: reset.content }
   }
 
   const ablation: HandoffAblation | undefined = input.ablateLessons
@@ -423,6 +476,7 @@ export function prepareHandoff(input: {
       requested: input.requested,
       tasks,
       ...(ablation ? { ablation } : {}),
+      ...(resetTarget ? { resetTarget } : {}),
     },
   }
 }
@@ -467,6 +521,15 @@ export async function runHandoff(
     skillName: prepared.skillName,
     sinceCommit: prepared.sinceCommit,
     ...(prepared.ablation ? { ablation: prepared.ablation } : {}),
+    ...(prepared.resetTarget
+      ? {
+          resetTarget: {
+            ref: prepared.resetTarget.ref,
+            filePath: prepared.resetTarget.filePath,
+            chars: prepared.resetTarget.content.length,
+          },
+        }
+      : {}),
     oldLessons: prepared.oldLessons,
     newLessons: prepared.newLessons,
     requested: prepared.requested,
@@ -556,7 +619,10 @@ export async function runHandoff(
         signal,
         llm,
         [prepared.targetFile],
-        (p) => readFileSync(join(prepared.root, p), 'utf-8'),
+        (p) =>
+          prepared.resetTarget && p === prepared.targetFile
+            ? prepared.resetTarget.content
+            : readFileSync(join(prepared.root, p), 'utf-8'),
         arm.block,
         targetOf,
       )
@@ -706,6 +772,11 @@ export function renderHandoffReport(record: HandoffRecord): string {
     ...(record.ablation
       ? [`模式: 消融（${record.ablation}）— 旧臂为空常驻教训块，新臂为当前常驻教训块`]
       : []),
+    ...(record.resetTarget
+      ? [
+          `目标任务程序重置: ${record.resetTarget.ref}:${record.resetTarget.filePath}（两臂都从该基线生成新提案）`,
+        ]
+      : []),
     `旧脚手架: ${record.oldLessons.count} 条常驻 / ${record.oldLessons.chars} 字符 · 新脚手架: ${record.newLessons.count} 条常驻 / ${record.newLessons.chars} 字符${record.newLessons.dirty ? '（工作树已修改）' : ''}`,
     `配对: requested ${record.requested} · eligible ${record.eligible} · measured ${record.measured}${record.budgetExhausted ? ' · 预算用尽' : ''}`,
   ]
@@ -775,6 +846,11 @@ export function renderHandoffPreview(prepared: PreparedHandoff, k: number): stri
     `## 🔎 handoff 预览（dry-run，skill: ${prepared.skillName}）`,
     ...(prepared.ablation
       ? [`模式: 消融（${prepared.ablation}）— 旧臂为空常驻教训块，新臂为当前常驻教训块`]
+      : []),
+    ...(prepared.resetTarget
+      ? [
+          `目标任务程序重置: ${prepared.resetTarget.ref}:${prepared.resetTarget.filePath}（两臂都从该基线生成新提案）`,
+        ]
       : []),
     `旧常驻块: ${prepared.oldBlock.length} 字符 · 新常驻块: ${prepared.newBlock.length} 字符${prepared.identical ? '（相同 ⇒ 会短路，不跑）' : ''}`,
     `eligible 信号（${prepared.eligible.length}/${prepared.requested}）: ${eligible}`,

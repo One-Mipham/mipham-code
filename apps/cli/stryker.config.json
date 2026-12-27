@@ -16,6 +16,8 @@
     "src/core/crsi-cascade.ts",
     "src/core/crsi-component-attribution.ts",
     "src/core/crsi-archive.ts",
+    "src/core/crsi-displacement.ts",
+    "src/core/crsi-transfer-matrix.ts",
     "src/core/crsi-direction.ts",
     "src/core/crsi-audit.ts",
     "src/core/crsi-clause-effect.ts",

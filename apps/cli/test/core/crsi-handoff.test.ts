@@ -1978,3 +1978,89 @@ describe('handoff 第三轮补强', () => {
     expect(text).toContain('伤害差（非点火证据）: 未测得')
   })
 })
+
+describe('meta-level reset（ClinEvolve reset-target）', () => {
+  it('prepareHandoff 读取 reset-target 基线并带进 prepared 与预览', () => {
+    const got = prepareHandoff({
+      root: tempRoot('## warning: b\n- 严重度: warning\n- 建议: y\n'),
+      skillName: 'safe-coding',
+      targetFile: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      sinceCommit: 'abc',
+      requested: 1,
+      resetTargetRef: 'BASE',
+      deps: {
+        readLessonsAt: () => ({ content: null }),
+        readSignals: () => [],
+        isDirty: () => false,
+        readSkillAt: (_root, ref, file) => {
+          expect(ref).toBe('BASE')
+          expect(file).toBe('apps/cli/skills/standard/safe-coding.SKILL.md')
+          return { content: 'BASE SKILL' }
+        },
+      },
+    })
+    expect(got.ok).toBe(true)
+    if (got.ok) {
+      expect(got.prepared.resetTarget).toEqual({
+        ref: 'BASE',
+        filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+        content: 'BASE SKILL',
+      })
+      const preview = renderHandoffPreview(got.prepared, 3)
+      expect(preview).toContain(
+        '目标任务程序重置: BASE:apps/cli/skills/standard/safe-coding.SKILL.md',
+      )
+    }
+  })
+
+  it('reset-target 读取失败 ⇒ ok:false，不静默当空', () => {
+    const got = prepareHandoff({
+      root: tempRoot(),
+      skillName: 'safe-coding',
+      targetFile: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      sinceCommit: 'abc',
+      requested: 1,
+      resetTargetRef: 'BASE',
+      deps: {
+        readLessonsAt: () => ({ content: null }),
+        readSignals: () => [],
+        isDirty: () => false,
+        readSkillAt: () => ({ content: null, error: 'bad ref' }),
+      },
+    })
+    expect(got).toEqual({ ok: false, error: 'bad ref' })
+  })
+
+  it('runHandoff 两臂都读到 reset-target 基线内容，记录与报告标出重置', async () => {
+    const contents: string[] = []
+    const produce = vi.fn(async (_s, _l, _files, readContent: (p: string) => string) => {
+      contents.push(readContent('apps/cli/skills/standard/safe-coding.SKILL.md'))
+      return { filePath: 'f', originalContent: 'base', newContent: 'n', description: 'd' }
+    })
+    const measure = vi.fn().mockResolvedValue(sample([50], [50], ev([0, 1], [0, 1])))
+    const rec = await runHandoff(
+      prepared({
+        resetTarget: {
+          ref: 'BASE',
+          filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+          content: 'BASE SKILL',
+        },
+      }),
+      {} as Llm,
+      {
+        k: 1,
+        now: '2026-01-01T00:00:00.000Z',
+        deps: { produce: produce as never, measure },
+      },
+    )
+    expect(contents).toEqual(['BASE SKILL', 'BASE SKILL'])
+    expect(rec.resetTarget).toEqual({
+      ref: 'BASE',
+      filePath: 'apps/cli/skills/standard/safe-coding.SKILL.md',
+      chars: 10,
+    })
+    expect(renderHandoffReport(rec)).toContain(
+      '目标任务程序重置: BASE:apps/cli/skills/standard/safe-coding.SKILL.md',
+    )
+  })
+})

@@ -121,6 +121,8 @@ import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-revie
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
+import { formatNewlyWrongLine, renderNewlyWrongReport } from '../core/crsi-displacement'
+import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
   computeProposalDiversity,
@@ -1709,6 +1711,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 电池健康审计（RSI-Exam / EnvOpt，只读）：饱和 / 恒败 / 可变 / 零观察迭代 ──
   lines.push(renderBatteryHealthReport(auditBatteryHealth(loadPerformanceTasks(), records)))
 
+  // ── newly-wrong 位移与 unchanged-agent 噪声地板（ClinEvolve，只读 · 未判定）──
+  lines.push(renderNewlyWrongReport(records))
+
+  // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
+  lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
+
   // ── 评估级联（AlphaEvolve / DGM，只读）：预筛通过/跳过与预筛 token ──
   lines.push(renderCascadeReport(records, readCascadeSkips()))
 
@@ -2517,6 +2525,7 @@ async function measureModification(
       const compositionHint = formatCompositionHint(report)
       // RRSI P4：逐题证据按类别平均，回答「好处是不是只落在某一类题上」。只读、未判定。
       const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
+      const newlyWrongLine = formatNewlyWrongLine(sample.taskEvidence)
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
@@ -2535,6 +2544,7 @@ async function measureModification(
         (compositionLine ? `\n${compositionLine}` : '') +
         (compositionHint ? `\n${compositionHint}` : '') +
         (transferLine ? `\n${transferLine}` : '') +
+        (newlyWrongLine ? `\n${newlyWrongLine}` : '') +
         (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
@@ -3771,6 +3781,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         // RRSI P4 同理：两条渲染路径都接（只接一条 = 局部正确全局遗漏）。
         const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
         if (transferLine) predictionLine += `\n${transferLine}`
+        const newlyWrongLine = formatNewlyWrongLine(sample.taskEvidence)
+        if (newlyWrongLine) predictionLine += `\n${newlyWrongLine}`
         // E4 提案声明检查（只读，不进闸门）：对比题 / 机制预期按逐题读数评估。
         const checksBlock = formatProposalChecksBlock(report.proposalChecks)
         if (checksBlock) predictionLine += `\n${checksBlock}`
@@ -4518,13 +4530,18 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
   if (!skillName) {
     return {
       content:
-        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--ablate-lessons | --ablate-clauses] [--dry-run]',
+        '用法：/crsi handoff --skill <name> [--since <sha>] [--signals N] [--k K] [--budget <tokens>] [--ablate-lessons | --ablate-clauses] [--reset-target <ref>] [--dry-run]',
     }
   }
 
   const requested = positiveIntArg(args, '--signals', 3)
   const k = positiveIntArg(args, '--k', 5)
   const budget = optionalPositiveIntArg(args, '--budget')
+  const resetIdx = args.indexOf('--reset-target')
+  const resetTargetRef = resetIdx >= 0 ? args[resetIdx + 1] : undefined
+  if (resetIdx >= 0 && (!resetTargetRef || resetTargetRef.startsWith('--'))) {
+    return { content: '❌ --reset-target 需要一个 git ref（如 HEAD~1 或基线提交）。' }
+  }
 
   let root = process.cwd()
   try {
@@ -4627,6 +4644,7 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
     sinceCommit: since,
     requested,
     ablateLessons: args.includes('--ablate-lessons'),
+    ...(resetTargetRef ? { resetTargetRef } : {}),
   })
   if (!preparedResult.ok) return { content: `❌ ${preparedResult.error}` }
 
