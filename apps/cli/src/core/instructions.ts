@@ -545,6 +545,33 @@ presenting conclusions, and surface any [低] confidence findings
 explicitly rather than burying them.`)
     }
 
+    // Analysis integrity rules — always on in both densities. They are the
+    // successor of three failures observed in real audit reports: claiming a
+    // single root cause from a shared symptom, claiming absence from one
+    // acronym search, and listing findings without mapping them to fixes.
+    parts.push(`## Analysis Integrity Rules
+
+These apply to every audit, evaluation, or "issues found" report.
+
+### Failure Attribution
+- Never claim "all N failures share one root cause" without per-failure error
+  signatures (status code, error type, message pattern, top stack frame)
+- Group failures by error signature and report group counts from a single
+  reproducible command; a shared-looking symptom is not proof of a shared cause
+
+### Absence Claims
+- Never conclude "there is no X" from a single grep for one acronym or identifier
+- Before claiming absence, search for the mechanism and its synonyms (auth,
+  policy, scope, tenant, role, permission, access control, markings), read the
+  central module in full, and state the files and search terms you checked
+
+### Remediation Coverage
+- Every finding must map to a concrete fix; list findings with no fix as gaps,
+  not as optional choices
+- When offering options, put the cheapest root-cause fix first (e.g. gating
+  non-hermetic tests, correcting stale docs), then larger redesigns, ordered by
+  cost against impact and risk`)
+
     // Inject workflow auto-generation guidance
     parts.push(`## Workflow Auto-Generation
 
