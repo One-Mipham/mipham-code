@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.98 (2026-12-27)
+
+- Version sync with Mipham Code CLI 0.85.98
+- Added: always-on Analysis Integrity Rules in the system prompt (both full and compact densities) — per-failure error signatures before a single-root-cause claim, mechanism/synonym search before absence claims, and every finding mapped to a fix with the cheapest root-cause fix first; three matching warning CRSI lessons.
+
 ## 0.85.97 (2026-12-27)
 
 - Version sync with Mipham Code CLI 0.85.97

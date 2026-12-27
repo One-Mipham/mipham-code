@@ -60,6 +60,21 @@ describe('InstructionsLoader.buildSystemPrompt', () => {
     expect(compact).toContain('Commit Attribution')
   })
 
+  it('analysis integrity rules survive both densities (costly failures stay guarded)', () => {
+    const full = new InstructionsLoader().buildSystemPrompt()
+    const compact = new InstructionsLoader().buildSystemPrompt('compact')
+    for (const prompt of [full, compact]) {
+      expect(prompt).toContain('## Analysis Integrity Rules')
+      expect(prompt).toContain('### Failure Attribution')
+      expect(prompt).toContain('### Absence Claims')
+      expect(prompt).toContain('### Remediation Coverage')
+      // The three concrete guards, not just headings:
+      expect(prompt).toContain('error signature')
+      expect(prompt).toContain('single grep')
+      expect(prompt).toContain('cheapest root-cause fix')
+    }
+  })
+
   it('injects the commit-attribution instruction (AI 署名披露)', () => {
     const prompt = new InstructionsLoader().buildSystemPrompt()
     expect(prompt).toContain('Commit Attribution')

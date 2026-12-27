@@ -631,3 +631,39 @@
 
 - P4 基线 /crsi bench --capture --skill tdd --k 1：off 100.0 / on 85.0（13 题中 2 题失败）
 - 另有 4 条原始证据含内容闸敏感片段（基准标识 / 判题私有窗口等），不内嵌提示文本；原文见收件箱 `signal-inbox.jsonl`
+
+## failure-attribution: 根因归纳必须有逐项错误签名，不得凭共同症状断言「同一原因」
+
+- 建议: 断言「全部 N 个失败来自同一根因」之前，必须先取得逐项错误签名（状态码、错误类型、消息模式、栈顶帧）并按签名分组；组计数必须来自一条可复现命令的输出。共同症状（如同一句 API key 无效）不是共同根因的证据，没有签名分组时只能写「疑似/待验证」。
+- 严重度: warning
+- 生成时间: 2026-12-27
+- 来源: 会话复盘（human + Claude Code，手动沉淀）
+
+### 证据
+
+- MegaSystem 分析报告声称 14 个失败「全部来自一个根因：无 Engine 网关 → 直连 DeepSeek 兜底 → 无效 API key（401/550）」；实测不是单一错误签名：真实根因是 13 个测试缺 `@pytest.mark.live_llm`（forge 另 1 个）且默认 `pytest` 未 deselect live_llm 的非封闭测试，离线跑时按仓库分组成 `RuntimeError` 等不同签名
+- 报告未给出逐项错误签名与可复现的分组计数；实际修复（补标记 + `addopts = -m 'not live_llm'`）后 8 个子系统默认离线全绿
+
+## absence-claims: 不能凭单个缩写 grep 断言「没有 RBAC / 租户」
+
+- 建议: 声称「系统不存在某机制」前，按机制本身与同义词搜索（auth / policy / scope / tenant / role / permission / access control / marking），完整读中央模块，并在报告里列出已查文件与检索词。只做过单一缩写搜索时，只能写「未在已搜索的文件中发现」，不能写「系统没有」。
+- 严重度: warning
+- 生成时间: 2026-12-27
+- 来源: 会话复盘（human + Claude Code，手动沉淀）
+
+### 证据
+
+- 报告写「无 RBAC / ABAC，只有单一服务 API key，无租户」；但 `megasystem/shared/shared/auth.py` 已有 `KeyManager`（tenant + scopes + `require_scopes`，且有测试），只是未接线到各服务；真正空白的是对象级权限/marking
+- 该错误来自只按少数缩写检索而漏读中央鉴权模块；按机制同义词搜索后立即可见既有实现与真实缺口
+
+## remediation-coverage: 报告里的每个发现都必须映射到修复，选项按成本从低到高排序
+
+- 建议: 审计/评估报告把每个发现都映射到具体修复；没有修复方案的发现单列「缺口」，不混进可选方案。给选项时先列最便宜的根因修复（例如非封闭测试补标记/deselect、改文档漂移），再列大改（RBAC、eval 扩样），按成本对收益/风险排序，并确保每个发现都有对应项。
+- 严重度: warning
+- 生成时间: 2026-12-27
+- 来源: 会话复盘（human + Claude Code，手动沉淀）
+
+### 证据
+
+- MegaSystem 报告把「14 失败同根因」与「文档漂移（Ontology 887 vs 938；shared 159 vs 205）」只当发现列出，未纳入选项 A/B/C
+- 选项 A（RBAC 设计）/ B（eval 扩到 n≥200）/ C（补跑剩余套件）方向部分正确，但漏掉最便宜的根因修复（测试封闭性 + 文档同步），且优先级倒置（先做最贵的 RBAC 设计）；实际补标记 + `addopts` 后默认套件全绿

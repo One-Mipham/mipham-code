@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.98] — 2026-12-27
+
+### Added
+
+- **分析完整性规则（常驻双密度）** —— `instructions.ts` `buildSystemPrompt` 新增无条件 `## Analysis Integrity Rules`（full 与 compact 密度均注入）：Failure Attribution（无逐项错误签名不得断言「全部失败同一根因」，按签名分组并用一条可复现命令报计数）、Absence Claims（不得凭单个缩写 grep 断言「没有 X」，须按机制与同义词搜索、读完整中央模块并报告检索面）、Remediation Coverage（每个发现映射到具体修复，无修复单列缺口；选项先列最便宜根因修复再列大改）。`crsi-lessons.md` 追加 3 条对应 warning 教训（`failure-attribution` / `absence-claims` / `remediation-coverage`）。
+
+### Tests
+
+- 套件 8,846 → **8,847**（8,842 passed + 5 skipped / 629 文件）；新增 `Analysis Integrity Rules` 双密度注入测试；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.97] — 2026-12-27
 
 ### Added
