@@ -298,6 +298,7 @@ describe('渲染与台账', () => {
           failureMap: 5,
           peerMemory: 0,
           rubrics: 7,
+          errorBook: 0,
         },
         on: {
           status: 'measured',

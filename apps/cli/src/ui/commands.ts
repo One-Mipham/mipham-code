@@ -128,6 +128,7 @@ import { renderArchiveReport } from '../core/crsi-archive'
 import { formatNewlyWrongLine, renderNewlyWrongReport } from '../core/crsi-displacement'
 import { formatSplitHalfLine, renderSplitHalfReport } from '../core/crsi-split-half'
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
+import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
   computeProposalDiversity,
@@ -1740,6 +1741,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
   lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
+
+  // ── ErrorBook 两项台账（ErrorBook-RSI，只读 · 未判定）：要修复的退化 / 要保留的收益 ──
+  lines.push(renderErrorBookReport(records))
 
   // ── 评估级联（AlphaEvolve / DGM，只读）：预筛通过/跳过与预筛 token ──
   lines.push(renderCascadeReport(records, readCascadeSkips()))
@@ -4860,7 +4864,7 @@ const crsiPriorAblationCmd: CommandHandler = async (ctx, args) => {
   if (!skillName) {
     return {
       content:
-        '用法：/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks sim,direction,failureTraces,failureMap,peerMemory,rubrics] [--dry-run]',
+        '用法：/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks sim,direction,failureTraces,failureMap,peerMemory,rubrics,errorBook] [--dry-run]',
     }
   }
 

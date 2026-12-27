@@ -23,6 +23,7 @@ function fullTarget(over: Partial<ProseTargetContext> = {}): ProseTargetContext 
     failureMapBlock: 'MAP',
     peerMemoryBlock: 'PEER',
     rubricsBlock: 'RUB',
+    errorBookBlock: 'ERR',
     ...over,
   }
 }
@@ -44,6 +45,7 @@ describe('parseProposerPriorBlocks', () => {
       'failureMap',
       'peerMemory',
       'rubrics',
+      'errorBook',
     ])
   })
 
@@ -71,6 +73,7 @@ describe('ablateProposerPriors / describeProposerPriors', () => {
     expect(off.directionBlock).toBe('DIR')
     expect(off.failureTracesBlock).toBe('TRACE')
     expect(off.rubricsBlock).toBe('RUB')
+    expect(off.errorBookBlock).toBe('ERR')
     expect('failureMapBlock' in off).toBe(false)
     expect('peerMemoryBlock' in off).toBe(false)
     expect(off.taskIds).toEqual(['t1'])
@@ -85,6 +88,7 @@ describe('ablateProposerPriors / describeProposerPriors', () => {
       failureMap: 2,
       peerMemory: 0,
       rubrics: 0,
+      errorBook: 0,
     })
   })
 })
@@ -164,6 +168,8 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     // rubrics 块可由台账/方向派生（stored 为空不等于无 rubric）；非空才写键
     expect(target.rubricsBlock).toBeTruthy()
     expect(target.rubricsBlock).toContain('rubric')
+    expect(target.errorBookBlock).toContain('ErrorBook')
+    expect(target.errorBookBlock).toContain('gains')
     // simBlock 由台账渲染（无决策/命中时可为空串）—— 只要求是字符串且计数一致
     expect(typeof target.simBlock).toBe('string')
 
@@ -171,6 +177,7 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     expect(chars.sim).toBe(target.simBlock.length)
     expect(chars.direction).toBe(target.directionBlock!.length)
     expect(chars.failureMap).toBe(target.failureMapBlock!.length)
+    expect(chars.errorBook).toBe(target.errorBookBlock!.length)
 
     // 消融全部块后只剩 taskIds；消融单块只去那一块
     expect(ablateProposerPriors(target)).toEqual({ simBlock: '', taskIds: target.taskIds })
@@ -201,5 +208,6 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     expect('peerMemoryBlock' in target).toBe(false)
     expect('directionBlock' in target).toBe(false)
     expect('rubricsBlock' in target).toBe(false)
+    expect('errorBookBlock' in target).toBe(false)
   })
 })

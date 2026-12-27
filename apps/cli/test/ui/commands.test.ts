@@ -2346,7 +2346,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.16.0')
+      expect(record.promptVersion).toBe('1.17.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {

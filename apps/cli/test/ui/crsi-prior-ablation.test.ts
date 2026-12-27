@@ -86,7 +86,15 @@ describe('/crsi prior-ablation', () => {
       expect.objectContaining({
         skillName: 'tdd',
         requested: 3,
-        blocks: ['sim', 'direction', 'failureTraces', 'failureMap', 'peerMemory', 'rubrics'],
+        blocks: [
+          'sim',
+          'direction',
+          'failureTraces',
+          'failureMap',
+          'peerMemory',
+          'rubrics',
+          'errorBook',
+        ],
       }),
     )
     expect(run).toHaveBeenCalledWith(

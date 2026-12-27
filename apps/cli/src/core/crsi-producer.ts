@@ -836,7 +836,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.16.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.17.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -853,6 +853,7 @@ function buildGenerateProsePrompt(
     failureMapBlock,
     peerMemoryBlock,
     rubricsBlock,
+    errorBookBlock,
   } = target
   return [
     `你是 CRSI producer（producer-prose-generate v${PROSE_GENERATE_PROMPT_VERSION}）。基于失败信号，改进目标 skill 的内容。`,
@@ -882,6 +883,14 @@ function buildGenerateProsePrompt(
     ...(peerMemoryBlock ? ['', peerMemoryBlock] : []),
     // RHE 行为 rubric 分层记忆：top-k 检索到的行为/边界/实现链接，只读先验。
     ...(rubricsBlock ? ['', rubricsBlock] : []),
+    // ErrorBook-RSI（2612.16674）：父–候选两项台账（要修复的退化 / 要保留的收益），只读先验。
+    // 纯增量：无逐题读数时提示词与从前逐字相同（仅版本号随本笔前进）。
+    ...(errorBookBlock ? ['', errorBookBlock] : []),
+    ...(errorBookBlock
+      ? [
+          'ErrorBook 使用原则（ErrorBook-RSI）：先修 regressions 中的退化，且不得牺牲 gains 中已修好的行为；一次只做一处针对性修复，若无法兼顾则保留当前内容不改。',
+        ]
+      : []),
     // P4：可预测的题清单。该 skill 没有可测任务时不占行 —— 提示词与加这条之前逐字相同。
     ...(taskIds.length > 0
       ? [
@@ -959,6 +968,8 @@ export interface ProseTargetContext {
   peerMemoryBlock?: string
   /** 行为 rubric 块（RHE，只读先验）。缺席/空串 = 无相关 rubric，提示词逐字不变。 */
   rubricsBlock?: string
+  /** ErrorBook 两项台账块（ErrorBook-RSI，只读先验）。缺席/空串 = 无逐题读数，提示词逐字不变。 */
+  errorBookBlock?: string
 }
 
 export type ProseTargetContextProvider = (

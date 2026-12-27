@@ -11,6 +11,7 @@
  *   - failureMap     跨台账失败机制地图（N1，`renderFailureMapBlock`）
  *   - peerMemory     当前 gate 电池基线摘要（A5，`renderPeerMemoryBlock`）
  *   - rubrics        行为 rubric 分层记忆 top-k（RHE，`rubricsBlock`）
+ *   - errorBook      两项 ErrorBook（要修复的退化 / 要保留的收益，`errorBookBlock`）
  * （负结果登记只在 `/crsi propose --explore` 回执里打印，**不进** prose 生成提示词，
  *  故不在本清单内。）
  *
@@ -39,6 +40,7 @@ import { findLessonsFile, readSignals } from './crsi-inbox'
 import { buildRubricBlockForProposal, readRubrics } from './crsi-rubrics'
 import { buildFailureMap, renderFailureMapBlock } from './crsi-failure-map'
 import { computePeerMemory, renderPeerMemoryBlock } from './crsi-peer-memory'
+import { buildErrorBook, renderErrorBookBlock } from './crsi-error-book'
 import {
   JUDGE_VERSION,
   loadPerformanceTasks,
@@ -60,6 +62,7 @@ export const PROPOSER_PRIOR_BLOCKS = [
   'failureMap',
   'peerMemory',
   'rubrics',
+  'errorBook',
 ] as const
 
 export type ProposerPriorBlock = (typeof PROPOSER_PRIOR_BLOCKS)[number]
@@ -71,6 +74,7 @@ export const PROPOSER_PRIOR_LABELS: Record<ProposerPriorBlock, string> = {
   failureMap: '失败机制地图',
   peerMemory: '同伴记忆',
   rubrics: '行为 rubric',
+  errorBook: 'ErrorBook 两项台账',
 }
 
 /** 解析 `--blocks <a,b,c>`：缺省 = 全部块；未知名字报错而不是静默忽略。 */
@@ -182,6 +186,10 @@ export function buildProposerPriors(input: ProposerPriorsInput): ProseTargetCont
     signalSuggestion: input.signal.suggestion,
   })
 
+  const errorBookBlock = skill
+    ? renderErrorBookBlock(buildErrorBook(improvements, { skillName: skill }))
+    : ''
+
   const taskIds = skill
     ? loadPerformanceTasks()
         .filter((t) => t.skill === skill)
@@ -208,6 +216,7 @@ export function buildProposerPriors(input: ProposerPriorsInput): ProseTargetCont
     ...(failureMapBlock ? { failureMapBlock } : {}),
     ...(peerMemoryBlock ? { peerMemoryBlock } : {}),
     ...(rubricsBlock ? { rubricsBlock } : {}),
+    ...(errorBookBlock ? { errorBookBlock } : {}),
   }
 }
 
@@ -240,6 +249,9 @@ export function ablateProposerPriors(
   if (!removed.has('rubrics') && target.rubricsBlock !== undefined) {
     out.rubricsBlock = target.rubricsBlock
   }
+  if (!removed.has('errorBook') && target.errorBookBlock !== undefined) {
+    out.errorBookBlock = target.errorBookBlock
+  }
   return out
 }
 
@@ -254,5 +266,6 @@ export function describeProposerPriors(
     failureMap: target.failureMapBlock?.length ?? 0,
     peerMemory: target.peerMemoryBlock?.length ?? 0,
     rubrics: target.rubricsBlock?.length ?? 0,
+    errorBook: target.errorBookBlock?.length ?? 0,
   }
 }
