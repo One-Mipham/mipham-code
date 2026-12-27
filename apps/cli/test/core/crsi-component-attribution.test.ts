@@ -4,6 +4,7 @@ import {
   classifyComponentBucket,
   classifyComponentPath,
   classifyComponents,
+  computeCouplingContrast,
   renderComponentAttributionReport,
 } from '../../src/core/crsi-component-attribution'
 import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
@@ -240,5 +241,120 @@ describe('跨组件归因（论文 §3 四组件）', () => {
     expect(text).toContain('Skill（被选中并调用的过程）: 尝试 1（improved 1')
     expect(text).toContain('gate 均 Δ=20.00')
     expect(text).toContain('只读：不改判定、不进任何闸门')
+  })
+})
+
+describe('RSD 耦合对比（mixed vs 单组件，只读）', () => {
+  it('聚合单组件 vs mixed 的 attempts / 率 / 均 Δ，并给出耦合差与回归率标记', () => {
+    const report = classifyComponentAttribution({
+      records: [
+        record({
+          id: 'single-improved',
+          timestamp: '2026-12-01T01:00:00.000Z',
+          changeSet: ['apps/cli/skills/standard/tdd.SKILL.md'],
+          verdict: 'improved',
+          deltaMean: 20,
+        }),
+        record({
+          id: 'single-inconclusive',
+          timestamp: '2026-12-01T02:00:00.000Z',
+          changeSet: ['apps/cli/crsi-lessons.md'],
+          verdict: 'inconclusive',
+          deltaMean: 0,
+        }),
+        record({
+          id: 'mixed-improved',
+          timestamp: '2026-12-01T03:00:00.000Z',
+          changeSet: ['apps/cli/skills/standard/tdd.SKILL.md', 'apps/cli/crsi-lessons.md'],
+          verdict: 'improved',
+          deltaMean: 30,
+        }),
+        record({
+          id: 'mixed-regressed',
+          timestamp: '2026-12-01T04:00:00.000Z',
+          changeSet: ['apps/cli/skills/standard/tdd.SKILL.md', 'apps/cli/src/core/rule.ts'],
+          origin: 'manual',
+          verdict: 'regressed',
+          deltaMean: -10,
+        }),
+      ],
+    })
+    const c = report.coupling
+    expect(c.single).toEqual({
+      attempts: 2,
+      improved: 1,
+      regressed: 0,
+      inconclusive: 1,
+      improvedRate: 0.5,
+      regressedRate: 0,
+      meanDelta: 10,
+    })
+    expect(c.mixed).toEqual({
+      attempts: 2,
+      improved: 1,
+      regressed: 1,
+      inconclusive: 0,
+      improvedRate: 0.5,
+      regressedRate: 0.5,
+      meanDelta: 10,
+    })
+    expect(c.meanDeltaGap).toBeCloseTo(0)
+    expect(c.improvedRateGapPp).toBeCloseTo(0)
+    expect(c.regressedRateGapPp).toBeCloseTo(50)
+    expect(c.mixedRegressExcess).toBe(true)
+    expect(computeCouplingContrast(report.byBucket)).toEqual(c)
+    const text = renderComponentAttributionReport(report)
+    expect(text).toContain('耦合对比（RSD，只读 · 观察性）')
+    expect(text).toContain('mixed（≥2 组件）')
+    expect(text).toContain('耦合差（mixed − 单组件）')
+    expect(text).toContain('+50.0pp')
+    expect(text).toContain('⚠️ mixed 回归率更高')
+    expect(text).toContain('观察性，不是受控单机制运行或路径分解')
+  })
+
+  it('mixed 回归率不高于单组件 ⇒ mixedRegressExcess=false', () => {
+    const report = classifyComponentAttribution({
+      records: [
+        record({
+          id: 'single-regressed',
+          changeSet: ['apps/cli/crsi-lessons.md'],
+          verdict: 'regressed',
+          deltaMean: -20,
+        }),
+        record({
+          id: 'mixed-improved',
+          changeSet: ['apps/cli/skills/standard/tdd.SKILL.md', 'apps/cli/crsi-lessons.md'],
+          verdict: 'improved',
+          deltaMean: 10,
+        }),
+      ],
+    })
+    expect(report.coupling.mixedRegressExcess).toBe(false)
+    expect(report.coupling.regressedRateGapPp).toBeCloseTo(-100)
+    expect(renderComponentAttributionReport(report)).not.toContain('⚠️ mixed 回归率更高')
+  })
+
+  it('单组件或 mixed 任一侧无记录 ⇒ 耦合差未测得（不补 0）', () => {
+    const onlySingle = classifyComponentAttribution({
+      records: [record({ id: 's1', changeSet: ['apps/cli/crsi-lessons.md'] })],
+    })
+    expect(onlySingle.coupling.meanDeltaGap).toBeNull()
+    expect(onlySingle.coupling.improvedRateGapPp).toBeNull()
+    expect(onlySingle.coupling.mixedRegressExcess).toBeNull()
+    expect(onlySingle.coupling.reason).toContain('未测得')
+    const text = renderComponentAttributionReport(onlySingle)
+    expect(text).toContain('耦合差: 未测得')
+    expect(text).toContain('不补 0')
+
+    const onlyMixed = classifyComponentAttribution({
+      records: [
+        record({
+          id: 'm1',
+          changeSet: ['apps/cli/skills/standard/tdd.SKILL.md', 'apps/cli/crsi-lessons.md'],
+        }),
+      ],
+    })
+    expect(onlyMixed.coupling.single.attempts).toBe(0)
+    expect(onlyMixed.coupling.meanDeltaGap).toBeNull()
   })
 })

@@ -61,9 +61,36 @@ export interface CrossComponentSkill {
   recordIds: string[]
 }
 
+export interface CouplingSide {
+  attempts: number
+  improved: number
+  regressed: number
+  inconclusive: number
+  improvedRate: number | null
+  regressedRate: number | null
+  meanDelta: number | null
+}
+
+/** RSD（arXiv 2612.31822）耦合对比：同次编辑跨 ≥2 组件（mixed）vs 单组件。 */
+export interface ComponentCouplingContrast {
+  single: CouplingSide
+  mixed: CouplingSide
+  /** mixed − single 的均值 Δ 差（两侧都有记录才有值）。 */
+  meanDeltaGap: number | null
+  /** mixed − single 的 improved 率差（百分点）。 */
+  improvedRateGapPp: number | null
+  /** mixed − single 的 regressed 率差（百分点）。 */
+  regressedRateGapPp: number | null
+  /** mixed 的回归率严格高于单组件（观察性读数，不是因果结论）。 */
+  mixedRegressExcess: boolean | null
+  reason?: string
+}
+
 export interface ComponentAttributionReport {
   rows: ComponentAttributionRow[]
   byBucket: Record<ComponentBucket, ComponentOutcomeStats>
+  /** mixed vs 单组件耦合对比（只读观察性；两侧不足记未测得）。 */
+  coupling: ComponentCouplingContrast
   /** 决定台账（含闸门拒绝 / 人类拒绝 / 未测量）按组件计数；未提供决定台账 = null。 */
   decisionCounts: Record<ComponentBucket, number> | null
   /** 同一次编辑跨 ≥2 组件的记录（效果不可归因到单一组件）。 */
@@ -158,6 +185,80 @@ function emptyBuckets<T>(make: () => T): Record<ComponentBucket, T> {
   }
 }
 
+function sideFromBuckets(buckets: ComponentOutcomeStats[]): CouplingSide {
+  const attempts = buckets.reduce((sum, b) => sum + b.attempts, 0)
+  const improved = buckets.reduce((sum, b) => sum + b.improved, 0)
+  const regressed = buckets.reduce((sum, b) => sum + b.regressed, 0)
+  const inconclusive = buckets.reduce((sum, b) => sum + b.inconclusive, 0)
+  let deltaSum = 0
+  let deltaCount = 0
+  for (const b of buckets) {
+    if (b.meanDelta !== null && b.attempts > 0) {
+      deltaSum += b.meanDelta * b.attempts
+      deltaCount += b.attempts
+    }
+  }
+  return {
+    attempts,
+    improved,
+    regressed,
+    inconclusive,
+    improvedRate: attempts > 0 ? improved / attempts : null,
+    regressedRate: attempts > 0 ? regressed / attempts : null,
+    meanDelta: deltaCount > 0 ? deltaSum / deltaCount : null,
+  }
+}
+
+/**
+ * RSD 耦合对比：把 4 个单组件桶合计为「单组件」，与 mixed（≥2 组件）桶对比。
+ * 只读、观察性 —— 不是受控单机制运行，也不是路径分解；任一侧无记录即记未测得。
+ */
+export function computeCouplingContrast(
+  byBucket: Record<ComponentBucket, ComponentOutcomeStats>,
+): ComponentCouplingContrast {
+  const single = sideFromBuckets([
+    byBucket.prompt,
+    byBucket.memory,
+    byBucket.skill,
+    byBucket.harness,
+  ])
+  const mixed = sideFromBuckets([byBucket.mixed])
+  if (single.attempts === 0 || mixed.attempts === 0) {
+    return {
+      single,
+      mixed,
+      meanDeltaGap: null,
+      improvedRateGapPp: null,
+      regressedRateGapPp: null,
+      mixedRegressExcess: null,
+      reason: '单组件或 mixed 任一侧无测量记录（耦合对比未测得 —— 不补 0）',
+    }
+  }
+  const meanDeltaGap =
+    single.meanDelta !== null && mixed.meanDelta !== null
+      ? mixed.meanDelta - single.meanDelta
+      : null
+  const improvedRateGapPp =
+    single.improvedRate !== null && mixed.improvedRate !== null
+      ? (mixed.improvedRate - single.improvedRate) * 100
+      : null
+  const regressedRateGapPp =
+    single.regressedRate !== null && mixed.regressedRate !== null
+      ? (mixed.regressedRate - single.regressedRate) * 100
+      : null
+  return {
+    single,
+    mixed,
+    meanDeltaGap,
+    improvedRateGapPp,
+    regressedRateGapPp,
+    mixedRegressExcess:
+      single.regressedRate !== null &&
+      mixed.regressedRate !== null &&
+      mixed.regressedRate > single.regressedRate,
+  }
+}
+
 export function classifyComponentAttribution(input: {
   records: ImprovementRecord[]
   decisions?: CrsiDecision[]
@@ -221,11 +322,13 @@ export function classifyComponentAttribution(input: {
     }))
     .sort((a, b) => a.skillName.localeCompare(b.skillName))
 
+  const coupling = computeCouplingContrast(byBucket)
   const measured = rows.some((r) => r.components.length > 0)
   if (rows.length === 0) {
     return {
       rows,
       byBucket,
+      coupling,
       decisionCounts,
       multiComponentEdits,
       crossComponentSkills,
@@ -237,6 +340,7 @@ export function classifyComponentAttribution(input: {
     return {
       rows,
       byBucket,
+      coupling,
       decisionCounts,
       multiComponentEdits,
       crossComponentSkills,
@@ -247,6 +351,7 @@ export function classifyComponentAttribution(input: {
   return {
     rows,
     byBucket,
+    coupling,
     decisionCounts,
     multiComponentEdits,
     crossComponentSkills,
@@ -289,6 +394,27 @@ export function renderComponentAttributionReport(report: ComponentAttributionRep
     for (const bucket of BUCKETS) {
       lines.push(bucketLine(bucket, report.byBucket[bucket]))
     }
+  }
+  const cpl = report.coupling
+  const sideText = (s: CouplingSide): string =>
+    `n=${s.attempts}（improved ${s.improved} / regressed ${s.regressed} / inconclusive ${s.inconclusive}）· ` +
+    `improved 率 ${fmt(s.improvedRate === null ? null : s.improvedRate * 100, 1)}% · ` +
+    `regressed 率 ${fmt(s.regressedRate === null ? null : s.regressedRate * 100, 1)}% · ` +
+    `均 Δ=${fmt(s.meanDelta)}`
+  lines.push(
+    `- 耦合对比（RSD，只读 · 观察性）: 单组件 ${sideText(cpl.single)} ｜ mixed（≥2 组件） ${sideText(cpl.mixed)}`,
+  )
+  if (cpl.reason) {
+    lines.push(`- 耦合差: 未测得（${cpl.reason}）`)
+  } else {
+    const pp = (v: number | null): string =>
+      v === null ? '未测得' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}pp`
+    const delta = (v: number | null): string =>
+      v === null ? '未测得' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}`
+    lines.push(
+      `- 耦合差（mixed − 单组件）: 均 Δ 差=${delta(cpl.meanDeltaGap)} · improved 率差=${pp(cpl.improvedRateGapPp)} · ` +
+        `regressed 率差=${pp(cpl.regressedRateGapPp)}${cpl.mixedRegressExcess ? ' ⚠️ mixed 回归率更高' : ''}（观察性，不是受控单机制运行或路径分解）`,
+    )
   }
   if (report.decisionCounts) {
     const c = report.decisionCounts
