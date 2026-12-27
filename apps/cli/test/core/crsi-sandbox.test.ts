@@ -618,6 +618,26 @@ describe('PROTECTED_ROLES (语义保护清单)', () => {
     expect(PROTECTED_CRITICAL_FILES).toContain(f)
   })
 
+  it('Vajra 内核/运行时与装配缝位于保护域', () => {
+    const vajraFiles = [
+      'apps/cli/src/vajra/context.ts',
+      'apps/cli/src/vajra/service.ts',
+      'apps/cli/src/vajra/events.ts',
+      'apps/cli/src/vajra/constitution.ts',
+      'apps/cli/src/vajra/compose/assemble.ts',
+      'apps/cli/src/vajra/compose/mount.ts',
+      'apps/cli/src/vajra/leaf/plan-runner.ts',
+      'apps/cli/src/core/vajra-runtime.ts',
+      'apps/cli/src/tools/seam.ts',
+      'apps/cli/src/skills/seam.ts',
+      'apps/cli/src/providers/llm.ts',
+    ]
+    for (const f of vajraFiles) {
+      expect(isProtectedPath(f), f).toBe(true)
+      expect(PROTECTED_CRITICAL_FILES).toContain(f)
+    }
+  })
+
   it('可编辑补充（producer 产物）不被保护', () => {
     expect(isProtectedPath('apps/cli/src/core/crsi-managed-rules.ts')).toBe(false)
     expect(isProtectedPath('apps/cli/crsi-lessons.md')).toBe(false)

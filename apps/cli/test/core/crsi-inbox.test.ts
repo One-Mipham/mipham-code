@@ -8,6 +8,7 @@ import {
   pendingLessonsMarkdown,
   refreshPendingLessons,
   findLessonsFile,
+  findRepoLessonsFile,
   readPendingLessons,
   pendingToInsights,
   insightsToSignals,
@@ -295,19 +296,51 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     expect(readFileSync(join(root, 'apps', 'cli', 'crsi-lessons.md'), 'utf-8')).toBe(original)
   })
 
-  it('不在 mipham-code 仓库里（无 lessons 文件）⇒ 零产出，不写垃圾', () => {
+  it('不在 mipham-code 仓库里且无信号 ⇒ 零产出，不创建 pending 或用户级 lessons', () => {
+    const userLessons = join(dir, 'user', 'lessons.md')
     const result = refreshPendingLessons(dir, {
       ...stateOpts(),
+      userLessonsPath: userLessons,
     })
     expect(result.total).toBe(0)
+    expect(result.scope).toBe('user')
+    expect(result.lessonsPath).toBe(userLessons)
     expect(existsSync(pending())).toBe(false)
+    expect(existsSync(userLessons)).toBe(false)
+  })
+
+  it('不在 mipham-code 仓库里（安装版用户）⇒ 信号仍渲染成 pending，目标为用户级 lessons', () => {
+    const userLessons = join(dir, 'user', 'lessons.md')
+    appendSignals([signal('timeout', 'A')], inbox())
+    appendSignals([signal('timeout', 'A')], inbox())
+    const result = refreshPendingLessons(dir, {
+      ...stateOpts(),
+      userLessonsPath: userLessons,
+      timestamp: '2026-11-26T00:00:00.000Z',
+    })
+    expect(result.total).toBe(1)
+    expect(result.scope).toBe('user')
+    expect(result.lessonsPath).toBe(userLessons)
+    expect(readPendingLessons(pending())).toContain('## timeout: A')
+    // 产出 ≠ 合并：用户级教训文件仍未被自动写入。
+    expect(existsSync(userLessons)).toBe(false)
   })
 
   it('findLessonsFile 从子目录向上找到仓库根', () => {
     const root = makeRepo('# Lessons\n')
+    expect(findRepoLessonsFile(join(root, 'apps', 'cli'))).toBe(
+      join(root, 'apps', 'cli', 'crsi-lessons.md'),
+    )
     expect(findLessonsFile(join(root, 'apps', 'cli'))).toBe(
       join(root, 'apps', 'cli', 'crsi-lessons.md'),
     )
+  })
+
+  it('findLessonsFile 无仓库文件时回退到存在的用户级 lessons', () => {
+    const userLessons = join(dir, 'user-lessons.md')
+    writeFileSync(userLessons, '# CRSI Lessons\n')
+    expect(findLessonsFile(dir, { userPath: userLessons })).toBe(userLessons)
+    expect(findLessonsFile(dir, { userPath: join(dir, 'missing.md') })).toBeNull()
   })
 })
 

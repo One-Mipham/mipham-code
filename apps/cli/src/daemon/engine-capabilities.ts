@@ -150,6 +150,11 @@ export function sessionBudgetFor(
   return budget
 }
 
+/** Daemon side skills loader (same cache as engine wiring) for headless commands. */
+export function daemonSkillsFor(cwd: string, paths?: string[]): SkillsLoader {
+  return skillsFor(cwd, paths)
+}
+
 function skillsFor(cwd: string, paths?: string[]): SkillsLoader {
   const cached = skillsCache.get(cwd)
   if (cached) return cached

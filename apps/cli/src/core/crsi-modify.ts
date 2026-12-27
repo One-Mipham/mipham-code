@@ -13,6 +13,9 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { atomicWriteFileSync } from '../shared/atomic-write'
 import { CrsiSandbox, validateBlastRadius, validateMergeConvergence } from './crsi-sandbox'
 import {
   appendDecision,
@@ -43,6 +46,7 @@ import { validateProposalContent, validateProposalOrigin } from './crsi-screener
 import { recordDirectionDecision, type CrsiDirection } from './crsi-direction'
 import type { MechanismCheck } from './crsi-proposal-checks'
 import type { RubricRealizationKind } from './crsi-rubrics'
+import { LESSONS_FILE } from './crsi-files'
 
 export interface CrsiProposal {
   /** 人类可读的改动说明 */
@@ -159,6 +163,22 @@ export interface PendingDecisionTarget {
 
 let pendingDecisionTarget: PendingDecisionTarget | null = null
 
+/** 用户级 lessons 待批准提案（安装版用户没有 git 仓库可走 worktree 沙箱）。 */
+export interface PendingUserLessonsProposal {
+  filePath: string
+  originalContent: string
+  newContent: string
+  description: string
+}
+
+export interface StagePendingUserLessonsInput extends PendingUserLessonsProposal {
+  origin?: CrsiProposalOrigin
+  proposalTokens?: number
+  decisionTarget: PendingDecisionTarget
+}
+
+let pendingUserLessons: PendingUserLessonsProposal | null = null
+
 export function setPendingDecisionTarget(target: PendingDecisionTarget | null): void {
   pendingDecisionTarget = target
 }
@@ -170,7 +190,63 @@ export function getPendingDecisionTarget(): PendingDecisionTarget | null {
 
 /** 当前待批准修改的内容（批准回执做只读启发式用）；无待批准修改 ⇒ null。 */
 export function getPendingModification(): CrsiModification | null {
-  return pendingSandbox?.getCurrentModification() ?? null
+  if (pendingSandbox) return pendingSandbox.getCurrentModification() ?? null
+  if (pendingUserLessons) {
+    return {
+      id: `crsi-user-lessons-${createHash('sha1').update(pendingUserLessons.filePath).digest('hex').slice(0, 8)}`,
+      description: pendingUserLessons.description,
+      filePath: pendingUserLessons.filePath,
+      newContent: pendingUserLessons.newContent,
+      originalContent: pendingUserLessons.originalContent,
+      timestamp: new Date().toISOString(),
+    }
+  }
+  return null
+}
+
+/**
+ * 为用户级 lessons 提案建立待批准状态。内容仍过同一内容闸与来源一致性闸
+ * （按仓库内 LESSONS_FILE 的提示文本口径检查），但不走 worktree 沙箱 ——
+ * 安装版用户的项目通常不是 mipham-code 仓库，没有可用的测试/合并环境。
+ */
+export function stagePendingUserLessons(
+  input: StagePendingUserLessonsInput,
+): { ok: true } | { ok: false; error: string } {
+  const proposal: CrsiProposal = {
+    description: input.description,
+    filePath: input.filePath,
+    originalContent: input.originalContent,
+    newContent: input.newContent,
+    blastRadius: [LESSONS_FILE],
+  }
+  const screenProposal: CrsiProposal = { ...proposal, filePath: LESSONS_FILE }
+  const contentError = validateProposalContent(screenProposal)
+  if (contentError) {
+    recordGateDecision(proposal, contentError, input.origin, input.proposalTokens)
+    return { ok: false, error: contentError }
+  }
+  const originError = validateProposalOrigin(screenProposal, input.origin)
+  if (originError) {
+    recordGateDecision(proposal, originError, input.origin, input.proposalTokens)
+    return { ok: false, error: originError }
+  }
+  pendingSandbox = null
+  pendingProbation = null
+  pendingFilePath = input.filePath
+  pendingUserLessons = {
+    filePath: input.filePath,
+    originalContent: input.originalContent,
+    newContent: input.newContent,
+    description: input.description,
+  }
+  pendingDecisionTarget = input.decisionTarget
+  setPendingVerdict(null)
+  return { ok: true }
+}
+
+/** 清空用户级待批准状态（测试 / 拒绝 / 批准后统一清理）。 */
+export function clearPendingUserLessons(): void {
+  pendingUserLessons = null
 }
 
 /** 未测量路径（--pending / --rule / --crossover / 默认 lessons）的提议级 id。 */
@@ -284,6 +360,7 @@ export async function runCrsiModification(
 ): Promise<CrsiModificationResult> {
   // 新改动开始 ⇒ 上一条 pending 的决定目标已失效；本路径若被闸门拒绝会另记 gate 决定。
   pendingDecisionTarget = null
+  pendingUserLessons = null
   // 上一轮的测量读数同样失效：pending-verdict.json 是磁盘状态，进程退出后仍在，
   // 而 pendingSandbox（内存单例）已不在 ⇒ 不清就会拿旧测量判新候选。
   setPendingVerdict(null)
@@ -508,9 +585,9 @@ export async function runCrsiModification(
   return applied
 }
 
-/** 是否有待批准的修改。 */
+/** 是否有待批准的修改（仓库沙箱或用户级 lessons 提案）。 */
 export function hasPending(): boolean {
-  return pendingSandbox !== null
+  return pendingSandbox !== null || pendingUserLessons !== null
 }
 
 /** 人类批准：merge 进仓库并清理 worktree；成功且有测量时开试用期。 */
@@ -520,6 +597,53 @@ export function approvePending(): {
   probationOpened?: boolean
   direction?: CrsiDirection
 } {
+  if (!pendingSandbox && pendingUserLessons) {
+    const pending = pendingUserLessons
+    const target = pendingDecisionTarget
+    pendingUserLessons = null
+    pendingProbation = null
+    pendingFilePath = null
+    pendingDecisionTarget = null
+    let written = false
+    let writeError = ''
+    try {
+      mkdirSync(dirname(pending.filePath), { recursive: true })
+      atomicWriteFileSync(pending.filePath, pending.newContent, { mode: 0o600 })
+      written = true
+    } catch (err) {
+      writeError = err instanceof Error ? err.message : String(err)
+    }
+    if (target) {
+      const evalQueries = currentEvalQueries()
+      try {
+        appendDecision({
+          id: target.id,
+          source: 'human',
+          decision: 'approved',
+          outcome: written ? 'merged' : 'merge-failed',
+          ...(target.origin ? { origin: target.origin } : {}),
+          ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),
+          ...(target.problemKey ? { problemKey: target.problemKey } : {}),
+          ...(target.filePath ? { filePath: target.filePath } : {}),
+          ...(target.description ? { description: target.description } : {}),
+          ...(target.baseContentHash ? { baseContentHash: target.baseContentHash } : {}),
+          ...(target.candidateContentHash
+            ? { candidateContentHash: target.candidateContentHash }
+            : {}),
+          ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+          ...(target.target ? { target: target.target } : {}),
+          ...(evalQueries !== undefined ? { evalQueries } : {}),
+          timestamp: new Date().toISOString(),
+        })
+      } catch {
+        // 台账写入失败不改变结果
+      }
+    }
+    if (!written) {
+      return { success: false, message: `写入用户级教训失败：${writeError}` }
+    }
+    return { success: true, message: `已写入用户级教训文件：${pending.filePath}` }
+  }
   if (!pendingSandbox) {
     return { success: false, message: '没有待批准的修改。先运行 /crsi modify。' }
   }
@@ -612,6 +736,36 @@ export function rejectPending(reason?: string): {
   message: string
   direction?: CrsiDirection
 } {
+  if (!pendingSandbox && pendingUserLessons) {
+    const target = pendingDecisionTarget
+    pendingUserLessons = null
+    pendingProbation = null
+    pendingFilePath = null
+    pendingDecisionTarget = null
+    if (target) {
+      const evalQueries = currentEvalQueries()
+      try {
+        appendDecision({
+          id: target.id,
+          source: 'human',
+          decision: 'rejected',
+          ...(reason ? { reason: reason.slice(0, 200) } : {}),
+          ...(target.origin ? { origin: target.origin } : {}),
+          ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),
+          ...(target.problemKey ? { problemKey: target.problemKey } : {}),
+          ...(target.filePath ? { filePath: target.filePath } : {}),
+          ...(target.description ? { description: target.description } : {}),
+          ...(target.proposalTokens !== undefined ? { proposalTokens: target.proposalTokens } : {}),
+          ...(target.target ? { target: target.target } : {}),
+          ...(evalQueries !== undefined ? { evalQueries } : {}),
+          timestamp: new Date().toISOString(),
+        })
+      } catch {
+        // 台账写入失败不改变拒绝结果
+      }
+    }
+    return { success: true, message: '已丢弃用户级教训提案。' }
+  }
   if (!pendingSandbox) {
     return { success: false, message: '没有待批准的修改。先运行 /crsi modify。' }
   }

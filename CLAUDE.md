@@ -54,11 +54,11 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 
 当前 CRSI 工程实现包括三个子系统 + 一个**受约束自改进闭环**：
 
-| 子系统        | 组件                                                                             |    状态     |
-| ------------- | -------------------------------------------------------------------------------- | :---------: |
-| 🧠 学习       | PatternAnalyzer + AutoMemoryEngine + ExperienceRuleEngine + EffectivenessTracker | ✅ 2,121 行 |
-| 🛡️ 免疫 (SIS) | ErrorSignatureDB + PreFlightChecker                                              | ✅ P0 完成  |
-| 🔒 安全       | CrsiSandbox（5 阶段受控自修改）+ 只读边界（PROTECTED_ROLES 语义清单）            |  ✅ 551 行  |
+| 子系统        | 组件                                                                                        |    状态     |
+| ------------- | ------------------------------------------------------------------------------------------- | :---------: |
+| 🧠 学习       | PatternAnalyzer + AutoMemoryEngine + ExperienceRuleEngine + EffectivenessTracker            | ✅ 2,121 行 |
+| 🛡️ 免疫 (SIS) | ErrorSignatureDB + PreFlightChecker                                                         | ✅ P0 完成  |
+| 🔒 安全       | CrsiSandbox（5 阶段受控自修改）+ 只读边界（PROTECTED_ROLES 语义清单，含 Vajra 内核/运行时） |     ✅      |
 
 **受约束自改进闭环**（`执行 → 判定 → 反思 → 产出 → 验证 → 批准 → 固化`）：
 
@@ -136,8 +136,14 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **Tier 2 读数自带分辨率**（只读）— `crsi-tier2-protocol.ts` 新增 `deltaRsiInGridUnits`（ΔRSI 折算成网格格数，1 格 = 100/(tasks×k)）、`computeTier2Uncertainty`（四臂逐轮样本方差合成近似 95% CI，任一轮不足 2 个有效分数 ⇒ null 不补 0）、`readTier2Resolution`（从实验记录 `resultsFile` 读任务数/每臂轮数/逐轮分数，优先 passed/total）；`/crsi stats` 的 Tier 2 DiD 行追加 `网格=N 格（1 格=X 分） · 95% CI=[lo, hi]（SE=…，逐轮方差法 · 近似 · 未判定）`；不进任何 verdict / 闸门
 - **结构列诚实措辞 + wiring 恒真块移除**（只读）— `commands.ts` 不再传 `typeof import === 'function'` 的恒真 wiring；`rsi-positioning.ts` 把依据里的「已接线」改为「模块在位（静态存在；非调用计数）」，并在表下注明静态存在性不是调用/激活证据、激活读数看 L5 的 activation（firing / dormant / missing）
 - **review gate 末轮保留作答** — `sub-agent.ts` 最后一轮不再下发工具并注入 final-turn 提示（此前 reviewer 把 8 轮全花在 Read/Grep，返回 `partial result — 8-turn limit` 且无 VERDICT，闸门只能报「reviewer produced no VERDICT line」）；模型仍强行调工具时走既有 hitMaxTurns 路径
-  CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses] [--reset-target <ref>]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|report --repro [path]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,778 测试（8,773 passed + 5 skipped，619 文件）
+- **规则持久化闭环** — `core/rule-engine.ts` 给 `ToolRule` 增可选可序列化 `spec`（`category-rule`：category + warning，match/fix 由 `categoryRuleFunctions` 确定性重建）；`persist()` 只写非 builtin/managed 的 spec-backed 规则到 `~/.mipham/rule-engine/rules.json`，`load()` 兼容 spec 形状与旧函数形状并拒绝保留 ID；`agent/pattern-analyzer.ts` 与 `convertFromExperienceRules` 产出同一 spec，纯函数手工规则仅会话内有效（不落盘）。`test/integrity/read-side-shape.test.ts` 钉住持久化形状与活函数。
+- **全端 CRSI 可达性** — attach 协议新增 `crsi_command` / `crsi_result` 双向 WS 帧（`daemon/attach-protocol.ts`、`remote-engine.ts` 带 requestId 关联）；`ui/crsi-headless.ts` 构造最小 CommandContext 复用同一 `/crsi` handler（用会话 `cwd`），daemon `server.ts` 同时提供 WS、`POST /api/v1/sessions/:id/crsi`（body `{args}`）与开放 API 路由清单，渠道层（飞书 / Telegram / 企微 / 钉钉）在 `channel-message.ts` 拦截 `/crsi` 文本并直连同一 runner（不触发模型）；CRSI 处理器统一用 `commandCwd(ctx)` 与带 `cwd` 的 git 调用。
+- **安装版用户在线自学习** — `core/crsi-files.ts` 定义用户级 `~/.mipham/crsi/lessons.md`（0600；`USER_LESSONS_HEADER`）；`crsi-inbox.ts` 仓库内教训优先，缺失时 `refreshPendingLessons` 落到用户级 pending（无内容不建空文件），`instructions.ts` 同步回退读取；`/crsi propose [--pending]` 在无仓库教训的项目改走用户级 `stagePendingUserLessons`（仍过内容闸 + 来源闸），`/crsi modify --approve` 原子写用户文件并记决定台账（无 commitHash），`--reject` 丢弃；内容渲染复用同一教训块，安装版用户不再依赖 mipham-code 源码仓库。
+- **真实编码循环评估** — `core/crsi-engine-eval.ts` `/crsi bench --engine [--skill <name>]`：每道 gate 题新建隔离 QueryEngine（宿主系统提示 + 可选 skill 正文、实时工具表/registry/ruleEngine/constitution、`bypassPermissions`、不注册 wakeup handler），经 `engine.process()` 走真实 tool_use / tool_result 循环，读回工作区写盘文件优先于文本作答，交同一冻结判题器；工作区位于 cwd 内临时目录并在结束时清理，输出分数/工具调用数/文件作答标记；只作链路读数，不进捕获率、试用期或改进台账。
+- **批准生效语义** — `/crsi modify --approve` 回执明确何时生效：教训文件经 `engine.reloadInstructions(cwd)` 实热刷新系统提示（下一次请求起生效；无 rebuilder 时如实说下一次会话），skill 编辑因当前会话 `PinnedSkills` 钉住旧快照而标「下一次会话生效」，其它源码/规则文件标「下一次会话或重启后生效」；`reloadInstructions` 返回是否真的刷新了 live prompt。
+- **Vajra 保护域补齐** — `core/crsi-sandbox.ts` 把 `apps/cli/src/vajra/` 整个内核（context/service/events/compose/leaf/constitution）及统一装配根 `core/vajra-runtime.ts`、`tools/seam.ts`、`skills/seam.ts`、`providers/llm.ts` 收入 `PROTECTED_ROLES.selfImprovement`，并加入 `PROTECTED_CRITICAL_FILES` 金丝雀；自修改提案无法再改 Vajra 内核/缝绕过对齐门、工具缝、技能缝或 LLM 缝。
+  CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood|--engine --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses] [--reset-target <ref>]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|report --repro [path]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
+  测试：8,809 测试（8,804 passed + 5 skipped，625 文件）
 
 ---
 
@@ -175,7 +181,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 619 个测试文件，8778 个测试
+│   │   ├── test/               # 625 个测试文件，8809 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -201,7 +207,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8778 个测试）
+pnpm test         # vitest run（8809 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -413,10 +419,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 244     | 4135     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| core            | 246     | 4147     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
 | tools           | 46      | 1078     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
-| daemon          | 45      | 378      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 76      | 946      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| daemon          | 45      | 385      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
+| ui              | 80      | 958      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 195      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 17      | 156      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 257      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
@@ -436,7 +442,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **619** | **8778** | 0 失败（8,773 passed + 5 skipped，619 文件）                                                                                                                                                                                         |
+| **合计**        | **625** | **8809** | 0 失败（8,804 passed + 5 skipped，625 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

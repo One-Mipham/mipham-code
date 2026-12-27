@@ -4,7 +4,7 @@ import type { FeishuConfig, FeishuTextMessage } from './types.js'
 import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
-import { handleChannelMessage } from '../channel-message.js'
+import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
 
 export interface FeishuAdapterDeps {
   sm: SessionManager
@@ -13,6 +13,7 @@ export interface FeishuAdapterDeps {
   cwd: string
   provider: string
   model: string
+  runCrsiCommand?: ChannelCrsiRunner
 }
 
 export interface FeishuAdapter {
@@ -88,6 +89,7 @@ export function createFeishuAdapter(config: FeishuConfig, deps: FeishuAdapterDep
       cwd: deps.cwd,
       provider: deps.provider,
       model: deps.model,
+      runCrsiCommand: deps.runCrsiCommand,
       sendText: (id, t) => api.sendText(id, t),
       maxLen: 4000,
       logPrefix: '[feishu]',

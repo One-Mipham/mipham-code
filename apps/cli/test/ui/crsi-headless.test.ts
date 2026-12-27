@@ -1,0 +1,57 @@
+import { describe, it, expect } from 'vitest'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { runCrsiHeadless } from '../../src/ui/crsi-headless'
+import type { QueryEngine } from '../../src/core/engine'
+import type { MiphamConfig } from '../../src/shared/index.ts'
+
+const MOCK_CONFIG = { providers: [] } as unknown as MiphamConfig
+
+describe('runCrsiHeadless', () => {
+  it('routes to the same /crsi handler and honors the provided session cwd', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'mipham-headless-crsi-'))
+    try {
+      mkdirSync(join(repo, 'apps', 'cli'), { recursive: true })
+      const realLessons = join(import.meta.dirname, '..', '..', 'crsi-lessons.md')
+      copyFileSync(realLessons, join(repo, 'apps', 'cli', 'crsi-lessons.md'))
+
+      const result = await runCrsiHeadless(['lessons'], {
+        engine: {} as QueryEngine,
+        sessionId: 'headless-session',
+        cwd: repo,
+        config: MOCK_CONFIG,
+      })
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        // The handler read the injected session cwd, not process.cwd().
+        expect(result.content).toContain(join(repo, 'apps', 'cli', 'crsi-lessons.md'))
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('returns handler errors as {ok:false,error} instead of throwing', async () => {
+    const result = await runCrsiHeadless(['not-a-real-subcommand'], {
+      engine: {} as QueryEngine,
+      sessionId: 'headless-session',
+      cwd: tmpdir(),
+      config: MOCK_CONFIG,
+    })
+    // Unknown subcommand prints usage (ok), while a throwing command is caught below.
+    expect(result.ok).toBe(true)
+
+    const broken = await runCrsiHeadless(['rules'], {
+      engine: {
+        getRuleEngine: () => {
+          throw new Error('rule engine exploded')
+        },
+      } as unknown as QueryEngine,
+      sessionId: 'headless-session',
+      cwd: tmpdir(),
+      config: MOCK_CONFIG,
+    })
+    expect(broken).toEqual({ ok: false, error: 'rule engine exploded' })
+  })
+})

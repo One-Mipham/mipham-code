@@ -3,7 +3,7 @@ import type { TelegramConfig, TelegramMessage } from './types.js'
 import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
-import { handleChannelMessage } from '../channel-message.js'
+import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
 import { startTelegramPoller } from './poller.js'
 
 export interface TelegramAdapterDeps {
@@ -13,6 +13,7 @@ export interface TelegramAdapterDeps {
   cwd: string
   provider: string
   model: string
+  runCrsiCommand?: ChannelCrsiRunner
 }
 
 export interface TelegramAdapter {
@@ -41,6 +42,7 @@ export function createTelegramAdapter(
       cwd: deps.cwd,
       provider: deps.provider,
       model: deps.model,
+      runCrsiCommand: deps.runCrsiCommand,
       sendText: (id, t) => api.sendText(id, t),
       maxLen: 4096,
       logPrefix: '[telegram]',

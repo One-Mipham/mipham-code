@@ -1,7 +1,7 @@
 import { readdirSync, existsSync } from 'node:fs'
 import { AgentExperience } from './agent-experience.js'
 import { parseFailureEntries, categorize, type ExperienceRule } from './experience-rules.js'
-import type { ToolRule } from '../core/rule-engine.js'
+import { categoryRuleFunctions, type ToolRule } from '../core/rule-engine.js'
 import { miphamHome } from '../core/paths.ts'
 
 export interface Pattern {
@@ -100,26 +100,17 @@ export class PatternAnalyzer {
       semantic: 'Bash',
     }
 
+    const warning = `🤖 [auto-rule] ${pattern.category}: ${pattern.frequency} 次同类失败 — ${this._actionForCategory(pattern.category)}`
+    const functions = categoryRuleFunctions(pattern.category, warning)
     return {
       id: pattern.id,
       toolName: toolNameMap[pattern.category] || 'Bash',
       category: pattern.category,
-      match: (p: Record<string, unknown>): boolean => {
-        if (pattern.category === 'timeout') {
-          const cmd = String(p.command ?? '')
-          const heavy = /npm|docker|pnpm|cargo|brew|install|build/.test(cmd)
-          if (!heavy) return false
-          const timeout = (p as Record<string, unknown>).timeout as number | undefined
-          return !timeout || timeout < 300_000
-        }
-        return true
-      },
-      fix: (p: Record<string, unknown>) => ({
-        modified: pattern.category === 'timeout' ? { ...p, timeout: 300_000 } : p,
-        warning: `🤖 [auto-rule] ${pattern.category}: ${pattern.frequency} 次同类失败 — ${this._actionForCategory(pattern.category)}`,
-      }),
+      match: functions.match,
+      fix: functions.fix,
       source: 'pattern-analyzer',
       enabled: true,
+      spec: { kind: 'category-rule', category: pattern.category, warning },
     }
   }
 

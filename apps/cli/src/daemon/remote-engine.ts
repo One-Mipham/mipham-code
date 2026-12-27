@@ -21,6 +21,7 @@ import type {
   ClientPromptMessage,
   ClientInterruptMessage,
   ClientSetModeMessage,
+  ClientCrsiCommandMessage,
   ServerMessage,
   ServerStatsMessage,
 } from './attach-protocol'
@@ -85,6 +86,13 @@ export class RemoteEngine {
 
   /** In-flight connection attempt. See `ensureConnected()`. */
   private connecting: Promise<void> | null = null
+
+  /** In-flight CRSI command requests, correlated by requestId (`crsi_result`). */
+  private crsiPending = new Map<
+    string,
+    { resolve: (result: { content: string }) => void; reject: (err: Error) => void }
+  >()
+  private crsiRequestSeq = 0
 
   // ── Permission mode (the gate lives on the daemon) ───────────────────────
   //
@@ -214,17 +222,19 @@ export class RemoteEngine {
       }
 
       ws.onclose = () => {
+        const closedMsg =
+          'The daemon stopped — the process running this session has exited, and this turn did not finish. ' +
+          `Start it again with "mipham daemon start", then reattach with "mipham attach ${this.sessionId}".`
+        for (const pending of this.crsiPending.values()) {
+          pending.reject(new Error(closedMsg))
+        }
+        this.crsiPending.clear()
         // Only signal to the generator if there is an active wait.
         if (!this.resolveNext) return
         // 还在等流而连接没了 = 会话进程退出（daemon 停了/被杀），这一轮**没有写完**。
         // 回一个裸 `stop` 会让它在屏幕上与一次正常结束完全同形：用户拿到半截回答，
         // 既不知道被中断，也不知道下一步能做什么。报错并点名恢复动作。
-        this.resolveNext({
-          type: 'error',
-          error:
-            'The daemon stopped — the process running this session has exited, and this turn did not finish. ' +
-            `Start it again with "mipham daemon start", then reattach with "mipham attach ${this.sessionId}".`,
-        })
+        this.resolveNext({ type: 'error', error: closedMsg })
         this.resolveNext = null
       }
 
@@ -351,6 +361,34 @@ export class RemoteEngine {
       this.resolveNext = null
       this.rejectNext = null
     }
+  }
+
+  /**
+   * Run a CRSI command (`args` is everything after `/crsi`) on the daemon.
+   *
+   * The command mutates/reads daemon-side state (rule engine, analyzer, ledgers and
+   * the session cwd), so attach delegates instead of pretending local state exists.
+   * Correlated by a per-request id; unrelated stream frames never satisfy it.
+   */
+  async runCrsiCommand(args: string[]): Promise<{ content: string }> {
+    if (this.closed) throw new Error('RemoteEngine is closed')
+    await this.ensureConnected()
+    const requestId = `crsi-${Date.now()}-${++this.crsiRequestSeq}`
+    const message: ClientCrsiCommandMessage = {
+      type: 'crsi_command',
+      sessionId: this.sessionId,
+      requestId,
+      args,
+    }
+    return await new Promise<{ content: string }>((resolve, reject) => {
+      this.crsiPending.set(requestId, { resolve, reject })
+      try {
+        this.ws!.send(JSON.stringify(message))
+      } catch (err) {
+        this.crsiPending.delete(requestId)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+    })
   }
 
   // ── Stub methods for TUI compatibility ───────────────────────────────────
@@ -585,6 +623,10 @@ export class RemoteEngine {
   /** Close the WebSocket connection and release resources. */
   close(): void {
     this.closed = true
+    for (const pending of this.crsiPending.values()) {
+      pending.reject(new Error('RemoteEngine closed'))
+    }
+    this.crsiPending.clear()
     if (this.ws) {
       // Reject any pending wait
       if (this.rejectNext) {
@@ -613,6 +655,15 @@ export class RemoteEngine {
     try {
       msg = JSON.parse(raw) as ServerMessage
     } catch {
+      return
+    }
+
+    if (msg.type === 'crsi_result') {
+      const pending = this.crsiPending.get(msg.requestId)
+      if (!pending) return
+      this.crsiPending.delete(msg.requestId)
+      if (msg.ok) pending.resolve({ content: msg.content ?? '' })
+      else pending.reject(new Error(msg.error || 'CRSI command failed on the daemon'))
       return
     }
 

@@ -4,7 +4,7 @@ import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { startWecomWs } from './ws-client.js'
-import { handleChannelMessage } from '../channel-message.js'
+import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
 
 export interface WecomAdapterDeps {
   sm: SessionManager
@@ -13,6 +13,7 @@ export interface WecomAdapterDeps {
   cwd: string
   provider: string
   model: string
+  runCrsiCommand?: ChannelCrsiRunner
 }
 
 export interface WecomAdapter {
@@ -41,6 +42,7 @@ export function createWecomAdapter(
       cwd: deps.cwd,
       provider: deps.provider,
       model: deps.model,
+      runCrsiCommand: deps.runCrsiCommand,
       sendText: async (userId, text) => {
         api.respond(userId, text)
       },

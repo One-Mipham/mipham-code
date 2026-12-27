@@ -140,6 +140,39 @@ describe('本地模式：同样这几条命令照旧生效（防止守卫过宽�
   })
 })
 
+describe('远程 attach：/crsi 委托给 daemon 执行', () => {
+  it('forwards args to RemoteEngine.runCrsiCommand and returns its content', async () => {
+    const runCrsiCommand = vi.fn(async () => ({ content: 'DAEMON RULE LIST' }))
+    const ctx = mkRemoteCtx({ engine: { isRemote: true, runCrsiCommand } })
+    const res = (await (getCommand('/crsi')! as Cmd)(ctx, ['rules', '--flag'])) as {
+      content: string
+    }
+    expect(runCrsiCommand).toHaveBeenCalledWith(['rules', '--flag'])
+    expect(res.content).toBe('DAEMON RULE LIST')
+  })
+
+  it('fails honestly when the daemon build has no CRSI forwarding', async () => {
+    const ctx = mkRemoteCtx()
+    const res = (await (getCommand('/crsi')! as Cmd)(ctx, ['stats'])) as { content: string }
+    expect(res.content).toContain('attached to a daemon')
+    expect(res.content).toContain('crsi_command')
+  })
+
+  it('turns a remote failure into an explicit error line', async () => {
+    const ctx = mkRemoteCtx({
+      engine: {
+        isRemote: true,
+        runCrsiCommand: vi.fn(async () => {
+          throw new Error('boom')
+        }),
+      },
+    })
+    const res = (await (getCommand('/crsi')! as Cmd)(ctx, ['stats'])) as { content: string }
+    expect(res.content).toContain('CRSI command failed on daemon')
+    expect(res.content).toContain('boom')
+  })
+})
+
 describe('远程 attach：只读状态命令读 daemon 的 stats', () => {
   function mkStatsCtx() {
     return mkRemoteCtx({

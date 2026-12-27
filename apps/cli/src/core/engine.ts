@@ -302,6 +302,11 @@ export class QueryEngine {
     ruleEngine?: ExperienceRuleEngine,
     /** Tool-round budget for one user turn (`--max-turns`); see {@link MAX_TOOL_TURNS}. */
     maxToolTurns: number = MAX_TOOL_TURNS,
+    /**
+     * Register in the process-global wakeup table. Off for short-lived
+     * evaluation engines: they must not steal the live session's wakeups.
+     */
+    bindWakeups: boolean = true,
   ) {
     this.ruleEngine = ruleEngine
     // A programmatic caller cannot widen the bound past what `--max-turns`
@@ -312,7 +317,7 @@ export class QueryEngine {
         ? maxToolTurns
         : MAX_TOOL_TURNS
     // ScheduleWakeup 的 timer 到期后，把 loop prompt 交回本引擎 re-invoke。
-    this.bindWakeupHandler()
+    if (bindWakeups) this.bindWakeupHandler()
   }
 
   /**
@@ -669,8 +674,11 @@ export class QueryEngine {
   reloadInstructions(cwd: string): boolean {
     if (!this.instructionsLoader) return false
     this.instructionsLoader.loadAll(cwd)
-    this.context.refreshSystemPrompt()
-    return true
+    // "Reloaded" means the live prompt actually changed. A loader without a
+    // registered rebuilder (embedded harnesses) has only re-anchored internal
+    // state; callers that surface effectiveness (e.g. CRSI approvals) must say
+    // "next session" instead of claiming a hot refresh.
+    return this.context.refreshSystemPrompt()
   }
 
   /** Register inference hook (DLP) configuration. */

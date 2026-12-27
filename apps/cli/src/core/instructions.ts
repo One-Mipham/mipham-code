@@ -16,6 +16,7 @@ import {
   type CrsiLessonSummary,
 } from './crsi-producer'
 import { miphamHome } from './paths.ts'
+import { userLessonsPath } from './crsi-files'
 import { revocationKey } from './crsi-lesson-key'
 import { closedLessonKeys } from './crsi-validity-events'
 import { safeSlice } from '../shared/sanitize'
@@ -648,9 +649,18 @@ Never omit it or present the work as purely human-authored.`)
     return parts.join('\n\n---\n\n')
   }
 
-  /** 读 crsi-lessons.md（按仓库根定位）提取教训精华。读不到则返回空。 */
+  /**
+   * 读 crsi-lessons.md 提取教训精华。仓库内文件优先；安装版用户没有该文件时
+   * 回退到用户级 `~/.mipham/crsi/lessons.md`（与在线自学习写入的是同一路径）。
+   * 两者都读不到则返回空。
+   */
   private loadCrsiLessons(root: string): CrsiLessonSummary[] {
-    const path = join(root, LESSONS_FILE)
+    const repoPath = join(root, LESSONS_FILE)
+    const path = existsSync(repoPath)
+      ? repoPath
+      : existsSync(userLessonsPath())
+        ? userLessonsPath()
+        : repoPath
     try {
       const content = readFileSync(path, 'utf-8')
       // Remember where the recalled text came from — `sizeReport` names it.

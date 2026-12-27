@@ -5,6 +5,16 @@ import { join, dirname } from 'node:path'
 import { MANAGED_RULES } from './crsi-managed-rules'
 import { miphamHome } from './paths.ts'
 
+/**
+ * Serializable description for analyzer-generated rules (functions cannot cross JSON).
+ * Loading materializes `match`/`fix` from the spec so persisted rules are actually live.
+ */
+export interface CategoryRuleSpec {
+  kind: 'category-rule'
+  category: string
+  warning: string
+}
+
 export interface ToolRule {
   id: string
   toolName: string
@@ -16,6 +26,40 @@ export interface ToolRule {
   }
   source: 'builtin' | 'pattern-analyzer' | 'manual' | 'managed'
   enabled: boolean
+  spec?: CategoryRuleSpec
+}
+
+type RuleFunctions = Pick<ToolRule, 'match' | 'fix'>
+
+export function categoryRuleFunctions(category: string, warning: string): RuleFunctions {
+  return {
+    match: (p: Record<string, unknown>): boolean => {
+      if (category === 'timeout') {
+        const cmd = String(p.command ?? '')
+        const heavy = /npm|docker|pnpm|cargo|brew|install|build/.test(cmd)
+        if (!heavy) return false
+        const timeout = (p as Record<string, unknown>).timeout as number | undefined
+        return !timeout || timeout < 300_000
+      }
+      return true
+    },
+    fix: (p: Record<string, unknown>) => ({
+      modified: category === 'timeout' ? { ...p, timeout: 300_000 } : p,
+      warning,
+    }),
+  }
+}
+
+function isCategoryRuleSpec(candidate: unknown): candidate is CategoryRuleSpec {
+  const s = candidate as Partial<CategoryRuleSpec> | null
+  return (
+    !!s &&
+    typeof s === 'object' &&
+    s.kind === 'category-rule' &&
+    typeof s.category === 'string' &&
+    s.category.length > 0 &&
+    typeof s.warning === 'string'
+  )
 }
 
 /**
@@ -30,9 +74,46 @@ function isUsableRule(candidate: unknown): candidate is ToolRule {
     typeof r.id === 'string' &&
     r.id.length > 0 &&
     typeof r.toolName === 'string' &&
+    typeof r.category === 'string' &&
     typeof r.match === 'function' &&
-    typeof r.fix === 'function'
+    typeof r.fix === 'function' &&
+    (r.source === 'builtin' ||
+      r.source === 'pattern-analyzer' ||
+      r.source === 'manual' ||
+      r.source === 'managed') &&
+    typeof r.enabled === 'boolean'
   )
+}
+
+interface PersistedRule {
+  id: string
+  toolName: string
+  category: string
+  source: 'pattern-analyzer' | 'manual'
+  enabled: boolean
+  spec: CategoryRuleSpec
+}
+
+function hydratePersistedRule(candidate: unknown): ToolRule | null {
+  const r = candidate as Partial<PersistedRule> | null
+  if (!r || typeof r !== 'object') return null
+  if (typeof r.id !== 'string' || r.id.length === 0) return null
+  if (typeof r.toolName !== 'string' || r.toolName.length === 0) return null
+  if (typeof r.category !== 'string' || r.category.length === 0) return null
+  if (r.source !== 'pattern-analyzer' && r.source !== 'manual') return null
+  if (typeof r.enabled !== 'boolean') return null
+  if (!isCategoryRuleSpec(r.spec)) return null
+  const functions = categoryRuleFunctions(r.spec.category, r.spec.warning)
+  return {
+    id: r.id,
+    toolName: r.toolName,
+    category: r.category,
+    match: functions.match,
+    fix: functions.fix,
+    source: r.source,
+    enabled: r.enabled,
+    spec: r.spec,
+  }
 }
 
 const BUILTIN_RULES: ToolRule[] = [
@@ -136,27 +217,17 @@ export class ExperienceRuleEngine {
       }
       const toolName = toolNameMap[er.category] || 'Bash'
 
+      const warning = `⏱️ [auto-rule] ${er.action} (${er.evidence.failureCount} 次历史失败)`
+      const functions = categoryRuleFunctions(er.category, warning)
       return {
         id: er.id,
         toolName,
         category: er.category,
-        match: (p: Record<string, unknown>): boolean => {
-          if (er.category === 'timeout') {
-            const cmd = String(p.command ?? '')
-            const heavy = /npm|docker|pnpm|cargo|brew|install|build/.test(cmd)
-            if (!heavy) return false
-            const timeout = (p as Record<string, unknown>).timeout as number | undefined
-            return !timeout || timeout < 300_000
-          }
-          // Default: always match for the given tool
-          return true
-        },
-        fix: (p: Record<string, unknown>) => ({
-          modified: { ...p, timeout: 300_000 },
-          warning: `⏱️ [auto-rule] ${er.action} (${er.evidence.failureCount} 次历史失败)`,
-        }),
+        match: functions.match,
+        fix: functions.fix,
         source: 'pattern-analyzer',
         enabled: true,
+        spec: { kind: 'category-rule', category: er.category, warning },
       }
     })
   }
@@ -181,10 +252,23 @@ export class ExperienceRuleEngine {
 
   /** Persist runtime rules to disk. Builtin 与 managed 规则永不落盘（源码即真相）。 */
   persist(): void {
-    const nonBuiltin = this.rules.filter((r) => r.source !== 'builtin' && r.source !== 'managed')
+    const persisted: PersistedRule[] = []
+    for (const r of this.rules) {
+      if (r.source === 'builtin' || r.source === 'managed') continue
+      // Only spec-backed rules can round-trip; function-only custom rules are session-only.
+      if (!r.spec || !isCategoryRuleSpec(r.spec)) continue
+      persisted.push({
+        id: r.id,
+        toolName: r.toolName,
+        category: r.category,
+        source: r.source,
+        enabled: r.enabled,
+        spec: r.spec,
+      })
+    }
     const dir = dirname(this.storePath)
     mkdirSync(dir, { recursive: true })
-    atomicWriteFileSync(this.storePath, JSON.stringify(nonBuiltin, null, 2), { mode: 0o644 })
+    atomicWriteFileSync(this.storePath, JSON.stringify(persisted, null, 2), { mode: 0o644 })
   }
 
   /** Load persisted runtime rules from disk. Rejects rules whose IDs conflict with builtin/managed. */
@@ -192,19 +276,16 @@ export class ExperienceRuleEngine {
     if (!existsSync(this.storePath)) return
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.storePath, 'utf-8'))
-      // 形状门 —— 这一格的门比别处严，因为**这个 store 载不动一条可用的规则**：
-      // `ToolRule.match`/`fix` 是函数，`JSON.stringify` 必然丢，所以 `persist()` 写出去的
-      // 形状里不可能带回来它们。旧读法把这种条目照收，`getActiveRules()` 再把它报成
-      // active（`/rules` 面板跟着说它是活的），而 `intercept()` 里 `rule.match` 不存在
-      // → 抛 → 被那个 `try/catch` 吞成**静默惰性**。列出来是活的、实际永不触发 ——
-      // 正是本仓库反复收的那种账。收不进就是收不进：不校验形状 = 报一份假的活跃清单。
       if (!Array.isArray(parsed)) return
       const reservedIds = new Set([...BUILTIN_RULES, ...MANAGED_RULES].map((r) => r.id))
       for (const rule of parsed) {
-        if (!isUsableRule(rule)) continue
+        // Accept the serialized shape (spec) and materialize match/fix; also accept a
+        // direct function-bearing shape (legacy tests/tools). Reject anything unusable.
+        const usable = isUsableRule(rule) ? rule : hydratePersistedRule(rule)
+        if (!usable) continue
         // Reject if a builtin/managed rule with the same ID exists (source rules always win)
-        if (reservedIds.has(rule.id)) continue
-        this.rules.push(rule)
+        if (reservedIds.has(usable.id)) continue
+        this.rules.push(usable)
       }
     } catch {
       // Corrupt file — start fresh with only builtins

@@ -46,6 +46,7 @@ import {
   proposalDecisionId,
   getPendingModification,
   getPendingDecisionTarget,
+  stagePendingUserLessons,
 } from '../core/crsi-modify'
 import {
   diagnoseAttempt,
@@ -95,6 +96,9 @@ import {
 } from '../core/crsi-session-failures'
 import {
   findLessonsFile,
+  findRepoLessonsFile,
+  userLessonsPath,
+  USER_LESSONS_HEADER,
   readPendingLessons,
   readSignals,
   readySignals,
@@ -342,6 +346,11 @@ import {
   resolveSkillName,
 } from '../core/task-performance'
 import type { FailureComposition, TaskPerformanceReport } from '../core/task-performance'
+import {
+  createEngineLoopFactory,
+  formatEngineEvalReport,
+  runEngineEval,
+} from '../core/crsi-engine-eval'
 import { measureCapture, measureOod, measureSealed } from '../core/capture-measure'
 import { inspectActivation } from '../core/crsi-activation'
 import {
@@ -443,6 +452,11 @@ function resolveT(ctx: CommandContext): (key: string, params?: Record<string, st
 function attachedRefusal(action: string, detail: string): string {
   return `Cannot ${action}: this session is attached to a daemon. ${detail}`
 }
+
+/** Session cwd when a surface provides one (daemon/headless), else process.cwd(). */
+export function commandCwd(ctx: Pick<CommandContext, 'cwd'> | undefined): string {
+  return ctx && typeof ctx.cwd === 'string' && ctx.cwd.length > 0 ? ctx.cwd : process.cwd()
+}
 import {
   initCmd,
   setupCmd,
@@ -493,6 +507,12 @@ export interface CommandContext {
   modelId: string
   version: string
   sessionId: string
+  /**
+   * Working directory the command should use. Local CLI leaves it unset
+   * (`process.cwd()`); daemon/headless runs pass the session's cwd so a command
+   * loaded onto a remote session reads that repository, not the daemon's cwd.
+   */
+  cwd?: string
   // Callbacks for commands that mutate App state
   setSessionTitle: (title: string) => void
   /** Refresh the footer's git branch after the session moves directory (`/cd`). */
@@ -1970,7 +1990,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push('', renderClauseAblationReport(summarizeClauseAblations(readClauseAblations())))
   lines.push('', renderRetentionLooStatsSummary(summarizeRetentionLoo(readRetentionLooRecords())))
   {
-    const lessonsForValidity = findLessonsFile(process.cwd())
+    const lessonsForValidity = findLessonsFile(commandCwd(ctx))
     let lessonsContent = ''
     if (lessonsForValidity) {
       try {
@@ -1984,7 +2004,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push(
     '',
     renderDependencyStats(
-      buildDependencyReport({ root: findDependencyRepoRoot(process.cwd()) ?? process.cwd() }),
+      buildDependencyReport({ root: findDependencyRepoRoot(commandCwd(ctx)) ?? commandCwd(ctx) }),
     ),
   )
 
@@ -2075,7 +2095,10 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── Freehand 预设负担审计（只读 · 未判定）：祈使/禁止措辞、重复指令、按档位产出 ──
   lines.push(
-    renderPrescriptiveLoadReport(readPrescriptiveLoadAudit(), summarizeTierOutcomes(records)),
+    renderPrescriptiveLoadReport(
+      readPrescriptiveLoadAudit(commandCwd(ctx)),
+      summarizeTierOutcomes(records),
+    ),
   )
 
   // ── producer 提示词离线评估（A6 / InBand 式，只读 · 冻结样本 · 确定性评分） ──
@@ -2272,8 +2295,8 @@ function measurementModelTier(
 }
 
 /** 只读预设负担审计素材：当前常驻教训文件 + 全部内置 skill 文本（找不到就空串）。 */
-function readPrescriptiveLoadAudit(): PrescriptiveLoadAudit {
-  const lessonsPath = findLessonsFile(process.cwd())
+function readPrescriptiveLoadAudit(cwd: string = process.cwd()): PrescriptiveLoadAudit {
+  const lessonsPath = findLessonsFile(cwd)
   let lessonsText = ''
   let skillText = ''
   let residentLessonsText: string | undefined
@@ -2285,11 +2308,13 @@ function readPrescriptiveLoadAudit(): PrescriptiveLoadAudit {
     }
     residentLessonsText = loadAlwaysOnLessonsBlock(lessonsPath)
     const root = dirname(dirname(dirname(lessonsPath)))
-    for (const rel of collectSkillFiles(root)) {
-      try {
-        skillText += (skillText ? '\n' : '') + readFileSync(join(root, rel), 'utf-8')
-      } catch {
-        // 单个 skill 读不到不影响其余统计
+    if (join(root, LESSONS_FILE) === lessonsPath) {
+      for (const rel of collectSkillFiles(root)) {
+        try {
+          skillText += (skillText ? '\n' : '') + readFileSync(join(root, rel), 'utf-8')
+        } catch {
+          // 单个 skill 读不到不影响其余统计
+        }
       }
     }
   }
@@ -2689,6 +2714,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const r = approvePending()
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
+    const effectLine = formatApprovalEffectLine(ctx, pendingMod?.filePath)
     const probationNote = r.probationOpened
       ? `\n🧪 已开启试用期：后续 ${PROBATION_WINDOW} 次同口径重测（同 skill、gate 池、k≥3）后出裁定；退化只提示回退，不自动执行。`
       : ''
@@ -2721,7 +2747,8 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
         (advisoryLine ? `\n${advisoryLine}` : '') +
-        (r.direction ? `\n${formatDirectionLine(r.direction)}` : ''),
+        (r.direction ? `\n${formatDirectionLine(r.direction)}` : '') +
+        effectLine,
     }
   }
   if (args[0] === '--reject') {
@@ -2756,7 +2783,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const filePath = rest[1]!
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
-    const resolvePath = (p: string) => (p.startsWith('/') ? p : join(process.cwd(), p))
+    const resolvePath = (p: string) => (p.startsWith('/') ? p : join(commandCwd(ctx), p))
 
     let originalContent: string
     try {
@@ -2919,9 +2946,10 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const description = rest[0]!
     const filePath = rest[1]!
     const newContent = rest.slice(2).join(' ').replace(/\\n/g, '\n')
-    let root = process.cwd()
+    let root = commandCwd(ctx)
     try {
       root = execSync('git rev-parse --show-toplevel', {
+        cwd: root,
         timeout: 5000,
         encoding: 'utf-8',
       }).trim()
@@ -2948,7 +2976,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     try {
       const { readFileSync } = await import('node:fs')
       const { join } = await import('node:path')
-      headContent = readFileSync(join(process.cwd(), filePath), 'utf-8')
+      headContent = readFileSync(join(commandCwd(ctx), filePath), 'utf-8')
     } catch {
       headContent = ''
     }
@@ -3019,7 +3047,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
   try {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
-    originalContent = readFileSync(join(process.cwd(), filePath), 'utf-8')
+    originalContent = readFileSync(join(commandCwd(ctx), filePath), 'utf-8')
   } catch {
     // 文件不存在 → 宽松模式（originalContent 为空）
   }
@@ -3224,9 +3252,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   }
 
   // 目标文件按仓库根解析（沙箱的 filePath 是仓库根相对）。
-  let root = process.cwd()
+  let root = commandCwd(ctx)
   try {
     root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
       timeout: 5000,
       encoding: 'utf-8',
     }).trim()
@@ -3338,14 +3367,12 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     const { existsSync, readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     // `root` 来自 `git rev-parse`；那条命令在测试里被 mock、也可能在非 git 目录失败。
-    // 读侧允许从 cwd 向上找 —— 而提案里的 `filePath` 仍是仓库根相对路径。
+    // 读侧允许从 cwd 向上找仓库内教训文件；都没有时回退到用户级文件（安装版用户）。
     const fromRoot = join(root, LESSONS_FILE)
-    const lessonsPath = existsSync(fromRoot) ? fromRoot : findLessonsFile(process.cwd())
-    if (!lessonsPath) {
-      return { content: `❌ 找不到 ${LESSONS_FILE}（当前目录不是 mipham-code 仓库？）。` }
-    }
-
-    const current = readFileSync(lessonsPath, 'utf-8')
+    const repoLessons = existsSync(fromRoot) ? fromRoot : findRepoLessonsFile(commandCwd(ctx))
+    const userScope = repoLessons === null
+    const lessonsPath = repoLessons ?? userLessonsPath()
+    const current = existsSync(lessonsPath) ? readFileSync(lessonsPath, 'utf-8') : ''
     // 人可能在会话中删掉了某条教训；先同步撤回，再过滤 pending —— 否则这一轮会把
     // 他刚删掉的内容重新提议出来。
     let revoked = new Set<string>()
@@ -3386,7 +3413,38 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     }
 
     const inboxDescription = `CRSI inbox: ${fresh.length} 条收件箱教训`
-    const inboxContent = `${current.trimEnd()}\n\n${fresh.join('\n')}\n`
+    const inboxContent = userScope
+      ? `${current.trim() ? `${current.trimEnd()}\n\n` : USER_LESSONS_HEADER}${fresh.join('\n')}\n`
+      : `${current.trimEnd()}\n\n${fresh.join('\n')}\n`
+    if (userScope) {
+      const staged = stagePendingUserLessons({
+        description: inboxDescription,
+        filePath: lessonsPath,
+        originalContent: current,
+        newContent: inboxContent,
+        origin: 'pending',
+        proposalTokens: 0,
+        decisionTarget: {
+          id: proposalDecisionId(lessonsPath, inboxContent),
+          filePath: lessonsPath,
+          description: inboxDescription,
+          problemKey: normalizeProblemKey(inboxDescription),
+          origin: 'pending',
+          proposalTokens: 0,
+          realizationKind: classifyRealizationKind(LESSONS_FILE),
+          target: { targetFailure: inboxDescription },
+        },
+      })
+      if (!staged.ok) {
+        return { content: `❌ 生成失败（用户级教训内容闸拒绝）。\n${staged.error}` }
+      }
+      return {
+        content:
+          `✅ 已把 ${fresh.length} 条收件箱教训生成用户级待批准提案（${lessonsPath}）。\n` +
+          `审阅新增内容：\n${fresh.join('\n')}\n\n` +
+          '/crsi modify --approve 写入 | /crsi modify --reject 丢弃',
+      }
+    }
     const result = await runCrsiModification(
       {
         description: inboxDescription,
@@ -3974,11 +4032,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   }
 
   // ── 教训路径（默认）：/crsi propose 追加教训 ──
+  const { existsSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const fromRoot = join(root, LESSONS_FILE)
+  const repoLessonsPath = existsSync(fromRoot) ? fromRoot : findRepoLessonsFile(commandCwd(ctx))
+  const userScope = repoLessonsPath === null
+  const lessonsTargetPath = repoLessonsPath ?? userLessonsPath()
   let current = ''
   try {
-    const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    current = readFileSync(join(root, LESSONS_FILE), 'utf-8')
+    current = readFileSync(lessonsTargetPath, 'utf-8')
   } catch {
     current = ''
   }
@@ -4010,6 +4072,40 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
 
   if (!proposal) {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }
+  }
+
+  if (userScope) {
+    const userNewContent = current.trim()
+      ? proposal.newContent
+      : `${USER_LESSONS_HEADER}${proposal.newContent}`
+    const userTargetId = proposalDecisionId(lessonsTargetPath, userNewContent)
+    const staged = stagePendingUserLessons({
+      description: proposal.description,
+      filePath: lessonsTargetPath,
+      originalContent: current,
+      newContent: userNewContent,
+      origin: 'lessons',
+      proposalTokens: 0,
+      decisionTarget: {
+        id: userTargetId,
+        filePath: lessonsTargetPath,
+        description: proposal.description,
+        problemKey: normalizeProblemKey(proposal.description),
+        origin: 'lessons',
+        proposalTokens: 0,
+        realizationKind: classifyRealizationKind(LESSONS_FILE),
+        target: { targetFailure: proposal.description },
+      },
+    })
+    if (!staged.ok) {
+      return { content: `❌ 生成失败（用户级教训内容闸拒绝）。\n${staged.error}` }
+    }
+    return {
+      content:
+        `✅ 已生成用户级教训待批准提案（${lessonsTargetPath}）。\n\n` +
+        `${userNewContent.trimEnd()}\n\n` +
+        '/crsi modify --approve 写入 | /crsi modify --reject 丢弃',
+    }
   }
 
   const result = await runCrsiModification(
@@ -4117,6 +4213,45 @@ const crsiEvalCmd: CommandHandler = async (ctx, args) => {
   return { content: lines.join('\n') }
 }
 
+/** 批准后这条改动何时生效：教训可热刷新；skill 被会话钉住；其它文件随重启/新会话。 */
+function isLessonsApprovalPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/')
+  const userPath = userLessonsPath().replace(/\\/g, '/')
+  return (
+    normalized === 'crsi-lessons.md' ||
+    normalized.endsWith('/crsi-lessons.md') ||
+    normalized === userPath
+  )
+}
+
+function isSkillApprovalPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/')
+  return /\.(?:SKILL|mipham-skill)\.md$/i.test(normalized)
+}
+
+function formatApprovalEffectLine(ctx: CommandContext, filePath: string | undefined): string {
+  if (!filePath) return ''
+  if (isLessonsApprovalPath(filePath)) {
+    let refreshed = false
+    try {
+      const engine = ctx.engine as unknown as { reloadInstructions?: (cwd: string) => boolean }
+      refreshed =
+        typeof engine.reloadInstructions === 'function'
+          ? engine.reloadInstructions(commandCwd(ctx))
+          : false
+    } catch {
+      refreshed = false
+    }
+    return refreshed
+      ? '\n🔄 已热刷新系统提示：新教训从下一次请求起生效。'
+      : '\n⏳ 当前会话无法热刷新系统提示；新教训将在下一次会话生效。'
+  }
+  if (isSkillApprovalPath(filePath)) {
+    return '\n⏳ skill 内容已写入磁盘；当前会话按已钉住的 skill 快照继续运行，修改将在下一次会话生效。'
+  }
+  return '\n⏳ 修改已写入磁盘；当前会话不重载已加载模块/缓存，将在下一次会话或重启后生效。'
+}
+
 /** 判题器故障/超时读数行（A4 / K2）；全 0 返回 null（旧读数形状不变）。 */
 function formatJudgeReadout(runs: TaskPerformanceReport[]): string | null {
   const judgeErrors = runs.reduce((a, r) => a + (r.judgeErrors ?? 0), 0)
@@ -4137,6 +4272,41 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
       return { content: `❌ 未找到 skill: ${skillName}` }
     }
     skill = { name: skillName, text: body }
+  }
+
+  if (args.includes('--engine')) {
+    const wanted = skill?.name
+    const tasks = loadPerformanceTasks().filter((t) => (t.skill ?? undefined) === wanted)
+    if (tasks.length === 0) {
+      return {
+        content: wanted
+          ? `没有绑定到 skill \`${wanted}\` 的 gate 任务。`
+          : '没有未绑定 skill 的 gate 任务。',
+      }
+    }
+    const factory = createEngineLoopFactory({
+      baseSystemPrompt: ctx.engine.getContext().getSystemPrompt(),
+      ...(skill ? { skillText: skill.text } : {}),
+      tools: ctx.engine.getTools(),
+      registry: ctx.engine.getRegistry(),
+      ...(ctx.engine.getLlm() ? { llm: ctx.engine.getLlm() } : {}),
+      ...(ctx.engine.getRuleEngine() ? { ruleEngine: ctx.engine.getRuleEngine() } : {}),
+      constitutionLoader: ctx.engine.getConstitutionLoader(),
+    })
+    const report = await runEngineEval({ tasks, createEngine: factory })
+    const armLabel = `engine 编码循环 · ${skill ? `skill: ${skill.name}` : '无 skill'}`
+    return {
+      content: [
+        '## 🧪 CRSI 编码循环评估（QueryEngine + 真实工具）',
+        '',
+        `任务数: ${tasks.length} · 每任务新引擎（隔离 context / bypass 权限 / 临时工作区）`,
+        '',
+        ...formatEngineEvalReport(report, armLabel),
+        '',
+        '读数说明：解答经真实工具循环产出（tool_use / tool_result），写盘文件优先于文本作答；',
+        '只作编码链路读数，不进捕获率 / 试用期 / 改进台账。',
+      ].join('\n'),
+    }
   }
 
   if (args.includes('--ood')) {
@@ -4551,9 +4721,13 @@ const crsiHandoffCmd: CommandHandler = async (ctx, args) => {
     return { content: '❌ --reset-target 需要一个 git ref（如 HEAD~1 或基线提交）。' }
   }
 
-  let root = process.cwd()
+  let root = commandCwd(ctx)
   try {
-    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+    root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
+      timeout: 5000,
+      encoding: 'utf-8',
+    }).trim()
   } catch {
     // 非 git 目录 → 回退 cwd
   }
@@ -4697,9 +4871,13 @@ const crsiPriorAblationCmd: CommandHandler = async (ctx, args) => {
   const parsedBlocks = parseProposerPriorBlocks(blocksIdx >= 0 ? args[blocksIdx + 1] : undefined)
   if (!parsedBlocks.ok) return { content: `❌ ${parsedBlocks.error}` }
 
-  let root = process.cwd()
+  let root = commandCwd(ctx)
   try {
-    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+    root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
+      timeout: 5000,
+      encoding: 'utf-8',
+    }).trim()
   } catch {
     // 非 git 目录 → 回退 cwd
   }
@@ -4746,9 +4924,13 @@ const crsiRetentionLooCmd: CommandHandler = async (ctx, args) => {
   const maxLessons = optionalPositiveIntArg(args, '--max-lessons')
   const budget = optionalPositiveIntArg(args, '--budget')
 
-  let root = process.cwd()
+  let root = commandCwd(ctx)
   try {
-    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+    root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
+      timeout: 5000,
+      encoding: 'utf-8',
+    }).trim()
   } catch {
     // 非 git 目录 → 回退 cwd
   }
@@ -4795,16 +4977,22 @@ function validityRowLabel(row: RetainedValidityRow): string {
   return `${row.kind}:${row.id.length > 16 ? row.id.slice(0, 12) : row.id}`
 }
 
-const crsiValidityCmd: CommandHandler = async (_ctx, args) => {
-  let root = process.cwd()
+const crsiValidityCmd: CommandHandler = async (ctx, args) => {
+  let root = commandCwd(ctx)
   try {
-    root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+    root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
+      timeout: 5000,
+      encoding: 'utf-8',
+    }).trim()
   } catch {
     // 非 git 目录 → 回退 cwd
   }
   let lessonsContent: string
+  const lessonsPath = findLessonsFile(root)
   try {
-    lessonsContent = readFileSync(join(root, LESSONS_FILE), 'utf-8')
+    if (!lessonsPath) throw new Error('lessons file not found')
+    lessonsContent = readFileSync(lessonsPath, 'utf-8')
   } catch {
     return { content: `❌ 读不了 ${LESSONS_FILE}：${root} 不是 mipham-code 仓库？` }
   }
@@ -4937,16 +5125,20 @@ function recoveryFlagValue(args: string[], flag: string): string | undefined {
  * 试用期只打印 `git revert` 建议；实际动作经 `--record` 或 `--sync`（只读扫 git log）入账。
  * 本命令不执行任何 git 写操作。
  */
-const crsiRecoveryCmd: CommandHandler = async (_ctx, args) => {
+const crsiRecoveryCmd: CommandHandler = async (ctx, args) => {
   const ledgerLine = (written: boolean): string =>
     written
       ? `台账: ${recoveryPath()}`
       : `台账未写入: ${recoveryPath()} 不是普通文件（本次改动未落盘）`
 
   if (args.includes('--sync')) {
-    let root = process.cwd()
+    let root = commandCwd(ctx)
     try {
-      root = execSync('git rev-parse --show-toplevel', { timeout: 5000, encoding: 'utf-8' }).trim()
+      root = execSync('git rev-parse --show-toplevel', {
+        cwd: root,
+        timeout: 5000,
+        encoding: 'utf-8',
+      }).trim()
     } catch {
       // 非 git 目录 → 回退 cwd（syncRecoveryFromGit 会返回错误）
     }
@@ -5045,8 +5237,8 @@ function dependenciesFlagValue(args: string[], flag: string): string | undefined
  * 只读报告；`--sync` 只为无基线的实体建立基线；`--rebaseline` 在人复验后重建基线。
  * 不自动改 rubric / 规则 / 闸门。
  */
-const crsiDependenciesCmd: CommandHandler = async (_ctx, args) => {
-  const root = findDependencyRepoRoot(process.cwd()) ?? process.cwd()
+const crsiDependenciesCmd: CommandHandler = async (ctx, args) => {
+  const root = findDependencyRepoRoot(commandCwd(ctx)) ?? commandCwd(ctx)
   const ledgerLine = (written: boolean): string =>
     written
       ? `台账: ${dependencySnapshotsPath()}`
@@ -5099,7 +5291,7 @@ const crsiReportCmd: CommandHandler = async (ctx, args) => {
   const idx = args.indexOf('--repro')
   const candidatePath = args[idx + 1]
   const pathArg = candidatePath && !candidatePath.startsWith('--') ? candidatePath : undefined
-  const root = findDependencyRepoRoot(process.cwd()) ?? process.cwd()
+  const root = findDependencyRepoRoot(commandCwd(ctx)) ?? commandCwd(ctx)
   const now = new Date().toISOString()
   const input = collectReproReportInput({
     root,
@@ -5143,7 +5335,7 @@ const crsiProseClearCmd: CommandHandler = () => {
  * `firstSeenAt`（首次驻留），复核记录只重置计时。先 `syncRevocations` 再算 ——
  * 快照是首见时间的唯一来源，同时把「人删掉的教训」记进撤回台账（与 propose 同路径）。
  */
-const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
+const crsiReviewCmd: CommandHandler = async (ctx, args) => {
   // N5 建议性评审轮次（advisory · 非闸门）：优先处理，不依赖 lessons 文件。
   const advisoryIdx = args.indexOf('--advisory')
   if (advisoryIdx >= 0) {
@@ -5169,7 +5361,7 @@ const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
     }
   }
   const { readFileSync } = await import('node:fs')
-  const lessonsPath = findLessonsFile(process.cwd())
+  const lessonsPath = findLessonsFile(commandCwd(ctx))
   if (!lessonsPath) {
     // 文件不存在 ≠ 教训被删光：空串喂给 syncRevocations 会把快照里的存量教训
     // 全部记成「用户撤回」并清空快照。与 `/crsi propose --pending` 同一口径。
@@ -5208,11 +5400,12 @@ const crsiReviewCmd: CommandHandler = async (_ctx, args) => {
   }
 }
 
-const crsiLessonsCmd: CommandHandler = async () => {
+const crsiLessonsCmd: CommandHandler = async (ctx) => {
   // 目标文件按仓库根解析 —— 与 `/crsi propose` 同一口径（那里的 filePath 是仓库根相对）
-  let root = process.cwd()
+  let root = commandCwd(ctx)
   try {
     root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
       timeout: 5000,
       encoding: 'utf-8',
     }).trim()
@@ -5222,7 +5415,7 @@ const crsiLessonsCmd: CommandHandler = async () => {
 
   const { readFileSync, existsSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const lessonsPath = join(root, LESSONS_FILE)
+  const lessonsPath = findLessonsFile(root) ?? join(root, LESSONS_FILE)
   if (!existsSync(lessonsPath)) {
     return { content: `教训文件不存在：${lessonsPath}` }
   }
@@ -5317,7 +5510,7 @@ const crsiHealthCmd: CommandHandler = async (ctx) => {
   lines.push(
     '',
     renderPrescriptiveLoadReport(
-      readPrescriptiveLoadAudit(),
+      readPrescriptiveLoadAudit(commandCwd(ctx)),
       summarizeTierOutcomes(readImprovements()),
     ),
   )
@@ -11216,8 +11409,19 @@ export function isSubcommandRouter(handler: CommandHandler | undefined): boolean
  * bare `/workflow <task>` still forwards a task), otherwise it prints the
  * subcommand list instead of staying silent.
  */
-function subcommandRouter(parent: string, fallback?: CommandHandler): CommandHandler {
+function subcommandRouter(
+  parent: string,
+  fallback?: CommandHandler,
+  before?: (
+    ctx: CommandContext,
+    args: string[],
+  ) => Promise<CommandResult | null> | CommandResult | null,
+): CommandHandler {
   const handler: CommandHandler = async (ctx, args) => {
+    if (before) {
+      const intercepted = await before(ctx, args)
+      if (intercepted) return intercepted
+    }
     const sub = args[0]?.toLowerCase()
     const routed = sub ? registry.get(`${parent} ${sub}`) : undefined
     if (routed) return routed(ctx, args.slice(1))
@@ -11301,7 +11505,32 @@ registry.set('/remove-plugin', removePluginCmd)
 registry.set('/plugin-enable', pluginEnableCmd)
 registry.set('/plugin-disable', pluginDisableCmd)
 registry.set('/commands', commandsListCmd)
-registry.set('/crsi', subcommandRouter('/crsi'))
+registry.set(
+  '/crsi',
+  subcommandRouter('/crsi', undefined, async (ctx, args) => {
+    const remote = ctx.engine as unknown as {
+      isRemote?: boolean
+      runCrsiCommand?: (args: string[]) => Promise<{ content: string }>
+    }
+    if (remote.isRemote !== true) return null
+    if (typeof remote.runCrsiCommand !== 'function') {
+      return {
+        content: attachedRefusal(
+          'run /crsi',
+          'CRSI commands must execute where the session state lives; upgrade the daemon to a build that forwards crsi_command.',
+        ),
+      }
+    }
+    try {
+      const result = await remote.runCrsiCommand(args)
+      return { content: result?.content ?? '' }
+    } catch (err) {
+      return {
+        content: `❌ CRSI command failed on daemon: ${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+  }),
+)
 registry.set('/crsi rules', crsiRulesCmd)
 registry.set('/crsi disable', crsiDisableCmd)
 registry.set('/crsi analyze', crsiAnalyzeCmd)
@@ -11595,7 +11824,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi eval':
     'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',
   '/crsi bench':
-    'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，--ood 出跨任务族探针，均需 --skill）',
+    'Run the LLM task-performance benchmark（--capture 出捕获率，--sealed 出留出集旁证，--ood 出跨任务族探针，均需 --skill；--engine 走 QueryEngine + 工具的真实编码循环）',
   '/crsi review':
     '教训 30 天复核：列出到期未复核的常驻教训；--confirm <序号|all> 只重置计时；--advisory <targetId> <note...> 记录建议性评审轮次（advisory、非闸门）',
   '/crsi handoff':

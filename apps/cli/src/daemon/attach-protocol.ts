@@ -25,7 +25,19 @@ export interface ClientSetModeMessage {
    */
   mode: PermissionMode
 }
-export type ClientMessage = ClientPromptMessage | ClientInterruptMessage | ClientSetModeMessage
+/**
+ * Run a CRSI slash command (without the leading `/crsi`) on the daemon, where the
+ * session's engine, cwd and skills actually live. Attach's slash dispatcher cannot
+ * execute CRSI locally: the rule engine, analyzer and ledgers are daemon-side.
+ */
+export interface ClientCrsiCommandMessage {
+  type: 'crsi_command'
+  sessionId: string
+  requestId: string
+  args: string[]
+}
+export type ClientMessage =
+  ClientPromptMessage | ClientInterruptMessage | ClientSetModeMessage | ClientCrsiCommandMessage
 
 export interface ServerTextMessage {
   type: 'text'
@@ -130,6 +142,16 @@ export interface ServerStatsMessage {
   }
 }
 
+/** Reply to one `crsi_command` request (correlated by requestId, not broadcast). */
+export interface ServerCrsiResultMessage {
+  type: 'crsi_result'
+  sessionId: string
+  requestId: string
+  ok: boolean
+  content?: string
+  error?: string
+}
+
 export type ServerMessage =
   | ServerTextMessage
   | ServerToolUseMessage
@@ -141,3 +163,4 @@ export type ServerMessage =
   | ServerSessionStateMessage
   | ServerModeMessage
   | ServerStatsMessage
+  | ServerCrsiResultMessage

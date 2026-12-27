@@ -247,6 +247,40 @@ describe('Daemon HTTP Server', () => {
     expect(Array.isArray(body.data.sessions)).toBe(true)
   })
 
+  it('POST /api/v1/sessions/:id/crsi runs a CRSI command against the session engine', async () => {
+    const create = await fetchApi('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'crsi-remote',
+        cwd: process.cwd(),
+        provider: 'anthropic',
+        model: 'claude-sonnet-5',
+      }),
+    })
+    const { session } = (await create.json()).data
+
+    const res = await fetchApi(`/api/v1/sessions/${session.id}/crsi`, {
+      method: 'POST',
+      body: JSON.stringify({ args: ['rules'] }),
+    })
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(body.data.content).toContain('rule-timeout-bash-heavy')
+
+    const bad = await fetchApi(`/api/v1/sessions/${session.id}/crsi`, {
+      method: 'POST',
+      body: JSON.stringify({ args: 'not-an-array' }),
+    })
+    expect(bad.status).toBe(400)
+
+    const missing = await fetchApi('/api/v1/sessions/no-such-session/crsi', {
+      method: 'POST',
+      body: JSON.stringify({ args: ['rules'] }),
+    })
+    expect(missing.status).toBe(404)
+  })
+
   it('GET /api/v1/sessions/:id/audit is honest when no engine is live, and 404s unknown ids', async () => {
     const create = await fetchApi('/api/v1/sessions', {
       method: 'POST',

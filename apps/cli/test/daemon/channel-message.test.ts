@@ -84,3 +84,29 @@ describe('handleChannelMessage', () => {
     expect(o.sendText).toHaveBeenCalledWith('ou_1', 'abcde')
   })
 })
+
+describe('handleChannelMessage — /crsi remote command', () => {
+  it('/crsi arguments go to the daemon CRSI runner, not the model prompt', async () => {
+    const runCrsiCommand = vi.fn(async () => ({ ok: true as const, content: 'RULE LIST' }))
+    const o = makeOpts({ text: '/crsi rules', runCrsiCommand })
+    await handleChannelMessage(o)
+    expect(runCrsiCommand).toHaveBeenCalledWith('sess-1', ['rules'])
+    expect(o.getOrCreateWorker).not.toHaveBeenCalled()
+    expect(o.sendText).toHaveBeenCalledWith('ou_1', 'RULE LIST')
+  })
+
+  it('CRSI error is reported and truncated to maxLen', async () => {
+    const runCrsiCommand = vi.fn(async () => ({ ok: false as const, error: 'abcdefghij' }))
+    const o = makeOpts({ text: '/crsi stats', runCrsiCommand, maxLen: 8 })
+    await handleChannelMessage(o)
+    expect(o.sendText).toHaveBeenCalledWith('ou_1', '❌ abcdef')
+  })
+
+  it('non-CRSI text still goes through the worker prompt path', async () => {
+    const runCrsiCommand = vi.fn(async () => ({ ok: true as const, content: 'X' }))
+    const o = makeOpts({ text: 'hello world', runCrsiCommand })
+    await handleChannelMessage(o)
+    expect(runCrsiCommand).not.toHaveBeenCalled()
+    expect(o.getOrCreateWorker).toHaveBeenCalledTimes(1)
+  })
+})

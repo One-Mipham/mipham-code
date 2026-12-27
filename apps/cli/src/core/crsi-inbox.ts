@@ -28,6 +28,7 @@ import {
   normalizeLessonSeverity,
   type CrsiSignal,
 } from './crsi-producer'
+import { userLessonsPath } from './crsi-files'
 import type { CrsiInsight } from './auto-memory'
 import { miphamHome } from './paths'
 import { atomicWriteFileSync } from '../shared/atomic-write'
@@ -37,6 +38,8 @@ import { loadRevoked, syncRevocations } from './crsi-revocation'
 import { normalizeProblemKey } from './improvement-track'
 
 /** 单次最多渲染多少条 —— 一次启动塞几十条教训等于把教训淹掉。 */
+export { USER_LESSONS_HEADER, userLessonsPath } from './crsi-files'
+
 export const MAX_PENDING_LESSONS = 10
 
 /**
@@ -393,7 +396,7 @@ function writePendingLessons(content: string, path = pendingLessonsPath()): void
 }
 
 /** 从 `startDir` 向上找 `apps/cli/crsi-lessons.md`（producer 的仓库内路径）。 */
-export function findLessonsFile(startDir: string): string | null {
+export function findRepoLessonsFile(startDir: string): string | null {
   let dir = startDir
   for (;;) {
     const candidate = join(dir, LESSONS_FILE)
@@ -404,18 +407,56 @@ export function findLessonsFile(startDir: string): string | null {
   }
 }
 
+/**
+ * 教训文件解析：仓库内文件优先（mipham-code 开发/自改进路径），否则回退到
+ * 用户级 `~/.mipham/crsi/lessons.md`（安装版用户的在线自学习路径）。
+ * 用户级文件不存在时返回 null（读侧不凭空造文件）。
+ */
+export function findLessonsFile(startDir: string, opts: { userPath?: string } = {}): string | null {
+  const repo = findRepoLessonsFile(startDir)
+  if (repo) return repo
+  const user = opts.userPath ?? userLessonsPath()
+  return existsSync(user) ? user : null
+}
+
+export interface LessonsLocation {
+  path: string
+  scope: 'repo' | 'user'
+  exists: boolean
+}
+
+/**
+ * 解析教训目标（含尚不存在的用户级目标）：仓库内存在教训文件时用仓库文件，
+ * 否则把用户级路径当作目标（即使文件还没创建 —— 首次在线学习的写入点）。
+ */
+export function resolveLessonsLocation(
+  startDir: string,
+  opts: { userPath?: string } = {},
+): LessonsLocation {
+  const repo = findRepoLessonsFile(startDir)
+  if (repo) return { path: repo, scope: 'repo', exists: true }
+  const user = opts.userPath ?? userLessonsPath()
+  return { path: user, scope: 'user', exists: existsSync(user) }
+}
+
 export interface RefreshResult {
   /** 当前 pending 文件里的教训条数。 */
   total: number
   /** 未达门槛且尚未并入的收件箱信号数（单次观测，等下次复现）。 */
   belowThreshold: number
+  /** 这次派生的教训目标作用域：仓库内或用户级。 */
+  scope: 'repo' | 'user'
+  /** 目标教训文件路径（可能是尚不存在的用户级文件）。 */
+  lessonsPath: string
 }
 
 /**
  * 启动时调用：从收件箱重新派生 pending 教训。
  *
- * 不在 mipham-code 仓库里（找不到 lessons 文件）时**什么都不写** —— 这条流水线
- * 只对「能改自己教训文件」的仓库成立；用户安装里产出的 pending 无人能并入。
+ * 优先用仓库内 `apps/cli/crsi-lessons.md`；安装版用户没有该文件时回退到
+ * `~/.mipham/crsi/lessons.md` —— 用户级路径由此同样能产出 pending，并由
+ * `/crsi propose --pending` → 人类批准写入（在线自学习不再要求用户在源码仓库里）。
+ * 没有任何可渲染内容时不凭空创建空 pending 文件。
  */
 export function refreshPendingLessons(
   startDir: string,
@@ -425,10 +466,11 @@ export function refreshPendingLessons(
     timestamp?: string
     revokedPath?: string
     snapshotPath?: string
+    userLessonsPath?: string
   } = {},
 ): RefreshResult {
-  const lessonsPath = findLessonsFile(startDir)
-  if (!lessonsPath) return { total: 0, belowThreshold: 0 }
+  const location = resolveLessonsLocation(startDir, { userPath: opts.userLessonsPath })
+  const lessonsPath = location.path
 
   const merged = readRegularFileSync(lessonsPath) ?? ''
 
@@ -454,10 +496,13 @@ export function refreshPendingLessons(
     opts.timestamp ?? new Date().toISOString(),
     { revoked },
   )
-  writePendingLessons(content, opts.pendingPath)
+  const pendingPath = opts.pendingPath ?? pendingLessonsPath()
+  if (content || existsSync(pendingPath)) writePendingLessons(content, pendingPath)
   return {
     total: content ? (content.match(/^## /gm)?.length ?? 0) : 0,
     belowThreshold: belowThresholdSignals(signals, merged, MIN_SIGNAL_OCCURRENCES, revoked).length,
+    scope: location.scope,
+    lessonsPath,
   }
 }
 

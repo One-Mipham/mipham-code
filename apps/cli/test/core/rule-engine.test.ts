@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { ExperienceRuleEngine } from '../../src/core/rule-engine.js'
 import type { ToolRule } from '../../src/core/rule-engine.js'
 
@@ -104,6 +104,40 @@ describe('ExperienceRuleEngine', () => {
     const result = engine.intercept('Write', { file_path: '/tmp/test.ts', content: 'x' })
     expect(result.warnings.length).toBe(1)
     expect(result.modified.file_path).toBe('/tmp/test.ts?')
+  })
+
+  it('spec-backed rules survive reload with live match/fix and enabled state', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mipham-rule-roundtrip-'))
+    try {
+      const engine = new ExperienceRuleEngine(dir)
+      const rule: ToolRule = {
+        id: 'rule-roundtrip-semantic',
+        toolName: 'Bash',
+        category: 'semantic',
+        match: () => true,
+        fix: (p) => ({ modified: p, warning: 'old' }),
+        source: 'pattern-analyzer',
+        enabled: true,
+        spec: { kind: 'category-rule', category: 'semantic', warning: 'persisted warning' },
+      }
+      engine.register(rule)
+
+      const reloaded = new ExperienceRuleEngine(dir)
+      const found = reloaded.getRule('rule-roundtrip-semantic')
+      expect(found).toBeDefined()
+      expect(found!.enabled).toBe(true)
+      expect(typeof found!.match).toBe('function')
+      const hit = reloaded.intercept('Bash', { command: 'echo hi' })
+      expect(hit.warnings.some((w) => w.includes('persisted warning'))).toBe(true)
+
+      reloaded.setRuleEnabled('rule-roundtrip-semantic', false)
+      const again = new ExperienceRuleEngine(dir)
+      expect(again.getRule('rule-roundtrip-semantic')?.enabled).toBe(false)
+      const miss = again.intercept('Bash', { command: 'echo hi' })
+      expect(miss.warnings).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('disabled rules are skipped', () => {

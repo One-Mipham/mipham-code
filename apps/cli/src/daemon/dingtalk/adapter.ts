@@ -4,7 +4,7 @@ import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { startDingtalkWs } from './ws-client.js'
-import { handleChannelMessage } from '../channel-message.js'
+import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
 
 export interface DingtalkAdapterDeps {
   sm: SessionManager
@@ -13,6 +13,7 @@ export interface DingtalkAdapterDeps {
   cwd: string
   provider: string
   model: string
+  runCrsiCommand?: ChannelCrsiRunner
 }
 
 export interface DingtalkAdapter {
@@ -42,6 +43,7 @@ export function createDingtalkAdapter(
       provider: deps.provider,
       model: deps.model,
       // 钉钉回发走每条消息自带的 sessionWebhook（非持久 userId 路由）
+      runCrsiCommand: deps.runCrsiCommand,
       sendText: async (_staffId, text) => {
         await api.reply(msg.sessionWebhook, text)
       },

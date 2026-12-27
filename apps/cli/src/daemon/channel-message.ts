@@ -2,6 +2,11 @@ import type { SessionManager } from './session-manager'
 import type { SessionWorker } from './session-worker'
 import type { RateLimiter } from './rate-limiter'
 
+export type ChannelCrsiRunner = (
+  sessionId: string,
+  args: string[],
+) => Promise<{ ok: true; content: string } | { ok: false; error: string }>
+
 export interface ChannelMessageOptions {
   channel: string // 'feishu' | 'telegram' | 'wecom' | 'dingtalk'
   externalId: string // openId / chatId / userId
@@ -16,6 +21,8 @@ export interface ChannelMessageOptions {
   sendText: (externalId: string, text: string) => Promise<void>
   maxLen: number // 飞书 4000 / Telegram 4096 / 企微 2048 / 钉钉 2000
   logPrefix: string // '[feishu]' / '[telegram]' / '[wecom]'
+  /** Optional daemon-side `/crsi` runner (channels can reach CRSI remotely). */
+  runCrsiCommand?: ChannelCrsiRunner
 }
 
 /** 四频道共享的消息处理骨架：白名单→限流→会话→processPrompt→回发。 */
@@ -34,12 +41,20 @@ export async function handleChannelMessage(opts: ChannelMessageOptions): Promise
     sendText,
     maxLen,
     logPrefix,
+    runCrsiCommand,
   } = opts
   try {
     if (!allowed.has(externalId)) return
     if (!rateLimiter.check(`${channel}:${externalId}`).allowed) return
 
     const session = sm.getOrCreateByExternalUser(channel, externalId, cwd, provider, model)
+    if (runCrsiCommand && /^\/crsi(?:\s|$)/i.test(text.trim())) {
+      const args = text.trim().split(/\s+/).slice(1)
+      const result = await runCrsiCommand(session.id, args)
+      const reply = result.ok ? result.content : `❌ ${result.error}`
+      await sendText(externalId, reply.slice(0, maxLen))
+      return
+    }
     const worker = getOrCreateWorker(session.id)
     if (!worker) {
       await sendText(externalId, '（会话初始化失败，请稍后重试）')

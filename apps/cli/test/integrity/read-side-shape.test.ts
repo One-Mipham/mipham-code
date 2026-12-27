@@ -123,20 +123,30 @@ const MEMBERS: Member[] = [
   {
     name: 'ExperienceRuleEngine.getActiveRules',
     store: 'rules.json',
-    // ⚠️ 这一格没有真正的正向对照，**这个缺席本身就是发现**：`ToolRule.match`/`fix` 是函数，
-    // `JSON.stringify` 必然丢，所以 `persist()` 写出去的形状里**不可能**载回一条可用的规则。
-    // 「良构负载」在这里只能是内置规则在场（证明构造器起了），文件确被读到由**负向那格变红**
-    // 证明 —— 载入项只可能来自文件，故红只可能来自读了文件。
-    good: [],
-    // 真形状：`enabled:true`（否则会被 getActiveRules 先滤掉，测不到）但没有 match/fix ——
-    // 这正是 `persist()` 今天写出去的东西。
+    // 良性负载 = `persist()` 写出的可序列化 spec 形状：载入时由 spec 重新生成 match/fix，
+    // 所以一条来自文件的规则必须真的活（既有 id 也有函数）。
+    good: [
+      {
+        id: 'rule-persisted',
+        toolName: 'Bash',
+        category: 'timeout',
+        source: 'pattern-analyzer',
+        enabled: true,
+        spec: { kind: 'category-rule', category: 'timeout', warning: 'persisted warning' },
+      },
+    ],
+    // 没有 spec 也没有函数 —— 旧坏形状，仍必须被拒绝。
     bad: [{ id: 'rule-persisted', toolName: 'Bash', category: 'timeout', enabled: true }],
     observe: (dir) => new ExperienceRuleEngine(dir).getActiveRules(),
     assertGood: (o) => {
-      expect((o as unknown[]).length).toBeGreaterThan(0)
+      const arr = o as Array<{ id?: string; match?: unknown; fix?: unknown }>
+      expect(arr.some((r) => r.id === 'rule-persisted')).toBe(true)
+      expect(arr.every(isUsableRule)).toBe(true)
     },
     assertBad: (o) => {
-      expect((o as unknown[]).every(isUsableRule)).toBe(true)
+      const arr = o as Array<{ id?: string }>
+      expect(arr.some((r) => r.id === 'rule-persisted')).toBe(false)
+      expect(arr.every(isUsableRule)).toBe(true)
     },
   },
 ]

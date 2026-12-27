@@ -37,10 +37,11 @@ import { createDingtalkAdapter } from './dingtalk/adapter.js'
 import { createDingtalkApi } from './dingtalk/api.js'
 import type { DingtalkConfig } from './dingtalk/types.js'
 import { startHeartbeat } from './heartbeat'
-import { wireDaemonEngine, attachDaemonSessionLog } from './engine-capabilities'
+import { wireDaemonEngine, attachDaemonSessionLog, daemonSkillsFor } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
 import { attachListUsage, LIST_USAGE_DISK_BUDGET_BYTES, sessionUsage } from './session-usage'
 import { sessionAudit } from './session-audit'
+import { runCrsiHeadless } from '../ui/crsi-headless'
 import { resumeDaemonWakeups, wakeupHandlerFor, type WakeupTarget } from './wakeup-resume'
 import {
   cancelAllSessionTimers,
@@ -447,6 +448,34 @@ export function createServer(config: ServerConfig): Server<WsData> {
     }
   }
 
+  /**
+   * Execute one `/crsi` command against a daemon session's live engine and cwd.
+   * Shared by the WS `crsi_command` frame, the REST endpoint and channel bots.
+   */
+  const runCrsiForSession = async (
+    sessionId: string,
+    args: string[],
+  ): Promise<{ ok: true; content: string } | { ok: false; error: string }> => {
+    const session = db.getSession(sessionId)
+    if (!session) return { ok: false, error: 'Session not found' }
+    if (session.status === 'closed') return { ok: false, error: 'Session is closed' }
+    try {
+      const sessionConfig = loadConfig(session.cwd)
+      const engine = getOrCreateEngine(sessionId, session.cwd, session.provider, session.model)
+      return await runCrsiHeadless(args, {
+        engine,
+        sessionId,
+        cwd: session.cwd,
+        providerId: session.provider,
+        modelId: session.model,
+        config: sessionConfig,
+        skillsLoader: daemonSkillsFor(session.cwd, sessionConfig.skills?.paths),
+      })
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
   // Scheduled prompts must not depend on someone having opened the session: the
   // scheduler fires into whatever worker exists, and workers only exist after an
   // inbound prompt or `set_mode`. Handing it the same factory the WS handlers use
@@ -499,6 +528,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         cwd: feishu.cwd,
         provider: feishu.provider,
         model: feishu.model,
+        runCrsiCommand: runCrsiForSession,
       })
     : undefined
 
@@ -511,6 +541,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         cwd: telegram.cwd,
         provider: telegram.provider,
         model: telegram.model,
+        runCrsiCommand: runCrsiForSession,
       })
     : undefined
   telegramAdapter?.start()
@@ -524,6 +555,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         cwd: wecom.cwd,
         provider: wecom.provider,
         model: wecom.model,
+        runCrsiCommand: runCrsiForSession,
       })
     : undefined
   wecomAdapter?.start()
@@ -537,6 +569,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         cwd: dingtalk.cwd,
         provider: dingtalk.provider,
         model: dingtalk.model,
+        runCrsiCommand: runCrsiForSession,
       })
     : undefined
   dingtalkAdapter?.start()
@@ -859,6 +892,28 @@ export function createServer(config: ServerConfig): Server<WsData> {
         return json({ ok: true, data: { sessionId, status: 'processing' } }, { status: 202 })
       }
 
+      // ── CRSI commands (daemon-side engine + session cwd) ──
+      const crsiMatch = path.match(/^\/api\/v1\/sessions\/([^/]+)\/crsi$/)
+      if (crsiMatch && method === 'POST') {
+        const body = await jsonBody()
+        const args = body.args
+        if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
+          return json({ ok: false, error: '"args" must be an array of strings' }, { status: 400 })
+        }
+        const sessionId = crsiMatch[1]!
+        const outcome = await runCrsiForSession(sessionId, args as string[])
+        if (!outcome.ok) {
+          const status =
+            outcome.error === 'Session not found'
+              ? 404
+              : outcome.error === 'Session is closed'
+                ? 400
+                : 500
+          return json({ ok: false, error: outcome.error }, { status })
+        }
+        return json({ ok: true, data: { content: outcome.content } })
+      }
+
       // ── Agents CRUD ──────────────────────────────────
       if (method === 'POST' && path === '/api/v1/agents') {
         const body = await jsonBody()
@@ -1086,6 +1141,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
                 path: '/api/v1/sessions/:id/prompt',
                 description: 'Send a prompt to a session',
               },
+              {
+                method: 'POST',
+                path: '/api/v1/sessions/:id/crsi',
+                description: 'Run a CRSI slash command in the session (body: { args: string[] })',
+              },
               { method: 'POST', path: '/api/v1/agents', description: 'Create a background agent' },
               { method: 'GET', path: '/api/v1/agents', description: 'List agents' },
               { method: 'GET', path: '/api/v1/agents/:id', description: 'Get agent details' },
@@ -1210,6 +1270,51 @@ export function createServer(config: ServerConfig): Server<WsData> {
               ? worker.setPermissionMode(requested as PermissionMode)
               : worker.getPermissionMode()
             broadcast(sessionId, { type: 'mode', sessionId, mode: effective })
+            break
+          }
+
+          case 'crsi_command': {
+            const requestId = (parsed as { requestId?: unknown }).requestId
+            const args = (parsed as { args?: unknown }).args
+            if (
+              typeof requestId !== 'string' ||
+              !Array.isArray(args) ||
+              args.some((a) => typeof a !== 'string')
+            ) {
+              return
+            }
+            void runCrsiForSession(sessionId, args as string[])
+              .then((outcome) => {
+                const reply = outcome.ok
+                  ? {
+                      type: 'crsi_result',
+                      sessionId,
+                      requestId,
+                      ok: true,
+                      content: outcome.content,
+                    }
+                  : { type: 'crsi_result', sessionId, requestId, ok: false, error: outcome.error }
+                try {
+                  ws.send(JSON.stringify(reply))
+                } catch {
+                  // client disconnected
+                }
+              })
+              .catch((err: unknown) => {
+                try {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'crsi_result',
+                      sessionId,
+                      requestId,
+                      ok: false,
+                      error: err instanceof Error ? err.message : String(err),
+                    }),
+                  )
+                } catch {
+                  // client disconnected
+                }
+              })
             break
           }
 

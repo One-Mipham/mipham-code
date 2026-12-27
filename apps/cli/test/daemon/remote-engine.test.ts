@@ -488,3 +488,63 @@ describe('RemoteEngine.fetchAuditReport', () => {
     expect(res.ok).toBe(false)
   })
 })
+
+// ═══════════════════════════════════════════════════════════════
+// CRSI 命令远程可达性 —— attach 的 `/crsi` 必须在 daemon 执行
+// ═══════════════════════════════════════════════════════════════
+
+describe('RemoteEngine — CRSI command forwarding', () => {
+  it('sends crsi_command with requestId and resolves the matching crsi_result', async () => {
+    const engine = makeEngine()
+    const pending = engine.runCrsiCommand(['rules'])
+    await tick()
+    const ws = FakeWebSocket.instances[0]!
+    const sent = ws.frames().find((f) => f.type === 'crsi_command')
+    expect(sent).toMatchObject({ type: 'crsi_command', sessionId: 'sess-1', args: ['rules'] })
+    const requestId = sent!.requestId as string
+
+    // A result for a different request must not resolve this one.
+    ws.deliver({
+      type: 'crsi_result',
+      sessionId: 'sess-1',
+      requestId: 'other',
+      ok: true,
+      content: 'wrong',
+    })
+    ws.deliver({
+      type: 'crsi_result',
+      sessionId: 'sess-1',
+      requestId,
+      ok: true,
+      content: 'RULE LIST',
+    })
+    await expect(pending).resolves.toEqual({ content: 'RULE LIST' })
+    engine.close()
+  })
+
+  it('rejects when the daemon returns an error result', async () => {
+    const engine = makeEngine()
+    const pending = engine.runCrsiCommand(['modify', '--approve'])
+    await tick()
+    const ws = FakeWebSocket.instances[0]!
+    const requestId = ws.frames().find((f) => f.type === 'crsi_command')!.requestId as string
+    ws.deliver({
+      type: 'crsi_result',
+      sessionId: 'sess-1',
+      requestId,
+      ok: false,
+      error: 'no pending modification',
+    })
+    await expect(pending).rejects.toThrow('no pending modification')
+    engine.close()
+  })
+
+  it('rejects pending requests when the daemon connection closes', async () => {
+    const engine = makeEngine()
+    const pending = engine.runCrsiCommand(['stats'])
+    await tick()
+    FakeWebSocket.instances[0]!.onclose?.()
+    await expect(pending).rejects.toThrow(/daemon stopped/)
+    engine.close()
+  })
+})

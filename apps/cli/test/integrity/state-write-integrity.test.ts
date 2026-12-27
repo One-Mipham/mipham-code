@@ -46,6 +46,10 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "C+B 密钥写用 flag:'wx' —— 「已存在就失败」的语义与 rename 覆盖互斥",
   },
+  'core/crsi-engine-eval.ts': {
+    count: 1,
+    reason: 'A 评测工作区夹具：临时目录写入上下文/解文件，finally 整目录删除',
+  },
   'core/crsi-sandbox.ts': { count: 1, reason: 'A 自修改提案写进 worktree（由 diff/测试判定）' },
   'core/project-scaffold.ts': { count: 1, reason: 'A 项目脚手架写入用户目录' },
   'core/proposal-integration.ts': {
