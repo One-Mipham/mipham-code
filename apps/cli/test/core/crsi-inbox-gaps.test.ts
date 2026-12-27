@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,6 +10,12 @@ import {
   MIN_SIGNAL_OCCURRENCES,
   appendSignals,
   belowThresholdSignals,
+  belowThresholdStartupNotice,
+  clearSignals,
+  loadIgnoredSignalKeys,
+  recordIgnoredSignals,
+  refreshPendingLessons,
+  signalKey,
   isDeclaredCritical,
   isHashAnchor,
   meetsSignalThreshold,
@@ -325,5 +331,81 @@ describe('pendingLessonsMarkdown / renderInboxReport 细项', () => {
     expect(tenText.split('\n').filter((l) => l.startsWith('- ['))).toHaveLength(10)
     const eleven = renderInboxReport([...ten, sig({ title: 'extra' })])
     expect(eleven).toContain('… 另有 1 条信号未列出')
+  })
+})
+
+describe('显式忽略 / 清理信号', () => {
+  it('recordIgnoredSignals 幂等写 0600；loadIgnoredSignalKeys 跳过坏行', () => {
+    const path = tmpFile('ignored.jsonl')
+    writeFileSync(path, '{bad\n')
+    const one = sig({ title: 'one' })
+    expect(recordIgnoredSignals([one, one], { path, at: '2026-01-01T00:00:00Z' })).toBe(1)
+    expect(recordIgnoredSignals([one], { path })).toBe(0)
+    expect([...loadIgnoredSignalKeys(path)]).toEqual([signalKey(one)])
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(loadIgnoredSignalKeys(join(path, 'missing.jsonl')).size).toBe(0)
+  })
+
+  it('belowThresholdSignals / pendingLessonsMarkdown / renderInboxReport 过滤 ignored', () => {
+    const one = sig({ title: 'one' })
+    const two = sig({ title: 'two', occurrences: 2 })
+    const ignored = new Set([signalKey(one), signalKey(two)])
+    expect(belowThresholdSignals([one, two], '', 2, undefined, ignored)).toEqual([])
+    expect(pendingLessonsMarkdown([two], '', 'ts', { ignored })).toBe('')
+    expect(pendingLessonsMarkdown([one], '', 'ts', { minOccurrences: 1, ignored })).toBe('')
+    const empty = renderInboxReport([one], ignored)
+    expect(empty).toContain('暂无未忽略的收件箱信号（已忽略 1 条；/crsi inbox 查看）')
+    const mixed = renderInboxReport([one, two], new Set([signalKey(one)]))
+    expect(mixed).toContain('信号 1 条：ready 1 · belowThreshold 0')
+    expect(mixed).toContain('· 已忽略 1')
+    expect(mixed).not.toContain('- [timeout] one')
+    expect(mixed).toContain('- [timeout] two')
+  })
+
+  it('refreshPendingLessons 把已忽略信号排除在 belowThreshold 与 pending 之外', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crsi-inbox-ignore-refresh-'))
+    dirs.push(dir)
+    const single = sig({ title: 'single' })
+    const ignoredSingle = sig({ title: 'ignored' })
+    const inboxPath = join(dir, 'inbox.jsonl')
+    writeFileSync(
+      inboxPath,
+      [single, ignoredSingle].map((s) => JSON.stringify(s)).join('\n') + '\n',
+    )
+    const ignoredPath = join(dir, 'ignored.jsonl')
+    recordIgnoredSignals([ignoredSingle], { path: ignoredPath })
+    const pendingPath = join(dir, 'pending.md')
+    const result = refreshPendingLessons(dir, {
+      inboxPath,
+      pendingPath,
+      ignoredPath,
+      revokedPath: join(dir, 'revoked.jsonl'),
+      snapshotPath: join(dir, 'snapshot.json'),
+      userLessonsPath: join(dir, 'lessons.md'),
+      timestamp: '2026-01-01T00:00:00Z',
+    })
+    expect(result.belowThreshold).toBe(1)
+    expect(existsSync(pendingPath)).toBe(false)
+  })
+
+  it('clearSignals 物理删除匹配键的信号并保留其他；无命中返回 0', () => {
+    const path = tmpFile()
+    const one = sig({ title: 'one' })
+    const two = sig({ title: 'two' })
+    writeFileSync(path, [one, two].map((s) => JSON.stringify(s)).join('\n') + '\n')
+    expect(clearSignals(new Set([signalKey(one)]), path)).toBe(1)
+    expect(readSignals(path).map((s) => s.title)).toEqual(['two'])
+    expect(clearSignals(new Set([signalKey(one)]), path)).toBe(0)
+    expect(clearSignals(new Set([signalKey(two)]), path)).toBe(1)
+    expect(readSignals(path)).toEqual([])
+    expect(readFileSync(path, 'utf-8')).toBe('')
+  })
+
+  it('belowThresholdStartupNotice 默认静音；仅 MIPHAM_DEBUG_CRSI=1 返回提示', () => {
+    expect(belowThresholdStartupNotice(3, {})).toBeNull()
+    expect(belowThresholdStartupNotice(0, { MIPHAM_DEBUG_CRSI: '1' })).toBeNull()
+    const notice = belowThresholdStartupNotice(3, { MIPHAM_DEBUG_CRSI: '1' })
+    expect(notice).toContain('3 条失败信号未达入库门槛')
+    expect(notice).toContain(`需 ${MIN_SIGNAL_OCCURRENCES} 次`)
   })
 })

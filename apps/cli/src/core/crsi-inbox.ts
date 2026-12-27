@@ -93,13 +93,16 @@ export function belowThresholdSignals(
   mergedLessons: string,
   minOccurrences = MIN_SIGNAL_OCCURRENCES,
   revoked?: ReadonlySet<string>,
+  ignored?: ReadonlySet<string>,
 ): CrsiSignal[] {
   return signals.filter(
     (s) =>
       !meetsSignalThreshold(s, minOccurrences) &&
       !mergedLessons.includes(lessonHeading(s)) &&
       // 撤回过的信号不会再「等复现」—— 它已经被人的决定排除了。
-      !revoked?.has(revocationKeyForSignal(s)),
+      !revoked?.has(revocationKeyForSignal(s)) &&
+      // 显式忽略的信号不再提示；收件箱原行保留用于审计，过滤在读取视图上完成。
+      !ignored?.has(signalKey(s)),
   )
 }
 
@@ -111,8 +114,90 @@ export function pendingLessonsPath(): string {
   return join(miphamHome(), 'crsi', 'pending-lessons.md')
 }
 
-function signalKey(signal: CrsiSignal): string {
+/** 显式忽略的信号键台账（0600 append-only JSONL）；键 = category::title。 */
+export function ignoredSignalsPath(): string {
+  return join(miphamHome(), 'crsi', 'ignored-signals.jsonl')
+}
+
+export function signalKey(signal: Pick<CrsiSignal, 'category' | 'title'>): string {
   return `${signal.category}::${signal.title}`
+}
+
+/** 已忽略信号键集合；坏行跳过（一行损坏不应让整份台账失效）。 */
+export function loadIgnoredSignalKeys(path = ignoredSignalsPath()): ReadonlySet<string> {
+  const raw = readRegularFileSync(path) ?? ''
+  const out = new Set<string>()
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const entry = JSON.parse(line) as { key?: unknown }
+      if (typeof entry.key === 'string' && entry.key) out.add(entry.key)
+    } catch {
+      // 坏行：跳过
+    }
+  }
+  return out
+}
+
+/** 记录显式忽略的信号；按 category::title 幂等。返回本次新增条数。 */
+export function recordIgnoredSignals(
+  signals: readonly CrsiSignal[],
+  opts: { at?: string; path?: string } = {},
+): number {
+  if (signals.length === 0) return 0
+  const path = opts.path ?? ignoredSignalsPath()
+  const existing = loadIgnoredSignalKeys(path)
+  const seen = new Set<string>()
+  const fresh: CrsiSignal[] = []
+  for (const s of signals) {
+    const key = signalKey(s)
+    if (existing.has(key) || seen.has(key)) continue
+    seen.add(key)
+    fresh.push(s)
+  }
+  if (fresh.length === 0) return 0
+  const at = opts.at ?? new Date().toISOString()
+  const previous = readRegularFileSync(path) ?? ''
+  const prefix = previous && !previous.endsWith('\n') ? `${previous}\n` : previous
+  const lines = fresh
+    .map((s) => JSON.stringify({ at, key: signalKey(s), category: s.category, title: s.title }))
+    .join('\n')
+  mkdirSync(dirname(path), { recursive: true })
+  atomicWriteFileSync(path, `${prefix}${lines}\n`, { mode: 0o600 })
+  return fresh.length
+}
+
+/** 从收件箱物理删除匹配键的信号（显式清理）；返回删除条数。 */
+export function clearSignals(keys: ReadonlySet<string>, path = signalInboxPath()): number {
+  if (keys.size === 0) return 0
+  const signals = readSignals(path)
+  if (signals.length === 0) return 0
+  const kept = signals.filter((s) => !keys.has(signalKey(s)))
+  const removed = signals.length - kept.length
+  if (removed === 0) return 0
+  const payload = kept.length > 0 ? kept.map((s) => JSON.stringify(s)).join('\n') + '\n' : ''
+  atomicWriteFileSync(path, payload, { mode: 0o600 })
+  return removed
+}
+
+/**
+ * 启动时「未达入库门槛」提示的默认静音开关：只在 MIPHAM_DEBUG_CRSI=1 时返回一行，
+ * 其余情况返回 null（`/crsi inbox` 仍可列出单次信号）。
+ */
+export function belowThresholdStartupNotice(
+  count: number,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (count <= 0 || env.MIPHAM_DEBUG_CRSI !== '1') return null
+  return `📚 CRSI: ${count} 条失败信号未达入库门槛（需 ${MIN_SIGNAL_OCCURRENCES} 次；再次出现后自动提议）\n`
+}
+
+/** 过滤显式忽略的信号（默认读 ignored-signals.jsonl）。 */
+export function filterIgnoredSignals(
+  signals: readonly CrsiSignal[],
+  ignored: ReadonlySet<string> = loadIgnoredSignalKeys(),
+): CrsiSignal[] {
+  return signals.filter((s) => !ignored.has(signalKey(s)))
 }
 
 function lessonHeading(signal: CrsiSignal): string {
@@ -357,7 +442,11 @@ export function pendingLessonsMarkdown(
   signals: CrsiSignal[],
   mergedLessons: string,
   timestamp: string,
-  opts: { minOccurrences?: number; revoked?: ReadonlySet<string> } = {},
+  opts: {
+    minOccurrences?: number
+    revoked?: ReadonlySet<string>
+    ignored?: ReadonlySet<string>
+  } = {},
 ): string {
   const minOccurrences = opts.minOccurrences ?? MIN_SIGNAL_OCCURRENCES
   const seen = new Set<string>()
@@ -369,6 +458,8 @@ export function pendingLessonsMarkdown(
     if (signal.evidence.every((e) => !e.trim())) continue
     // 用户撤回过的内容不再自动回来（同内容改标题也不行）。
     if (opts.revoked?.has(revocationKeyForSignal(signal))) continue
+    // 显式忽略的信号不进入 pending（后续复现也不再冒出来）。
+    if (opts.ignored?.has(signalKey(signal))) continue
     const heading = lessonHeading(signal)
     if (mergedLessons.includes(heading) || seen.has(heading)) continue
     seen.add(heading)
@@ -467,12 +558,14 @@ export function refreshPendingLessons(
     revokedPath?: string
     snapshotPath?: string
     userLessonsPath?: string
+    ignoredPath?: string
   } = {},
 ): RefreshResult {
   const location = resolveLessonsLocation(startDir, { userPath: opts.userLessonsPath })
   const lessonsPath = location.path
 
   const merged = readRegularFileSync(lessonsPath) ?? ''
+  const ignored = loadIgnoredSignalKeys(opts.ignoredPath)
 
   // 顺序不能反：先同步「人删掉了什么」，再派生 pending。反过来的话，被删的那条
   // 会在同一轮里先被渲染出来，下一轮才被过滤 —— 中间那一轮就是「人的决定被覆盖」。
@@ -494,13 +587,14 @@ export function refreshPendingLessons(
     signals,
     merged,
     opts.timestamp ?? new Date().toISOString(),
-    { revoked },
+    { revoked, ignored },
   )
   const pendingPath = opts.pendingPath ?? pendingLessonsPath()
   if (content || existsSync(pendingPath)) writePendingLessons(content, pendingPath)
   return {
     total: content ? (content.match(/^## /gm)?.length ?? 0) : 0,
-    belowThreshold: belowThresholdSignals(signals, merged, MIN_SIGNAL_OCCURRENCES, revoked).length,
+    belowThreshold: belowThresholdSignals(signals, merged, MIN_SIGNAL_OCCURRENCES, revoked, ignored)
+      .length,
     scope: location.scope,
     lessonsPath,
   }
@@ -562,10 +656,16 @@ export function pendingToInsights(signals: CrsiSignal[]): CrsiInsight[] {
 export const MAX_INBOX_STATS_ROWS = 10
 
 /** `/crsi stats` 的信号收件箱只读段：重复数与独立事故证据（S1-8）。 */
-export function renderInboxReport(signals: CrsiSignal[]): string {
+export function renderInboxReport(signals: CrsiSignal[], ignored?: ReadonlySet<string>): string {
   const lines: string[] = ['### 信号收件箱（只读 · 独立事故证据）']
-  if (signals.length === 0) {
-    lines.push('暂无收件箱信号（信号收件箱为空）。')
+  const ignoredCount = ignored ? signals.filter((s) => ignored.has(signalKey(s))).length : 0
+  const active = ignored ? signals.filter((s) => !ignored.has(signalKey(s))) : signals
+  if (active.length === 0) {
+    lines.push(
+      ignoredCount > 0
+        ? `暂无未忽略的收件箱信号（已忽略 ${ignoredCount} 条；/crsi inbox 查看）。`
+        : '暂无收件箱信号（信号收件箱为空）。',
+    )
     lines.push(
       '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',
     )
@@ -574,14 +674,15 @@ export function renderInboxReport(signals: CrsiSignal[]): string {
     )
     return lines.join('\n')
   }
-  const ready = readySignals(signals).length
-  const withDistinct = signals.filter((s) => s.distinctTasks !== undefined).length
-  const withoutDistinct = signals.length - withDistinct
+  const ready = readySignals(active).length
+  const withDistinct = active.filter((s) => s.distinctTasks !== undefined).length
+  const withoutDistinct = active.length - withDistinct
   lines.push(
-    `信号 ${signals.length} 条：ready ${ready} · belowThreshold ${signals.length - ready} · ` +
-      `带 distinctTasks ${withDistinct} · 缺 distinctTasks ${withoutDistinct}（未测得，不当作 0）`,
+    `信号 ${active.length} 条：ready ${ready} · belowThreshold ${active.length - ready} · ` +
+      `带 distinctTasks ${withDistinct} · 缺 distinctTasks ${withoutDistinct}（未测得，不当作 0）` +
+      (ignoredCount > 0 ? ` · 已忽略 ${ignoredCount}` : ''),
   )
-  for (const s of signals.slice(0, MAX_INBOX_STATS_ROWS)) {
+  for (const s of active.slice(0, MAX_INBOX_STATS_ROWS)) {
     const d = s.distinctTasks
     const distinctText =
       d === undefined
@@ -591,8 +692,8 @@ export function renderInboxReport(signals: CrsiSignal[]): string {
       `- [${s.category}] ${s.title}: occurrences ${signalOccurrences(s)} · distinctTasks ${distinctText} · ${meetsSignalThreshold(s) ? 'ready' : 'belowThreshold'}`,
     )
   }
-  if (signals.length > MAX_INBOX_STATS_ROWS) {
-    lines.push(`… 另有 ${signals.length - MAX_INBOX_STATS_ROWS} 条信号未列出`)
+  if (active.length > MAX_INBOX_STATS_ROWS) {
+    lines.push(`… 另有 ${active.length - MAX_INBOX_STATS_ROWS} 条信号未列出`)
   }
   lines.push(
     '只读：入库门槛（≥2 次复现）与逐字 critical 豁免不变；distinctTasks 只记录观察到的去重事故键，不改门槛、不进闸门。',

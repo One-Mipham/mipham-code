@@ -107,6 +107,15 @@ import {
   pendingLessonsMarkdown,
   rankPendingSignals,
   renderInboxReport,
+  ignoredSignalsPath,
+  filterIgnoredSignals,
+  loadIgnoredSignalKeys,
+  recordIgnoredSignals,
+  clearSignals,
+  signalKey,
+  signalOccurrences,
+  meetsSignalThreshold,
+  refreshPendingLessons,
 } from '../core/crsi-inbox'
 import {
   appendHandoffRecord,
@@ -1853,7 +1862,8 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   )
 
   // ── 信号收件箱（S1-8，只读）：重复信号与独立事故证据 ──
-  lines.push(`\n${renderInboxReport(readSignals())}`)
+  const ignoredSignalKeys = loadIgnoredSignalKeys()
+  lines.push(`\n${renderInboxReport(readSignals(), ignoredSignalKeys)}`)
 
   // ── 真实会话失败信号（只读 · 来自 session logs）：合成电池饱和后的真实信号面 ──
   const sessionFailures = collectSessionFailureSignals()
@@ -2062,7 +2072,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 失败机制地图（EnvOpt TBM 类比，N1，只读 · 可追溯来源）：跨台账机制聚合 ──
   const failureMapInput = {
-    signals: readSignals(),
+    signals: filterIgnoredSignals(readSignals(), ignoredSignalKeys),
     records,
     decisions,
     lessons: retirement.lessons,
@@ -2211,7 +2221,8 @@ const crsiInventoryCmd: CommandHandler = async (ctx) => {
             .updatedAt,
         }
       : undefined
-  const inboxSignals = readSignals()
+  const ignoredInboxKeys = loadIgnoredSignalKeys()
+  const inboxSignals = filterIgnoredSignals(readSignals(), ignoredInboxKeys)
   const inboxReady = readySignals(inboxSignals)
   const originSet = new Set<string>()
   for (const r of improvements) if (r.origin) originSet.add(r.origin)
@@ -3185,8 +3196,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // E7 优先级排序同样适用于这里：多个 ready 信号时 `selectCrsiSignal` 取第一个，
   // 若沿用收件箱文件顺序，低优先级/已被合并的信号会占住选择位，挡住仍有 open
   // 方向的高优先级信号继续修订（实测：tdd 信号挡住 safe-coding 的 open 方向）。
+  const ignoredForPropose = loadIgnoredSignalKeys()
   const rankedReadySignals = rankPendingSignals(
-    readySignals(readSignals()),
+    readySignals(filterIgnoredSignals(readSignals(), ignoredForPropose)),
     Number.MAX_SAFE_INTEGER,
   ).map((r) => r.signal)
   let insights = [
@@ -3394,6 +3406,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       pendingContent = pendingLessonsMarkdown(readSignals(), current, new Date().toISOString(), {
         minOccurrences: 1,
         revoked,
+        ignored: loadIgnoredSignalKeys(),
       })
     }
     if (!pendingContent.trim()) {
@@ -5433,6 +5446,128 @@ const crsiLessonsCmd: CommandHandler = async (ctx) => {
 
   // 择点与两个已有读者同一个 ⇒ 名册报的就是这条会话真正会注入的那一份
   return { content: buildResidentLessonReport(selectResidentLessons(summaries), lessonsPath) }
+}
+
+const CRSI_INBOX_USAGE =
+  '用法：/crsi inbox\n' +
+  '      /crsi inbox --ignore <序号...|below|all>  持久忽略（后续复现也不再提示）\n' +
+  '      /crsi inbox --clear <序号...|below|all>   从收件箱物理清理（后续复现重新计数）'
+
+/**
+ * `/crsi inbox` —— 列出信号收件箱，并显式忽略/清理信号。
+ *
+ * 忽略写独立台账（`ignored-signals.jsonl`，0600）而不删收件箱原行：同一信号
+ * 以后复现仍可审计，但不再进入 pending / belowThreshold / 提议。清理则是物理
+ * 删除收件箱行，之后复现从 1 次重新计数。
+ */
+const crsiInboxCmd: CommandHandler = async (ctx, args) => {
+  const signals = readSignals()
+  const ignored = loadIgnoredSignalKeys()
+  const active = signals.filter((s) => !ignored.has(signalKey(s)))
+  const ignoredList = signals.filter((s) => ignored.has(signalKey(s)))
+  const flag = args[0]
+
+  if (flag === '--ignore' || flag === '--clear') {
+    const tokens = args
+      .slice(1)
+      .flatMap((a) => a.split(','))
+      .map((t) => t.trim())
+      .filter(Boolean)
+    if (tokens.length === 0) return { content: CRSI_INBOX_USAGE }
+
+    const picked: ReturnType<typeof readSignals> = []
+    const pickedIdx = new Set<number>()
+    const addIndex = (idx: number): void => {
+      if (pickedIdx.has(idx)) return
+      const signal = active[idx]
+      if (!signal) return
+      pickedIdx.add(idx)
+      picked.push(signal)
+    }
+    for (const token of tokens) {
+      const lower = token.toLowerCase()
+      if (lower === 'all') {
+        active.forEach((_, i) => addIndex(i))
+        continue
+      }
+      if (lower === 'below') {
+        active.forEach((s, i) => {
+          if (!meetsSignalThreshold(s)) addIndex(i)
+        })
+        continue
+      }
+      if (!/^\d+$/.test(token)) {
+        return { content: `❌ 无效选择「${token}」——用序号、below 或 all。\n${CRSI_INBOX_USAGE}` }
+      }
+      const n = Number(token)
+      if (n < 1 || n > active.length) {
+        return {
+          content: `❌ 序号 ${token} 超出范围（当前 ${active.length} 条未忽略信号）。\n${CRSI_INBOX_USAGE}`,
+        }
+      }
+      addIndex(n - 1)
+    }
+    if (picked.length === 0) return { content: '没有匹配的未忽略信号可处理。' }
+
+    if (flag === '--ignore') {
+      const added = recordIgnoredSignals(picked)
+      try {
+        refreshPendingLessons(commandCwd(ctx))
+      } catch {
+        // pending 派生文件下次启动会重算；忽略台账已落盘。
+      }
+      const lines = picked.slice(0, 5).map((s) => `- [${s.category}] ${s.title}`)
+      if (picked.length > 5) lines.push(`… 另有 ${picked.length - 5} 条`)
+      return {
+        content:
+          `✅ 已忽略 ${added} 条信号（后续复现也不再提示）。\n` +
+          `${lines.join('\n')}\n` +
+          `台账: ${ignoredSignalsPath()}`,
+      }
+    }
+
+    const keys = new Set(picked.map((s) => signalKey(s)))
+    const removed = clearSignals(keys)
+    try {
+      refreshPendingLessons(commandCwd(ctx))
+    } catch {
+      // pending 派生文件下次启动会重算；收件箱已清理。
+    }
+    const lines = picked.slice(0, 5).map((s) => `- [${s.category}] ${s.title}`)
+    if (picked.length > 5) lines.push(`… 另有 ${picked.length - 5} 条`)
+    return {
+      content: `✅ 已从收件箱清理 ${removed} 条信号（后续复现会重新计数）。\n` + lines.join('\n'),
+    }
+  }
+
+  if (flag !== undefined && flag !== 'list') return { content: CRSI_INBOX_USAGE }
+
+  const lines = ['## 📬 CRSI 信号收件箱']
+  if (signals.length === 0) {
+    lines.push('', '收件箱为空（~/.mipham/crsi/signal-inbox.jsonl 无信号）。')
+    return { content: lines.join('\n') }
+  }
+  if (active.length > 0) {
+    const readyCount = readySignals(active).length
+    lines.push(
+      '',
+      `未忽略 ${active.length} 条（ready ${readyCount} · belowThreshold ${active.length - readyCount}）：`,
+    )
+    active.forEach((s, i) => {
+      const status = meetsSignalThreshold(s) ? 'ready' : 'belowThreshold'
+      lines.push(
+        `${i + 1}. [${status}] [${s.category}] ${s.title} · occurrences ${signalOccurrences(s)}`,
+      )
+    })
+  } else {
+    lines.push('', '没有未忽略的信号。')
+  }
+  if (ignoredList.length > 0) {
+    lines.push('', `已忽略 ${ignoredList.length} 条（不再计入 pending / belowThreshold / 提议）：`)
+    for (const s of ignoredList) lines.push(`- [${s.category}] ${s.title}`)
+  }
+  lines.push('', CRSI_INBOX_USAGE)
+  return { content: lines.join('\n') }
 }
 
 const crsiHealthCmd: CommandHandler = async (ctx) => {
@@ -11281,6 +11416,7 @@ const commandsListCmd: CommandHandler = () => {
     '/crsi recovery': 'Tools & Skills',
     '/crsi dependencies': 'Tools & Skills',
     '/crsi report': 'Tools & Skills',
+    '/crsi inbox': 'Tools & Skills',
     '/crsi review': 'Tools & Skills',
     '/crsi meta': 'Tools & Skills',
     '/crsi interpret': 'Tools & Skills',
@@ -11557,6 +11693,7 @@ registry.set('/crsi validity', crsiValidityCmd)
 registry.set('/crsi recovery', crsiRecoveryCmd)
 registry.set('/crsi dependencies', crsiDependenciesCmd)
 registry.set('/crsi report', crsiReportCmd)
+registry.set('/crsi inbox', crsiInboxCmd)
 registry.set('/crsi meta', crsiMetaCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
@@ -11845,6 +11982,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
     '依赖图上的协同更新提醒：rubric / rule 依赖的 skill 版本或条款变化后标「依赖已变待复验」；--sync 建基线，--rebaseline 复验后重建（只读诊断，不进闸门）',
   '/crsi report':
     '导出可复现报告包（--repro [path]）：模型/组件/任务、经验来源、每轮编辑、候选选择、成本、变化度、失败与回滚方法（只读，0600 JSON）',
+  '/crsi inbox':
+    '列出 CRSI 信号收件箱；--ignore 持久忽略 / --clear 物理清理（支持序号、below、all）',
   '/crsi meta': 'RSI Level 3 meta-rule analysis — rules that improve the rules',
   '/crsi interpret': 'Tool-call behavior dashboard — error patterns, usage, health',
   '/crsi critique': 'Enable/disable RLAIF self-critique on tool calls',

@@ -36,7 +36,7 @@ import {
   renderDirectionBlock,
   type CrsiDirection,
 } from './crsi-direction'
-import { findLessonsFile, readSignals } from './crsi-inbox'
+import { filterIgnoredSignals, findLessonsFile, readSignals } from './crsi-inbox'
 import { buildRubricBlockForProposal, readRubrics } from './crsi-rubrics'
 import { buildFailureMap, renderFailureMapBlock } from './crsi-failure-map'
 import { computePeerMemory, renderPeerMemoryBlock } from './crsi-peer-memory'
@@ -158,7 +158,7 @@ export function buildProposerPriors(input: ProposerPriorsInput): ProseTargetCont
   }
   const failureMapBlock = renderFailureMapBlock(
     buildFailureMap({
-      signals: readSig(),
+      signals: filterIgnoredSignals(readSig()),
       records: improvements,
       decisions: currentDecisions,
       lessons: lessonsForMap,

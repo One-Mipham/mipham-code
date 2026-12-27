@@ -18,7 +18,7 @@ import {
   type CrsiSignal,
   type ProseTargetContextProvider,
 } from './crsi-producer'
-import { readSignals } from './crsi-inbox'
+import { filterIgnoredSignals, readSignals } from './crsi-inbox'
 import {
   buildImprovementReport,
   computeMinEffect,
@@ -469,10 +469,16 @@ export function prepareHandoff(input: {
       identical: oldBlock === newBlock,
       oldLessons: ablation ? { count: 0, chars: 0 } : lessonsStats(old.content ?? ''),
       newLessons: { ...lessonsStats(newContent), dirty: isDirty(input.root, LESSONS_FILE) },
-      eligible: selectEligibleSignals(readSig(), old.content ?? '', newContent, input.requested, {
-        skillName: input.skillName,
-        taskSkills: new Map(all.map((t) => [t.id, t.skill])),
-      }),
+      eligible: selectEligibleSignals(
+        filterIgnoredSignals(readSig()),
+        old.content ?? '',
+        newContent,
+        input.requested,
+        {
+          skillName: input.skillName,
+          taskSkills: new Map(all.map((t) => [t.id, t.skill])),
+        },
+      ),
       requested: input.requested,
       tasks,
       ...(ablation ? { ablation } : {}),

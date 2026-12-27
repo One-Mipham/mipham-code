@@ -39,6 +39,7 @@
       "/crsi eval",
       "/crsi handoff",
       "/crsi health",
+      "/crsi inbox",
       "/crsi interpret",
       "/crsi inventory",
       "/crsi lessons",

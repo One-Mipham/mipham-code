@@ -26,7 +26,7 @@ import {
   type CrsiSignal,
   type ProseTargetContext,
 } from './crsi-producer'
-import { readSignals } from './crsi-inbox'
+import { filterIgnoredSignals, readSignals } from './crsi-inbox'
 import {
   classifyHandoff,
   computeDamage,
@@ -220,7 +220,7 @@ export function prepareProposerAblation(input: {
     }
   }
 
-  const eligible = selectEligibleSignals(readSig(), '', '', input.requested, {
+  const eligible = selectEligibleSignals(filterIgnoredSignals(readSig()), '', '', input.requested, {
     skillName: input.skillName,
     taskSkills: new Map(all.map((t) => [t.id, t.skill])),
   })
