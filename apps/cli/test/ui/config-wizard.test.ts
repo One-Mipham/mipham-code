@@ -96,8 +96,9 @@ describe('ConfigWizard Cloud path', () => {
       expect(ids).not.toContain('mipham')
     })
 
-    it('has exactly 10 cloud providers', () => {
-      expect(CLOUD_PROVIDERS).toHaveLength(10)
+    it('has exactly 11 cloud providers (including SpaceXAI Grok)', () => {
+      expect(CLOUD_PROVIDERS).toHaveLength(11)
+      expect(CLOUD_PROVIDERS.map((p) => p.id)).toContain('xai')
     })
 
     it('all providers have at least 1 active model', () => {

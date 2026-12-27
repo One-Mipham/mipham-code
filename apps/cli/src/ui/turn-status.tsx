@@ -26,6 +26,8 @@ const VERB_KEYS = [
   'ui.loading.pondering',
   'ui.loading.cerebrating',
   'ui.loading.contemplating',
+  'ui.loading.deliberating',
+  'ui.loading.warping',
   'ui.loading.analyzing',
   'ui.loading.synthesizing',
   'ui.loading.orchestrating',
@@ -45,6 +47,9 @@ export const TIP_KEYS = [
   'ui.tips.resume',
   'ui.tips.statusline',
   'ui.tips.model',
+  'ui.tips.worktrees',
+  'ui.tips.permission_rules',
+  'ui.tips.code_review_low',
 ] as const
 
 const TIP_COUNT = 3

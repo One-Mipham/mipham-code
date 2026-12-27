@@ -1160,6 +1160,26 @@ describe('/code-review effort', () => {
     expect(result.forwardToAI).toContain('Use effort level: max')
     expect(result.forwardToAI).toContain('never pick max on your own')
   })
+
+  it('位置参数 /code-review low 生效并持久化（footer tip 依赖这条）', async () => {
+    const result = await getCommand('/code-review')!(mkCtx(), ['low'])
+    expect(result.forwardToAI).toContain('Use effort level: low')
+    expect(mockPrefStore.get('lastCodeReviewEffort')).toBe('low')
+  })
+
+  it('位置参数可与 --max-findings 同时使用', async () => {
+    const result = await getCommand('/code-review')!(mkCtx(), ['low', '--max-findings', '2'])
+    expect(result.forwardToAI).toContain('Use effort level: low')
+    expect(result.forwardToAI).toContain('at most 2 findings')
+  })
+
+  it('未知档位报错而不是静默忽略，也不覆盖上次偏好', async () => {
+    mockPrefStore.set('lastCodeReviewEffort', 'medium')
+    const result = await getCommand('/code-review')!(mkCtx(), ['extreme'])
+    expect(result.forwardToAI).toBeUndefined()
+    expect(result.content).toContain('extreme')
+    expect(mockPrefStore.get('lastCodeReviewEffort')).toBe('medium')
+  })
 })
 
 // ═══════════════════════════════════════════════════════════════

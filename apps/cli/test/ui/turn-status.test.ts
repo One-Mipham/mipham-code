@@ -16,6 +16,8 @@ import { createT } from '../../src/i18n-core/t'
 import enUS from '../../src/i18n-core/locales/en-US.json'
 import zhCN from '../../src/i18n-core/locales/zh-CN.json'
 import type { TranslationMap } from '../../src/i18n-core/types'
+import { getCommand } from '../../src/ui/commands'
+import { DEFERRED_TOOL_NAMES } from '../../src/core/deferred-tools'
 
 const t = createT(enUS as TranslationMap, enUS as TranslationMap)
 
@@ -68,6 +70,12 @@ describe('TurnStatus — spinner summary formatting', () => {
     expect(activityVerbKey(1)).toBe(first)
     expect(activityVerbKey(2)).not.toBe(first)
   })
+
+  it('includes the Warping and Deliberating verbs', () => {
+    const seen = new Set(Array.from({ length: 40 }, (_, tick) => activityVerbKey(tick)))
+    expect(seen.has('ui.loading.warping')).toBe(true)
+    expect(seen.has('ui.loading.deliberating')).toBe(true)
+  })
 })
 
 describe('TurnStatus — footer tips', () => {
@@ -98,6 +106,27 @@ describe('TurnStatus — footer tips', () => {
     expect(visibleTipKeys(0, 2)).toEqual([TIP_KEYS[0], TIP_KEYS[1]])
     expect(visibleTipKeys(TIP_KEYS.length, 2)).toEqual([TIP_KEYS[0], TIP_KEYS[1]])
     expect(visibleTipKeys(1, 2)).toEqual([TIP_KEYS[1], TIP_KEYS[2]])
+  })
+
+  it('adds worktree, permission-rule and low-effort review tips', () => {
+    for (const key of [
+      'ui.tips.worktrees',
+      'ui.tips.permission_rules',
+      'ui.tips.code_review_low',
+    ]) {
+      expect(TIP_KEYS).toContain(key)
+    }
+    const translate = createT(enUS as TranslationMap, enUS as TranslationMap)
+    expect(translate('ui.tips.worktrees')).toContain('git worktrees')
+    expect(translate('ui.tips.permission_rules')).toContain('/permissions')
+    expect(translate('ui.tips.code_review_low')).toContain('/code-review low')
+  })
+
+  it('every feature advertised by the new tips is wired in this CLI', () => {
+    expect(getCommand('/permissions')).toBeDefined()
+    expect(getCommand('/code-review')).toBeDefined()
+    expect(DEFERRED_TOOL_NAMES).toContain('EnterWorktree')
+    expect(getCommand('/fork')).toBeDefined()
   })
 
   it('showTip=false omits the tip block', () => {

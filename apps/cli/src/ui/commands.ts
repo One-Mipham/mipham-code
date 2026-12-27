@@ -8658,23 +8658,35 @@ function gitDiffBridgeCmd(opts: {
 }
 
 /**
+ * `/code-review [low|medium|high|xhigh|max]` — review effort (positional),
  * `/code-review --max-findings <n>|all|default` — how many findings to report.
  * `/code-review --base <branch>` — review the current branch against the
  * merge-base with `<branch>` (plus uncommitted changes), not only the worktree.
  *
- * The max-findings choice is persisted like the effort level and reused by the
- * next `/code-review` until `--max-findings default` restores the usual limit.
- * `all` means "no cap"; a positive integer caps the count. `--base` is per
- * invocation. An unusable value or unknown flag is reported back rather than
- * ignored: silently dropping it would leave the user believing it took effect.
+ * The max-findings choice and positional effort are persisted and reused by the
+ * next `/code-review` until overridden; `--max-findings default` restores the
+ * usual limit. `all` means "no cap"; a positive integer caps the count. `--base`
+ * is per invocation. An unusable value or unknown flag/level is reported back
+ * rather than ignored: silently dropping it would leave the user believing it
+ * took effect.
  */
-const CODE_REVIEW_FLAGS = '--max-findings <n>|all|default, --base <branch>'
+const CODE_REVIEW_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+type CodeReviewEffort = (typeof CODE_REVIEW_EFFORTS)[number]
+const CODE_REVIEW_FLAGS =
+  '[low|medium|high|xhigh|max], --max-findings <n>|all|default, --base <branch>'
+
+function isCodeReviewEffort(value: string): value is CodeReviewEffort {
+  return (CODE_REVIEW_EFFORTS as readonly string[]).includes(value)
+}
 
 function resolveCodeReviewOptions(
   args: string[],
-): { ok: true; maxFindings: string; base?: string } | { ok: false; error: string } {
+):
+  | { ok: true; maxFindings: string; effort: CodeReviewEffort; base?: string }
+  | { ok: false; error: string } {
   let token: string | undefined
   let base: string | undefined
+  let effort: CodeReviewEffort | undefined
   const unknown: string[] = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
@@ -8719,7 +8731,27 @@ function resolveCodeReviewOptions(
       base = value
       continue
     }
-    if (a.startsWith('-')) unknown.push(a)
+    if (a.startsWith('-')) {
+      unknown.push(a)
+      continue
+    }
+    const candidate = a.toLowerCase()
+    if (!isCodeReviewEffort(candidate)) {
+      return {
+        ok: false,
+        error:
+          `Unknown effort level "${a}". Valid levels: ${CODE_REVIEW_EFFORTS.join(', ')}. ` +
+          `Valid flags: ${CODE_REVIEW_FLAGS}`,
+      }
+    }
+    if (effort !== undefined) {
+      return {
+        ok: false,
+        error:
+          `Effort level given twice ("${effort}", "${a}"). ` + `Valid flags: ${CODE_REVIEW_FLAGS}`,
+      }
+    }
+    effort = candidate
   }
   if (unknown.length > 0) {
     return {
@@ -8735,21 +8767,32 @@ function resolveCodeReviewOptions(
       error: `--base expects a single branch name. Valid flags: ${CODE_REVIEW_FLAGS}`,
     }
   }
+  let maxFindings: string
   if (token === undefined) {
     // No flag this time — reuse whatever was chosen last.
+    maxFindings = getPreference('lastCodeReviewMaxFindings', 'default')
+  } else if (token === 'all' || token === 'default' || /^[1-9]\d*$/.test(token)) {
+    setPreference('lastCodeReviewMaxFindings', token)
+    maxFindings = token
+  } else {
     return {
-      ok: true,
-      maxFindings: getPreference('lastCodeReviewMaxFindings', 'default'),
-      ...(base !== undefined ? { base } : {}),
+      ok: false,
+      error: `--max-findings expects a positive integer, "all", or "default" (got "${token}")`,
     }
   }
-  if (token === 'all' || token === 'default' || /^[1-9]\d*$/.test(token)) {
-    setPreference('lastCodeReviewMaxFindings', token)
-    return { ok: true, maxFindings: token, ...(base !== undefined ? { base } : {}) }
+  let resolvedEffort: CodeReviewEffort
+  if (effort !== undefined) {
+    setPreference('lastCodeReviewEffort', effort)
+    resolvedEffort = effort
+  } else {
+    const stored = getPreference('lastCodeReviewEffort', 'high').toLowerCase()
+    resolvedEffort = isCodeReviewEffort(stored) ? stored : 'high'
   }
   return {
-    ok: false,
-    error: `--max-findings expects a positive integer, "all", or "default" (got "${token}")`,
+    ok: true,
+    maxFindings,
+    effort: resolvedEffort,
+    ...(base !== undefined ? { base } : {}),
   }
 }
 
@@ -8768,7 +8811,12 @@ const securityReviewCmd = gitDiffBridgeCmd({
   forwardToAI: SECURITY_REVIEW_PROMPT,
 })
 
-function buildCodeReviewPrompt(change: GitChangeView, maxFindings: string, base?: string): string {
+function buildCodeReviewPrompt(
+  change: GitChangeView,
+  maxFindings: string,
+  effort: CodeReviewEffort,
+  base?: string,
+): string {
   const baseDir = change.root !== '' ? change.root : process.cwd()
   const reviewDocs = formatReviewDocs(
     collectReviewDocs(change.files, (rel) => {
@@ -8788,7 +8836,6 @@ function buildCodeReviewPrompt(change: GitChangeView, maxFindings: string, base?
   // 档位放在**最前**：它是这一轮的工作量，后面那句「查哪七个维度」是它的宾语。
   // 写成句末时模型容易先按默认深度铺开、再拿档位去追认。`max` 另有一句上限：
   // 仓里存的可能是上一轮自己挑的，而不是用户这一轮要的 —— 只有**用户点名**才用。
-  const effort = getPreference('lastCodeReviewEffort', 'high')
   const scope =
     base !== undefined
       ? `review the changes on the current branch since the merge-base with "${base}" (including uncommitted changes)`
@@ -8818,7 +8865,12 @@ const codeReviewCmd: CommandHandler = async (ctx, args) => {
     if (!stat && untracked.length === 0) {
       return { content: `─ Code Review ─\n\n${t('commands.code_review.no_changes')}` }
     }
-    const forwarded = buildCodeReviewPrompt(change, options.maxFindings, options.base)
+    const forwarded = buildCodeReviewPrompt(
+      change,
+      options.maxFindings,
+      options.effort,
+      options.base,
+    )
     const untrackedBlock =
       untracked.length > 0
         ? `\n\nUntracked files:\n${untracked.map((f) => `  ${f}`).join('\n')}`

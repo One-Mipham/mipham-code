@@ -15,7 +15,7 @@ Requirements: **Bun 1.2+** (recommended) or **Node.js 22+**
 
 ## Features
 
-- **12 AI Providers** — Anthropic Claude · OpenAI GPT · DeepSeek · Kimi (Moonshot) · Google Gemini · Doubao 豆包 · Tencent Hunyuan 混元 · Qwen 通义千问 · MiniMax（国内 / 国际）· Ollama（本地）· MiphamAI
+- **13 AI Providers** — Anthropic Claude · OpenAI GPT · SpaceXAI Grok · DeepSeek · Kimi (Moonshot) · Google Gemini · Doubao 豆包 · Tencent Hunyuan 混元 · Qwen 通义千问 · MiniMax（国内 / 国际）· Ollama（本地）· MiphamAI
 - **160 Slash Commands** — Interactive command picker (↑↓ Enter Esc), intuitive command interface, zero re-learning
 - **33 Built-in Tools** — File ops, shell execution, agent dispatch, MCP integration, web search
 - **28 Skills + Marketplace** — 22 standard + 6 Mipham-exclusive skills. `/browse-skills` `/install-skill` community marketplace

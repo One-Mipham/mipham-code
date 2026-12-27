@@ -791,6 +791,7 @@
       "pondering": "沉思中",
       "ruminating": "反复思考中",
       "deliberating": "审议中",
+      "warping": "跃迁中",
       "contemplating": "考量中",
       "synthesizing": "综合中",
       "calculating": "演算中",
@@ -973,7 +974,10 @@
       "interrupt": "按 Esc 中断正在运行的一轮回复",
       "resume": "运行 mipham --continue 或 mipham --resume <name> 恢复会话",
       "statusline": "使用 /statusline full|compact|off 配置页脚",
-      "model": "按 Ctrl+P 切换提供商或模型"
+      "model": "按 Ctrl+P 切换提供商或模型",
+      "worktrees": "使用 git worktrees 并行运行多个 Mipham 会话",
+      "permission_rules": "使用 /permissions 预先允许或拒绝 bash、edit 和 MCP 工具",
+      "code_review_low": "需要快速、省钱的代码审查时，试试 /code-review low"
     }
   },
   "tools": {

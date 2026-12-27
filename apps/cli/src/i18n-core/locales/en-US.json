@@ -791,6 +791,7 @@
       "pondering": "Pondering",
       "ruminating": "Ruminating",
       "deliberating": "Deliberating",
+      "warping": "Warping",
       "contemplating": "Contemplating",
       "synthesizing": "Synthesizing",
       "calculating": "Calculating",
@@ -973,7 +974,10 @@
       "interrupt": "Press Esc to interrupt a running turn",
       "resume": "Run mipham --continue or mipham --resume <name> to resume a session",
       "statusline": "Use /statusline full|compact|off to configure the footer",
-      "model": "Press Ctrl+P to switch provider or model"
+      "model": "Press Ctrl+P to switch provider or model",
+      "worktrees": "Use git worktrees to run multiple Mipham sessions in parallel",
+      "permission_rules": "Use /permissions to pre-approve and pre-deny bash, edit, and MCP tools",
+      "code_review_low": "For a fast, cheap code review, try /code-review low"
     }
   },
   "tools": {

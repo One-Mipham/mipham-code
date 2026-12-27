@@ -115,6 +115,7 @@ const initCmd: CommandHandler = async (ctx) => {
           hunyuan: '# Get key: https://console.cloud.tencent.com/hunyuan',
           qwen: '# Get key: https://dashscope.console.aliyun.com/apiKey',
           google: '# Get key: https://aistudio.google.com/apikey',
+          xai: '# Get key: https://console.x.ai/',
         }
         const comment = tips[p.id] || ''
         const baseUrlLine = p.baseUrl ? `\n    baseUrl: "${p.baseUrl}"` : ''
@@ -629,7 +630,9 @@ async function setupStep1(ctx: CommandContext): Promise<CommandResult> {
                         ? '# Get key: https://dashscope.console.aliyun.com/apiKey'
                         : p.id === 'google'
                           ? '# Get key: https://aistudio.google.com/apikey'
-                          : ''
+                          : p.id === 'xai'
+                            ? '# Get key: https://console.x.ai/'
+                            : ''
         const baseUrlLine = p.baseUrl ? `\n    baseUrl: "${p.baseUrl}"` : ''
         return `  ${comment}
   - id: ${p.id}

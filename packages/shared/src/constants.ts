@@ -133,6 +133,42 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
         vision: true,
         status: 'active',
       },
+      {
+        id: 'claude-mythos-5-2',
+        name: 'Claude Mythos 5.2',
+        providerId: 'anthropic',
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'claude-opus-5-6',
+        name: 'Claude Opus 5.6',
+        providerId: 'anthropic',
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'claude-sonnet-5-6',
+        name: 'Claude Sonnet 5.6',
+        providerId: 'anthropic',
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'claude-haiku-5-5',
+        name: 'Claude Haiku 5.5',
+        providerId: 'anthropic',
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
     ],
   },
   {
@@ -143,16 +179,16 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     apiKey: '${DEEPSEEK_API_KEY}',
     models: [
       {
-        // 官方正式名（2026-11 价页）。旧名 deepseek-v4-flash 仍可调用但对应模型
-        // 已下线（请求由 V4.1-Flash-1017 服务、按 Flash 价计费），故保留为
+        // 官方正式名（2026-12 价页）。旧名 deepseek-v4-flash 仍可调用但对应模型
+        // 已下线（请求由 V4.1-Flash-1214 服务、按 Flash 价计费），故保留为
         // deprecated 条目：老配置里的 defaultModel 照样解析得到 1M 窗口，
-        // 只是不再进模型选择器。
+        // 只是不再进模型选择器。官方展示版本为 V4.1 Flash，支持文本+图像输入。
         id: 'deepseek-flash',
-        name: 'DeepSeek Flash',
+        name: 'DeepSeek V4.1 Flash',
         providerId: 'deepseek',
         contextWindow: 1_000_000,
         maxOutput: 384_000,
-        vision: false,
+        vision: true,
         status: 'active',
       },
       {
@@ -542,6 +578,24 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
         vision: true,
         status: 'active',
       },
+      {
+        id: 'gpt-6.2-astra',
+        name: 'GPT-6.2 Astra',
+        providerId: 'openai',
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'gpt-6.3-astra',
+        name: 'GPT-6.3 Astra',
+        providerId: 'openai',
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
     ],
   },
   {
@@ -566,6 +620,42 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
         providerId: 'qwen',
         contextWindow: 128_000,
         maxOutput: 32_000,
+        vision: true,
+        status: 'active',
+      },
+    ],
+  },
+  {
+    id: 'xai',
+    name: 'SpaceXAI Grok',
+    protocol: 'openai-compatible',
+    baseUrl: 'https://api.x.ai/v1',
+    apiKey: '${XAI_API_KEY}',
+    models: [
+      {
+        id: 'grok-4.7',
+        name: 'Grok 4.7',
+        providerId: 'xai',
+        contextWindow: 500_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'grok-4.6',
+        name: 'Grok 4.6',
+        providerId: 'xai',
+        contextWindow: 500_000,
+        maxOutput: 128_000,
+        vision: true,
+        status: 'active',
+      },
+      {
+        id: 'grok-build-0.1',
+        name: 'Grok Build 0.1',
+        providerId: 'xai',
+        contextWindow: 256_000,
+        maxOutput: 128_000,
         vision: true,
         status: 'active',
       },
