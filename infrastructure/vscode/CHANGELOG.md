@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.97 (2026-12-27)
+
+- Version sync with Mipham Code CLI 0.85.97
+- Added: `/crsi inbox` ignore/clear with a 0600 ignored-signals ledger and default-muted below-threshold startup notice (`MIPHAM_DEBUG_CRSI=1` opt-in); read-only Gap Board + zero-effect stats in `/crsi stats`, with the gap board as the 8th prose prior block (prompt v1.18.0).
+- Fixed: repeated MCP npx cache-hit notices no longer spam connections unless `MIPHAM_DEBUG_MCP=1` (first warm-up notice still prints).
+
 ## 0.85.96 (2026-12-27)
 
 - Version sync with Mipham Code CLI 0.85.96

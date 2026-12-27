@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.97] — 2026-12-27
+
+### Added
+
+- **信号收件箱忽略 / 清理** —— `/crsi inbox [--ignore <序号...|below|all> | --clear <序号...|below|all>]`：`--ignore` 把指定信号写入 0600 独立台账 `~/.mipham/crsi/ignored-signals.jsonl`（幂等，收件箱原行保留审计），`--clear` 物理删除收件箱行（复现重新计数）；pending / belowThreshold / ready 信号与 `/crsi stats` / inventory / 失败机制地图 / prose 先验 / handoff / prior-ablation 统一过滤已忽略信号。启动时「未达入库门槛」提示默认静音，`MIPHAM_DEBUG_CRSI=1` 时才输出。
+- **能力缺口榜 + 零效果统计（只读）** —— `core/crsi-gap-board.ts` 从 gate 池任务最新逐题 `taskEvidence` 与 `decisions` 按 skill × category 汇总 learnable 缺口（合并批准用 post 臂，否则 base 臂；排除 sealed / ood、饱和、恒败与未测得），`renderGapBoardBlock` 有界 ≤1200 字符作为第 8 个先验块 `gapBoard` 注入 prose 生成提示词（v1.18.0；空块提示词逐字不变），`renderGapBoardReport` 进 `/crsi stats` 只读段；`core/crsi-zero-effect.ts` 关联已合并决定与测量记录统计 accepted-but-zero-effect（未激活 或 已激活未变；无记录 / unmeasured 单列），`renderZeroEffectReport` 进 `/crsi stats`。只读，不改判定、闸门或合并。
+
+### Fixed
+
+- **MCP npx 缓存命中提示静音** —— `mcp/connect-servers.ts` 的 npx cache-hit 提示首次预热仍输出，之后重复连接不再刷屏；需要时以 `MIPHAM_DEBUG_MCP=1` 恢复。
+
+### Tests
+
+- 套件 8,821 → **8,846**（8,841 passed + 5 skipped / 629 文件），命令 159 → **160**；新增 `/crsi inbox` ignore / clear 与启动静音、gap board 与 zero-effect、prose 提示词 v1.18.0 与 `gapBoard` 先验消融、MCP npx 提示静音测试；Stryker mutate 清单同步；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.96] — 2026-12-27
 
 ### Added
