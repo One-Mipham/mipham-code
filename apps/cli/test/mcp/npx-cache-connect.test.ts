@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { McpClient, describeNpxCacheNotice } from '../../src/mcp/client'
+import { reportNpxCacheNotice } from '../../src/mcp/connect-servers'
 import { StdioTransport } from '../../src/mcp/transport'
 import { warmNpxCache } from '../../src/mcp/npx-resolve'
 
@@ -102,6 +103,32 @@ describe('cache hit', () => {
     const warmed = describeNpxCacheNotice({ name: 'cold', spec: 'pkg@1.0.0', kind: 'warmed' })
     expect(warmed).toContain('"cold"')
     expect(warmed).toContain('next start uses its absolute path')
+  })
+
+  it('suppresses the repeated cached-launch notice unless MIPHAM_DEBUG_MCP=1', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('MIPHAM_DEBUG_MCP', '0')
+    const used = {
+      name: 'cached',
+      spec: '@scope/pkg@4.13.0',
+      kind: 'used' as const,
+      version: '4.13.0',
+    }
+    reportNpxCacheNotice(used)
+    expect(spy).not.toHaveBeenCalled()
+
+    vi.stubEnv('MIPHAM_DEBUG_MCP', '1')
+    reportNpxCacheNotice(used)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]![0]).toContain('using cached @scope/pkg@4.13.0')
+  })
+
+  it('still prints the one-time warm-up notice by default', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('MIPHAM_DEBUG_MCP', '0')
+    reportNpxCacheNotice({ name: 'cold', spec: 'pkg@1.0.0', kind: 'warmed' })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]![0]).toContain('next start uses its absolute path')
   })
 })
 
