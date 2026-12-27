@@ -171,6 +171,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.96 实测（2026-12-27）：`.vsix` **110,732 B** / sha256 `9931dbca…` / **10** 文件 / 包内 `0.85.96`（本地 `npx vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 CRSI 运行时闭环（规则持久化 / 全端 `/crsi` 可达 / 用户级 lessons / 引擎循环评估 / 批准生效语义 / Vajra 保护域）与 ErrorBook-RSI 两项台账，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.96`、`LastUpdatedDateString` = `Sun, 27 Dec 2026 05:27:21 GMT`、`0.85.96` 命中 **6** 次、内嵌 `"version":"0.85.96"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 147 → **148 条**、`versions[0].version` = `0.85.96`、`flags` = `validated`、`lastUpdated` = `2026-12-27T05:27:21.757Z`。上传登记 `05:21:07Z`（形态②：公开页 `LastUpdatedDateString` = `05:21:07 GMT`，`Version` 仍上一版；API 147 条）→ 校验窗口 ≈ **6 分 14 秒**（`05:21:07` → `05:27:21.757`；上传时刻取自公开页形态②读数）。
 
+0.85.97 实测（2026-12-27）：`.vsix` **111,142 B** / sha256 `49036468…` / **10** 文件 / 包内 `0.85.97`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 `/crsi inbox` ignore/clear 与启动静音、只读 Gap Board / zero-effect 统计和 MCP npx 提示静音，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.97`、`LastUpdatedDateString` = `Sun, 27 Dec 2026 07:38:51 GMT`、`0.85.97` 命中 **6** 次、内嵌 `"version":"0.85.97"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 148 → **149 条**、`versions[0].version` = `0.85.97`、`flags` = `validated`、`lastUpdated` = `2026-12-27T07:38:51.773Z`。上传登记 `07:32:36Z`（形态②：公开页 `LastUpdatedDateString` = `07:32:36 GMT`，`Version` 仍上一版；API 148 条）→ 校验窗口 ≈ **6 分 16 秒**（`07:32:36` → `07:38:51.773`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
