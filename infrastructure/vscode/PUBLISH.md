@@ -167,6 +167,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.94 实测（2026-12-26）：`.vsix` **110,059 B** / sha256 `bf04d365…` / **10** 文件 / 包内 `0.85.94`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 prose 信号选择幂等跳过与任务电池新增 6 道 tdd gate 题（v13 / 87 题），扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.94`、`LastUpdatedDateString` = `Sat, 26 Dec 2026 04:37:51 GMT`、`0.85.94` 命中 **6** 次、内嵌 `"version":"0.85.94"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 145 → **146 条**、`versions[0].version` = `0.85.94`、`flags` = `validated`、`lastUpdated` = `2026-12-26T04:37:51.943Z`。上传登记 `04:33:40Z`（形态②：公开页 `LastUpdatedDateString` = `04:33:40 GMT`，`Version` 仍上一版；API 145 条）→ 校验窗口 ≈ **4 分 12 秒**（`04:33:40` → `04:37:51.943`；上传时刻取自公开页形态②读数）。
 
+0.85.95 实测（2026-12-27）：`.vsix` **110,420 B** / sha256 `2ac1c7d6…` / **10** 文件 / 包内 `0.85.95`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 CRSI 依赖新鲜度提醒、外部 skill 安装内容闸与可复现报告包，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.95`、`LastUpdatedDateString` = `Sun, 27 Dec 2026 02:22:31 GMT`、`0.85.95` 命中 **6** 次、内嵌 `"version":"0.85.95"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 146 → **147 条**、`versions[0].version` = `0.85.95`、`flags` = `validated`、`lastUpdated` = `2026-12-27T02:22:31.64Z`。上传登记 `02:14:34Z`（形态②：公开页 `LastUpdatedDateString` = `02:14:34 GMT`，`Version` 仍上一版；API 146 条）→ 校验窗口 ≈ **7 分 58 秒**（`02:14:34` → `02:22:31.64`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
