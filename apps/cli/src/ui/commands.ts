@@ -122,6 +122,7 @@ import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
 import { renderArchiveReport } from '../core/crsi-archive'
 import { formatNewlyWrongLine, renderNewlyWrongReport } from '../core/crsi-displacement'
+import { formatSplitHalfLine, renderSplitHalfReport } from '../core/crsi-split-half'
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -1714,6 +1715,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── newly-wrong 位移与 unchanged-agent 噪声地板（ClinEvolve，只读 · 未判定）──
   lines.push(renderNewlyWrongReport(records))
 
+  // ── 双重核对接受（Winner's Curse，只读 · 未判定）：A/B 分半 ──
+  lines.push(renderSplitHalfReport(records))
+
   // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
   lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
 
@@ -2526,6 +2530,7 @@ async function measureModification(
       // RRSI P4：逐题证据按类别平均，回答「好处是不是只落在某一类题上」。只读、未判定。
       const transferLine = formatCategoryTransferLine(sample.taskEvidence, loadPerformanceTasks())
       const newlyWrongLine = formatNewlyWrongLine(sample.taskEvidence)
+      const splitHalfLine = formatSplitHalfLine(sample.taskEvidence)
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
@@ -2545,6 +2550,7 @@ async function measureModification(
         (compositionHint ? `\n${compositionHint}` : '') +
         (transferLine ? `\n${transferLine}` : '') +
         (newlyWrongLine ? `\n${newlyWrongLine}` : '') +
+        (splitHalfLine ? `\n${splitHalfLine}` : '') +
         (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
@@ -3783,6 +3789,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         if (transferLine) predictionLine += `\n${transferLine}`
         const newlyWrongLine = formatNewlyWrongLine(sample.taskEvidence)
         if (newlyWrongLine) predictionLine += `\n${newlyWrongLine}`
+        const splitHalfLine = formatSplitHalfLine(sample.taskEvidence)
+        if (splitHalfLine) predictionLine += `\n${splitHalfLine}`
         // E4 提案声明检查（只读，不进闸门）：对比题 / 机制预期按逐题读数评估。
         const checksBlock = formatProposalChecksBlock(report.proposalChecks)
         if (checksBlock) predictionLine += `\n${checksBlock}`

@@ -17,6 +17,7 @@
     "src/core/crsi-component-attribution.ts",
     "src/core/crsi-archive.ts",
     "src/core/crsi-displacement.ts",
+    "src/core/crsi-split-half.ts",
     "src/core/crsi-transfer-matrix.ts",
     "src/core/crsi-direction.ts",
     "src/core/crsi-audit.ts",
