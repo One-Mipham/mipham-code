@@ -15,6 +15,7 @@
     "src/core/crsi-carrier-commitment.ts",
     "src/core/crsi-cascade.ts",
     "src/core/crsi-component-attribution.ts",
+    "src/core/crsi-domain-rsi.ts",
     "src/core/crsi-archive.ts",
     "src/core/crsi-displacement.ts",
     "src/core/crsi-split-half.ts",

@@ -307,6 +307,7 @@ import {
 import { computeGapBoard, renderGapBoardReport } from '../core/crsi-gap-board'
 import { renderZeroEffectReport, summarizeZeroEffect } from '../core/crsi-zero-effect'
 import { buildFailureMap, verifyFailureMap, renderFailureMapReport } from '../core/crsi-failure-map'
+import { computeDomainRsiReport, renderDomainRsiReport } from '../core/crsi-domain-rsi'
 import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
 import { formatProposalChecksBlock, type ProposalCheckOutcome } from '../core/crsi-proposal-checks'
 import {
@@ -2086,6 +2087,20 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   const failureMap = buildFailureMap(failureMapInput)
   const failureMapFidelity = verifyFailureMap(failureMap, failureMapInput)
   lines.push('', renderFailureMapReport(failureMap, failureMapFidelity.warnings))
+
+  // ── 领域 RSI 四判据 + 经验资产 KPI（只读）：复用率 / 失败案例复用 / 单位改进成本 ──
+  lines.push(
+    '',
+    renderDomainRsiReport(
+      computeDomainRsiReport({
+        records,
+        decisions,
+        failureMap,
+        handoffs: readHandoffs(),
+        generalization: readGeneralization(),
+      }),
+    ),
+  )
 
   // ── 目标台账（E5 / N4，只读）：planned → accepted → measured 的决策/测量/试用期/handoff join ──
   const targetLedger = buildTargetLedger({

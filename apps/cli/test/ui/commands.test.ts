@@ -7444,3 +7444,100 @@ describe('N5 建议性评审轮次（advisory · 非闸门）', () => {
     expect(result.content).toContain('边界可接受')
   })
 })
+
+describe('/crsi stats 的领域 RSI 四判据与经验资产 KPI 段（只读）', () => {
+  it('四判据与三项 KPI 接进 /crsi stats 输出', async () => {
+    const filePath = 'apps/cli/skills/standard/safe-coding.SKILL.md'
+    h.readRetirementEvidence.mockReturnValue({ lessons: '', decisions: [], handoffs: [] })
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [filePath],
+        causal: true,
+        baselineScores: [0],
+        postScores: [100],
+        deltaMean: 100,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        baselineTokens: [10],
+        postTokens: [10],
+        screenTokens: 10,
+        proposalTokens: 10,
+        judgeTokens: 10,
+        judge: 'judge/4',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'd1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        filePath,
+        timestamp: '2026-01-01T00:00:00Z',
+      },
+    ])
+    h.readHandoffs.mockReturnValue([
+      {
+        id: 'h1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        sinceCommit: 'abc1234',
+        oldLessons: { count: 0, chars: 0 },
+        newLessons: { count: 0, chars: 0, dirty: false },
+        requested: 1,
+        eligible: 1,
+        measured: 1,
+        k: 3,
+        budgetExhausted: false,
+        headroom: { total: 1, off: 0, hasHeadroom: true },
+        pairs: [],
+        aggregate: {
+          meanDiff: 25,
+          noise: 0,
+          noiseUnestimated: false,
+          minEffect: 20,
+          verdict: 'better',
+          tokensOld: null,
+          tokensNew: null,
+          tokenAccounting: 'none',
+          damageOld: null,
+          damageNew: null,
+          damageDiff: null,
+        },
+      },
+    ])
+    h.readGeneralization.mockReturnValue([
+      {
+        id: 'g1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        gap: 0.2,
+        visibleGain: 10,
+        holdoutGain: 8,
+        visibleTasks: 1,
+        holdoutTasks: 1,
+        reason: null,
+        k: 3,
+        holdoutPool: 'sealed',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 🧭 领域 RSI 四判据与经验资产 KPI')
+      expect(content).toContain('技能/资产复用率:')
+      expect(content).toContain('失败案例复用率:')
+      expect(content).toContain('单位改进成本:')
+      expect(content).toContain('验证器强度: 可执行测试')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+      h.readHandoffs.mockReturnValue([])
+      h.readGeneralization.mockReturnValue([])
+      h.readRetirementEvidence.mockReset()
+    }
+  })
+})

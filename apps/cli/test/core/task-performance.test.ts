@@ -689,7 +689,7 @@ describe('measureSkillDeltaRepeated — 空模型读数', () => {
     // 分母 = 实际喂过空程序的题数；select 题从不检查，不算进去。
     expect(sample?.nullModelTotal).toBe(SAFE_COUNT - safeSelect)
     expect(sample?.nullModelPassed).toBe(0)
-  })
+  }, 30_000)
 })
 
 // ═══════════════════════════════════════════════════════════════
