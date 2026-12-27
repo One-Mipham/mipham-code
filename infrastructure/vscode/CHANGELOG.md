@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.99 (2026-12-27)
+
+- Version sync with Mipham Code CLI 0.85.99
+- Added: updated model catalog (Claude Mythos 5.2 / Opus 5.6 / Sonnet 5.6 / Haiku 5.5, GPT-6.2/6.3 Astra, DeepSeek V4.1 Flash, SpaceXAI Grok provider), new wired footer tips and spinner verbs.
+- Added: positional `/code-review <effort>` support; read-only domain RSI criteria and asset-reuse KPIs in `/crsi stats`.
+
 ## 0.85.98 (2026-12-27)
 
 - Version sync with Mipham Code CLI 0.85.98

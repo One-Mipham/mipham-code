@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.99] — 2026-12-27
+
+### Added
+
+- **模型目录更新** —— Anthropic `Claude Mythos 5.2` / `Claude Opus 5.6` / `Claude Sonnet 5.6` / `Claude Haiku 5.5`、OpenAI `GPT-6.2 Astra` / `GPT-6.3 Astra`、SpaceXAI Grok 提供商（`grok-4.7` / `grok-4.6` / `grok-build-0.1`）；DeepSeek 展示名更新为 `DeepSeek V4.1 Flash` 并启用 vision 标记；共 13 家提供商 / 61 个模型。
+- **footer Tips 与旋转动词** —— 新增 Worktrees / `/permissions` / `/code-review low` 三条带实际功能接线的 tips，以及 `Warping` / `Deliberating` 动词；`/code-review <low|medium|high|xhigh|max>` 位置参数与偏好持久化。
+- **领域 RSI 四判据 + 经验资产 KPI** —— `core/crsi-domain-rsi.ts` 接入 `/crsi stats` 只读段：四判据自检、技能/资产复用率、失败案例复用率、单位改进成本、验证器强度与反馈延迟层级；缺失记未测得、不补 0，不进任何闸门。
+
+### Tests
+
+- 套件 8,847 → **8,861**（8,856 passed + 5 skipped / 630 文件）；新增领域 RSI 报告 5 条单元测试 + `/crsi stats` 集成测试；真实任务电池用例全量并行超时放宽到 30s。
+
 ## [0.85.98] — 2026-12-27
 
 ### Added
