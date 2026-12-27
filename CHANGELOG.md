@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.96] — 2026-12-27
+
+### Added
+
+- **CRSI 规则持久化** —— `core/rule-engine.ts` 给 `ToolRule` 增可选可序列化 `spec`（`category-rule`：category + warning，match/fix 由 `categoryRuleFunctions` 确定性重建）；`persist()` 只写非 builtin/managed 的 spec-backed 规则到 `~/.mipham/rule-engine/rules.json`，`load()` 兼容 spec 形状与旧函数形状并拒绝保留 ID；`agent/pattern-analyzer.ts` 与 `convertFromExperienceRules` 产出同一 spec，纯函数手工规则仅会话内有效（不落盘）。
+- **全端 CRSI 可达性** —— attach 协议新增 `crsi_command` / `crsi_result` 双向 WS 帧（`daemon/attach-protocol.ts`、`remote-engine.ts` 带 requestId 关联）；`ui/crsi-headless.ts` 构造最小 CommandContext 复用同一 `/crsi` handler（用会话 `cwd`），daemon `server.ts` 同时提供 WS、`POST /api/v1/sessions/:id/crsi`（body `{args}`）与开放 API 路由清单；渠道层（飞书 / Telegram / 企微 / 钉钉）在 `channel-message.ts` 拦截 `/crsi` 文本并直连同一 runner（不触发模型）；CRSI 处理器统一用 `commandCwd(ctx)` 与带 `cwd` 的 git 调用。
+- **安装版用户在线自学习** —— `core/crsi-files.ts` 定义用户级 `~/.mipham/crsi/lessons.md`（0600）；`crsi-inbox.ts` 仓库内教训优先，缺失时 `refreshPendingLessons` 落到用户级 pending（无内容不建空文件），`instructions.ts` 同步回退读取；`/crsi propose [--pending]` 在无仓库教训的项目改走用户级 `stagePendingUserLessons`（仍过内容闸 + 来源闸），`/crsi modify --approve` 原子写用户文件并记决定台账（无 commitHash），`--reject` 丢弃；安装版用户不再依赖 mipham-code 源码仓库。
+- **真实编码循环评估** —— `core/crsi-engine-eval.ts` 新增 `/crsi bench --engine [--skill <name>]`：每道 gate 题新建隔离 QueryEngine（宿主系统提示 + 可选 skill 正文、实时工具表 / registry / ruleEngine / constitution、`bypassPermissions`、不注册 wakeup handler），经 `engine.process()` 走真实 tool_use / tool_result 循环，读回工作区写盘文件优先于文本作答，交同一冻结判题器；工作区位于 cwd 内临时目录并在结束时清理，输出分数 / 工具调用数 / 文件作答标记；只作链路读数，不进捕获率、试用期或改进台账。
+- **批准生效语义** —— `/crsi modify --approve` 回执明确何时生效：教训文件经 `engine.reloadInstructions(cwd)` 实热刷新系统提示（下一次请求起生效；无 rebuilder 时如实说下一次会话），skill 编辑因当前会话 `PinnedSkills` 钉住旧快照而标「下一次会话生效」，其它源码 / 规则文件标「下一次会话或重启后生效」；`reloadInstructions` 返回是否真的刷新了 live prompt。
+- **ErrorBook-RSI 两项台账（只读先验）** —— `core/crsi-error-book.ts` 从改进记录逐题 `taskEvidence` / `brokenTasks` / `fixedTasks` / `postFailureTraces` 编译两项台账：`regressions`（基线通过、候选退化，按 Δpp 最负排序，附脱敏有界失败细节）与 `gains`（基线失败、候选修好）；旧记录仅产条目、比率 / Δ 记未测得（不补 0），多次出现合并 `occurrences` 并保留最新读数；`renderErrorBookBlock` 有界 ≤1800 字符只读先验注入 prose 生成提示词（v1.17.0，带「先修 regressions、不得牺牲 gains、无法兼顾保留原文」使用原则；空台账则提示词逐字不变），`renderErrorBookReport` 进 `/crsi stats` 只读段；proposer 先验消融加入第 7 块 `errorBook`（默认 7 块）。只读，不改判定、闸门或路由。
+
+### Security
+
+- **Vajra 保护域补齐** —— `core/crsi-sandbox.ts` 把 `apps/cli/src/vajra/` 整个内核（context/service/events/compose/leaf/constitution）及统一装配根 `core/vajra-runtime.ts`、`tools/seam.ts`、`skills/seam.ts`、`providers/llm.ts` 收入 `PROTECTED_ROLES.selfImprovement`，并加入 `PROTECTED_CRITICAL_FILES` 金丝雀；自修改提案无法再改 Vajra 内核 / 缝绕过对齐门、工具缝、技能缝或 LLM 缝。
+
+### Tests
+
+- 套件 8,753 → **8,821**（8,816 passed + 5 skipped / 626 文件），命令 159；新增规则持久化、全端 CRSI 可达（daemon / attach / 渠道 / headless）、安装版用户级 lessons、真实引擎循环评估、批准生效语义、Vajra 保护域、ErrorBook-RSI 与 prose 提示词 v1.17.0 / prior ablation `errorBook` 测试；CLAUDE.md 测试表与三份 package-info 同步。
+
 ## [0.85.95] — 2026-12-27
 
 ### Added

@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.96 (2026-12-27)
+
+- Version sync with Mipham Code CLI 0.85.96
+- Added: CRSI runtime loops — category-rule persistence, CRSI reachability over daemon/attach/bot channels and REST, installed-user online self-learning via user-level lessons, `/crsi bench --engine` real tool-loop evaluation, truthful approval effect notices, and ErrorBook-RSI two-ledger read-only prior (prose prompt v1.17.0).
+- Security: Vajra kernel, runtime root, and tool/skill/LLM seams are now in the self-improvement protected domain.
+
 ## 0.85.95 (2026-12-27)
 
 - Version sync with Mipham Code CLI 0.85.95
