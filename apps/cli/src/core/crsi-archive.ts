@@ -4,7 +4,7 @@
  * 只读、只列、不路由、不删、不自动选父代：
  *   - 谱系（parentId / baseContentHash / candidateContentHash）由测量与决定路径落账；
  *   - 本模块从 improvements.jsonl + decisions.jsonl 派生可读档案：
- *     按 skill 的接受/拒绝、探索最多/最少目标、当前最佳分支、踏脚石提示、谱系权重建议。
+ *     按 skill 的接受/拒绝、探索最多/最少目标、当前最佳分支、踏脚石提示、支系生产力、谱系权重建议。
  *   - 「缺席」不是「根」：旧记录没有 parentId 时不计入显式根，也不冒充已谱系化。
  */
 import type { CrsiDecision, ImprovementRecord, ImprovementVerdict } from './improvement-track'
@@ -63,6 +63,27 @@ export interface ArchiveSteppingStone {
   verdict?: ImprovementVerdict
   reason: 'lineage' | 'problemKey'
   laterImprovedIds: string[]
+}
+
+export interface ArchiveCladeRow {
+  id: string
+  kind: 'record' | 'decision' | 'both'
+  skillName?: string
+  filePath?: string
+  ownVerdict?: ImprovementVerdict
+  /** 自身记录的 deltaMean；决定节点或无测量时为 null（未测得 ≠ 0）。 */
+  ownDeltaMean: number | null
+  /** 支系节点数（自身 + 全部后代，按 parentId 合并记录与决定节点）。 */
+  cladeSize: number
+  /** 支系内已测记录数（自身 + 后代记录）。 */
+  measured: number
+  improved: number
+  regressed: number
+  inconclusive: number
+  descendantMeasured: number
+  descendantImproved: number
+  /** 支系内已测记录 deltaMean 均值；无已测记录为 null（未测得 ≠ 0）。 */
+  meanDeltaMean: number | null
 }
 
 function filePathOf(r: ImprovementRecord): string | undefined {
@@ -278,6 +299,111 @@ export function findSteppingStones(records: ImprovementRecord[]): ArchiveSteppin
     (a, b) =>
       b.laterImprovedIds.length - a.laterImprovedIds.length || a.recordId.localeCompare(b.recordId),
   )
+}
+
+/**
+ * ClinEvolve–Lineage（arXiv 2612.41292）支系生产力（只读诊断）：
+ * 按 parentId 把 measurements + decisions 合并为版本树；一个节点的支系 = 自身 + 全部后代，
+ * 以支系内已测记录的平均 Δ 作为「支系均值增益」，而不是只看节点自身分数。
+ * 决定节点可以没有自身测量（ownDeltaMean = null，未测得 ≠ 0）。
+ * 仅供 /crsi stats 的 Archive 段阅读；不改路由、不自动选父代、不进任何闸门。
+ */
+export function computeCladeProductivity(
+  records: ImprovementRecord[],
+  decisions: CrsiDecision[] = [],
+): ArchiveCladeRow[] {
+  interface Node {
+    id: string
+    parentId?: string | null
+    record?: ImprovementRecord
+    decision?: CrsiDecision
+  }
+  const nodes = new Map<string, Node>()
+  const ensure = (id: string): Node => {
+    let n = nodes.get(id)
+    if (!n) {
+      n = { id }
+      nodes.set(id, n)
+    }
+    return n
+  }
+  for (const r of records) {
+    const n = ensure(r.id)
+    n.record = r
+    if (r.parentId !== undefined) n.parentId = r.parentId
+  }
+  for (const d of decisions) {
+    const n = ensure(d.id)
+    n.decision = d
+    if (n.parentId === undefined && d.parentId !== undefined) n.parentId = d.parentId
+  }
+  const children = new Map<string, string[]>()
+  for (const n of nodes.values()) {
+    if (typeof n.parentId === 'string') {
+      const list = children.get(n.parentId) ?? []
+      list.push(n.id)
+      children.set(n.parentId, list)
+    }
+  }
+  const collectDescendants = (id: string): string[] => {
+    const out: string[] = []
+    const seen = new Set<string>()
+    const queue = [...(children.get(id) ?? [])]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      if (seen.has(cur) || cur === id) continue
+      seen.add(cur)
+      out.push(cur)
+      queue.push(...(children.get(cur) ?? []))
+    }
+    return out
+  }
+  const rows: ArchiveCladeRow[] = []
+  for (const n of nodes.values()) {
+    const descendants = collectDescendants(n.id)
+    const cladeIds = [n.id, ...descendants]
+    const measuredRecords = cladeIds
+      .map((id) => nodes.get(id)?.record)
+      .filter((r): r is ImprovementRecord => r !== undefined)
+    if (measuredRecords.length === 0) continue
+    const deltas = measuredRecords
+      .map((r) => r.deltaMean)
+      .filter((x) => typeof x === 'number' && Number.isFinite(x))
+    const own = n.record
+    const ownDelta = own && Number.isFinite(own.deltaMean) ? own.deltaMean : null
+    const filePath = own ? filePathOf(own) : n.decision?.filePath
+    const kind: ArchiveCladeRow['kind'] = own && n.decision ? 'both' : own ? 'record' : 'decision'
+    const descendantRecords = descendants
+      .map((id) => nodes.get(id)?.record)
+      .filter((r): r is ImprovementRecord => r !== undefined)
+    rows.push({
+      id: n.id,
+      kind,
+      ...(own?.skillName ? { skillName: own.skillName } : {}),
+      ...(filePath ? { filePath } : {}),
+      ...(own?.verdict ? { ownVerdict: own.verdict } : {}),
+      ownDeltaMean: ownDelta,
+      cladeSize: cladeIds.length,
+      measured: measuredRecords.length,
+      improved: measuredRecords.filter((r) => r.verdict === 'improved').length,
+      regressed: measuredRecords.filter((r) => r.verdict === 'regressed').length,
+      inconclusive: measuredRecords.filter((r) => r.verdict === 'inconclusive').length,
+      descendantMeasured: descendantRecords.length,
+      descendantImproved: descendantRecords.filter((r) => r.verdict === 'improved').length,
+      meanDeltaMean: deltas.length > 0 ? deltas.reduce((a, b) => a + b, 0) / deltas.length : null,
+    })
+  }
+  return rows.sort((a, b) => {
+    if (a.meanDeltaMean === null && b.meanDeltaMean === null) return a.id.localeCompare(b.id)
+    if (a.meanDeltaMean === null) return 1
+    if (b.meanDeltaMean === null) return -1
+    return (
+      b.meanDeltaMean - a.meanDeltaMean ||
+      b.improved - a.improved ||
+      b.measured - a.measured ||
+      a.id.localeCompare(b.id)
+    )
+  })
 }
 
 function buildSkillRows(
@@ -513,6 +639,39 @@ export function renderArchiveReport(
   }
 
   const weights = computeArchiveWeights(records)
+  const clades = computeCladeProductivity(records, decisions)
+  lines.push('', '**支系生产力（ClinEvolve–Lineage，只读；按支系均值 Δ，不改路由/选父代）**')
+  if (clades.length === 0) {
+    lines.push('- 暂无带测量记录的支系节点。')
+  } else if (!clades.some((c) => c.cladeSize > 1)) {
+    lines.push('- 暂无带 parentId 的谱系链接（未标谱系的旧记录不冒充根/支系）。')
+  } else {
+    for (const c of clades.slice(0, 5)) {
+      const own =
+        c.ownVerdict !== undefined
+          ? `${c.ownVerdict}（Δ ${c.ownDeltaMean === null ? '未测得' : c.ownDeltaMean.toFixed(1)}）`
+          : `未测（Δ ${c.ownDeltaMean === null ? '未测得' : c.ownDeltaMean.toFixed(1)}）`
+      const stone =
+        c.ownVerdict !== undefined && c.ownVerdict !== 'improved' && c.improved > 0
+          ? ' · 自身非 improved 但支系有 improved'
+          : ''
+      lines.push(
+        `- ${c.id}${c.kind === 'record' ? '' : `（${c.kind === 'decision' ? '决定节点' : '记录+决定'}）`}${c.skillName ? ` · ${c.skillName}` : ''} · 自身 ${own} · 支系 ${c.measured} 条测量（improved ${c.improved} / regressed ${c.regressed} / inconclusive ${c.inconclusive}；后代 improved ${c.descendantImproved}）· 支系均值 Δ ${c.meanDeltaMean === null ? '未测得' : c.meanDeltaMean.toFixed(1)}${stone}`,
+      )
+    }
+    if (clades.length > 5) lines.push(`… 另有 ${clades.length - 5} 个支系节点未列出`)
+    const observed = clades.filter((c) => c.kind !== 'decision' && c.ownDeltaMean !== null)
+    const greedyTop = [...observed].sort(
+      (a, b) => b.ownDeltaMean! - a.ownDeltaMean! || a.id.localeCompare(b.id),
+    )[0]
+    const cladeTop = observed[0]
+    if (greedyTop && cladeTop) {
+      lines.push(
+        `- 选择对比: 贪心最高自身 Δ = ${greedyTop.id}（${greedyTop.ownDeltaMean!.toFixed(1)}）· 支系最高均值 Δ = ${cladeTop.id}（${cladeTop.meanDeltaMean === null ? '未测得' : cladeTop.meanDeltaMean.toFixed(1)}）${greedyTop.id === cladeTop.id ? '（一致）' : '（不同；只读，不自动改选父代）'}`,
+      )
+    }
+  }
+
   const scoredWeights = weights.filter((w) => w.weight !== null)
   lines.push('', '**谱系权重建议（只读；DGM 性能 × 1/(1+直接子代数)，不改路由）**')
   if (scoredWeights.length === 0) {

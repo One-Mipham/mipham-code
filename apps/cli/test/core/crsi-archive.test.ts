@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   computeArchiveWeights,
+  computeCladeProductivity,
   findSteppingStones,
   findBestBranch,
   renderArchiveReport,
@@ -162,5 +163,115 @@ describe('findBestBranch / renderArchiveReport', () => {
     expect(out).toContain('r-root')
     expect(out).toContain('谱系权重建议')
     expect(out).toContain('子代 1')
+  })
+})
+
+describe('computeCladeProductivity（ClinEvolve–Lineage 支系生产力，只读）', () => {
+  it('支系均值 Δ 汇总自身与全部后代；自身非 improved 但支系有 improved 可辨', () => {
+    const records = [
+      rec({
+        id: 'root',
+        parentId: null,
+        deltaMean: 10,
+        verdict: 'inconclusive',
+      }),
+      rec({
+        id: 'child',
+        parentId: 'root',
+        deltaMean: 30,
+        verdict: 'improved',
+        timestamp: '2026-12-17T01:00:00Z',
+      }),
+      rec({
+        id: 'grand',
+        parentId: 'child',
+        deltaMean: 20,
+        verdict: 'inconclusive',
+        timestamp: '2026-12-17T02:00:00Z',
+      }),
+    ]
+    const rows = computeCladeProductivity(records)
+    const root = rows.find((x) => x.id === 'root')!
+    expect(root.cladeSize).toBe(3)
+    expect(root.measured).toBe(3)
+    expect(root.improved).toBe(1)
+    expect(root.regressed).toBe(0)
+    expect(root.inconclusive).toBe(2)
+    expect(root.descendantMeasured).toBe(2)
+    expect(root.descendantImproved).toBe(1)
+    expect(root.meanDeltaMean).toBeCloseTo(20)
+    const child = rows.find((x) => x.id === 'child')!
+    expect(child.measured).toBe(2)
+    expect(child.descendantMeasured).toBe(1)
+    expect(child.descendantImproved).toBe(0)
+    expect(child.meanDeltaMean).toBeCloseTo(25)
+    const out = renderArchiveReport(records, [])
+    expect(out).toContain('支系生产力')
+    expect(out).toContain('自身非 improved 但支系有 improved')
+  })
+
+  it('选择对比：自身最高但拖累支系的节点 vs 支系最高；只读不改选', () => {
+    const records = [
+      rec({
+        id: 'A',
+        parentId: null,
+        deltaMean: 50,
+        verdict: 'improved',
+        timestamp: '2026-12-17T00:00:00Z',
+      }),
+      rec({
+        id: 'a1',
+        parentId: 'A',
+        deltaMean: -50,
+        verdict: 'inconclusive',
+        timestamp: '2026-12-17T01:00:00Z',
+      }),
+      rec({
+        id: 'a2',
+        parentId: 'A',
+        deltaMean: -50,
+        verdict: 'inconclusive',
+        timestamp: '2026-12-17T02:00:00Z',
+      }),
+      rec({
+        id: 'B',
+        parentId: null,
+        deltaMean: 20,
+        verdict: 'improved',
+        timestamp: '2026-12-17T03:00:00Z',
+      }),
+      rec({
+        id: 'b1',
+        parentId: 'B',
+        deltaMean: 18,
+        verdict: 'improved',
+        timestamp: '2026-12-17T04:00:00Z',
+      }),
+    ]
+    const out = renderArchiveReport(records, [])
+    expect(out).toContain('贪心最高自身 Δ = A（50.0）')
+    expect(out).toContain('支系最高均值 Δ = B（19.0）')
+    expect(out).toContain('不同；只读，不自动改选父代')
+  })
+
+  it('决定节点可作支系祖先；未标谱系不冒充支系', () => {
+    const records = [
+      rec({
+        id: 'r1',
+        parentId: 'd1',
+        deltaMean: 30,
+        verdict: 'improved',
+      }),
+    ]
+    const decisions = [dec({ id: 'd1', parentId: null })]
+    const rows = computeCladeProductivity(records, decisions)
+    const d = rows.find((x) => x.id === 'd1')!
+    expect(d.kind).toBe('decision')
+    expect(d.ownDeltaMean).toBeNull()
+    expect(d.cladeSize).toBe(2)
+    expect(d.measured).toBe(1)
+    expect(d.improved).toBe(1)
+    const out = renderArchiveReport([rec({ id: 'old' })], [])
+    expect(out).toContain('暂无带 parentId 的谱系链接')
   })
 })
