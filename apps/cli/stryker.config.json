@@ -76,7 +76,9 @@
     "src/core/permission-config.ts",
     "src/core/permission-rule-ack.ts",
     "src/core/permission-rules.ts",
-    "src/core/permission.ts"
+    "src/core/permission.ts",
+    "src/core/crsi-gap-board.ts",
+    "src/core/crsi-zero-effect.ts"
   ],
   "thresholds": {
     "high": 80,

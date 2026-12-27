@@ -12,6 +12,7 @@
  *   - peerMemory     当前 gate 电池基线摘要（A5，`renderPeerMemoryBlock`）
  *   - rubrics        行为 rubric 分层记忆 top-k（RHE，`rubricsBlock`）
  *   - errorBook      两项 ErrorBook（要修复的退化 / 要保留的收益，`errorBookBlock`）
+ *   - gapBoard       能力缺口榜（gate 池弱类别/弱任务，`gapBoardBlock`）
  * （负结果登记只在 `/crsi propose --explore` 回执里打印，**不进** prose 生成提示词，
  *  故不在本清单内。）
  *
@@ -41,6 +42,7 @@ import { buildRubricBlockForProposal, readRubrics } from './crsi-rubrics'
 import { buildFailureMap, renderFailureMapBlock } from './crsi-failure-map'
 import { computePeerMemory, renderPeerMemoryBlock } from './crsi-peer-memory'
 import { buildErrorBook, renderErrorBookBlock } from './crsi-error-book'
+import { computeGapBoard, renderGapBoardBlock } from './crsi-gap-board'
 import {
   JUDGE_VERSION,
   loadPerformanceTasks,
@@ -63,6 +65,7 @@ export const PROPOSER_PRIOR_BLOCKS = [
   'peerMemory',
   'rubrics',
   'errorBook',
+  'gapBoard',
 ] as const
 
 export type ProposerPriorBlock = (typeof PROPOSER_PRIOR_BLOCKS)[number]
@@ -75,6 +78,7 @@ export const PROPOSER_PRIOR_LABELS: Record<ProposerPriorBlock, string> = {
   peerMemory: '同伴记忆',
   rubrics: '行为 rubric',
   errorBook: 'ErrorBook 两项台账',
+  gapBoard: '能力缺口榜',
 }
 
 /** 解析 `--blocks <a,b,c>`：缺省 = 全部块；未知名字报错而不是静默忽略。 */
@@ -190,6 +194,12 @@ export function buildProposerPriors(input: ProposerPriorsInput): ProseTargetCont
     ? renderErrorBookBlock(buildErrorBook(improvements, { skillName: skill }))
     : ''
 
+  const gapBoardBlock = skill
+    ? renderGapBoardBlock(computeGapBoard(loadPerformanceTasks(), improvements, currentDecisions), {
+        skill,
+      })
+    : ''
+
   const taskIds = skill
     ? loadPerformanceTasks()
         .filter((t) => t.skill === skill)
@@ -217,6 +227,7 @@ export function buildProposerPriors(input: ProposerPriorsInput): ProseTargetCont
     ...(peerMemoryBlock ? { peerMemoryBlock } : {}),
     ...(rubricsBlock ? { rubricsBlock } : {}),
     ...(errorBookBlock ? { errorBookBlock } : {}),
+    ...(gapBoardBlock ? { gapBoardBlock } : {}),
   }
 }
 
@@ -252,6 +263,9 @@ export function ablateProposerPriors(
   if (!removed.has('errorBook') && target.errorBookBlock !== undefined) {
     out.errorBookBlock = target.errorBookBlock
   }
+  if (!removed.has('gapBoard') && target.gapBoardBlock !== undefined) {
+    out.gapBoardBlock = target.gapBoardBlock
+  }
   return out
 }
 
@@ -267,5 +281,6 @@ export function describeProposerPriors(
     peerMemory: target.peerMemoryBlock?.length ?? 0,
     rubrics: target.rubricsBlock?.length ?? 0,
     errorBook: target.errorBookBlock?.length ?? 0,
+    gapBoard: target.gapBoardBlock?.length ?? 0,
   }
 }

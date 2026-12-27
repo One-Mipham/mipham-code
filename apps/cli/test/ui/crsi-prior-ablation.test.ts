@@ -94,6 +94,7 @@ describe('/crsi prior-ablation', () => {
           'peerMemory',
           'rubrics',
           'errorBook',
+          'gapBoard',
         ],
       }),
     )

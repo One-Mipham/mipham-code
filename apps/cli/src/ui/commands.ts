@@ -304,6 +304,8 @@ import {
   renderClauseEffectReport,
   summarizeClauseEffects,
 } from '../core/crsi-clause-effect'
+import { computeGapBoard, renderGapBoardReport } from '../core/crsi-gap-board'
+import { renderZeroEffectReport, summarizeZeroEffect } from '../core/crsi-zero-effect'
 import { buildFailureMap, verifyFailureMap, renderFailureMapReport } from '../core/crsi-failure-map'
 import { buildTargetLedger, renderTargetLedgerReport } from '../core/crsi-target-ledger'
 import { formatProposalChecksBlock, type ProposalCheckOutcome } from '../core/crsi-proposal-checks'
@@ -1742,6 +1744,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 电池健康审计（RSI-Exam / EnvOpt，只读）：饱和 / 恒败 / 可变 / 零观察迭代 ──
   lines.push(renderBatteryHealthReport(auditBatteryHealth(loadPerformanceTasks(), records)))
 
+  // ── 能力缺口榜（Gap Board / DriveDreamer-RSI 类比，只读）：gate 池弱类别/弱任务 ──
+  lines.push(renderGapBoardReport(computeGapBoard(loadPerformanceTasks(), records, decisions)))
+
   // ── newly-wrong 位移与 unchanged-agent 噪声地板（ClinEvolve，只读 · 未判定）──
   lines.push(renderNewlyWrongReport(records))
 
@@ -2001,6 +2006,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 技能散文激活 / 如实用法（S3-3）：激活与受益分开，只读 ──
   const clauseSummary = summarizeClauseEffects(records)
   lines.push('', renderClauseEffectReport(clauseSummary))
+  lines.push('', renderZeroEffectReport(summarizeZeroEffect(records, decisions)))
   lines.push('', renderClauseAblationReport(summarizeClauseAblations(readClauseAblations())))
   lines.push('', renderRetentionLooStatsSummary(summarizeRetentionLoo(readRetentionLooRecords())))
   {
@@ -4877,7 +4883,7 @@ const crsiPriorAblationCmd: CommandHandler = async (ctx, args) => {
   if (!skillName) {
     return {
       content:
-        '用法：/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks sim,direction,failureTraces,failureMap,peerMemory,rubrics,errorBook] [--dry-run]',
+        '用法：/crsi prior-ablation --skill <name> [--signals N] [--k K] [--budget <tokens>] [--blocks sim,direction,failureTraces,failureMap,peerMemory,rubrics,errorBook,gapBoard] [--dry-run]',
     }
   }
 

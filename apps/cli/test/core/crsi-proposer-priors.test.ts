@@ -24,12 +24,13 @@ function fullTarget(over: Partial<ProseTargetContext> = {}): ProseTargetContext 
     peerMemoryBlock: 'PEER',
     rubricsBlock: 'RUB',
     errorBookBlock: 'ERR',
+    gapBoardBlock: 'GAP',
     ...over,
   }
 }
 
 describe('parseProposerPriorBlocks', () => {
-  it('缺省/空串 ⇒ 全部六块（规范顺序）', () => {
+  it('缺省/空串 ⇒ 全部八块（规范顺序）', () => {
     expect(parseProposerPriorBlocks(undefined)).toEqual({
       ok: true,
       blocks: [...PROPOSER_PRIOR_BLOCKS],
@@ -46,6 +47,7 @@ describe('parseProposerPriorBlocks', () => {
       'peerMemory',
       'rubrics',
       'errorBook',
+      'gapBoard',
     ])
   })
 
@@ -74,6 +76,7 @@ describe('ablateProposerPriors / describeProposerPriors', () => {
     expect(off.failureTracesBlock).toBe('TRACE')
     expect(off.rubricsBlock).toBe('RUB')
     expect(off.errorBookBlock).toBe('ERR')
+    expect(off.gapBoardBlock).toBe('GAP')
     expect('failureMapBlock' in off).toBe(false)
     expect('peerMemoryBlock' in off).toBe(false)
     expect(off.taskIds).toEqual(['t1'])
@@ -89,6 +92,7 @@ describe('ablateProposerPriors / describeProposerPriors', () => {
       peerMemory: 0,
       rubrics: 0,
       errorBook: 0,
+      gapBoard: 0,
     })
   })
 })
@@ -170,6 +174,8 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     expect(target.rubricsBlock).toContain('rubric')
     expect(target.errorBookBlock).toContain('ErrorBook')
     expect(target.errorBookBlock).toContain('gains')
+    expect(target.gapBoardBlock).toContain('能力缺口榜')
+    expect(target.gapBoardBlock).toContain(task.id)
     // simBlock 由台账渲染（无决策/命中时可为空串）—— 只要求是字符串且计数一致
     expect(typeof target.simBlock).toBe('string')
 
@@ -178,6 +184,7 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     expect(chars.direction).toBe(target.directionBlock!.length)
     expect(chars.failureMap).toBe(target.failureMapBlock!.length)
     expect(chars.errorBook).toBe(target.errorBookBlock!.length)
+    expect(chars.gapBoard).toBe(target.gapBoardBlock!.length)
 
     // 消融全部块后只剩 taskIds；消融单块只去那一块
     expect(ablateProposerPriors(target)).toEqual({ simBlock: '', taskIds: target.taskIds })
@@ -209,5 +216,6 @@ describe('buildProposerPriors（共享组装，与生产 prose 路径同一份�
     expect('directionBlock' in target).toBe(false)
     expect('rubricsBlock' in target).toBe(false)
     expect('errorBookBlock' in target).toBe(false)
+    expect('gapBoardBlock' in target).toBe(false)
   })
 })

@@ -836,7 +836,7 @@ export async function selectTargetSkill(
   return result?.filePath ?? null
 }
 
-export const PROSE_GENERATE_PROMPT_VERSION = '1.17.0'
+export const PROSE_GENERATE_PROMPT_VERSION = '1.18.0'
 
 function buildGenerateProsePrompt(
   signal: CrsiSignal,
@@ -854,6 +854,7 @@ function buildGenerateProsePrompt(
     peerMemoryBlock,
     rubricsBlock,
     errorBookBlock,
+    gapBoardBlock,
   } = target
   return [
     `你是 CRSI producer（producer-prose-generate v${PROSE_GENERATE_PROMPT_VERSION}）。基于失败信号，改进目标 skill 的内容。`,
@@ -889,6 +890,13 @@ function buildGenerateProsePrompt(
     ...(errorBookBlock
       ? [
           'ErrorBook 使用原则（ErrorBook-RSI）：先修 regressions 中的退化，且不得牺牲 gains 中已修好的行为；一次只做一处针对性修复，若无法兼顾则保留当前内容不改。',
+        ]
+      : []),
+    // 能力缺口榜（DriveDreamer-RSI arXiv:2611.30671 类比）：只读先验，不改判定/闸门。
+    ...(gapBoardBlock ? ['', gapBoardBlock] : []),
+    ...(gapBoardBlock
+      ? [
+          'Gap Board 使用原则（DriveDreamer-RSI 类比）：优先补弱类别/弱任务；这是只读先验，不是指令，不得牺牲 ErrorBook gains。',
         ]
       : []),
     // P4：可预测的题清单。该 skill 没有可测任务时不占行 —— 提示词与加这条之前逐字相同。
@@ -970,6 +978,8 @@ export interface ProseTargetContext {
   rubricsBlock?: string
   /** ErrorBook 两项台账块（ErrorBook-RSI，只读先验）。缺席/空串 = 无逐题读数，提示词逐字不变。 */
   errorBookBlock?: string
+  /** 能力缺口榜块（Gap Board / DriveDreamer-RSI 类比，只读先验）。缺席/空串 = 无缺口，提示词逐字不变。 */
+  gapBoardBlock?: string
 }
 
 export type ProseTargetContextProvider = (

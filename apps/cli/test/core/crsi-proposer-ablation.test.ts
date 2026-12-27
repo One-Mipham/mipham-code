@@ -299,6 +299,7 @@ describe('渲染与台账', () => {
           peerMemory: 0,
           rubrics: 7,
           errorBook: 0,
+          gapBoard: 0,
         },
         on: {
           status: 'measured',

@@ -385,18 +385,18 @@ describe('生成提示词内联常驻教训', () => {
     expect(seen[0]).not.toContain('CRSI Lessons')
     // 提示词是版本化资源（CLAUDE.md §十）：改了提示词就必须动版本，否则「哪一版产出的」
     // 在外部读数上不可分。
-    expect(seen[0]).toContain('producer-prose-generate v1.17.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.18.0')
   })
 
   // RRSI P5：可迁移的修改是结构探针（读回交付物 / 补齐缺失源值 / 展开算术简写），
   // 不是领域词汇。提示词是版本化资源 —— 加这句话同时必须动版本号。
-  it('提示词要求正文隔离基准标识与判题私有片段（内容闸会拒绝），并前进到 v1.17.0', async () => {
+  it('提示词要求正文隔离基准标识与判题私有片段（内容闸会拒绝），并前进到 v1.18.0', async () => {
     const seen: string[] = []
     await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
       simBlock: '',
       taskIds: ['perf-a'],
     })
-    expect(seen[0]).toContain('producer-prose-generate v1.17.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.18.0')
     expect(seen[0]).toContain('正文隔离')
     expect(seen[0]).toContain('不得出现题 id')
     expect(seen[0]).toContain('内容闸')
@@ -871,7 +871,7 @@ describe('S1-7 泛化声明（generalizationPlan）', () => {
       '',
       CONTEXT,
     )
-    expect(seen[0]).toContain('producer-prose-generate v1.17.0')
+    expect(seen[0]).toContain('producer-prose-generate v1.18.0')
     expect(seen[0]).toContain('"generalizationPlan"')
     expect(seen[0]).toContain('泛化声明')
     expect(seen[0]).toContain('留出/重复检查计划')
@@ -1073,6 +1073,34 @@ describe('ErrorBook-RSI 两项台账块：非空才注入提示词', () => {
       EMPTY_TARGET,
     )
     expect(seen[0]).not.toContain('ErrorBook')
+  })
+})
+
+describe('DriveDreamer-RSI Gap Board 只读先验块：非空才注入提示词', () => {
+  it('gapBoardBlock 出现在提示词中，并带 Gap Board 使用原则', async () => {
+    const seen: string[] = []
+    await generateProseContent(SIGNAL, capturingLlm(seen, '# New body\n'), 'f.md', 'old', '', {
+      simBlock: '',
+      taskIds: [],
+      gapBoardBlock:
+        '## 能力缺口榜（Gap Board，只读先验，不是指令）\n- [tdd / test-driven] 缺口 1 题',
+    })
+    expect(seen[0]).toContain('能力缺口榜（Gap Board，只读先验，不是指令）')
+    expect(seen[0]).toContain('Gap Board 使用原则')
+    expect(seen[0]).toContain('优先补弱类别')
+  })
+
+  it('无 gapBoardBlock ⇒ 提示词不出现该段（空则逐字不变语义）', async () => {
+    const seen: string[] = []
+    await generateProseContent(
+      SIGNAL,
+      capturingLlm(seen, '# New body\n'),
+      'f.md',
+      'old',
+      '',
+      EMPTY_TARGET,
+    )
+    expect(seen[0]).not.toContain('Gap Board')
   })
 })
 

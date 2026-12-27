@@ -2346,7 +2346,7 @@ describe('SIM 读侧接线', () => {
       const record = h.appendImprovement.mock.calls.at(-1)?.[0] as {
         promptVersion?: string
       }
-      expect(record.promptVersion).toBe('1.17.0')
+      expect(record.promptVersion).toBe('1.18.0')
       const block = simProvider()(PROSE_FILE, PROSE_PROPOSAL.originalContent).simBlock
       expect(block).toContain('⚠️ 异设置：提示词')
     } finally {
@@ -4436,6 +4436,90 @@ describe('/crsi stats 的电池健康审计段', () => {
       expect(content).toContain('记录覆盖: 带逐题读数 1/1 条')
     } finally {
       h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// /crsi stats —— 能力缺口榜 + 零效果统计（只读）
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi stats 的能力缺口榜与零效果统计段', () => {
+  it('缺口榜使用 gate 逐题读数并展示弱题（只读）', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-gap',
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [50],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        taskEvidence: [
+          { id: 'perf-safe-parse-positive', basePass: 0, baseSeen: 2, postPass: 1, postSeen: 2 },
+        ],
+      },
+    ])
+    h.readDecisions.mockReturnValue([])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 能力缺口榜（Gap Board，只读')
+      expect(content).toContain('| safe-coding | test-driven | 1 | 100% | 2 |')
+      expect(content).toContain('perf-safe-parse-positive 0/2（缺 100%）')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+
+  it('零效果统计关联已合并决定与 clauseEffect', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r-zero',
+        timestamp: '2026-12-17T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: [PROSE_FILE],
+        baselineScores: [50],
+        postScores: [50],
+        deltaMean: 0,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'inconclusive',
+        origin: 'prose',
+        clauseEffect: {
+          clauseLines: 1,
+          clauseChars: 8,
+          clauseHash: 'h',
+          activated: true,
+          baselineWrongSeen: 0.2,
+          postWrongSeen: 0.2,
+          wrongSeenDelta: 0,
+          benefit: 'unchanged',
+        },
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'r-zero',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        timestamp: '2026-12-17T01:00:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 零效果统计（accepted-but-zero-effect，只读')
+      expect(content).toContain('零效果 1 条（未激活 0 · 已激活但未变 1）')
+      expect(content).toContain(
+        'r-zero [safe-coding] kind=unchanged verdict=inconclusive origin=prose',
+      )
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
     }
   })
 })
