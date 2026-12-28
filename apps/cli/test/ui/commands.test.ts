@@ -7541,3 +7541,38 @@ describe('/crsi stats 的领域 RSI 四判据与经验资产 KPI 段（只读）
     }
   })
 })
+
+describe('/crsi stats 的技能锁死看门狗与配对翻转段（只读）', () => {
+  it('两段接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+        causal: true,
+        baselineScores: [0, 0, 0, 0],
+        postScores: [100, 100, 100, 100],
+        deltaMean: 100,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        taskEvidence: [
+          { id: 't1', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+          { id: 't2', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+          { id: 't3', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+          { id: 't4', basePass: 0, baseSeen: 1, postPass: 1, postSeen: 1 },
+        ],
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 🐕 技能锁死看门狗')
+      expect(content).toContain('anytime')
+      expect(content).toContain('### 🔁 配对翻转与两速准入')
+      expect(content).toContain('唤醒准入: 1/1 条可计记录')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
