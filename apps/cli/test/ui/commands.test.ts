@@ -7576,3 +7576,38 @@ describe('/crsi stats 的技能锁死看门狗与配对翻转段（只读）', (
     }
   })
 })
+
+describe('/crsi stats 的精确配对联检验段（Onus，只读）', () => {
+  it('段落接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'r1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+        causal: true,
+        baselineScores: [0, 0, 0, 0, 0, 0],
+        postScores: [100, 100, 100, 100, 100, 100],
+        deltaMean: 100,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        taskEvidence: ['t1', 't2', 't3', 't4', 't5', 't6'].map((id) => ({
+          id,
+          basePass: 0,
+          baseSeen: 1,
+          postPass: 1,
+          postSeen: 1,
+        })),
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### ⚖️ 精确配对联检验与证据充分性')
+      expect(content).toContain('精确检验支持: 1')
+      expect(content).toContain('差异对 d=6')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})

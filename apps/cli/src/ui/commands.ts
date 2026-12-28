@@ -138,6 +138,7 @@ import { formatNewlyWrongLine, renderNewlyWrongReport } from '../core/crsi-displ
 import { formatSplitHalfLine, renderSplitHalfReport } from '../core/crsi-split-half'
 import { formatFlipsLine, renderFlipsReport } from '../core/crsi-flips'
 import { renderLockInWatchdogReport } from '../core/crsi-lockin-watchdog'
+import { formatExactPairsLine, renderExactPairsReport } from '../core/crsi-onus-pairs'
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
@@ -1762,6 +1763,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 配对翻转与两速准入（CLS-RSI，只读 · 未判定）：wake / sleep 门 ──
   lines.push(renderFlipsReport(records))
 
+  // ── 精确配对联检验与证据充分性（Onus，只读 · 未判定）：差异对 / 精确 p ──
+  lines.push(renderExactPairsReport(records))
+
   // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
   lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
 
@@ -2601,6 +2605,7 @@ async function measureModification(
       const newlyWrongLine = formatNewlyWrongLine(sample.taskEvidence)
       const splitHalfLine = formatSplitHalfLine(sample.taskEvidence)
       const flipsLine = formatFlipsLine(sample.taskEvidence)
+      const exactPairsLine = formatExactPairsLine(sample.taskEvidence)
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
@@ -2622,6 +2627,7 @@ async function measureModification(
         (newlyWrongLine ? `\n${newlyWrongLine}` : '') +
         (splitHalfLine ? `\n${splitHalfLine}` : '') +
         (flipsLine ? `\n${flipsLine}` : '') +
+        (exactPairsLine ? `\n${exactPairsLine}` : '') +
         (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
@@ -3899,6 +3905,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         if (splitHalfLine) predictionLine += `\n${splitHalfLine}`
         const flipsLine = formatFlipsLine(sample.taskEvidence)
         if (flipsLine) predictionLine += `\n${flipsLine}`
+        const exactPairsLine = formatExactPairsLine(sample.taskEvidence)
+        if (exactPairsLine) predictionLine += `\n${exactPairsLine}`
         // E4 提案声明检查（只读，不进闸门）：对比题 / 机制预期按逐题读数评估。
         const checksBlock = formatProposalChecksBlock(report.proposalChecks)
         if (checksBlock) predictionLine += `\n${checksBlock}`

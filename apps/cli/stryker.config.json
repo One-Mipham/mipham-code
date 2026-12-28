@@ -81,7 +81,8 @@
     "src/core/crsi-gap-board.ts",
     "src/core/crsi-zero-effect.ts",
     "src/core/crsi-lockin-watchdog.ts",
-    "src/core/crsi-flips.ts"
+    "src/core/crsi-flips.ts",
+    "src/core/crsi-onus-pairs.ts"
   ],
   "thresholds": {
     "high": 80,
