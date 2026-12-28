@@ -2,7 +2,7 @@
 
 `mipham-kg` 是 MegaSystem **Forge** 子系统暴露的知识图谱 MCP server（JSON-RPC 2.0），聚合 Ontology 的确定性能力（search / reasoning / provenance）与 Forge 的接入质量能力（conflict / dedup / decision）。
 
-- **9 tools**：`ask_question`、`list_domains`、`search_graph`、`run_reasoning`、`get_provenance`、`record_decision`、`find_similar_decisions`、`detect_conflicts`、`detect_duplicates`
+- **11 tools**：`ask_question`、`list_domains`、`search_graph`、`run_reasoning`、`get_provenance`、`record_decision`、`evaluate_decision`、`find_similar_decisions`、`detect_conflicts`、`detect_duplicates`、`ingest_memories`
 - **4 resources**：`mipham://graph/summary`、`/domains`、`/schema`、`/cross-links`
 - **双传输**：stdio（子进程）+ Streamable HTTP/SSE（网络服务）
 
@@ -55,7 +55,7 @@ Mipham Code 终端可通过这两种方式之一接入。配置写入 `.mcp.json
 /mcp            # 查看连接状态与已发现的 tools
 ```
 
-连接成功后，9 个 tools 会以 `mcp__mipham_kg__<tool>` 命名注册到工具注册表，可直接在对话中调用（如 `search_graph`、`ask_question`）。
+连接成功后，11 个 tools 会以 `mcp__mipham_kg__<tool>` 命名注册到工具注册表，可直接在对话中调用（如 `search_graph`、`ask_question`）。
 
 ## 安全
 
