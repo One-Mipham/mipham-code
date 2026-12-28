@@ -139,6 +139,17 @@ import { formatSplitHalfLine, renderSplitHalfReport } from '../core/crsi-split-h
 import { formatFlipsLine, renderFlipsReport } from '../core/crsi-flips'
 import { renderLockInWatchdogReport } from '../core/crsi-lockin-watchdog'
 import { formatExactPairsLine, renderExactPairsReport } from '../core/crsi-onus-pairs'
+import {
+  computeAdvancement,
+  formatAdvancementLine,
+  latestPriorAttempt,
+  renderAdvancementReport,
+} from '../core/crsi-advancement'
+import {
+  collectConsolidationCandidates,
+  computeConsolidationSelection,
+  renderConsolidationReport,
+} from '../core/crsi-consolidation'
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
@@ -1766,6 +1777,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 精确配对联检验与证据充分性（Onus，只读 · 未判定）：差异对 / 精确 p ──
   lines.push(renderExactPairsReport(records))
 
+  // ── 经验引导进展（VEL 2612.18128，只读 · 未判定）：EGAR / 转场位置优势 / 经验有效率 ──
+  lines.push(renderAdvancementReport(computeAdvancement(records, readDirections())))
+
   // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
   lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
 
@@ -1886,6 +1900,16 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 真实会话失败信号（只读 · 来自 session logs）：合成电池饱和后的真实信号面 ──
   const sessionFailures = collectSessionFailureSignals()
   lines.push(`\n${renderSessionFailureReport(sessionFailures.report, sessionFailures)}`)
+
+  // ── 巩固打包（Robota-RSI 2612.13193，只读 · 未判定）：重复成功工具序列 / 恢复调用对 / 成本受约束选择 ──
+  const consolidation = collectConsolidationCandidates()
+  lines.push(
+    renderConsolidationReport(
+      consolidation.report,
+      computeConsolidationSelection(records),
+      consolidation,
+    ),
+  )
 
   // ── 证据新鲜度（RSI-Exam App. A / survey L4，只读）：合并产物依据的仪器 vs 当前仪器 ──
   lines.push(
@@ -2606,6 +2630,12 @@ async function measureModification(
       const splitHalfLine = formatSplitHalfLine(sample.taskEvidence)
       const flipsLine = formatFlipsLine(sample.taskEvidence)
       const exactPairsLine = formatExactPairsLine(sample.taskEvidence)
+      const priorAdvancement = latestPriorAttempt(readImprovements(), {
+        id: record.id,
+        skillName: report.skillName,
+        timestamp: record.timestamp,
+      })
+      const advancementLine = formatAdvancementLine(priorAdvancement, report)
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
       // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
@@ -2628,6 +2658,7 @@ async function measureModification(
         (splitHalfLine ? `\n${splitHalfLine}` : '') +
         (flipsLine ? `\n${flipsLine}` : '') +
         (exactPairsLine ? `\n${exactPairsLine}` : '') +
+        (advancementLine ? `\n${advancementLine}` : '') +
         (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
     }
   } catch {
@@ -3907,6 +3938,13 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         if (flipsLine) predictionLine += `\n${flipsLine}`
         const exactPairsLine = formatExactPairsLine(sample.taskEvidence)
         if (exactPairsLine) predictionLine += `\n${exactPairsLine}`
+        const priorAdvancement = latestPriorAttempt(readImprovements(), {
+          id: record.id,
+          skillName: report.skillName,
+          timestamp: record.timestamp,
+        })
+        const advancementLine = formatAdvancementLine(priorAdvancement, report)
+        if (advancementLine) predictionLine += `\n${advancementLine}`
         // E4 提案声明检查（只读，不进闸门）：对比题 / 机制预期按逐题读数评估。
         const checksBlock = formatProposalChecksBlock(report.proposalChecks)
         if (checksBlock) predictionLine += `\n${checksBlock}`

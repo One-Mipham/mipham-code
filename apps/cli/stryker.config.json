@@ -82,7 +82,9 @@
     "src/core/crsi-zero-effect.ts",
     "src/core/crsi-lockin-watchdog.ts",
     "src/core/crsi-flips.ts",
-    "src/core/crsi-onus-pairs.ts"
+    "src/core/crsi-onus-pairs.ts",
+    "src/core/crsi-advancement.ts",
+    "src/core/crsi-consolidation.ts"
   ],
   "thresholds": {
     "high": 80,

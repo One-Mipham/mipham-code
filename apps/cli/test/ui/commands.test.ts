@@ -1794,6 +1794,19 @@ const h = vi.hoisted(() => ({
     skippedFiles: 0,
     skippedLines: 0,
   })),
+  collectConsolidationCandidates: vi.fn(() => ({
+    report: {
+      sessions: 0,
+      calls: 0,
+      unknownOutcomes: 0,
+      candidateTotal: 0,
+      candidates: [] as unknown[],
+      recoveryTotal: 0,
+      recoveries: [] as unknown[],
+    },
+    skippedFiles: 0,
+    skippedLines: 0,
+  })),
   appendGeneralization: vi.fn(),
   recordPendingFreshConfirmation: vi.fn(() => true),
   appendFreshConfirmation: vi.fn(),
@@ -1968,6 +1981,11 @@ vi.mock('../../src/core/crsi-inbox', async (importOriginal) => {
 vi.mock('../../src/core/crsi-session-failures', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/core/crsi-session-failures')>()),
   collectSessionFailureSignals: h.collectSessionFailureSignals,
+}))
+
+vi.mock('../../src/core/crsi-consolidation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/core/crsi-consolidation')>()),
+  collectConsolidationCandidates: h.collectConsolidationCandidates,
 }))
 
 vi.mock('../../src/core/crsi-retirement', async (importOriginal) => {
@@ -7606,6 +7624,87 @@ describe('/crsi stats 的精确配对联检验段（Onus，只读）', () => {
       expect(content).toContain('### ⚖️ 精确配对联检验与证据充分性')
       expect(content).toContain('精确检验支持: 1')
       expect(content).toContain('差异对 d=6')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+describe('/crsi stats 的经验引导进展段（VEL，只读）', () => {
+  it('段落接进 /crsi stats 输出', async () => {
+    const base = {
+      changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+      causal: true,
+      baselineScores: [60],
+      deltaMean: 15,
+      noise: 0,
+      minEffect: 20,
+      verdict: 'inconclusive',
+      skillName: 'safe-coding',
+    }
+    h.readImprovements.mockReturnValue([
+      { ...base, id: 'a1', timestamp: '2026-01-01T00:00:00Z', postScores: [60] },
+      { ...base, id: 'a2', timestamp: '2026-01-02T00:00:00Z', postScores: [75] },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 📈 经验引导进展（VEL，只读 · 未判定）')
+      expect(content).toContain('skill 序列: 1 个 trial')
+      expect(content).toContain('EGAR +0.150')
+      expect(content).toContain('经验有效率 100%')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})
+
+describe('/crsi stats 的巩固打包段（Robota-RSI，只读）', () => {
+  it('段落接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'w1',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/skills/standard/safe-coding.SKILL.md'],
+        causal: true,
+        baselineScores: [60],
+        postScores: [70],
+        deltaMean: 10,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        baselineTokens: [100, 100],
+        postTokens: [80, 90],
+      },
+    ])
+    h.collectConsolidationCandidates.mockReturnValueOnce({
+      report: {
+        sessions: 2,
+        calls: 6,
+        unknownOutcomes: 0,
+        candidateTotal: 1,
+        candidates: [
+          {
+            sequence: ['Read', 'Grep', 'Edit'],
+            occurrences: 2,
+            sessions: 2,
+            callsPerOccurrence: 3,
+            avgResultChars: 12.5,
+            totalResultChars: 75,
+          },
+        ],
+        recoveryTotal: 1,
+        recoveries: [{ failedTool: 'Bash', recoveredBy: 'Edit', count: 2, sessions: 2 }],
+      },
+      skippedFiles: 0,
+      skippedLines: 0,
+    })
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 🧩 巩固打包（Robota-RSI，只读 · 未判定）')
+      expect(content).toContain('Read → Grep → Edit')
+      expect(content).toContain('`Bash` 失败 → `Edit` 成功 × 2')
+      expect(content).toContain('consolidation-win 1')
     } finally {
       h.readImprovements.mockReturnValue([])
     }
