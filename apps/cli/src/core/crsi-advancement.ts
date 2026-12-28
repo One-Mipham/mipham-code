@@ -94,6 +94,7 @@ export interface AdvancementPositionSummary {
   position: number
   count: number
   meanEgar: number | null
+  /** 组内总体标准差；组内 < 2 条 ⇒ null（未测得，不补 0）。 */
   stdEgar: number | null
   positiveCount: number
   positiveRatio: number | null
@@ -174,7 +175,7 @@ function summarizeView(kind: 'skill' | 'direction', trials: Trial[]): Advancemen
       position,
       count: group.length,
       meanEgar: mean(egars),
-      stdEgar: stdDev(egars),
+      stdEgar: egars.length >= 2 ? stdDev(egars) : null,
       positiveCount,
       positiveRatio: positiveCount / group.length,
     })

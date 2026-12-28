@@ -84,6 +84,7 @@ describe('computeAdvancement（EGAR 与转场位置标准化）', () => {
     const p0 = report.skill.positions.find((p) => p.position === 0)!
     expect(p0.count).toBe(1)
     expect(p0.meanEgar).toBeCloseTo(0.1)
+    expect(p0.stdEgar).toBeNull() // 单样本方差未测得（不补 0）
     expect(p0.positiveRatio).toBe(1)
   })
 
