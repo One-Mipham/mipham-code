@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.103 (2026-12-29)
+
+- Version sync with Mipham Code CLI 0.85.103
+- Added: DeepSeek Harness parity features — session full-text search, auxiliary models and compaction shrink-retry, multi-directory workspaces, session read/unread/archive and `/side` branches, structured tool error codes, `ApplyPatch` atomic multi-file patch tool, `/session import`, extended `/status`, `/export --full`, fuzzy command matching and `@` workspace mentions, pre-switch compaction for smaller-context models, trajectory snapshots (`/trajectory [--json]`), `ListAgents` capacity and optional local Codex/Claude CLI delegation via `Agent` `external_cli`, default secret masking in `/export` and `/copy` with `--reveal`, and `/mcp status|probe|restart|remove`.
+
 ## 0.85.102 (2026-12-29)
 
 - Version sync with Mipham Code CLI 0.85.102

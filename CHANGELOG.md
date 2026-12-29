@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.103] — 2026-12-29
+
+### Added
+
+- **DSH 12 月四版对标** —— 会话全文搜索（`/resume search <query>` + 延迟工具 `SessionSearch`）；辅助模型配置（`auxiliaryModels.compaction` / `critique`，压缩摘要按辅助模型 → 最近回答 → 活动模型选择，上下文超限 shrink-and-retry 最多 3 次；`ChatRequest.provider?` 按请求指定 provider）；`Glob` 非 ENOENT 扫描错误返回部分结果并标注 `search incomplete`。
+- **DSH 10–11 月 backlog** —— 多目录工作区（`/add-dir` 真实白名单 + `workspace-dirs.json` 0600、`resolveSafe` 接受 `additionalRoots`）；会话已读/未读/归档（`/resume read|unread|archive|unarchive|archived`、`getLatest` 跳过归档）与 `/side` 分支对话；结构化工具错误码贯穿 `ToolResult` / 会话日志 / provider 投影；`harness.staleTaskReminder` 待办提醒；`/mcp import <codex|cursor|claude|path>` 与可选 SQLite 会话镜像（`bun:sqlite` / `node:sqlite`）。
+- **DSH 10–11 月 P1** —— `ApplyPatch` 多文件原子补丁工具（add/update/delete/move 先全量校验后落盘、失败回滚，路径/权限/审计/写路径统计同步）；`/session import <claude|codex|dsh|path>` 会话导入；`/status` 会话状态总览（Workspaces / Tasks / Background agents / MCP / Session storage / Git branch）；`/export --full` 完整会话历史导出；无头完成自动未读与 `/resume read|unread all`。
+- **DSH 10–11 月 P2** —— 命令子序列模糊搜索与 `@` 工作区文件/目录补全；`/cd` 重新锚定工作区白名单 + 文件工具前导 `~/` 展开；切换更小上下文模型前先用旧模型按目标窗口预压缩（阻止/失败/仍超限时恢复旧预算与模型）；可复现轨迹快照（`trajectory/snapshot` 事件 + `/trajectory [--json]`）；`ListAgents` 协作容量与本机外部 CLI 委派（`Agent` `external_cli: codex|claude`，argv 无 shell、超时与输出有界）；`/export` 与 `/copy` 默认遮蔽密钥/令牌/私钥（`--reveal` 显式揭示）；`/mcp status|probe|restart|remove` 与 OAuth 令牌到期/绑定状态。
+- **渠道审批 E2E 验证** —— 新增审批卡片与心跳跨五渠道端到端测试、daemon 生命周期收尾（停心跳、拒绝在途审批、停渠道长连接）测试。
+
+### Tests
+
+- 套件 9,013 → **9,126**（9,121 passed + 5 skipped / 666 文件）；工具 35、命令 164。
+
 ## [0.85.102] — 2026-12-29
 
 ### Added
