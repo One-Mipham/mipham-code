@@ -211,6 +211,7 @@ import {
   classifyComponentAttribution,
   renderComponentAttributionReport,
 } from '../core/crsi-component-attribution'
+import { classifyCoevolution, renderCoevolutionReport } from '../core/crsi-coevolution'
 import {
   appendRetentionLooRecord,
   prepareRetentionLoo,
@@ -1824,6 +1825,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push(
     `\n${renderComponentAttributionReport(classifyComponentAttribution({ records, decisions }))}`,
   )
+  lines.push(`\n${renderCoevolutionReport(classifyCoevolution({ records, decisions }))}`)
   lines.push(
     `\n${renderProcessMetricsReport(
       computeLowVarianceProcessMetrics({

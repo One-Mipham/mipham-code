@@ -977,7 +977,9 @@
       "model": "按 Ctrl+P 切换提供商或模型",
       "worktrees": "使用 git worktrees 并行运行多个 Mipham 会话",
       "permission_rules": "使用 /permissions 预先允许或拒绝 bash、edit 和 MCP 工具",
-      "code_review_low": "需要快速、省钱的代码审查时，试试 /code-review low"
+      "code_review_low": "需要快速、省钱的代码审查时，试试 /code-review low",
+      "plan_mode": "处理复杂请求前先用计划模式做准备 · 按 Shift+Tab 切换到计划模式",
+      "loop_repeat": "/loop 可以反复运行提示词，比如检查部署或 PR"
     }
   },
   "tools": {

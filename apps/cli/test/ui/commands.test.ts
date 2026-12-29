@@ -7710,3 +7710,46 @@ describe('/crsi stats 的巩固打包段（Robota-RSI，只读）', () => {
     }
   })
 })
+
+describe('/crsi stats 的 CoEvo-RSI 体验路由段（只读）', () => {
+  it('段落接进 /crsi stats 输出', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'c1',
+        timestamp: '2026-01-01T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/crsi-lessons.md'],
+        causal: true,
+        baselineScores: [60],
+        postScores: [80],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        origin: 'lessons',
+      },
+      {
+        id: 'c2',
+        timestamp: '2026-01-02T00:00:00Z',
+        skillName: 'safe-coding',
+        changeSet: ['apps/cli/src/core/rules.ts'],
+        causal: true,
+        baselineScores: [80],
+        postScores: [60],
+        deltaMean: -20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'regressed',
+        origin: 'rule',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 🧬 CoEvo-RSI 体验路由（model-facing vs harness，只读')
+      expect(content).toContain('arXiv 2612.06756')
+      expect(content).toContain('跨接受方互绊候选')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+    }
+  })
+})

@@ -50,6 +50,8 @@ export const TIP_KEYS = [
   'ui.tips.worktrees',
   'ui.tips.permission_rules',
   'ui.tips.code_review_low',
+  'ui.tips.plan_mode',
+  'ui.tips.loop_repeat',
 ] as const
 
 const TIP_COUNT = 3

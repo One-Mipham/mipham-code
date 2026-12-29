@@ -977,7 +977,9 @@
       "model": "Press Ctrl+P to switch provider or model",
       "worktrees": "Use git worktrees to run multiple Mipham sessions in parallel",
       "permission_rules": "Use /permissions to pre-approve and pre-deny bash, edit, and MCP tools",
-      "code_review_low": "For a fast, cheap code review, try /code-review low"
+      "code_review_low": "For a fast, cheap code review, try /code-review low",
+      "plan_mode": "Use plan mode to prepare for a complex request before making changes · shift+tab to cycle to plan mode",
+      "loop_repeat": "/loop runs a prompt on repeat, like checking a deploy or a PR"
     }
   },
   "tools": {
