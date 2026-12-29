@@ -3,6 +3,22 @@
     "graft": {
       "command": "graft",
       "args": ["mcp"]
+    },
+    "mipham-kg": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--project",
+        "../megasystem/shared",
+        "python",
+        "-m",
+        "shared.mcp_gateway",
+        "--stdio"
+      ],
+      "env": {
+        "MCP_GATEWAY_STDIO_TENANT": "localdev",
+        "MCP_GATEWAY_STDIO_SCOPES": "mcp:write"
+      }
     }
   }
 }
