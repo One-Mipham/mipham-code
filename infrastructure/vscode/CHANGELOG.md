@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.100 (2026-12-29)
+
+- Version sync with Mipham Code CLI 0.85.100
+- Added: two new footer tips (plan mode / `/loop`); CoEvo-RSI experience-routing readout and causal-transfer readout in `/crsi stats`; `/window` command opening a new OS terminal window (Terminal.app, iTerm2, Linux terminals, Windows Terminal) with a top session bar in both windows.
+
 ## 0.85.99 (2026-12-27)
 
 - Version sync with Mipham Code CLI 0.85.99

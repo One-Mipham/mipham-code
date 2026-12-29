@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.100] — 2026-12-29
+
+### Added
+
+- **footer Tips** —— 新增两条对标提示：`Use plan mode to prepare for a complex request before making changes · shift+tab to cycle to plan mode` 与 `/loop runs a prompt on repeat, like checking a deploy or a PR`（`ui.tips.plan_mode` / `ui.tips.loop_repeat`，中英双语）。
+- **CoEvo-RSI 体验路由只读诊断** —— `core/crsi-coevolution.ts` 接入 `/crsi stats`：按 model-facing / harness 接受方归因尝试与 token，报共享经验键的跨接受方互绊候选、错位矛盾与漂移；只读、不进闸门。
+- **终端窗口 +（`/window`）与顶部会话长条** —— `/window [+]` 在当前目录新开 OS 终端窗口运行 Mipham Code（macOS Terminal.app / iTerm2，Linux 常见终端，Windows Terminal / cmd）；新窗口与当前窗口顶部显示 `标题 (Mipham) ● ⌘ 1 / cwd / Mipham.exe working|idle` 长条。
+- **因果继承只读诊断（SIM arXiv 2611.18856 v2）** —— `core/crsi-causal-transfer.ts` 接入 `/crsi stats`：按已合并决定抽取「病因（problemKey + 基线失败 + rationale）· 假设（预测 + 泛化声明）· 验证因果（实测 + 决定）」三元组，报完整度、缺失项、SIM 携带覆盖、跨 skill 病因复用与别名候选；缺失记未测得、不进闸门。
+
+### Tests
+
+- 套件 8,861 → **8,935**（8,930 passed + 5 skipped / 639 文件）；命令 160 → **161**（`/window`）。
+
 ## [0.85.99] — 2026-12-27
 
 ### Added

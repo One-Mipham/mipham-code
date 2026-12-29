@@ -1,4 +1,4 @@
-# Mipham Code v0.85.99
+# Mipham Code v0.85.100
 
 **Multi-model open-core intelligent coding terminal** — 12 AI providers, 161 commands, 33 tools, 28 skills + marketplace, self-update. AI-assisted code generation, security auditing, MCP protocol, and extensible skills — in a single CLI.
 
