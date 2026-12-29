@@ -5,7 +5,7 @@ prompt-exclude:
   - Provider 层（13 家，按字母序）
   - 工具层（33 个工具）
   - Skills 系统（28 个内置技能）
-  - Slash 命令系统（160 个）
+  - Slash 命令系统（161 个）
   - 记忆系统
   - 遥测与崩溃上报（T1 CLI 侧 + T1b 接收端）
   - 核心引擎
@@ -153,7 +153,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **ErrorBook 两项台账**（ErrorBook-RSI，arXiv 2612.16674，只读先验 · 不进闸门）— `core/crsi-error-book.ts`：从改进台账逐题 `taskEvidence` / `brokenTasks` / `fixedTasks` / `postFailureTraces` 编译两项台账 —— `regressions`（要修复：基线通过、候选退化，按 Δpp 最负排序，附脱敏有界失败细节）与 `gains`（要保留：基线失败、候选修好）；旧记录仅产条目、比率/Δ 记未测得（不补 0），多次出现合并 `occurrences` 并保留最新读数；`renderErrorBookBlock` 有界 ≤1800 字符只读先验注入 prose 生成提示词（自 v1.17.0 引入，当前提示词 v1.18.0，带「先修 regressions、不得牺牲 gains、无法兼顾保留原文」使用原则；空台账则提示词逐字不变），`renderErrorBookReport` 进 `/crsi stats` 只读段；另加入 proposer 先验消融块 `errorBook`（默认 8 块）。只读，不改判定、闸门或路由。
 - **Vajra 保护域补齐** — `core/crsi-sandbox.ts` 把 `apps/cli/src/vajra/` 整个内核（context/service/events/compose/leaf/constitution）及统一装配根 `core/vajra-runtime.ts`、`tools/seam.ts`、`skills/seam.ts`、`providers/llm.ts` 收入 `PROTECTED_ROLES.selfImprovement`，并加入 `PROTECTED_CRITICAL_FILES` 金丝雀；自修改提案无法再改 Vajra 内核/缝绕过对齐门、工具缝、技能缝或 LLM 缝。
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood|--engine --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses] [--reset-target <ref>]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|report --repro [path]|inbox [--ignore <序号...|below|all>|--clear <序号...|below|all>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：8,917 测试（8,912 passed + 5 skipped，636 文件）
+  测试：8,927 测试（8,922 passed + 5 skipped，638 文件）
 
 ---
 
@@ -191,7 +191,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 636 个测试文件，8917 个测试
+│   │   ├── test/               # 638 个测试文件，8927 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -217,7 +217,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（8917 个测试）
+pnpm test         # vitest run（8927 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -302,9 +302,11 @@ pnpm format       # Prettier
 
 **市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。**上游漂移（`/skill-doctor --check-upstream`）**：`skills/upstream.ts` 按记录里的 `owner/repo` + `path` 查 GitHub tree API 的当前 blob 摘要（每仓库一次 listing），分型 `current` / `changed` / `gone` / `unreachable` / `not-checkable` —— 网络失败不能读成「上游没变」，URL 安装没有可比较对象也不能读成「已是最新」；默认 doctor 路径不联网，显式 flag 才查，且比较对象是默认分支 tip 而非安装时的那个提交。**安装内容闸（SKILL-INJECT §7.5 / §10.3）**：三条外部安装路径（社区注册表 / marketplace / 直接 URL）在写盘前都过 `validateExternalSkillContent`（与 CRSI 同一套确定性筛查：隐藏 Unicode / 凭据形状 / 判题私有内容 / 基准任务 id / 提示注入，skill 代码段豁免注入检查），拒绝时不落盘、不记溯源，错误串只报类别与计数。
 
-### Slash 命令系统（160 个）
+### Slash 命令系统（161 个）
 
 按分类：Session & Identity / Workflow / Tools & Skills / Model & Provider / Project / Code Quality / History / GitHub / Environment / Account / Agents / Artifact / Other（总数随版本演进，以 `/help` 实际列出为准）。
+
+**终端窗口 +（`/window`）**：`core/terminal-window.ts` + `ui/terminal-window-bar.tsx`。`/window`（`+` / `new`）在当前目录新开一个 OS 终端窗口运行新的 Mipham 会话 —— macOS 同时支持 Terminal.app 与 iTerm2（按 `TERM_PROGRAM` / `LC_TERMINAL` / `ITERM_SESSION_ID` 判定，`MIPHAM_TERMINAL_APP=iterm|terminal` 可覆盖），Linux 探测 `x-terminal-emulator`/`gnome-terminal`/`konsole`/`xfce4-terminal`/`xterm`，Windows 优先 `wt` 否则 `cmd start`；新窗口经 `MIPHAM_TERMINAL_WINDOW=1` 从启动即显示窗口长条，原窗口执行成功后立即显示。长条内容：会话标题 + `(Mipham)`、右侧黄色圆点 `●` + `⌘ 1`、当前工作目录、`Mipham.exe working`（空闲 `Mipham.exe idle`）；会话标题来自 `/rename` 或首条消息自动标题，品牌一律 Mipham（不显示 Claude / Claude.exe）。
 
 **会话审计导出（`/audit export [path]`，2026-12-05）**：`core/audit-export.ts` 把本次会话落成一份 JSON（`mipham-audit/v1`），三个来源各带自己的边界、不合并成一个「可信」总分 —— 会话日志给工具调用/失败/时间窗（`tool/call` 与 message 内嵌 `tool_use` 两种形状都数；重启时合成的 in-flight 结果记为 `unknownOutcome`，不算失败）；`~/.mipham/permission-audit.jsonl` 只有**分类器裁决**（手动批准/拒绝从未写入该台账，报告里逐字声明，且只带出本会话时间窗内的裁决）；成本是**当前模型单价表**对四个 token 桶的估算，`no-price` / `incomplete` / `file-error` 分开表达，绝不印 0。文件 0600、原子写；attached 到 daemon 时会话的审计在 daemon 进程里，命令改走 `GET /api/v1/sessions/:id/audit` 取 daemon 自己的报告（带 token 的 REST），落盘时连同信封里的 `scope` 与 `warnings` 一起带出——读不到 daemon 时说「读不到」，不说「没有日志」。daemon 侧同形状的出口是 `GET /api/v1/sessions/:id/audit`：有活引擎时用其内存日志 + 用量 + 价格表；**没有活引擎时回读磁盘 `daemon-sessions/daemon-<id>.jsonl`**（跨引擎代际累积）；每轮结束追加一张**本代累计**的 `usage/snapshot`，读侧按代取最后一张再相加（同代内相加会按回合数重复计），故被驱逐的会话仍能报用量并按当前单价表计价，快照本身不进 `session.events`；日志里一张快照都没有才 `usage: null` / 成本 `unavailable`（没测过 ≠ 0），有引擎代一轮都没跑完（或回合中被杀）时信封带 warning 说清覆盖了几代；两处都没有才 `available:false` 加原因。报告字段因此允许 `usage: null`（null ≠ 0）与 `cost.kind: 'unavailable'`（≠ `no-price`）；有预算账本时报告带 `budget`（CLI 本地与 daemon 活引擎路径；磁盘来源**没有该字段**——账本只在内存，缺席 ≠ 没配帽子）；损坏行被跳过时信封带 `warnings`（报告因此变短这件事要说出来）。写侧在 8 MiB 处轮转到 `<id>.1.jsonl`、只留一代（daemon 会话可活很多天，日志不能只增不减；CLI 的会话文件是恢复来源，不开轮转），读侧按 `.1` → 当前 的顺序合并后再过 20 MiB 审计帽——只读当前文件会静默丢掉审计最关心的那段早期窗口。
 
@@ -430,10 +432,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 256     | 4231     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| core            | 257     | 4236     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
 | tools           | 46      | 1078     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 45      | 385      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 81      | 978      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 82      | 983      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 195      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 17      | 156      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 257      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
@@ -453,7 +455,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **636** | **8917** | 0 失败（8,912 passed + 5 skipped，636 文件）                                                                                                                                                                                         |
+| **合计**        | **638** | **8927** | 0 失败（8,922 passed + 5 skipped，638 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

@@ -506,6 +506,7 @@ import { MIPHAM_DIR, OLLAMA_PRESET_MODELS } from '../shared/constants'
 import { renameActiveSession } from '../agent/cross-session/discovery'
 import { clearTasks, formatTaskList } from '../tools/exec/task'
 import { estimateCost, loadPriceBook } from '../providers/pricing'
+import { openTerminalWindow } from '../core/terminal-window'
 import type { UsageSummary } from '../core/usage-tracker'
 
 export type StatuslineMode = 'full' | 'compact' | 'off'
@@ -543,6 +544,8 @@ export interface CommandContext {
   cwd?: string
   // Callbacks for commands that mutate App state
   setSessionTitle: (title: string) => void
+  /** Show the top terminal-window bar in the current window (`/window`). */
+  setTerminalWindowBar?: (visible: boolean) => void
   /** Refresh the footer's git branch after the session moves directory (`/cd`). */
   setGitBranch?: (branch: string | null) => void
   setEffort: (level: string) => void
@@ -653,6 +656,7 @@ const helpCmd: CommandHandler = (ctx) => {
       /cost          Token usage estimate
       /usage         Detailed usage dashboard
       /rename <name> Rename current session
+      /window [+]    Open a new terminal window (Terminal.app / iTerm2 / Linux / Windows)
       /goal <text> [--decompose] [--verify-script <path>] [--verify-skill <name>]   Set session goal with verification
       /recap         Summarize session so far
       /summary       Generate session summary
@@ -6747,6 +6751,30 @@ const renameCmd: CommandHandler = async (ctx, args) => {
   return { content: t('commands.rename.confirmed', { name: finalName }) }
 }
 
+/**
+ * `/window [+]` — 「终端窗口 +」：在当前目录新开一个 OS 终端窗口运行新的
+ * Mipham 会话。原窗口显示顶部窗口长条，新窗口经 `MIPHAM_TERMINAL_WINDOW=1`
+ * 从一开始就显示；macOS 同时支持 Terminal.app 与 iTerm2。
+ */
+const windowCmd: CommandHandler = async (ctx, args) => {
+  const sub = (args[0] ?? '+').toLowerCase()
+  if (sub !== '+' && sub !== 'new') {
+    return {
+      content:
+        'Usage: /window [+] — open a new OS terminal window running Mipham Code in the current directory.',
+    }
+  }
+  const cwd = commandCwd(ctx)
+  const result = openTerminalWindow({ cwd })
+  if (!result.ok) {
+    return { content: `⚠ Could not open a new terminal window: ${result.error ?? 'unknown error'}` }
+  }
+  ctx.setTerminalWindowBar?.(true)
+  return {
+    content: `🪟 Opened new terminal window: Mipham Code (${cwd})${result.plan ? ` via ${result.plan.kind}` : ''}`,
+  }
+}
+
 const MAX_GOAL_CHARS = 8000
 
 const goalCmd: CommandHandler = (ctx, args) => {
@@ -11480,6 +11508,7 @@ const commandsListCmd: CommandHandler = () => {
     '/cost': 'Session & Identity',
     '/usage': 'Session & Identity',
     '/rename': 'Session & Identity',
+    '/window': 'Session & Identity',
     '/goal': 'Session & Identity',
     '/recap': 'Session & Identity',
     '/save': 'Session & Identity',
@@ -11739,6 +11768,7 @@ registry.set('/status', statusCmd)
 registry.set('/cost', costCmd)
 registry.set('/usage', usageCmd)
 registry.set('/rename', renameCmd)
+registry.set('/window', windowCmd)
 registry.set('/goal', goalCmd)
 registry.set('/recap', recapCmd)
 
@@ -12031,6 +12061,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/cost': 'Token usage estimate',
   '/usage': 'Detailed usage dashboard',
   '/rename': 'Rename current session',
+  '/window': 'Open a new OS terminal window (terminal window +)',
   '/goal': 'Set session goal',
   '/recap': 'Summarize session so far',
   '/save': 'Save conversation to Obsidian wiki (skill: save-to-wiki)',
