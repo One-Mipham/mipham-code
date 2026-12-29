@@ -179,6 +179,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.100 实测（2026-12-29）：`.vsix` **112,091 B** / sha256 `7ff5eb59…` / **10** 文件 / 包内 `0.85.100`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为两条 footer Tips、CoEvo-RSI / 因果继承只读段与 `/window` 终端窗口 + 顶部会话长条，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.100`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 09:18:36 GMT`、`0.85.100` 命中 **6** 次、内嵌 `"version":"0.85.100"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 151 → **152 条**、`versions[0].version` = `0.85.100`、`flags` = `validated`、`lastUpdated` = `2026-12-29T09:18:36.023Z`。上传登记 `09:11:48Z`（形态②：公开页 `LastUpdatedDateString` = `09:11:48 GMT`，`Version` 仍上一版）→ 校验窗口 ≈ **6 分 48 秒**（`09:11:48` → `09:18:36`；上传时刻取自公开页形态②读数）。
 
+0.85.101 实测（2026-12-29）：`.vsix` **112,367 B** / sha256 `f3bf6d80…` / **10** 文件 / 包内 `0.85.101`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为统一出站消息 API 与 Slack Socket Mode 渠道，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.101`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 10:21:26 GMT`、`0.85.101` 命中 **6** 次、内嵌 `"version":"0.85.101"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 152 → **153 条**、`versions[0].version` = `0.85.101`、`flags` = `validated`、`lastUpdated` = `2026-12-29T10:21:26.823Z`。上传登记 `10:14:04Z`（形态②：公开页 `LastUpdatedDateString` = `10:14:04 GMT`，`Version` 仍上一版）→ 校验窗口 ≈ **7 分 22 秒**（`10:14:04` → `10:21:26`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
