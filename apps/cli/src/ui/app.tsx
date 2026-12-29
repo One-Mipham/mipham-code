@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { Box, Text, useInput } from 'ink'
+import { basename } from 'node:path'
 import TextInput from 'ink-text-input'
 import { ErrorBoundary } from './error-boundary'
 import { useCtrlCConfirm } from './ctrl-c-confirm'
@@ -37,6 +38,7 @@ import type { ApprovalChoice, ApprovalRequest } from '../core/approval-prompt'
 import { AgentFooter, type AgentEntry } from './agent-footer'
 import type { ThinkingTiming } from './turn-status'
 import { GraftStatusLine } from './graft-status'
+import { TerminalWindowBar } from './terminal-window-bar'
 import { checkForUpdatesAsync, type UpdateStatus } from '../shared/update'
 import { collapseNoopTicks } from './loop-noop'
 
@@ -474,7 +476,10 @@ export function App({
     providerName: string
   } | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')
-  const [_sessionTitle, setSessionTitle] = useState('')
+  const [sessionTitle, setSessionTitle] = useState('')
+  const [windowBarVisible, setWindowBarVisible] = useState(
+    process.env.MIPHAM_TERMINAL_WINDOW === '1',
+  )
   const [_effort, setEffort] = useState('high')
   const [focusMode, setFocusMode] = useState(false)
   const [statuslineMode, setStatuslineMode] = useState<StatuslineMode>(() => {
@@ -639,6 +644,7 @@ export function App({
       version: version || '0.0.0',
       sessionId: sessionId || '',
       setSessionTitle: (title: string) => setSessionTitle(title),
+      setTerminalWindowBar: (visible: boolean) => setWindowBarVisible(visible),
       setGitBranch: (branch: string | null) => setGitBranch(branch),
       setEffort: (level: string) => {
         setEffort(level)
@@ -1432,6 +1438,7 @@ export function App({
         if (isDefaultSessionName(currentName, process.cwd())) {
           const title = deriveSessionTitle(typedInput)
           if (title && sessionId) renameActiveSession(sessionId, title)
+          if (title) setSessionTitle(title)
         }
       }
 
@@ -1611,6 +1618,15 @@ export function App({
       }}
     >
       <Box flexDirection="column" padding={1} height="100%">
+        {/* Terminal window bar — shown after `/window` (terminal window +) in original and new windows */}
+        {windowBarVisible && (
+          <TerminalWindowBar
+            title={sessionTitle.trim() || basename(process.cwd())}
+            cwd={process.cwd()}
+            working={isLoading}
+          />
+        )}
+
         {/* Workflow progress — auto-detects active workflows, renders nothing when idle */}
         <WorkflowProgress />
 

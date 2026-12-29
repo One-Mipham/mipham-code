@@ -129,6 +129,17 @@ describe('TurnStatus — footer tips', () => {
     expect(getCommand('/fork')).toBeDefined()
   })
 
+  it('adds plan-mode and looping-prompt tips', () => {
+    for (const key of ['ui.tips.plan_mode', 'ui.tips.loop_repeat']) {
+      expect(TIP_KEYS).toContain(key)
+    }
+    const translate = createT(enUS as TranslationMap, enUS as TranslationMap)
+    expect(translate('ui.tips.plan_mode')).toContain('plan mode')
+    expect(translate('ui.tips.plan_mode')).toContain('shift+tab')
+    expect(translate('ui.tips.loop_repeat')).toContain('/loop')
+    expect(getCommand('/loop')).toBeDefined()
+  })
+
   it('showTip=false omits the tip block', () => {
     const frame = renderEn(
       React.createElement(TurnStatus, {
