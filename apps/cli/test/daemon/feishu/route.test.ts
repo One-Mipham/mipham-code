@@ -14,12 +14,13 @@ import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import { unlinkSync } from 'node:fs'
 
 const sdkInvokeMock = vi.fn()
+const messageCreateMock = vi.fn()
 
 vi.mock('@larksuiteoapi/node-sdk', () => ({
   AppType: { SelfBuild: 1 },
   Domain: { Feishu: 'feishu' },
   Client: class {
-    im = { message: { create: vi.fn() } }
+    im = { message: { create: messageCreateMock } }
   },
   EventDispatcher: class {
     register(map: Record<string, (data: any) => unknown>) {
@@ -74,11 +75,12 @@ async function startDaemon(port: number, rateLimiter: RateLimiter) {
   db.init()
   const sm = new SessionManager(db)
   const pool = new WorkerPool(db)
+  const token = generateToken()
   const server: Server<any> = createServer({
     db,
     sm,
     pool,
-    token: generateToken(),
+    token,
     tokenPath: `/tmp/mipham-feishu-route-${port}.token`,
     port,
     hostname: '127.0.0.1',
@@ -98,6 +100,7 @@ async function startDaemon(port: number, rateLimiter: RateLimiter) {
     }
   }
   return {
+    token,
     async stop() {
       await server.stop()
       db.close()
@@ -189,5 +192,101 @@ describe('POST /feishu/event — 计费（F3-1 的本体）', () => {
     // 改前这里是 [400,400,400,400] —— 那一格「没有 429」正是 F3-1：
     // 一条路径完全不计数，等于给它开了无限额度的后门。
     expect(statuses).toEqual([400, 400, 400, 429])
+  })
+})
+
+describe('渠道审批卡片 HTTP 路由 + 飞书入站命令（端到端）', () => {
+  const PORT = 46004
+  let daemon: { stop(): Promise<void>; token: string }
+
+  beforeAll(async () => {
+    daemon = await startDaemon(PORT, new RateLimiter(1000, 60_000))
+  })
+
+  afterAll(async () => {
+    await daemon.stop()
+  })
+
+  const fetchApi = (path: string, init?: RequestInit) =>
+    fetch(`http://127.0.0.1:${PORT}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${daemon.token}`,
+        ...(init?.headers ?? {}),
+      },
+    })
+
+  it('GET /api/v1/channels 列出已配置飞书；approval-card 发交互卡片；send 发文本', async () => {
+    messageCreateMock.mockClear()
+
+    const listRes = await fetchApi('/api/v1/channels')
+    expect(listRes.status).toBe(200)
+    expect(await listRes.json()).toEqual({ ok: true, data: { channels: ['feishu'] } })
+
+    const cardRes = await fetchApi('/api/v1/channels/feishu/approval-card', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'ap-http-1',
+        title: '🔐 审批',
+        text: '工具：Bash',
+        allowAlways: true,
+      }),
+    })
+    expect(cardRes.status).toBe(200)
+    expect(await cardRes.json()).toEqual({
+      ok: true,
+      data: { channel: 'feishu', delivered: ['ou_1'] },
+    })
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    const cardCall = messageCreateMock.mock.calls[0]![0] as any
+    expect(cardCall.data.msg_type).toBe('interactive')
+    const card = JSON.parse(cardCall.data.content)
+    expect(card.header.title.content).toBe('🔐 审批')
+    expect(card.elements[0].text.content).toBe('工具：Bash')
+    expect(JSON.stringify(card)).toContain('/approve ap-http-1 always')
+
+    const sendRes = await fetchApi('/api/v1/channels/feishu/send', {
+      method: 'POST',
+      body: JSON.stringify({ text: '心跳测试' }),
+    })
+    expect(sendRes.status).toBe(200)
+    expect(await sendRes.json()).toEqual({
+      ok: true,
+      data: { channel: 'feishu', delivered: ['ou_1'] },
+    })
+    expect(messageCreateMock).toHaveBeenCalledTimes(2)
+    const textCall = messageCreateMock.mock.calls[1]![0] as any
+    expect(textCall.data.msg_type).toBe('text')
+    expect(textCall.data.content).toContain('心跳测试')
+  })
+
+  it('飞书入站 /approve 文本被审批处理器消费，不进入模型会话', async () => {
+    messageCreateMock.mockClear()
+    sdkInvokeMock.mockImplementation(
+      async (_assigned: unknown, map: Record<string, (data: any) => unknown>) => {
+        const handler = map['im.message.receive_v1']
+        if (!handler) return 'no im.message.receive_v1 event handle'
+        return await handler(_assigned)
+      },
+    )
+    const res = await post(PORT, {
+      message: {
+        chat_id: 'c1',
+        message_id: 'm1',
+        message_type: 'text',
+        content: JSON.stringify({ text: '/approve ap-missing' }),
+      },
+      sender: { sender_id: { open_id: 'ou_1' } },
+    })
+    expect(res.status).toBe(200)
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    const reply = messageCreateMock.mock.calls[0]![0] as any
+    expect(reply.data.msg_type).toBe('text')
+    expect(reply.data.content).toContain('审批 ap-missing 不存在或已处理')
+
+    const sessionsRes = await fetchApi('/api/v1/sessions')
+    const sessions = (await sessionsRes.json()) as { sessions?: unknown[] }
+    expect(sessions.sessions ?? []).toHaveLength(0)
   })
 })

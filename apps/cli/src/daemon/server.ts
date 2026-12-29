@@ -563,7 +563,9 @@ export function createServer(config: ServerConfig): Server<WsData> {
         handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
-  telegramAdapter?.start()
+  const channelStops: Array<() => void> = []
+  const telegramStop = telegramAdapter?.start()
+  if (telegramStop) channelStops.push(telegramStop)
 
   // ── 企业微信 remote-control adapter（长连接，无需 webhook 路由）──
   const wecomAdapter = wecom
@@ -578,7 +580,8 @@ export function createServer(config: ServerConfig): Server<WsData> {
         handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
-  wecomAdapter?.start()
+  const wecomStop = wecomAdapter?.start()
+  if (wecomStop) channelStops.push(wecomStop)
 
   // ── 钉钉 remote-control adapter（Stream 长连接，无需 webhook 路由）──
   const dingtalkAdapter = dingtalk
@@ -593,7 +596,8 @@ export function createServer(config: ServerConfig): Server<WsData> {
         handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
-  dingtalkAdapter?.start()
+  const dingtalkStop = dingtalkAdapter?.start()
+  if (dingtalkStop) channelStops.push(dingtalkStop)
 
   // ── Slack remote-control adapter（Socket Mode 长连接）──
   const slackAdapter = slack
@@ -608,7 +612,8 @@ export function createServer(config: ServerConfig): Server<WsData> {
         handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
-  slackAdapter?.start()
+  const slackStop = slackAdapter?.start()
+  if (slackStop) channelStops.push(slackStop)
 
   // ── 统一出站消息注册表：所有已配置渠道经同一入口主动发送 ──
   for (const adapter of [
@@ -626,8 +631,9 @@ export function createServer(config: ServerConfig): Server<WsData> {
     listGoals: () => sm.listSessions().flatMap((s) => goalManager.getGoals(s.id)),
     listSchedules: () => sm.listSessions().flatMap((s) => scheduleManager.getSchedules(s.id)),
   }
+  let stopHeartbeat: (() => void) | null = null
   if (channelRegistry.list().length > 0) {
-    startHeartbeat({
+    stopHeartbeat = startHeartbeat({
       source: heartbeatSource,
       push: (message) => {
         // 统一出站入口覆盖全部已配置渠道；单渠道失败由 broadcastHeartbeat 隔离。
@@ -1381,6 +1387,26 @@ export function createServer(config: ServerConfig): Server<WsData> {
       },
     },
   })
+
+  // 进程/服务关闭时收尾：停心跳、拒绝在途审批、停各渠道长连接。
+  // 只做一次（重复 stop 幂等），单渠道 stop 失败不阻断其余清理。
+  const stopServer = server.stop.bind(server)
+  let cleanedUp = false
+  server.stop = ((closeActiveConnections?: boolean) => {
+    if (!cleanedUp) {
+      cleanedUp = true
+      stopHeartbeat?.()
+      approvalBroker.close()
+      for (const stop of channelStops.splice(0)) {
+        try {
+          stop()
+        } catch {
+          // 关闭清理尽力而为
+        }
+      }
+    }
+    return stopServer(closeActiveConnections)
+  }) as Server<WsData>['stop']
 
   return server
 }
