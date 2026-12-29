@@ -177,6 +177,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.99 实测（2026-12-27）：`.vsix` **111,795 B** / sha256 `c656a4a4…` / **10** 文件 / 包内 `0.85.99`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为模型目录刷新、wired footer Tips / `/code-review <effort>` 与 `/crsi stats` 领域 RSI 只读段，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.99`、`LastUpdatedDateString` = `Sun, 27 Dec 2026 13:17:05 GMT`、`0.85.99` 命中 **6** 次、内嵌 `"version":"0.85.99"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 150 → **151 条**、`versions[0].version` = `0.85.99`、`flags` = `validated`、`lastUpdated` = `2026-12-27T13:17:05.797Z`。上传登记 `13:12:55Z`（形态②：公开页 `LastUpdatedDateString` = `13:12:55 GMT`，`Version` 仍上一版；API 150 条）→ 校验窗口 ≈ **4 分 10.8 秒**（`13:12:55` → `13:17:05.797`；上传时刻取自公开页形态②读数）。
 
+0.85.100 实测（2026-12-29）：`.vsix` **112,091 B** / sha256 `7ff5eb59…` / **10** 文件 / 包内 `0.85.100`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为两条 footer Tips、CoEvo-RSI / 因果继承只读段与 `/window` 终端窗口 + 顶部会话长条，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.100`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 09:18:36 GMT`、`0.85.100` 命中 **6** 次、内嵌 `"version":"0.85.100"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 151 → **152 条**、`versions[0].version` = `0.85.100`、`flags` = `validated`、`lastUpdated` = `2026-12-29T09:18:36.023Z`。上传登记 `09:11:48Z`（形态②：公开页 `LastUpdatedDateString` = `09:11:48 GMT`，`Version` 仍上一版）→ 校验窗口 ≈ **6 分 48 秒**（`09:11:48` → `09:18:36`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
