@@ -28,6 +28,7 @@ import { buildCapabilityReport, type CapabilityLedgers } from '../core/capabilit
 import { formatFixRate, isAutoFixable } from '../core/error-signature-db'
 import { InstructionsLoader } from '../core/instructions'
 import { formatInsightsReport, loadSessionLogs, summarizeSessions } from '../core/session-insights'
+import { formatSessionSearchReport, searchSessions } from '../core/session-search'
 import { UNDISPATCHED_EVENTS } from '../core/hooks-config'
 import { findDerivableSections, DERIVABLE_HINTS } from '../core/claude-md-audit'
 import { miphamHome, workflowScriptDir, workflowScriptDirs, worktreeRoot } from '../core/paths.ts'
@@ -668,8 +669,13 @@ const helpCmd: CommandHandler = (ctx) => {
       /doctor        System diagnostics
       /resume        List saved sessions
       /resume last   Restore most recent session
+      /resume search <query>  Search saved sessions by content
       /resume delete <name>   Delete a saved session
+      /resume unread|archived Manage read/archive state
+      /resume read|unread <name>
+      /resume archive|unarchive <name|all>
       /branch <name> Fork conversation
+      /side [name]   Branch this conversation into a side session
 
       ── History ─────────────────────────
       /rewind        Undo last AI turn (messages + Write/Edit files)
@@ -738,7 +744,7 @@ const helpCmd: CommandHandler = (ctx) => {
       /setup         Guided project setup wizard
       /recommend     Analyze project + recommend setup
       /permissions   Show or persist permission rules
-      /add-dir <dir> Check a path + how access is decided
+      /add-dir <dir> Add or remove a workspace directory
       /security      Security review checklist
       /audit         Same as /security
 
@@ -7812,6 +7818,40 @@ const branchCmd: CommandHandler = (ctx, args) => {
   }
 }
 
+/**
+ * `/side [name]` — branch the current conversation into a side session.
+ *
+ * The current session is untouched; the branch is written as its own saved
+ * session whose starting transcript is a snapshot of the current messages.
+ * Reopen it in a new process with `mipham --resume "<branch>"`.
+ */
+const sideCmd: CommandHandler = async (ctx, args) => {
+  const { createSideBranch } = await import('../core/session-branch')
+  const c = ctx.engine.getContext()
+  const messages = c.getMessages()
+  const sourceName = c.getLog?.()?.getName() ?? ctx.sessionId
+  const result = createSideBranch({
+    messages,
+    sourceName,
+    provider: ctx.providerId,
+    model: ctx.modelId,
+    cwd: ctx.cwd ?? process.cwd(),
+    name: args.join(' ').trim() || undefined,
+  })
+  if (!result.ok) {
+    return { content: `✗ ${result.error}` }
+  }
+  return {
+    content: [
+      `✓ Side branch created: ${result.name}`,
+      `  Messages copied: ${result.messageCount}`,
+      `  Source session: ${sourceName} (unchanged)`,
+      '',
+      `Open the side conversation: mipham --resume "${result.name}"`,
+    ].join('\n'),
+  }
+}
+
 /** Parse human-readable interval to seconds. Returns null if invalid. */
 function parseInterval(raw: string): number | null {
   const m = raw.trim().match(/^(\d+)\s*(s|sec|m|min|h|hr|hour)$/i)
@@ -9821,6 +9861,8 @@ const resumeLastCmd: CommandHandler = async (ctx) => {
       content: `${t('commands.resume.load_failed')}\n\nCould not load session "${latest.name}". The file may have been removed.`,
     }
   }
+  // Viewing a session marks it read (tolerate partial mocks without the method).
+  if (typeof SessionStore.setRead === 'function') SessionStore.setRead(latest.name, true)
 
   const MAX_RESUME = 30
   const truncated = session.messages.length > MAX_RESUME
@@ -9885,6 +9927,58 @@ const resumeDeleteCmd: CommandHandler = async (ctx, args) => {
 const resumeCmd: CommandHandler = async (ctx, args) => {
   const t = resolveT(ctx)
   const sub = args[0]?.toLowerCase()
+  const { SessionStore } = await import('../core/session-store')
+  const { sanitizeSessionName } = await import('../core/session-log')
+  const currentName = ctx.engine?.getContext?.()?.getLog?.()?.getName?.() ?? ctx.sessionId
+  const isCurrent = (name: string) =>
+    name === currentName || sanitizeSessionName(name) === sanitizeSessionName(currentName)
+  const formatRows = (
+    sessions: Array<{
+      name: string
+      messageCount: number
+      updatedAt: string
+      read?: boolean
+      archived?: boolean
+      branchedFrom?: string
+    }>,
+  ) =>
+    sessions.map((s, i) => {
+      const marker = s.read === false ? '●' : '○'
+      const archived = s.archived === true ? ' [archived]' : ''
+      const branch = s.branchedFrom ? `  ↳ ${s.branchedFrom}` : ''
+      return `  ${marker} ${(i + 1).toString().padStart(2)}. ${s.name.padEnd(45)} ${s.messageCount.toString().padStart(4)} msgs  ${new Date(s.updatedAt).toLocaleString()}${archived}${branch}`
+    })
+  const renderList = (
+    title: string,
+    sessions: Array<{
+      name: string
+      messageCount: number
+      updatedAt: string
+      read?: boolean
+      archived?: boolean
+      branchedFrom?: string
+    }>,
+    empty: string,
+  ) => {
+    if (sessions.length === 0) return `${title}\n\n${empty}`
+    const recent = sessions.slice(0, 10)
+    return [
+      title,
+      '',
+      ...formatRows(recent),
+      '',
+      `Total: ${sessions.length} session(s)${sessions.length > recent.length ? ` (showing ${recent.length})` : ''}`,
+      '● unread  ○ read  • /resume <name> for details; mipham --resume "<name>" to reopen',
+    ].join('\n')
+  }
+  const setReadSafe = (name: string, read: boolean) => {
+    if (typeof SessionStore.setRead !== 'function') return false
+    return SessionStore.setRead(name, read)
+  }
+  const setArchivedSafe = (name: string, archived: boolean) => {
+    if (typeof SessionStore.setArchived !== 'function') return false
+    return SessionStore.setArchived(name, archived)
+  }
 
   if (sub === 'last') {
     return resumeLastCmd(ctx, args.slice(1))
@@ -9894,14 +9988,106 @@ const resumeCmd: CommandHandler = async (ctx, args) => {
     return resumeDeleteCmd(ctx, args.slice(1))
   }
 
-  const { SessionStore } = await import('../core/session-store')
+  if (sub === 'search') {
+    const query = args.slice(1).join(' ').trim()
+    const loaded = loadSessionLogs(miphamHome('sessions'))
+    const result = searchSessions(loaded.inputs, query)
+    return { content: formatSessionSearchReport(result, { skippedFiles: loaded.skippedFiles }) }
+  }
+
+  // Read / unread state
+  if (sub === 'read' || sub === 'unread') {
+    const target = args.slice(1).join(' ').trim()
+    const wantRead = sub === 'read'
+    if (!target) {
+      if (sub === 'unread') {
+        const sessions = SessionStore.list().filter(
+          (s) => s.read === false && s.archived !== true && !isCurrent(s.name),
+        )
+        const archivedCount = SessionStore.list().filter((s) => s.archived === true).length
+        return {
+          content:
+            renderList('─ Unread Sessions ─', sessions, 'No unread sessions.') +
+            (archivedCount > 0 ? `\n\nArchived: ${archivedCount} (see /resume archived)` : ''),
+        }
+      }
+      return { content: 'Usage: /resume read <session-name>' }
+    }
+    const changed = setReadSafe(target, wantRead)
+    if (!changed) {
+      return {
+        content: `✗ Session "${target}" not found or read state could not be saved.\n\nUse /resume to list saved sessions.`,
+      }
+    }
+    return {
+      content: wantRead
+        ? `✓ Marked "${target}" as read.`
+        : `✓ Marked "${target}" as unread.\n\nSee unread sessions with: /resume unread`,
+    }
+  }
+
+  // Archive / restore
+  if (sub === 'archive' || sub === 'unarchive') {
+    const target = args.slice(1).join(' ').trim()
+    const archiving = sub === 'archive'
+    if (!target) {
+      return {
+        content: `Usage: /resume ${sub} <session-name|all>`,
+      }
+    }
+    if (target === 'all') {
+      if (archiving) {
+        if (typeof SessionStore.archiveAll !== 'function') {
+          return { content: '✗ Archive is unavailable in this build.' }
+        }
+        const count = SessionStore.archiveAll(currentName)
+        return {
+          content: `✓ Archived ${count} session(s); the running session was left untouched.\n\nSee archived sessions with: /resume archived`,
+        }
+      }
+      if (typeof SessionStore.unarchiveAll !== 'function') {
+        return { content: '✗ Unarchive is unavailable in this build.' }
+      }
+      const count = SessionStore.unarchiveAll()
+      return { content: `✓ Restored ${count} session(s).` }
+    }
+    if (target === currentName) {
+      return { content: `✗ "${target}" is the running session — exit first before archiving it.` }
+    }
+    const changed = setArchivedSafe(target, archiving)
+    if (!changed) {
+      return {
+        content: `✗ Session "${target}" not found or archive state could not be saved.\n\nUse /resume to list saved sessions.`,
+      }
+    }
+    return {
+      content: archiving ? `✓ Archived "${target}".` : `✓ Restored "${target}".`,
+    }
+  }
+
+  if (sub === 'archived') {
+    const sessions = SessionStore.list().filter((s) => s.archived === true)
+    return {
+      content: renderList(
+        '─ Archived Sessions ─',
+        sessions,
+        'No archived sessions. Use /resume archive <name|all> to archive.',
+      ),
+    }
+  }
 
   const targetName = args.join(' ')
   if (targetName) {
     const session = SessionStore.load(targetName)
     if (session) {
+      // Viewing details counts as reading the session.
+      setReadSafe(session.metadata.name, true)
+      const branchLine = session.metadata.branchedFrom
+        ? `\nBranch of:  ${session.metadata.branchedFrom}`
+        : ''
+      const unreadLine = session.metadata.read === false ? '\nState:     unread' : ''
       return {
-        content: `${t('commands.resume.found_title')}\n\n${t('commands.resume.found_content', { name: session.metadata.name, messages: String(session.metadata.messageCount), provider: session.metadata.provider, model: session.metadata.model, updated: session.metadata.updatedAt, target: targetName })}`,
+        content: `${t('commands.resume.found_title')}\n\n${t('commands.resume.found_content', { name: session.metadata.name, messages: String(session.metadata.messageCount), provider: session.metadata.provider, model: session.metadata.model, updated: session.metadata.updatedAt, target: targetName })}${branchLine}${unreadLine}`,
       }
     }
     return {
@@ -9913,16 +10099,16 @@ const resumeCmd: CommandHandler = async (ctx, args) => {
   // listing every file offered the conversation the user is already in — and
   // resuming it is a no-op that looks like a broken restore (CC 2.1.73-008).
   // The live name comes from the log, which `/rename` updates.
-  const { sanitizeSessionName } = await import('../core/session-log')
-  const currentName = ctx.engine.getContext().getLog?.()?.getName() ?? ctx.sessionId
-  const sessions = SessionStore.list().filter(
-    (s) =>
-      s.name !== currentName && sanitizeSessionName(s.name) !== sanitizeSessionName(currentName),
-  )
+  const allSessions = SessionStore.list()
+  const sessions = allSessions.filter((s) => s.archived !== true && !isCurrent(s.name))
+  const archivedCount = allSessions.filter((s) => s.archived === true).length
+  const unreadCount = sessions.filter((s) => s.read === false).length
 
   if (sessions.length === 0) {
+    const archivedHint =
+      archivedCount > 0 ? `\nArchived: ${archivedCount} (see /resume archived)` : ''
     return {
-      content: `${t('commands.resume.restored')}\n\n${t('commands.resume.no_sessions')}\n\n${t('commands.resume.empty_footer')}`,
+      content: `${t('commands.resume.restored')}\n\n${t('commands.resume.no_sessions')}${archivedHint}\n\n${t('commands.resume.empty_footer')}`,
     }
   }
 
@@ -9931,15 +10117,22 @@ const resumeCmd: CommandHandler = async (ctx, args) => {
   const lines: string[] = [
     t('commands.resume.saved_title'),
     '',
-    ...recent.map(
-      (s, i) =>
-        `  ${(i + 1).toString().padStart(2)}. ${s.name.padEnd(45)} ${s.messageCount.toString().padStart(4)} msgs  ${new Date(s.updatedAt).toLocaleString()}`,
-    ),
+    ...formatRows(recent),
     '',
     t('commands.resume.total_footer', { count: String(sessions.length) }),
+    ...(unreadCount > 0 || archivedCount > 0
+      ? [
+          '',
+          `Unread: ${unreadCount}  •  Archived: ${archivedCount}` +
+            (archivedCount > 0 ? '  (see /resume archived)' : ''),
+        ]
+      : []),
     '',
     t('commands.resume.resume_hint'),
     t('commands.resume.resume_last_hint'),
+    'Unread only:            /resume unread',
+    'Mark read/unread:       /resume read|unread <name>',
+    'Archive:                /resume archive <name|all>  /resume unarchive <name|all>',
     t('commands.resume.delete_hint'),
     t('commands.resume.cli_hint'),
     '',
@@ -10529,6 +10722,72 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
   const client = McpClient.getInstance()
   const sub = args[0]?.toLowerCase()
 
+  // /mcp import <codex|cursor|claude|path> [--dry-run]
+  if (sub === 'import') {
+    const rest = args.slice(1)
+    const dryRun = rest.includes('--dry-run')
+    const source = rest.find((arg) => !arg.startsWith('--')) ?? 'codex'
+    const { loadMcpServersFromSource, mergeMcpServersIntoUserConfig } =
+      await import('../config/mcp-import')
+    const result = loadMcpServersFromSource(source, ctx.cwd ?? process.cwd())
+    const lines: string[] = [`── MCP Import: ${sanitizeInlineField(source)} ──`, '']
+    if (result.files.length > 0) {
+      lines.push(`Read from: ${result.files.join(', ')}`)
+    } else {
+      lines.push('No configuration files were found for this source.')
+    }
+    if (result.servers.length > 0) {
+      lines.push('', `Discovered ${result.servers.length} server(s):`)
+      for (const server of result.servers) {
+        const transport = server.url
+          ? `url=${sanitizeInlineField(server.url)}`
+          : `command=${sanitizeInlineField(server.command ?? '')}`
+        lines.push(`  • ${sanitizeInlineField(server.name)} (${transport})`)
+      }
+    }
+    if (result.warnings.length > 0) {
+      lines.push('', 'Warnings:')
+      for (const warning of result.warnings) lines.push(`  ⚠ ${sanitizeInlineField(warning)}`)
+    }
+    if (result.servers.length === 0) {
+      lines.push('', 'Usage: /mcp import <codex|cursor|claude|path> [--dry-run]')
+      return { content: lines.join('\n') }
+    }
+    if (dryRun) {
+      lines.push('', 'Dry run — nothing was written.')
+      return { content: lines.join('\n') }
+    }
+    const { miphamHome } = await import('../core/paths.ts')
+    const { join } = await import('node:path')
+    const targetPath = join(miphamHome(), 'mcp.json')
+    const written = mergeMcpServersIntoUserConfig(result.servers, targetPath)
+    lines.push('', `Target: ${targetPath}`)
+    if (written.added.length > 0) {
+      lines.push(`✓ Added: ${written.added.map(sanitizeInlineField).join(', ')}`)
+      // Make the imported servers available to this session immediately.
+      const imported = written.servers
+      if (ctx.config.skills) {
+        ctx.config.skills.mcpServers = [...(ctx.config.skills.mcpServers ?? []), ...imported]
+      } else {
+        ;(ctx.config as { skills?: unknown }).skills = {
+          paths: [],
+          mcpServers: imported,
+        }
+      }
+    }
+    if (written.skipped.length > 0) {
+      lines.push(
+        `↷ Skipped (already configured or unreadable target): ${written.skipped.map(sanitizeInlineField).join(', ')}`,
+      )
+    }
+    if (written.added.length === 0 && written.skipped.length === 0) {
+      lines.push('No servers were added.')
+    } else if (written.added.length > 0) {
+      lines.push('', 'Connect a server with /mcp connect <name> (or /mcp reload).')
+    }
+    return { content: lines.join('\n') }
+  }
+
   // /mcp connect <name>
   if (sub === 'connect') {
     const name = args[1]
@@ -10814,6 +11073,9 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
   lines.push('  /mcp reload            Disconnect all and reconnect')
   lines.push('  /mcp enable <name|all>  Enable a disabled server (persisted, user level)')
   lines.push('  /mcp disable <name|all> Disable a server so it stops starting')
+  lines.push(
+    '  /mcp import <codex|cursor|claude|path> [--dry-run]  Import MCP servers from another CLI',
+  )
   lines.push('')
   lines.push('── Protocol ──')
   lines.push('MCP stdio transport (JSON-RPC 2.0) — fully implemented.')
@@ -11529,6 +11791,7 @@ const commandsListCmd: CommandHandler = () => {
     '/resume last': 'Session & Identity',
     '/resume delete': 'Session & Identity',
     '/branch': 'Session & Identity',
+    '/side': 'Session & Identity',
     '/rewind': 'History',
     '/undo': 'History',
     '/copy': 'History',
@@ -11943,6 +12206,7 @@ registry.set('/artifact', artifactBaseCmd)
 
 // Lower-priority semi-stubs (WIP, backend pending)
 registry.set('/branch', branchCmd)
+registry.set('/side', sideCmd)
 registry.set('/schedule', scheduleCmd)
 
 // GitHub & Git Workflow (Claude Code parity)
@@ -12084,6 +12348,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/resume last': 'Restore the most recent saved session',
   '/resume delete': 'Delete a saved session',
   '/branch': 'Fork conversation',
+  '/side': 'Branch this conversation into a side session',
   '/rewind': 'Undo last AI turn (messages + Write/Edit files; Bash writes excluded)',
   '/undo': 'Same as /rewind',
   '/copy': 'Copy last response to clipboard',

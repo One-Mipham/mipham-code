@@ -50,6 +50,17 @@ export function isUncOrDevicePath(path: string): boolean {
 }
 
 /**
+ * True when an already-canonical path is one of the protected system
+ * directories (or nested under one). Exported so workspace registration can
+ * refuse the same roots the resolver refuses.
+ */
+export function isProtectedSystemPath(canonicalPath: string): boolean {
+  return BLOCKED_CANONICAL.some(
+    (blocked) => canonicalPath === blocked || canonicalPath.startsWith(blocked + '/'),
+  )
+}
+
+/**
  * Resolve a user-supplied path relative to cwd, with sandbox enforcement.
  *
  * Rules:
@@ -63,7 +74,11 @@ export function isUncOrDevicePath(path: string): boolean {
  * @returns The safe canonical path.
  * @throws {Error} with a human-readable message if the path is blocked.
  */
-export function resolveSafe(cwd: string, inputPath: string): string {
+export function resolveSafe(
+  cwd: string,
+  inputPath: string,
+  additionalRoots: readonly string[] = [],
+): string {
   // Reject UNC / device-namespace paths before touching the filesystem —
   // resolving a UNC path on Windows would trigger SMB negotiation (NTLM leak).
   if (isUncOrDevicePath(inputPath)) {
@@ -94,22 +109,32 @@ export function resolveSafe(cwd: string, inputPath: string): string {
 
   // Normalize cwd as well (it may contain symlinks)
   const realCwd = realpathSync(cwd)
+  const realRoots = [realCwd]
+  for (const root of additionalRoots) {
+    try {
+      const real = realpathSync(root)
+      if (!realRoots.includes(real)) realRoots.push(real)
+    } catch {
+      // A registered directory that vanished stops granting access; it must
+      // not take down resolution for the primary workspace or its siblings.
+    }
+  }
 
-  // Check 1: must be within cwd
-  if (!isWithin(canonical, realCwd)) {
+  // Check 1: must be within one of the workspace roots
+  if (!realRoots.some((root) => isWithin(canonical, root))) {
+    const extra = realRoots.length > 1 ? `\nWorkspaces: ${realRoots.join(', ')}` : ''
     throw new Error(
       `Path rejected: "${inputPath}" is outside the project workspace.\n` +
-        `Resolved: ${canonical}\nWorkspace: ${realCwd}`,
+        `Resolved: ${canonical}\nWorkspace: ${realCwd}${extra}`,
     )
   }
 
   // Check 2: must not target sensitive system directories
-  for (const blocked of BLOCKED_CANONICAL) {
-    if (canonical === blocked || canonical.startsWith(blocked + '/')) {
-      throw new Error(
-        `Path rejected: "${inputPath}" resolves to a protected system directory (${blocked}).`,
-      )
-    }
+  const blocked = BLOCKED_CANONICAL.find((b) => canonical === b || canonical.startsWith(b + '/'))
+  if (blocked) {
+    throw new Error(
+      `Path rejected: "${inputPath}" resolves to a protected system directory (${blocked}).`,
+    )
   }
 
   return canonical

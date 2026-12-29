@@ -887,65 +887,112 @@ For help at any time: /help`,
   }
 }
 
-// `/add-dir` 从前会回「✓ Directory registered」并把 `.mipham/config.yml` 的
-// `workspace.extraDirs` 当兑现方式 —— 而那个键全仓**零读者**，命令本身也没有
-// 任何状态可供后续工具查询。一句话：广告的能力没有落点。
+// `/add-dir` — multi-directory workspace allowlist.
 //
-// 现在它只做两件真事：校验路径存在，并如实说明访问实际由什么决定。删掉命令是
-// 更省事的做法，但 `/add-dir` 是用户会去敲的名字 —— 让它给出**错的**答案，比留下
-// 一个说真话的入口更坏。
-const addDirCmd: CommandHandler = async (_ctx, args) => {
-  const dir = args[0]
-  if (!dir) {
+// The session's primary cwd is always a root; /add-dir registers explicit
+// additional roots (persisted per primary workspace under
+// ~/.mipham/workspace-dirs.json). File tools pass them to resolveSafe and the
+// Bash/Git OS sandbox makes them writable alongside cwd. Validation rejects
+// missing paths, protected system directories, filesystem roots and UNC paths.
+const addDirCmd: CommandHandler = async (ctx, args) => {
+  const { addWorkspaceDir, removeWorkspaceDir, clearWorkspaceDirs, loadWorkspaceDirs } =
+    await import('../core/workspace-dirs')
+  const cwd = ctx.cwd ?? process.cwd()
+  let engineState: {
+    setWorkspaceDirs?: (dirs: string[]) => void
+    getWorkspaceDirs?: () => string[]
+  } = {}
+  if (!ctx.engine.isRemote) {
+    engineState = ctx.engine as unknown as typeof engineState
+  }
+  const syncEngine = (dirs: string[]) => {
+    engineState.setWorkspaceDirs?.(dirs)
+  }
+  const currentDirs = () => {
+    const live = engineState.getWorkspaceDirs?.()
+    return live && live.length > 0 ? live : loadWorkspaceDirs(cwd)
+  }
+  const formatList = (dirs: string[]) => {
+    const lines = [`Primary workspace: ${cwd}`]
+    if (dirs.length > 0) {
+      lines.push(`Additional directories (${dirs.length}):`)
+      for (const d of dirs) lines.push(`  • ${d}`)
+    } else {
+      lines.push('Additional directories: (none)')
+    }
+    return lines.join('\n')
+  }
+
+  const raw = args.join(' ').trim()
+  const sub = args[0]?.toLowerCase()
+
+  if (!raw || sub === 'list') {
     return {
-      content: `Usage: /add-dir <path>
-
-Check a path and show how file access to it is actually decided.
-
-This build has NO workspace-directory allowlist: running /add-dir does not
-register anything and does not by itself change what the AI may read or write.
-See /add-dir <path> for the mechanism.
-
-Examples:
-  /add-dir ~/projects/my-api
-  /add-dir /usr/local/share/data
-
-Current directory: ${process.cwd()}`,
+      content: [
+        formatList(currentDirs()),
+        '',
+        'Usage: /add-dir <path>',
+        '       /add-dir remove <path>',
+        '       /add-dir clear',
+        '',
+        'Added directories are accessible to file tools (Read/Write/Edit/Glob/Grep/Diagnostics)',
+        'and to sandboxed Bash/Git writes alongside the primary workspace.',
+      ].join('\n'),
     }
   }
 
-  const { existsSync } = await import('node:fs')
-  const { resolve } = await import('node:path')
-  const resolved = resolve(dir.replace(/^~/, homedir()))
-
-  if (!existsSync(resolved)) {
-    return { content: `✗ Directory not found: ${resolved}\n\nCheck the path and try again.` }
+  if (sub === 'remove' || sub === 'rm') {
+    const target = args.slice(1).join(' ').trim()
+    if (!target) return { content: 'Usage: /add-dir remove <path>' }
+    const result = removeWorkspaceDir(cwd, target)
+    if (!result.removed) {
+      return {
+        content: `✗ Directory not registered: ${target}\n\n${formatList(result.dirs)}`,
+      }
+    }
+    syncEngine(result.dirs)
+    return {
+      content: `✓ Removed workspace directory: ${target}\n\n${formatList(result.dirs)}`,
+    }
   }
 
+  if (sub === 'clear') {
+    const result = clearWorkspaceDirs(cwd)
+    syncEngine(result.dirs)
+    return {
+      content: `✓ Removed ${result.removed} additional workspace director${result.removed === 1 ? 'y' : 'ies'}.\n\n${formatList(result.dirs)}`,
+    }
+  }
+
+  if (sub === '--remove') {
+    const target = args.slice(1).join(' ').trim()
+    if (!target) return { content: 'Usage: /add-dir remove <path>' }
+    return addDirCmd(ctx, ['remove', target])
+  }
+
+  const result = addWorkspaceDir(cwd, raw)
+  if (!result.ok) {
+    return { content: `✗ ${result.error}\n\n${formatList(result.dirs ?? currentDirs())}` }
+  }
+  syncEngine(result.dirs ?? [])
+  if (result.alreadyPrimary) {
+    return {
+      content: `✓ ${result.dir} is already the primary workspace directory.\n\n${formatList(result.dirs ?? [])}`,
+    }
+  }
+  if (result.alreadyAdded) {
+    return {
+      content: `✓ Already registered: ${result.dir}\n\n${formatList(result.dirs ?? [])}`,
+    }
+  }
   return {
-    content: `✓ Path exists: ${resolved}
-
-Nothing was registered — this build has no workspace-directory allowlist.
-
-How access is actually decided:
-  • Reads   — must resolve inside the session directory. Read/Grep/Glob/Edit/
-              Write all go through the same workspace check, so a path outside
-              it is rejected. Inside it, a deny rule can still refuse a file
-              (\`Read(<path>)\`, which also covers Bash readers like cat/head).
-  • Writes  — gated by the permission mode (Shift+Tab cycles:
-              ${renderCycleLine()}).
-              In the default mode a Write/Edit resolves to \`ask\`, and this CLI
-              has no interactive approval prompt: \`ask\` is a hard refusal.
-
-To allow writes under this directory without changing the mode, add path
-allow rules to your USER settings (~/.mipham/settings.json). The project-level
-allow list is deliberately ignored, because a repository must not widen its
-own permissions:
-  {
-    "permissions": {
-      "allow": ["Write(${resolved}/**)","Edit(${resolved}/**)"]
-    }
-  }`,
+    content: [
+      `✓ Added workspace directory: ${result.dir}`,
+      '',
+      formatList(result.dirs ?? []),
+      '',
+      'Persisted for this workspace in ~/.mipham/workspace-dirs.json.',
+    ].join('\n'),
   }
 }
 

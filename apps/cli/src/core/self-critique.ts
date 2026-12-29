@@ -47,6 +47,8 @@ export interface SelfCritiqueConfig {
   enabled: boolean
   /** Model to use for critique (default: fastest available) */
   model?: string
+  /** Provider for the critique model (optional; omitted = active provider). */
+  provider?: string
   /** Minimum score to pass (0-1). Below this → correction or block. */
   threshold: number
   /** Tools to apply critique to. Empty = all tools. */
@@ -183,6 +185,7 @@ export class SelfCritique {
       let responseText = ''
       for await (const chunk of (llm ?? registry).chat({
         model: critiqueModel,
+        ...(this.config.provider ? { provider: this.config.provider } : {}),
         messages: [{ role: 'user', content: prompt }],
         signal: controller.signal,
       })) {

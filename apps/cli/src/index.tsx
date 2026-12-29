@@ -35,6 +35,8 @@ import { PrefixCacheTracker } from './core/context-token'
 import { QueryEngine } from './core/engine'
 import { RulesLoader } from './core/rules-loader'
 import { setActiveTaskSession } from './tools/exec/task'
+import { loadWorkspaceDirs } from './core/workspace-dirs'
+import { setSessionStorageBackend } from './core/session-sqlite'
 import { unacknowledgedRuleWarnings } from './core/permission-rule-ack'
 import { generateSessionName } from './core/session-name'
 import { ExperienceRuleEngine } from './core/rule-engine.js'
@@ -418,6 +420,7 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   // Load configuration
   const config = loadConfig()
+  setSessionStorageBackend(config.sessionStorage)
 
   // Resolve the OS sandbox mode once, before any tool can run: the flag/env
   // (validated by the bin entry) wins over the user-level config.
@@ -869,7 +872,13 @@ export async function runApp(options: RunOptions): Promise<void> {
 
   engine.setHarnessProfileSource(harnessProfile)
   engine.setCompletionEvidenceGate(config.harness?.completionEvidence ?? 'warn')
+  engine.setStaleTaskReminder(
+    config.harness?.staleTaskReminder === true,
+    config.harness?.staleTaskReminderTurns,
+  )
   engine.setCrsiConfig(config.crsi)
+  engine.setAuxiliaryModels(config.auxiliaryModels)
+  engine.setWorkspaceDirs(loadWorkspaceDirs(process.cwd()))
 
   // `/autocompact` persists a user override; apply it before the first turn.
   const savedAutocompact = Number.parseFloat(getPreference('autocompactThreshold', ''))

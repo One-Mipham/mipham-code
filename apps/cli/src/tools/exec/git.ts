@@ -533,7 +533,9 @@ export function createGitTool(
 
         // Git hooks, filter drivers and credential helpers are repository-
         // supplied code — the same arbitrary execution Bash gets. Wrap it too.
-        const sandboxed = getSandboxCommand('git', argv, ctx.cwd)
+        const sandboxed = ctx.workspaceDirs?.length
+          ? getSandboxCommand('git', argv, ctx.cwd, ctx.workspaceDirs)
+          : getSandboxCommand('git', argv, ctx.cwd)
         if (!sandboxed.ok) {
           return { success: false, content: '', error: sandboxed.error }
         }

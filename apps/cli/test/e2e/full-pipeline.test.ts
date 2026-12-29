@@ -229,7 +229,7 @@ describe('E2E: Tool Usage', () => {
     const toolNames = Array.from(tools.keys())
 
     // Verify all tools are registered
-    expect(toolNames.length).toBe(33)
+    expect(toolNames.length).toBe(34)
     expect(toolNames).toContain('Read')
     expect(toolNames).toContain('Write')
     expect(toolNames).toContain('Edit')

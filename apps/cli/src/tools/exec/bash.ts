@@ -1654,7 +1654,9 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         if (!shell.ok) {
           return { success: false, content: '', error: shell.error }
         }
-        const sandboxed = getSandboxCommand(shell.shell.file, shell.shell.args, ctx.cwd)
+        const sandboxed = ctx.workspaceDirs?.length
+          ? getSandboxCommand(shell.shell.file, shell.shell.args, ctx.cwd, ctx.workspaceDirs)
+          : getSandboxCommand(shell.shell.file, shell.shell.args, ctx.cwd)
         if (!sandboxed.ok) {
           return { success: false, content: '', error: sandboxed.error }
         }

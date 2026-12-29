@@ -19,6 +19,7 @@ import type { ClientMessage } from './attach-protocol'
 import { QueryEngine } from '../core/engine'
 import { ContextManager } from '../core/context'
 import { loadConfig, loadUserCredentialMaskingConfig } from '../config/loader'
+import { setSessionStorageBackend } from '../core/session-sqlite'
 import { bootstrapProviders } from '../providers/bootstrap'
 import { createVajraRuntime, type VajraRuntime } from '../core/vajra-runtime'
 import { PermissionSystem } from '../core/permission'
@@ -382,6 +383,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
     }
 
     const daemonConfig = loadConfig(cwd)
+    setSessionStorageBackend(daemonConfig.sessionStorage)
     const permission = buildDaemonPermission(
       daemonConfig.permissionRestrictions,
       daemonConfig.permissionRules,
@@ -414,7 +416,10 @@ export function createServer(config: ServerConfig): Server<WsData> {
       skillsReminder: daemonConfig.skills?.reminder,
       harnessProfiles: daemonConfig.harness?.profiles,
       completionEvidence: daemonConfig.harness?.completionEvidence,
+      staleTaskReminder: daemonConfig.harness?.staleTaskReminder,
+      staleTaskReminderTurns: daemonConfig.harness?.staleTaskReminderTurns,
       crsiConfig: daemonConfig.crsi,
+      auxiliaryModels: daemonConfig.auxiliaryModels,
       mcpServers: daemonConfig.skills?.mcpServers,
       vajra: vajraRuntime ?? undefined,
       approvalPrompter: hasConfiguredChannel

@@ -122,11 +122,13 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
     },
     async execute(params, ctx) {
       const pattern = params.pattern as string
-      const basePath = resolveSafe(ctx.cwd, (params.path as string) || '.')
+      const basePath = resolveSafe(ctx.cwd, (params.path as string) || '.', ctx.workspaceDirs)
       const scan = resolveScanBase(pattern, basePath)
       const glob = new Glob(scan.pattern)
       const results: string[] = []
       let truncated = false
+      let incomplete = false
+      let incompleteDetail = ''
       let pending: string[] = []
       // 过滤放在**取满 500 之前**：先收 500 个再过滤，忽略项多的树会只剩几十条
       // 却仍报「截断到 500」；反过来先过滤再数，截断标记描述的才是真实结果集。
@@ -151,8 +153,14 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
       } catch (e) {
         // Bun.Glob 在扫描基准不存在时抛 ENOENT（真实会话信号里出现过 13 次：
         // 旧版绝对模式 `.../.github/workflows/*` 指向不存在目录，open 路径末尾还带 NUL）。
-        // 「没有匹配」是一次成功的观察，不是工具故障；其余错误（如 EACCES）照常抛出。
-        if (!isEnoentScanError(e)) throw e
+        // 「没有匹配」是一次成功的观察，不是工具故障；其余错误（如 EACCES）不再
+        // 把已找到的结果一并丢掉——返回部分结果并明确标注搜索不完整（DSH parity）。
+        if (!isEnoentScanError(e)) {
+          incomplete = true
+          incompleteDetail = String(e instanceof Error ? e.message : e)
+            .replace(/\s+/g, ' ')
+            .slice(0, 160)
+        }
       }
       if (!truncated) {
         keep(pending)
@@ -162,11 +170,18 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
       // 先掩码正文、再拼注解：`maskGlobOutput` 是**逐行当路径**去比对的
       // （每行都过 `matchCredentialFile`），注解不是路径，不该喂给它。
       const content = maskGlobOutput(results.join('\n') || '(no matches)', credentialConfig)
+      const notes: string[] = []
+      if (truncated) {
+        notes.push(`... (truncated at ${GLOB_MAX_RESULTS} matches — narrow the pattern or "path")`)
+      }
+      if (incomplete) {
+        notes.push(
+          `... (search incomplete — some paths could not be read${incompleteDetail ? `: ${incompleteDetail}` : ''})`,
+        )
+      }
       return {
         success: true,
-        content: truncated
-          ? `${content}\n\n... (truncated at ${GLOB_MAX_RESULTS} matches — narrow the pattern or "path")`
-          : content,
+        content: notes.length > 0 ? `${content}\n\n${notes.join('\n')}` : content,
       }
     },
   }

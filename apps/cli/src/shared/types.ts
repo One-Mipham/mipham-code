@@ -29,6 +29,24 @@ export interface HarnessProfileOverride {
   tools?: string[]
 }
 
+/** Model target for an auxiliary (non-main-loop) model task. */
+export interface AuxiliaryModelRef {
+  /** Provider id; omitted = the active provider. */
+  provider?: string
+  /** Model id served by that provider. */
+  model: string
+}
+
+/**
+ * Per-task model overrides for auxiliary calls (context compaction summary,
+ * self-critique). A task without an entry keeps its existing default
+ * (active model for compaction, fastest available for critique).
+ */
+export interface AuxiliaryModelsConfig {
+  compaction?: AuxiliaryModelRef
+  critique?: AuxiliaryModelRef
+}
+
 export interface ProviderConfig {
   id: string
   name: string
@@ -66,6 +84,30 @@ export interface ToolUseContent {
   name: string
   input: Record<string, unknown>
 }
+/**
+ * Machine-readable failure category for a tool result.
+ *
+ * `error` is the human/model prose; `errorCode` is the stable token a caller or
+ * log query can switch on without parsing that prose. Carried on ToolResult and
+ * projected onto the tool_result content block (and rendered to providers as a
+ * trailing `[errorCode: …]` line) so an interrupted and resumed session keeps it.
+ */
+export type ToolErrorCode =
+  | 'invalid_input'
+  | 'not_found'
+  | 'permission_denied'
+  | 'path_outside_workspace'
+  | 'path_blocked'
+  | 'timeout'
+  | 'cancelled'
+  | 'not_run'
+  | 'tool_not_found'
+  | 'replay_blocked'
+  | 'cwd_unavailable'
+  | 'policy_blocked'
+  | 'unknown_outcome'
+  | 'execution_failed'
+
 export interface ToolResultContent {
   type: 'tool_result'
   tool_use_id: string
@@ -80,6 +122,8 @@ export interface ToolResultContent {
    * eliminated — always compare with `=== true`.
    */
   is_error?: boolean
+  /** Stable failure category; set only on failure, alongside `is_error`. */
+  errorCode?: ToolErrorCode
 }
 export interface ThinkingContent {
   type: 'thinking'
@@ -132,6 +176,8 @@ export interface ToolResult {
   /** Images to show the model alongside `content` (screenshot, read image file). */
   images?: ToolImage[]
   error?: string
+  /** Stable failure category (see ToolErrorCode); absent on success and on legacy records. */
+  errorCode?: ToolErrorCode
   /**
    * The call **never ran** — refused before execution by the permission gate, a
    * PreToolUse hook, or `auto` mode's classifier, or the tool was not found.
@@ -193,6 +239,8 @@ export interface StreamChunk {
    * `retryable` field below, which describes a *provider* error.
    */
   notRun?: boolean
+  /** `type: 'tool_result'` only: stable failure category from the ToolResult. */
+  errorCode?: ToolErrorCode
   error?: string
   /**
    * `type: 'error'` only. `false` means the provider knows the failure is
@@ -334,9 +382,28 @@ export interface MiphamConfig {
      * `off` skips the check entirely.
      */
     completionEvidence?: 'off' | 'warn' | 'block'
+    /**
+     * Remind the model when a session with open Task-tool tasks has gone N
+     * assistant/tool rounds without touching the task list. Default `false`
+     * (off) — this is strictly opt-in harness behaviour.
+     */
+    staleTaskReminder?: boolean
+    /** Rounds without a Task tool call before the reminder fires. Default 5. */
+    staleTaskReminderTurns?: number
   }
+  /**
+   * Optional session persistence backend. `'jsonl'` is the default on-disk log;
+   * `'sqlite'` mirrors transcripts and metadata into SQLite (still readable by
+   * the JSONL path) and can serve `list`/`load` when a `.jsonl` file is missing.
+   */
+  sessionStorage?: 'jsonl' | 'sqlite'
   /** Phase 10 CRSI feature flags. All default to true. */
   crsi?: Partial<CrsiConfig>
+  /**
+   * Per-task auxiliary model routing (compaction summaries, self-critique).
+   * User-level config only: a project file cannot redirect background calls.
+   */
+  auxiliaryModels?: AuxiliaryModelsConfig
   /** Ghost-text 自动补全（输入续写）。默认 enabled: true、debounceMs: 400。 */
   autocomplete?: Partial<AutocompleteConfig>
 }
@@ -753,6 +820,8 @@ export type CompletionEvidenceGate = 'off' | 'warn' | 'block'
 
 export interface ToolContext {
   cwd: string
+  /** Extra workspace roots registered with `/add-dir` (file tools + sandbox). */
+  workspaceDirs?: string[]
   sessionId: string
   /**
    * Completion-evidence gate for the Task tool (`config.harness.completionEvidence`).

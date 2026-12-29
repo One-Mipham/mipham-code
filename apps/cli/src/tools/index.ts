@@ -26,6 +26,7 @@ import { webSearchTool } from './network/web-search'
 import { configToolService } from './system/config'
 import { mcpTool } from './system/mcp'
 import { toolSearchTool } from './system/tool-search'
+import { sessionSearchTool } from './system/session-search'
 import { artifactTool } from './artifact/artifact'
 import { reportFindingsTool } from './agent/report-findings'
 import { sendMessageTool } from './agent/send-message'
@@ -87,6 +88,7 @@ export function createToolRegistry(
     // System tools
     mcpTool,
     toolSearchTool,
+    sessionSearchTool,
     // Artifact tools
     artifactTool,
     // Computer Use tools

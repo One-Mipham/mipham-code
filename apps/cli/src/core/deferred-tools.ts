@@ -27,6 +27,7 @@ export const DEFERRED_TOOL_NAMES: readonly string[] = [
   'ExitWorktree',
   'SendMessage',
   'ListAgents',
+  'SessionSearch',
 ]
 
 const DEFERRED = new Set(DEFERRED_TOOL_NAMES)

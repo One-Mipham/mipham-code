@@ -435,6 +435,7 @@ export class ContextManager {
           ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
           // 成功不写该键 —— 与 session-log.deriveMessages 的展平式对称（保字节级互逆）
           ...(result.success ? {} : { is_error: true }),
+          ...(!result.success && result.errorCode ? { errorCode: result.errorCode } : {}),
         },
       ],
     }

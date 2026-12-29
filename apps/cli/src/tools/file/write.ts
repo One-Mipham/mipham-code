@@ -22,7 +22,7 @@ export const writeTool: ToolDefinition = {
     required: ['file_path', 'content'],
   },
   async execute(params, ctx) {
-    const filePath = resolveSafe(ctx.cwd, params.file_path as string)
+    const filePath = resolveSafe(ctx.cwd, params.file_path as string, ctx.workspaceDirs)
     const content = params.content as string
 
     const MAX_CONTENT_SIZE = 10_000_000 // 10 MB

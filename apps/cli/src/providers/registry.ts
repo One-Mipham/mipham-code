@@ -77,6 +77,13 @@ export interface ChatRequest {
   signal?: AbortSignal
   /** Reasoning effort (low|medium|high|xhigh|max) — scales the streaming idle timeout. */
   effort?: string
+  /**
+   * Explicit provider id for this request. Omitted = the active provider.
+   * Auxiliary tasks (compaction summary, self-critique) use this to target a
+   * configured provider/model pair without mutating the session's active
+   * selection.
+   */
+  provider?: string
 }
 
 export class ProviderRegistry implements Llm {
@@ -274,9 +281,20 @@ export class ProviderRegistry implements Llm {
     req: ChatRequest,
     budget: CostBudget | undefined = this.budget,
   ): AsyncGenerator<StreamChunk> {
-    const provider = this.getActive()
-    const providerId = this.activeProviderId
-    const modelId = req.model || this.activeModelId
+    const providerId = req.provider ?? this.activeProviderId
+    const provider = req.provider ? this.providers.get(req.provider) : this.getActive()
+    if (!provider) {
+      yield {
+        type: 'error',
+        error: `Provider "${providerId}" not registered. Available: ${this.listIds().join(', ')}`,
+      }
+      return
+    }
+    const modelId =
+      req.model ||
+      (providerId === this.activeProviderId
+        ? this.activeModelId
+        : (provider.config.models.find((m) => m.status === 'active')?.id ?? this.activeModelId))
 
     // Before anything else — including the metrics counter, which describes
     // requests that were actually sent. A refused request must not reach the

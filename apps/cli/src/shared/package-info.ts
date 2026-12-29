@@ -75,13 +75,13 @@ export const COMPANY_SHORT = '华安麦逄科技' as const
  */
 
 /** Slash 命令总数（真源：`getCommandNames().length`，`apps/cli/src/ui/commands.ts`） */
-export const SLASH_COMMAND_COUNT = 161 as const
+export const SLASH_COMMAND_COUNT = 162 as const
 
 /** 内置提供商总数（真源：`DEFAULT_PROVIDERS.length`，`apps/cli/src/shared/constants.ts`） */
 export const PROVIDER_COUNT = 13 as const
 
 /** 已注册工具总数（真源：`createToolRegistry().size`，`apps/cli/src/tools/index.ts`） */
-export const TOOL_COUNT = 33 as const
+export const TOOL_COUNT = 34 as const
 
 /**
  * 测试总数（真源：**一次真套件跑**的自报总数）。
@@ -90,4 +90,4 @@ export const TOOL_COUNT = 33 as const
  * —— `test/e2e/full-pipeline.test.ts` 在 Linux 上整文件 skip、在 macOS 上跑 ——
  * 但**总数相同**（两边都把被 skip 的算进去）。
  */
-export const TEST_COUNT = 9020 as const
+export const TEST_COUNT = 9080 as const

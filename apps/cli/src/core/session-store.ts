@@ -12,6 +12,16 @@ import {
 import { atomicWriteFileSync } from '../shared/atomic-write'
 import { readRegularFileSync } from '../shared/regular-file'
 import { miphamHome } from './paths.ts'
+import {
+  archiveAllSqlite,
+  deleteSessionSqlite,
+  isSqliteSessionStorageEnabled,
+  listSessionsSqlite,
+  loadSessionSqlite,
+  mirrorSessionToSqlite,
+  setSessionStateSqlite,
+  unarchiveAllSqlite,
+} from './session-sqlite'
 
 export interface SessionMetadata {
   name: string
@@ -21,6 +31,12 @@ export interface SessionMetadata {
   model: string
   messageCount: number
   cwd?: string
+  /** `false` = unread; absent = read (legacy entries predate read state). */
+  read?: boolean
+  /** Hidden from the default `/resume` list and `getLatest` when true. */
+  archived?: boolean
+  /** Source session name when this is a `/side` branch. */
+  branchedFrom?: string
 }
 
 export interface StoredSession {
@@ -43,6 +59,9 @@ export interface SessionIndexEntry {
   cwd?: string
   summary?: string
   tags?: string[]
+  read?: boolean
+  archived?: boolean
+  branchedFrom?: string
 }
 
 function ensureDir(): void {
@@ -79,7 +98,7 @@ export class SessionStore {
   static save(
     name: string,
     messages: Message[],
-    metadata?: { provider?: string; model?: string; cwd?: string },
+    metadata?: { provider?: string; model?: string; cwd?: string; branchedFrom?: string },
   ): void {
     ensureDir()
     const path = filePath(name)
@@ -93,6 +112,7 @@ export class SessionStore {
         model: metadata?.model || 'unknown',
         messageCount: messages.length,
         cwd: metadata?.cwd,
+        ...(metadata?.branchedFrom ? { branchedFrom: metadata.branchedFrom } : {}),
       },
       messages,
     }
@@ -109,13 +129,14 @@ export class SessionStore {
     } catch {
       // Index update is best-effort; .jsonl data is already safe
     }
+    if (isSqliteSessionStorageEnabled()) mirrorSessionToSqlite(session.metadata, messages)
   }
 
   /** 追加持久化一个 SessionLog（幂等：只写新事件）。缺失 session/start 时补一个。 */
   static saveLog(
     name: string,
     log: SessionLog,
-    meta?: { provider?: string; model?: string; cwd?: string },
+    meta?: { provider?: string; model?: string; cwd?: string; branchedFrom?: string },
   ): void {
     ensureDir()
     const events = log.events()
@@ -125,7 +146,7 @@ export class SessionStore {
     log.save()
     try {
       const messages = deriveMessages(log.events())
-      SessionStore.updateIndexEntry(name, {
+      const metadata: SessionMetadata = {
         name,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -133,7 +154,10 @@ export class SessionStore {
         model: meta?.model || 'unknown',
         messageCount: messages.length,
         cwd: meta?.cwd,
-      })
+        ...(meta?.branchedFrom ? { branchedFrom: meta.branchedFrom } : {}),
+      }
+      SessionStore.updateIndexEntry(name, metadata)
+      if (isSqliteSessionStorageEnabled()) mirrorSessionToSqlite(metadata, messages)
     } catch {
       // index 更新 best-effort
     }
@@ -142,6 +166,25 @@ export class SessionStore {
   /** 从磁盘重开一个 SessionLog（不存在返回空 log）。旧格式快照自动迁移为事件日志。 */
   static loadLog(name: string): SessionLog {
     const path = filePath(name)
+    if (!existsSync(path) && isSqliteSessionStorageEnabled()) {
+      const row = loadSessionSqlite(name)
+      if (row) {
+        const log = new SessionLog(name)
+        log.append({
+          type: 'session/start',
+          at: Date.parse(row.metadata.createdAt) || Date.now(),
+          sessionId: name,
+          provider: row.metadata.provider,
+          model: row.metadata.model,
+          cwd: row.metadata.cwd,
+          ...(row.metadata.branchedFrom ? { branchedFrom: row.metadata.branchedFrom } : {}),
+        })
+        for (const message of row.messages) {
+          for (const event of messageToEvents(message)) log.append(event)
+        }
+        return log
+      }
+    }
     try {
       const raw = readRegularFileSync(path)
       if (raw === null) return SessionLog.open(name)
@@ -174,17 +217,47 @@ export class SessionStore {
    */
   static load(name: string): StoredSession | null {
     const path = filePath(name)
+    let stored: StoredSession | null = null
     try {
       const raw = readRegularFileSync(path)
       if (raw !== null) {
         // 旧格式：单 JSON 对象 {metadata, messages}
         const old = asStoredSnapshot(JSON.parse(raw))
-        if (old) return old
+        if (old) stored = old
       }
     } catch {
       // 多行 JSONL → 新格式，走事件解析
     }
-    return SessionStore.logToStoredSession(name, SessionLog.open(name))
+    if (!stored) stored = SessionStore.logToStoredSession(name, SessionLog.open(name))
+    if (!stored) {
+      const row = loadSessionSqlite(name)
+      if (row) {
+        stored = {
+          metadata: {
+            name: row.metadata.name,
+            createdAt: row.metadata.createdAt,
+            updatedAt: row.metadata.updatedAt,
+            provider: row.metadata.provider,
+            model: row.metadata.model,
+            messageCount: row.messages.length,
+            cwd: row.metadata.cwd,
+            ...(row.metadata.read !== undefined ? { read: row.metadata.read } : {}),
+            ...(row.metadata.archived !== undefined ? { archived: row.metadata.archived } : {}),
+            ...(row.metadata.branchedFrom ? { branchedFrom: row.metadata.branchedFrom } : {}),
+          },
+          messages: row.messages,
+        }
+      }
+    }
+    if (stored) {
+      const entry = SessionStore.loadIndexRaw().find((e) => e.name === name)
+      if (entry) {
+        if (entry.read !== undefined) stored.metadata.read = entry.read
+        if (entry.archived !== undefined) stored.metadata.archived = entry.archived
+        if (entry.branchedFrom) stored.metadata.branchedFrom = entry.branchedFrom
+      }
+    }
+    return stored
   }
 
   private static logToStoredSession(name: string, log: SessionLog): StoredSession | null {
@@ -198,6 +271,7 @@ export class SessionStore {
           provider?: string
           model?: string
           cwd?: string
+          branchedFrom?: string
         }
       | undefined
     const messages = deriveMessages(events)
@@ -211,6 +285,7 @@ export class SessionStore {
         model: start?.model || 'unknown',
         messageCount: messages.length,
         cwd: start?.cwd,
+        ...(start?.branchedFrom ? { branchedFrom: start.branchedFrom } : {}),
       },
       messages,
     }
@@ -241,6 +316,35 @@ export class SessionStore {
           sessions.push(session.metadata)
         }
       }
+      // Merge user-facing state (read/archived/branch origin) from the index.
+      const indexByName = new Map(SessionStore.loadIndexRaw().map((entry) => [entry.name, entry]))
+      for (const session of sessions) {
+        const entry = indexByName.get(session.name)
+        if (!entry) continue
+        if (entry.read !== undefined) session.read = entry.read
+        if (entry.archived !== undefined) session.archived = entry.archived
+        if (entry.branchedFrom !== undefined) session.branchedFrom = entry.branchedFrom
+      }
+      // When SQLite storage is enabled, sessions whose .jsonl was removed (or
+      // written by a SQLite-only path) stay visible from the mirror.
+      if (isSqliteSessionStorageEnabled()) {
+        const known = new Set(sessions.map((s) => s.name))
+        for (const entry of listSessionsSqlite()) {
+          if (known.has(entry.name)) continue
+          sessions.push({
+            name: entry.name,
+            createdAt: entry.createdAt,
+            updatedAt: entry.updatedAt,
+            provider: entry.provider,
+            model: entry.model,
+            messageCount: entry.messageCount,
+            cwd: entry.cwd,
+            ...(entry.read !== undefined ? { read: entry.read } : {}),
+            ...(entry.archived !== undefined ? { archived: entry.archived } : {}),
+            ...(entry.branchedFrom ? { branchedFrom: entry.branchedFrom } : {}),
+          })
+        }
+      }
       sessions.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return sessions
     } catch {
@@ -253,9 +357,24 @@ export class SessionStore {
    */
   static delete(name: string): boolean {
     const path = filePath(name)
-    if (!existsSync(path)) return false
+    const hasFile = existsSync(path)
+    const sqliteOnly =
+      !hasFile && isSqliteSessionStorageEnabled() && loadSessionSqlite(name) !== null
+    if (!hasFile && !sqliteOnly) return false
     try {
-      unlinkSync(path)
+      if (hasFile) unlinkSync(path)
+      if (isSqliteSessionStorageEnabled()) deleteSessionSqlite(name)
+      // Drop the index row too; otherwise getLatest() (which reads the index
+      // first) can still point at a deleted transcript.
+      try {
+        const index = SessionStore.loadIndexRaw()
+        const next = index.filter((entry) => entry.name !== name)
+        if (next.length !== index.length) {
+          atomicWriteFileSync(INDEX_FILE, JSON.stringify(next, null, 2), { mode: 0o600 })
+        }
+      } catch {
+        // index cleanup is best-effort; the transcript is already gone
+      }
       return true
     } catch {
       return false
@@ -299,6 +418,9 @@ export class SessionStore {
         entry.summary = prev.summary
         entry.tags = prev.tags
         entry.tokenCount = prev.tokenCount || 0
+        if (prev.read !== undefined) entry.read = prev.read
+        if (prev.archived !== undefined) entry.archived = prev.archived
+        if (prev.branchedFrom !== undefined) entry.branchedFrom = prev.branchedFrom
       }
     }
 
@@ -324,6 +446,13 @@ export class SessionStore {
       cwd: metadata.cwd,
       summary: existing?.summary,
       tags: existing?.tags,
+      ...(existing?.read !== undefined ? { read: existing.read } : {}),
+      ...(existing?.archived !== undefined ? { archived: existing.archived } : {}),
+      ...(metadata.branchedFrom !== undefined
+        ? { branchedFrom: metadata.branchedFrom }
+        : existing?.branchedFrom !== undefined
+          ? { branchedFrom: existing.branchedFrom }
+          : {}),
     }
     if (existing) {
       Object.assign(existing, entry)
@@ -409,6 +538,112 @@ export class SessionStore {
     }
   }
 
+  /** Build/minimally hydrate an index row for an existing saved session. */
+  private static ensureIndexEntry(
+    index: SessionIndexEntry[],
+    name: string,
+  ): SessionIndexEntry | null {
+    const existing = index.find((entry) => entry.name === name)
+    if (existing) return existing
+    const session = SessionStore.load(name)
+    if (!session) return null
+    const entry: SessionIndexEntry = {
+      name,
+      createdAt: session.metadata.createdAt,
+      updatedAt: session.metadata.updatedAt,
+      provider: session.metadata.provider,
+      model: session.metadata.model,
+      messageCount: session.metadata.messageCount,
+      tokenCount: 0,
+      cwd: session.metadata.cwd,
+      ...(session.metadata.branchedFrom ? { branchedFrom: session.metadata.branchedFrom } : {}),
+    }
+    index.push(entry)
+    return entry
+  }
+
+  private static persistIndex(index: SessionIndexEntry[]): void {
+    ensureDir()
+    atomicWriteFileSync(INDEX_FILE, JSON.stringify(index, null, 2), { mode: 0o600 })
+  }
+
+  /** Mark a saved session read (`true`) or unread (`false`). */
+  static setRead(name: string, read: boolean): boolean {
+    if (isSqliteSessionStorageEnabled()) setSessionStateSqlite(name, { read })
+    const index = SessionStore.loadIndexRaw()
+    const entry = SessionStore.ensureIndexEntry(index, name)
+    if (!entry) return false
+    entry.read = read
+    try {
+      SessionStore.persistIndex(index)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Archive (`true`) or restore (`false`) one saved session. */
+  static setArchived(name: string, archived: boolean): boolean {
+    if (isSqliteSessionStorageEnabled()) setSessionStateSqlite(name, { archived })
+    const index = SessionStore.loadIndexRaw()
+    const entry = SessionStore.ensureIndexEntry(index, name)
+    if (!entry) return false
+    entry.archived = archived
+    try {
+      SessionStore.persistIndex(index)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Archive every saved session except `exceptName` (the currently running
+   * one). Returns how many sessions changed state.
+   */
+  static archiveAll(exceptName?: string): number {
+    const sessions = SessionStore.list()
+    const index = SessionStore.loadIndexRaw()
+    let changed = 0
+    for (const session of sessions) {
+      if (exceptName && session.name === exceptName) continue
+      const entry = SessionStore.ensureIndexEntry(index, session.name)
+      if (!entry || entry.archived === true) continue
+      entry.archived = true
+      changed++
+    }
+    if (changed > 0) {
+      try {
+        SessionStore.persistIndex(index)
+      } catch {
+        return 0
+      }
+    }
+    if (isSqliteSessionStorageEnabled()) archiveAllSqlite(exceptName)
+    return changed
+  }
+
+  /** Clear the archived flag on every session; returns how many changed. */
+  static unarchiveAll(): number {
+    const index = SessionStore.loadIndexRaw()
+    let changed = 0
+    for (const entry of index) {
+      if (entry.archived === true) {
+        delete entry.archived
+        changed++
+      }
+    }
+    if (changed > 0) {
+      try {
+        SessionStore.persistIndex(index)
+      } catch {
+        return 0
+      }
+    }
+    if (isSqliteSessionStorageEnabled()) unarchiveAllSqlite()
+    return changed
+  }
+
   /**
    * Return the most recent session from the index, or null if none exist.
    */
@@ -419,7 +654,7 @@ export class SessionStore {
       // turn) is not something `/resume last` or `--continue` can continue. It
       // used to become the newest entry and hide the real previous turn; skip
       // it (CC 2.1.335-067). `undefined` is kept: older indexes predate the field.
-      const resumable = index.filter((entry) => entry.messageCount !== 0)
+      const resumable = index.filter((entry) => entry.messageCount !== 0 && entry.archived !== true)
       if (resumable.length === 0) return null
       resumable.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return resumable[0]!
@@ -468,19 +703,42 @@ export class SessionStore {
    */
   private static loadIndexRaw(): SessionIndexEntry[] {
     const raw = readRegularFileSync(INDEX_FILE)
-    if (raw === null) return []
+    if (raw === null) return SessionStore.mergeSqliteIndexEntries([])
     try {
       const parsed: unknown = JSON.parse(raw)
       if (!Array.isArray(parsed)) return []
-      return parsed.filter(
+      const entries = parsed.filter(
         (e): e is SessionIndexEntry =>
           !!e &&
           typeof e === 'object' &&
           typeof (e as { name?: unknown }).name === 'string' &&
           (e as { name: string }).name.length > 0,
       )
+      return SessionStore.mergeSqliteIndexEntries(entries)
     } catch {
-      return []
+      return SessionStore.mergeSqliteIndexEntries([])
     }
+  }
+
+  /** Merge SQLite rows into an index list when SQLite storage is enabled. */
+  private static mergeSqliteIndexEntries(entries: SessionIndexEntry[]): SessionIndexEntry[] {
+    if (!isSqliteSessionStorageEnabled()) return entries
+    const sqliteRows = listSessionsSqlite()
+    if (sqliteRows.length === 0) return entries
+    const byName = new Map(entries.map((entry) => [entry.name, entry]))
+    for (const row of sqliteRows) {
+      const existing = byName.get(row.name)
+      if (!existing) {
+        entries.push(row)
+        byName.set(row.name, row)
+        continue
+      }
+      if (existing.read === undefined && row.read !== undefined) existing.read = row.read
+      if (existing.archived === undefined && row.archived !== undefined) {
+        existing.archived = row.archived
+      }
+      if (!existing.branchedFrom && row.branchedFrom) existing.branchedFrom = row.branchedFrom
+    }
+    return entries
   }
 }

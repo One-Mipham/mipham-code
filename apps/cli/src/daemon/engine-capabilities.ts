@@ -62,7 +62,13 @@ import type { ApprovalPrompter } from '../core/approval-prompt'
 import { LLM_KEY } from '../providers/llm'
 import type { Llm } from '../providers/llm'
 import type { SessionLifecycleEvent, VajraRuntime } from '../core/vajra-runtime'
-import type { CrsiConfig, McpServerConfig, ToolDefinition } from '../shared/types'
+import { loadWorkspaceDirs } from '../core/workspace-dirs'
+import type {
+  AuxiliaryModelsConfig,
+  CrsiConfig,
+  McpServerConfig,
+  ToolDefinition,
+} from '../shared/types'
 
 export interface DaemonEngineCapabilities {
   /** 会话工作目录 —— 三者的派生源（外部 skill 路径 / hooks / agents 都从它算）。 */
@@ -82,8 +88,14 @@ export interface DaemonEngineCapabilities {
   harnessProfiles?: Record<string, { prompt?: 'full' | 'compact'; tools?: string[] }>
   /** `config.harness.completionEvidence` —— Task 完成证据闸；省略即 `warn`。 */
   completionEvidence?: 'off' | 'warn' | 'block'
+  /** `config.harness.staleTaskReminder` —— 待办清单久未更新提醒；默认 false（关闭）。 */
+  staleTaskReminder?: boolean
+  /** `config.harness.staleTaskReminderTurns` —— 触发提醒的轮数阈值。 */
+  staleTaskReminderTurns?: number
   /** `config.crsi` —— CRSI feature flags (CLI parity). */
   crsiConfig?: Partial<CrsiConfig>
+  /** `config.auxiliaryModels` —— per-task model routing (compaction, critique). */
+  auxiliaryModels?: AuxiliaryModelsConfig
   /** `config.skills.mcpServers` —— configured MCP servers. */
   mcpServers?: McpServerConfig[]
   /** 共享 Vajra 装配根：按会话开子 scope、挂 skills/llm 缝并走生命周期事件。 */
@@ -312,6 +324,9 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
     resolveHarnessProfile(opts.registry.findModel(modelId)?.tier, opts.harnessProfiles?.[modelId])
   engine.setHarnessProfileSource(harnessProfile)
   engine.setCompletionEvidenceGate(opts.completionEvidence ?? 'warn')
+  engine.setStaleTaskReminder(opts.staleTaskReminder === true, opts.staleTaskReminderTurns)
+  engine.setAuxiliaryModels(opts.auxiliaryModels)
+  engine.setWorkspaceDirs(loadWorkspaceDirs(opts.cwd))
 
   // **每会话新建、不记忆化**：`setRulesLoader` 会顺手 `loader.load()`
   // （`engine.ts:352-355`），而 `load()` 是同步、幂等、先清空再读几个小文件

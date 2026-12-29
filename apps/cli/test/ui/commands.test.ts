@@ -1392,52 +1392,75 @@ describe('/goal', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════
-// /add-dir — 不广告一个没有落点的能力
-//
-// 旧文案回「✓ Directory registered」并指向 `workspace.extraDirs`，而那个键
-// 全仓零读者、命令也不留任何状态 ⇒ 用户被告知「现在可以访问了」，实际什么都没变。
-// 判据：文案里**不能**再出现「已注册」，必须说出访问实际由 deny 规则与权限模式决定。
+// /add-dir — multi-directory workspace allowlist
 // ═══════════════════════════════════════════════════════════════
 
 describe('/add-dir', () => {
+  let root = ''
+  let primary = ''
   let dir = ''
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'mipham-add-dir-'))
+  beforeEach(async () => {
+    const { realpathSync } = await import('node:fs')
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'mipham-add-dir-')))
+    primary = join(root, 'primary')
+    dir = join(root, 'extra')
+    mkdirSync(primary, { recursive: true })
+    mkdirSync(dir, { recursive: true })
   })
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true })
+  afterEach(async () => {
+    const { clearWorkspaceDirs } = await import('../../src/core/workspace-dirs')
+    clearWorkspaceDirs(primary)
+    rmSync(root, { recursive: true, force: true })
   })
+  const ctxFor = () => {
+    const ctx = mkCtx() as unknown as {
+      cwd?: string
+      engine: { setWorkspaceDirs?: ReturnType<typeof vi.fn> }
+    }
+    ctx.cwd = primary
+    ctx.engine.setWorkspaceDirs = vi.fn()
+    return ctx
+  }
 
-  it('不声称「已注册」，并说明 reads/writes 各由什么决定', async () => {
+  it('registers a directory, persists it, and updates the engine allowlist', async () => {
+    const { loadWorkspaceDirs } = await import('../../src/core/workspace-dirs')
     const handler = getCommand('/add-dir')!
-    const result = await (handler(mkCtx(), [dir]) as unknown as Promise<{ content: string }>)
-    expect(result.content).not.toContain('Directory registered')
-    expect(result.content).not.toContain('extraDirs')
-    expect(result.content).toContain('no workspace-directory allowlist')
-    expect(result.content).toContain('deny rule')
-    // Reads are NOT "not limited by directory" — every file tool goes through
-    // resolveSafe, which rejects paths outside the session directory.
-    expect(result.content).toContain('must resolve inside the session directory')
-    expect(result.content).not.toContain('not limited by directory')
-    // allow 规则片段必须真的带上这个目录（否则指引无处可抄）。
-    expect(result.content).toContain(`Write(${dir}/**)`)
-    expect(result.content).toContain(`Edit(${dir}/**)`)
+    const ctx = ctxFor()
+    const result = (await handler(ctx as never, [dir])) as unknown as { content: string }
+    expect(result.content).toContain('Added workspace directory')
+    expect(result.content).toContain(dir)
+    expect(result.content).toContain('Additional directories')
+    expect(result.content).not.toContain('no workspace-directory allowlist')
+    expect(loadWorkspaceDirs(primary)).toContain(dir)
+    expect(ctx.engine.setWorkspaceDirs).toHaveBeenCalledWith([dir])
   })
 
   it('路径不存在时如实报错（校验这一半是真的）', async () => {
     const handler = getCommand('/add-dir')!
-    const result = await (handler(mkCtx(), [join(dir, 'missing')]) as unknown as Promise<{
+    const result = await (handler(ctxFor() as never, [
+      join(root, 'missing'),
+    ]) as unknown as Promise<{
       content: string
     }>)
     expect(result.content).toContain('Directory not found')
   })
 
-  it('无参数时给出用法，且不承诺注册', async () => {
+  it('removes a registered directory', async () => {
     const handler = getCommand('/add-dir')!
-    const result = await (handler(mkCtx(), []) as unknown as Promise<{ content: string }>)
+    await handler(ctxFor() as never, [dir])
+    const ctx = ctxFor()
+    const result = (await handler(ctx as never, ['remove', dir])) as unknown as { content: string }
+    expect(result.content).toContain('Removed workspace directory')
+    expect(ctx.engine.setWorkspaceDirs).toHaveBeenCalledWith([])
+  })
+
+  it('无参数时给出用法与当前目录列表', async () => {
+    const handler = getCommand('/add-dir')!
+    const result = (await handler(ctxFor() as never, [])) as unknown as { content: string }
     expect(result.content).toContain('Usage: /add-dir')
-    expect(result.content).toContain('NO workspace-directory allowlist')
-    expect(result.content).not.toContain('Directory registered')
+    expect(result.content).toContain('Primary workspace')
+    expect(result.content).toContain(primary)
+    expect(result.content).not.toContain('NO workspace-directory allowlist')
   })
 })
 

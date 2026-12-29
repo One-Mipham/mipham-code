@@ -11,7 +11,9 @@ import type {
   Message,
   ContentBlock,
   CompletionEvidenceGate,
+  AuxiliaryModelsConfig,
 } from '../shared/index.ts'
+import { resolveAuxiliaryModel } from './auxiliary-models'
 import { ProviderRegistry } from '../providers/registry'
 import { UNNAMED_TOOL_CALL } from '../shared/constants'
 import { createAwakeTimer } from '../providers/fetch-utils'
@@ -88,6 +90,15 @@ import { getFileInboxTransport } from '../agent/cross-session/file-inbox'
 import { registerWakeupHandler, unregisterWakeupHandler } from '../tools/scheduling/schedule-wakeup'
 import { accumulateGraftSavings } from '../shared/graft-savings'
 import { deletedCwdSessionMessage, resolveExistingCwd } from '../shared/deleted-cwd'
+import { classifyToolError, withInferredErrorCode } from './tool-error-codes'
+import { getTasks } from '../tools/exec/task'
+import { normalizeWorkspaceDirs } from './workspace-dirs'
+import {
+  formatStaleTaskReminder,
+  resolveStaleTaskReminderTurns,
+  shouldEmitStaleTaskReminder,
+  STALE_TASK_REMINDER_SOURCE,
+} from './task-reminder'
 import { safeSlice } from '../shared/sanitize'
 import {
   getMessageBus,
@@ -601,6 +612,20 @@ export class QueryEngine {
   private harnessProfileSource?: (modelId?: string) => HarnessProfile
   /** Task-tool completion-evidence gate; `warn` matches the historical behaviour. */
   private completionEvidenceGate: CompletionEvidenceGate = 'warn'
+  /** Per-task auxiliary model overrides (`config.auxiliaryModels`). */
+  private auxiliaryModels?: AuxiliaryModelsConfig
+  /** Additional workspace roots (from `/add-dir`, persisted per primary cwd). */
+  private additionalWorkspaceDirs: string[] = []
+  /** Opt-in stale Task-list reminder (`harness.staleTaskReminder`, default off). */
+  private staleTaskReminder = false
+  private staleTaskReminderTurns = 5
+  private turnsSinceTaskUpdate = 0
+  /**
+   * Provider/model that produced the most recent answered turn. Compaction
+   * summaries pair with it so switching to a model with a smaller window does
+   * not turn the first request into an unrecoverable summary overflow.
+   */
+  private lastAnswered?: { providerId: string; modelId: string }
   /** Deferred built-ins the model has loaded this session via ToolSearch. */
   private loadedDeferredTools = new Set<string>()
   private stuckState: StuckState = INITIAL_STUCK_STATE
@@ -812,6 +837,38 @@ export class QueryEngine {
    * 每会话最多一次：失败循环里同一条命令重试十次就是十次注入。代价是首个失败若不具
    * 代表性，这次机会就用掉了 —— 可接受，因为指针常驻、代理随时仍可去读。
    */
+  /**
+   * Inject a bounded reminder when open tasks have not been touched for N
+   * tool rounds. Default off and non-blocking; after emitting, the counter
+   * resets so the reminder is periodic, not repeated on every round.
+   */
+  private maybeInjectStaleTaskReminder(): void {
+    if (!this.staleTaskReminder) return
+    if (this.turnsSinceTaskUpdate < this.staleTaskReminderTurns) return
+    let tasks: ReturnType<typeof getTasks> = []
+    try {
+      tasks = getTasks(this.sessionId)
+    } catch {
+      return
+    }
+    const open = tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress')
+    if (
+      !shouldEmitStaleTaskReminder({
+        enabled: this.staleTaskReminder,
+        turnsSinceTaskUpdate: this.turnsSinceTaskUpdate,
+        openTasks: open.length,
+        threshold: this.staleTaskReminderTurns,
+      })
+    ) {
+      return
+    }
+    this.context.injectContext(
+      STALE_TASK_REMINDER_SOURCE,
+      formatStaleTaskReminder(open, this.turnsSinceTaskUpdate),
+    )
+    this.turnsSinceTaskUpdate = 0
+  }
+
   private injectLessonNudge(): void {
     if (!this.pendingToolFailure) return
     this.pendingToolFailure = false
@@ -928,9 +985,26 @@ export class QueryEngine {
   setupContextSummarizer(): void {
     this.context.setSummarizer(async (messages, heading, signal) => {
       const text = messages.map((m) => renderMessageForSummary(m)).join('\n')
+      // A summary is an auxiliary call: honour config.auxiliaryModels.compaction,
+      // otherwise the model that last answered (switching to a smaller-window
+      // model must not strand compaction), otherwise the active model.
+      const target = this.summaryTarget()
 
       // Build a minimal system prompt for summarization
       const summaryPrompt = `You are a conversation summarizer. Create a concise summary (1-3 paragraphs) of this conversation excerpt. Focus on: key topics discussed, decisions made, code changes mentioned, and open questions. Heading: ${heading}`
+
+      const shrinkSummaryText = (input: string): string => {
+        if (input.length <= 1000) return input
+        const keep = Math.floor(input.length / 2)
+        const headLen = Math.ceil(keep * 0.6)
+        let tailStart = input.length - (keep - headLen)
+        if (tailStart > 0) {
+          const code = input.charCodeAt(tailStart)
+          if (code >= 0xdc00 && code <= 0xdfff) tailStart -= 1
+        }
+        return `${safeSlice(input, headLen)}\n…[${input.length - keep} characters omitted to fit the summary model's context window]…\n${input.slice(tailStart)}`
+      }
+      const MAX_SUMMARY_SHRINKS = 3
 
       // Collect full summary text from streaming response. `truncated` is
       // carried out with the text: the providers already set it when the model
@@ -938,50 +1012,83 @@ export class QueryEngine {
       // summary that stopped mid-sentence must not be re-injected as complete.
       const streamSummary = async (
         prompt: string,
-        messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-      ): Promise<{ text: string; truncated: boolean }> => {
+        summaryMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
+      ): Promise<{ text: string; truncated: boolean; overflow: boolean }> => {
         let out = ''
         let truncated = false
-        for await (const chunk of this.llmChat({
-          model: this.registry.getActiveModel(),
-          // The instruction goes in `systemPrompt`, **not** as a `system` message
-          // in the array. A system *entry* is a header, and the providers do not
-          // agree on one that arrives inside `messages`: anthropic drops every
-          // system entry (its protocol wants the top-level param, anthropic.ts),
-          // so the array form reached the OpenAI-compatible providers and no one
-          // else — the summarizer's instruction was missing for anthropic users
-          // while it worked here. `systemPrompt` is the one spelling both read.
-          systemPrompt: prompt,
-          messages,
-          maxTokens: 2000,
-          // An interrupt has to reach *this* call too. Summarising a long
-          // conversation is a full model round trip; without the signal, Ctrl+C
-          // arrives at the compaction step and simply waits for it to finish
-          // before the turn can stop.
-          signal,
-        })) {
-          if (chunk.type === 'text' && chunk.content) {
-            out += chunk.content
+        let overflow = false
+        try {
+          for await (const chunk of this.llmChat({
+            model: target.model,
+            ...(target.provider ? { provider: target.provider } : {}),
+            // The instruction goes in `systemPrompt`, **not** as a `system` message
+            // in the array. A system *entry* is a header, and the providers do not
+            // agree on one that arrives inside `messages`: anthropic drops every
+            // system entry (its protocol wants the top-level param, anthropic.ts),
+            // so the array form reached the OpenAI-compatible providers and no one
+            // else — the summarizer's instruction was missing for anthropic users
+            // while it worked here. `systemPrompt` is the one spelling both read.
+            systemPrompt: prompt,
+            messages: summaryMessages,
+            maxTokens: 2000,
+            // Inherit the session's reasoning effort so a reasoning provider does
+            // not rebuild its prompt cache with a different effort on the summary
+            // call (DeepSeek Harness 0.4.0-alpha.3 parity).
+            effort: this.effort,
+            // An interrupt has to reach *this* call too. Summarising a long
+            // conversation is a full model round trip; without the signal, Ctrl+C
+            // arrives at the compaction step and simply waits for it to finish
+            // before the turn can stop.
+            signal,
+          })) {
+            if (chunk.type === 'text' && chunk.content) {
+              out += chunk.content
+            }
+            if (chunk.type === 'stop') {
+              truncated = chunk.truncated === true
+              break
+            }
+            if (chunk.type === 'error') {
+              overflow = isContextOverflowError(chunk.error)
+              break
+            }
           }
-          if (chunk.type === 'stop') {
-            truncated = chunk.truncated === true
-            break
-          }
-          if (chunk.type === 'error') break
+        } catch (err) {
+          if (isAbortError(err) || !isContextOverflowError(String(err))) throw err
+          overflow = true
         }
-        return { text: out, truncated }
+        return { text: out, truncated, overflow }
+      }
+
+      // A summary request that overflows the target model's window is shrunk
+      // and retried (bounded) instead of collapsing straight to the placeholder.
+      const requestWithShrink = async (
+        prompt: string,
+        build: (input: string) => Array<{ role: 'user' | 'assistant'; content: string }>,
+      ): Promise<{ text: string; truncated: boolean }> => {
+        let input = text
+        let result = { text: '', truncated: false, overflow: false }
+        for (let attempt = 0; attempt <= MAX_SUMMARY_SHRINKS; attempt++) {
+          result = await streamSummary(prompt, build(input))
+          if (!result.overflow) break
+          if (signal?.aborted) break
+          const next = shrinkSummaryText(input)
+          if (next === input) break
+          input = next
+        }
+        return { text: result.text, truncated: result.truncated }
       }
 
       const requestSummary = (prompt: string) =>
-        streamSummary(prompt, [{ role: 'user', content: text }])
+        requestWithShrink(prompt, (input) => [{ role: 'user', content: input }])
 
       // Ask for the rest rather than let a cut-off summary stand as the whole
       // record. One continuation only: a model still at the ceiling after that
       // gets an explicit marker, so the summary never silently claims
       // completeness (CC 2.1.346-008).
       const continueSummary = (previous: string) =>
-        streamSummary(summaryPrompt, [
-          { role: 'user', content: text },
+        requestWithShrink(summaryPrompt, (input) => [
+          { role: 'user', content: input },
           { role: 'assistant', content: previous },
           {
             role: 'user',
@@ -1445,6 +1552,7 @@ export class QueryEngine {
         content: result.success ? result.content : result.error || result.content,
         isError: !result.success,
         notRun: result.notRun === true,
+        ...(result.errorCode ? { errorCode: result.errorCode } : {}),
       }
 
       // Collect tool call record for CRSI auto-reflection
@@ -1531,6 +1639,9 @@ export class QueryEngine {
 
     // Offer the CRSI recall nudge if this round had a failed tool call.
     this.injectLessonNudge()
+
+    // Opt-in stale Task-list reminder (no-op unless harness.staleTaskReminder).
+    this.maybeInjectStaleTaskReminder()
 
     // Drain task notifications after tool execution
     for (const chunk of this.drainTaskNotifications()) {
@@ -1965,6 +2076,7 @@ export class QueryEngine {
           content: result.success ? result.content : result.error || result.content,
           isError: !result.success,
           notRun: result.notRun === true,
+          ...(result.errorCode ? { errorCode: result.errorCode } : {}),
         }
 
         // DeepSeek V4 thinking mode requires reasoning_content on every assistant message
@@ -1989,6 +2101,9 @@ export class QueryEngine {
       // Same reason the rules injection is repeated here: the nudge must land after
       // this round's tool results, and this loop owns those rounds.
       this.injectLessonNudge()
+
+      // Opt-in stale Task-list reminder for subsequent tool rounds.
+      this.maybeInjectStaleTaskReminder()
     }
     // Max turns reached — safety limit, stop gracefully
   }
@@ -2078,7 +2193,12 @@ export class QueryEngine {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : String(err).split('\n')[0] || 'Unknown error'
-      return { success: false, content: '', error: `Tool execution failed: ${message}` }
+      return {
+        success: false,
+        content: '',
+        error: `Tool execution failed: ${message}`,
+        errorCode: classifyToolError(message, { toolName: name }),
+      }
     }
   }
 
@@ -2102,6 +2222,7 @@ export class QueryEngine {
           error:
             'The provider returned a tool call with no name, so the call was not dispatched. ' +
             'Re-issue the call with a tool name and its arguments.',
+          errorCode: 'invalid_input',
           notRun: true,
         }
       }
@@ -2110,7 +2231,13 @@ export class QueryEngine {
       const hint = isMcpTool
         ? `\nMCP tool "${name}" is no longer available. The MCP server may have been removed or disconnected. Use tool-search to discover available tools.`
         : `\nTool "${name}" is not registered. Available tools may have changed — check the tool list.`
-      return { success: false, content: '', error: `Unknown tool: ${name}${hint}`, notRun: true }
+      return {
+        success: false,
+        content: '',
+        error: `Unknown tool: ${name}${hint}`,
+        errorCode: 'tool_not_found',
+        notRun: true,
+      }
     }
 
     // Security: check permission before executing.
@@ -2157,6 +2284,7 @@ export class QueryEngine {
           content: '',
           error:
             (approval.denial ?? this.buildDenialError(name, tool, params, decision)) + moveOnHint,
+          errorCode: 'permission_denied',
           // It did not run. Whatever refused it — a deny rule, the mode, the
           // auto-mode classifier with no usable answer, or the user at the
           // prompt — the text below is a *reason*, not output, and a collapsed
@@ -2179,6 +2307,7 @@ export class QueryEngine {
         success: false,
         content: gateOutcome.content,
         error: gateOutcome.error,
+        errorCode: 'policy_blocked',
         ...(gateOutcome.notRun ? { notRun: true } : {}),
       }
     }
@@ -2216,6 +2345,7 @@ export class QueryEngine {
             success: false,
             content: '',
             error: approval.denial ?? this.buildDenialError(name, tool, effectiveParams, recheck),
+            errorCode: 'permission_denied',
             notRun: true,
           }
         }
@@ -2260,6 +2390,7 @@ export class QueryEngine {
                 `A previous identical ${name} call has an unknown outcome — it may already ` +
                 `have taken effect, so it was not re-run. Verify the actual state first, then ` +
                 `ask the user to confirm before retrying.`,
+              errorCode: 'replay_blocked',
               notRun: true,
             }
           }
@@ -2289,15 +2420,16 @@ export class QueryEngine {
         // read it that way), so guidance parked in `content` alone would be
         // dropped exactly when it is needed.
         const reason = deletedCwdSessionMessage()
-        return { success: false, content: reason, error: reason }
+        return { success: false, content: reason, error: reason, errorCode: 'cwd_unavailable' }
       }
 
       const writeGeneration = this.reviewTurnGeneration
       // Cheap stuck detection: the third identical call earns one hint after
       // the result. It never blocks — polling tools are exempt in the module.
       this.stuckState = nextStuckState(this.stuckState, name, effectiveParams)
-      const result = await tool.execute(effectiveParams, {
+      const rawResult = await tool.execute(effectiveParams, {
         cwd,
+        workspaceDirs: this.additionalWorkspaceDirs,
         sessionId: this.sessionId,
         completionEvidenceGate: this.completionEvidenceGate,
         provider: this.registry.getActive().config.id,
@@ -2340,6 +2472,13 @@ export class QueryEngine {
           if (writeGeneration === this.reviewTurnGeneration) this.recordCommand(command, ok)
         },
       })
+
+      const result = withInferredErrorCode(rawResult, name)
+
+      // Task-tool activity resets the stale-list counter; every other tool call
+      // is one more round without a plan update.
+      if (name === 'Task' && result.success) this.turnsSinceTaskUpdate = 0
+      else if (name !== 'Task') this.turnsSinceTaskUpdate++
 
       const loopHint = stuckHint(this.stuckState)
       if (loopHint) {
@@ -2484,7 +2623,12 @@ export class QueryEngine {
         errorContent += '\n💡 SIS 已自动修正参数，下次执行时将使用修正后的命令。'
       }
 
-      return { success: false, content: '', error: errorContent }
+      return {
+        success: false,
+        content: '',
+        error: errorContent,
+        errorCode: classifyToolError(message, { toolName: name }),
+      }
     }
   }
 
@@ -2538,6 +2682,57 @@ export class QueryEngine {
    */
   setCompletionEvidenceGate(mode: CompletionEvidenceGate): void {
     this.completionEvidenceGate = mode
+  }
+
+  /**
+   * Replace the additional workspace roots (`/add-dir`). Values are
+   * canonicalised and filtered here too — the setter is the last boundary
+   * before tool contexts and the OS sandbox read them.
+   */
+  setWorkspaceDirs(dirs: readonly string[]): void {
+    this.additionalWorkspaceDirs = normalizeWorkspaceDirs(dirs)
+  }
+
+  /** Current additional workspace roots (excludes the primary cwd). */
+  getWorkspaceDirs(): string[] {
+    return [...this.additionalWorkspaceDirs]
+  }
+
+  /**
+   * Opt-in stale Task-list reminder (`config.harness.staleTaskReminder`).
+   * Default off — when false nothing changes and no reminder is ever injected.
+   */
+  setStaleTaskReminder(enabled: boolean, afterTurns?: number): void {
+    this.staleTaskReminder = enabled === true
+    this.staleTaskReminderTurns = resolveStaleTaskReminderTurns(afterTurns)
+    if (!this.staleTaskReminder) this.turnsSinceTaskUpdate = 0
+  }
+
+  /** Per-task auxiliary model routing (`config.auxiliaryModels`). */
+  setAuxiliaryModels(config?: AuxiliaryModelsConfig): void {
+    this.auxiliaryModels = config
+    if (this._selfCritique) {
+      const critique = resolveAuxiliaryModel(config, 'critique')
+      this._selfCritique.updateConfig({
+        model: critique?.model,
+        provider: critique?.provider,
+      })
+    }
+  }
+
+  /** Resolve the provider/model for a compaction summary. */
+  private summaryTarget(): { provider?: string; model: string } {
+    const aux = resolveAuxiliaryModel(this.auxiliaryModels, 'compaction')
+    if (aux && (!aux.provider || this.registry.get(aux.provider))) {
+      return aux
+    }
+    if (this.lastAnswered && this.registry.get(this.lastAnswered.providerId)) {
+      return {
+        provider: this.lastAnswered.providerId,
+        model: this.lastAnswered.modelId,
+      }
+    }
+    return { model: this.registry.getActiveModel() }
   }
 
   /**
@@ -2793,7 +2988,10 @@ export class QueryEngine {
           // Accept the turn unless it is a reasoning-only attempt we have not yet
           // retried. A foreign `Llm` seam owns the whole flow and is never
           // second-guessed, so its reasoning-only turn is accepted as-is.
-          if (!reasoningOnly || !ownsFlow || attempt >= 1) return
+          if (!reasoningOnly || !ownsFlow || attempt >= 1) {
+            this.recordAnswered(activeId, activeModel)
+            return
+          }
         }
       } catch (err) {
         if (isAbortError(err)) throw err
@@ -2914,6 +3112,7 @@ export class QueryEngine {
       restart: true,
     }
 
+    let fallbackFailed = false
     try {
       for await (const chunk of this.llmChat({
         model: fallbackModel,
@@ -2923,12 +3122,20 @@ export class QueryEngine {
         signal,
         effort: this.effort,
       })) {
+        if (chunk.type === 'error') fallbackFailed = true
         yield chunk
       }
+      if (!fallbackFailed) this.recordAnswered(defaultId, fallbackModel)
     } catch (err) {
       if (isAbortError(err)) throw err
       yield { type: 'error', error: String(err) }
     }
+  }
+
+  /** Remember which provider/model answered so compaction summaries pair with it. */
+  private recordAnswered(providerId: string, modelId: string): void {
+    if (!providerId || !modelId) return
+    this.lastAnswered = { providerId, modelId }
   }
 
   /**
@@ -3323,7 +3530,10 @@ export class QueryEngine {
   /** Self-Critique: Lazily-initialized RLAIF-style tool-call safety verification. */
   getSelfCritique(): SelfCritique {
     if (!this._selfCritique) {
-      this._selfCritique = new SelfCritique()
+      const critique = resolveAuxiliaryModel(this.auxiliaryModels, 'critique')
+      this._selfCritique = new SelfCritique(
+        critique ? { model: critique.model, provider: critique.provider } : undefined,
+      )
     }
     return this._selfCritique
   }

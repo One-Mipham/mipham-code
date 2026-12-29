@@ -38,7 +38,7 @@ function runtime() {
 describe('createVajraRuntime — shared composition root', () => {
   it('mounts credentials, constitution and all built-in tool services', () => {
     const r = runtime()
-    expect(r.tools.size).toBe(33)
+    expect(r.tools.size).toBe(34)
     expect(r.tools.has('Read')).toBe(true)
     expect(r.context.get(CONSTITUTION_KEY)).toBeDefined()
     // The constitution seam shares the same loader instance the engine audit uses.
@@ -116,6 +116,6 @@ describe('createVajraRuntime — shared composition root', () => {
     r.dispose()
     expect(off).toHaveBeenCalledTimes(1)
     expect(r.getSession('s1')).toBeUndefined()
-    expect(r.tools.size).toBe(33) // map still holds the collected values; context is gone
+    expect(r.tools.size).toBe(34) // map still holds the collected values; context is gone
   })
 })

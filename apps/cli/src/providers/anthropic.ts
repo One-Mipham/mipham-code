@@ -16,6 +16,7 @@ import {
   createAwakeTimer,
   readErrorBody,
 } from './fetch-utils'
+import { appendErrorCode } from '../core/tool-error-codes'
 
 interface AnthropicContentBlock {
   type: string
@@ -660,10 +661,11 @@ export class AnthropicProvider implements ProviderInstance {
               // 投影层缺失该字段时这里是 `undefined`，空数组同理。
               // 非字符串（工具/MCP/插件违约返回对象或数字）同样要先成文本 ——
               // 直接透传会作为 JSON 值进请求体，而 API 只收字符串。
-              const text =
+              const rawText =
                 (typeof block.content === 'string'
                   ? block.content
                   : JSON.stringify(block.content)) || NO_TOOL_OUTPUT
+              const text = appendErrorCode(rawText, block.errorCode)
               const images = block.images ?? []
               let content: string | unknown[] = text
               if (images.length > 0) {

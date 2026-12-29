@@ -226,7 +226,7 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
       // Without it the value is dropped and the search silently falls back to `cwd`
       // — answering a question about the wrong tree without saying so.
       const explicitPath = (params.path as string) || (params.file_path as string) || undefined
-      const searchPath = resolveSafe(ctx.cwd, explicitPath || '.')
+      const searchPath = resolveSafe(ctx.cwd, explicitPath || '.', ctx.workspaceDirs)
       const include = params.include as string | undefined
 
       // Scope guard: a top-level search root (home or filesystem root) scans an

@@ -358,7 +358,7 @@ export function createReadTool(credentialConfig?: CredentialMaskingConfig): Tool
       required: ['file_path'],
     },
     async execute(params, ctx) {
-      const filePath = resolveSafe(ctx.cwd, params.file_path as string)
+      const filePath = resolveSafe(ctx.cwd, params.file_path as string, ctx.workspaceDirs)
 
       // O_NOFOLLOW: fail closed if the path was swapped to a symlink after
       // resolveSafe (TOCTOU) — never follow it to read outside the workspace.

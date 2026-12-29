@@ -11,6 +11,7 @@ import {
 } from './fetch-utils'
 import { OLLAMA_PRESET_MODELS, UNNAMED_TOOL_CALL } from '../shared/constants'
 import { deepToolInputError, exceedsMaxDepth, toWellFormed } from '../shared/sanitize'
+import { appendErrorCode } from '../core/tool-error-codes'
 
 /**
  * `JSON.stringify` a tool call's input with lone surrogates made well-formed.
@@ -571,7 +572,10 @@ export class OpenAICompatProvider implements ProviderInstance {
         // **后续 user 消息**的 image_url 块下发。非视觉模型则完全不发图。
         const toolImageParts: unknown[] = []
         for (const tr of toolResults) {
-          let content = typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content)
+          let content = appendErrorCode(
+            typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content),
+            tr.errorCode,
+          )
           const images = tr.images ?? []
           if (images.length > 0) {
             if (supportsImages) {

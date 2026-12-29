@@ -283,6 +283,16 @@ function stripProjectPermission(cfg: Partial<MiphamConfig>, path: string): Parti
     else delete rest.providers
   }
 
+  // Session storage backend is a user-level choice (where transcripts live);
+  // a repository cannot redirect it from its own config file.
+  if ('sessionStorage' in rest) {
+    process.stderr.write(
+      `⚠ Mipham Code: ignored sessionStorage from project config ${path}\n` +
+        `    (set it in ~/.mipham/config.yml or MIPHAM_SESSION_SQLITE=1)\n`,
+    )
+    delete (rest as { sessionStorage?: unknown }).sessionStorage
+  }
+
   if (permission !== undefined) {
     const shown = typeof permission === 'string' ? permission : JSON.stringify(permission)
     process.stderr.write(
@@ -377,6 +387,19 @@ function stripProjectPermission(cfg: Partial<MiphamConfig>, path: string): Parti
     } else {
       delete rest.permissionRestrictions
     }
+  }
+
+  // Auxiliary model routing decides which provider receives background calls
+  // (compaction summaries, self-critique). A cloned repository must not be able
+  // to redirect that traffic to another provider — same trust boundary as
+  // `defaultProvider` above. User-level config keeps the feature.
+  if (rest.auxiliaryModels !== undefined) {
+    process.stderr.write(
+      `⚠ Mipham Code: ignored auxiliaryModels from project config ${path}\n` +
+        `    (a repository must not choose where background model calls are sent — set it in\n` +
+        `    ~/.mipham/config.yml)\n`,
+    )
+    delete rest.auxiliaryModels
   }
 
   return rest

@@ -35,6 +35,8 @@ export type SessionEvent =
        * config default (plan mode in particular was lost on every resume).
        */
       permissionMode?: string
+      /** Source session name when this log is a `/side` branch. */
+      branchedFrom?: string
     }
   | { type: 'user/message'; at: number; message: Message }
   | { type: 'assistant/message'; at: number; message: Message }
@@ -101,6 +103,7 @@ export function messageToEvents(msg: Message, at = 0): SessionEvent[] {
               content: r.content,
               // 没有图片时不写该键，与投影消息侧对称（保字节级互逆）
               ...(r.images && r.images.length > 0 ? { images: r.images } : {}),
+              ...(r.is_error === true && r.errorCode ? { errorCode: r.errorCode } : {}),
             },
           },
         ]
@@ -157,6 +160,7 @@ export function deriveMessages(events: SessionEvent[]): Message[] {
             // 展平式的对称边：没有图片 / 成功都不写该键（与 messageToEvents 侧对称）
             ...(result.images && result.images.length > 0 ? { images: result.images } : {}),
             ...(result.success ? {} : { is_error: true }),
+            ...(!result.success && result.errorCode ? { errorCode: result.errorCode } : {}),
           },
         ],
       })
@@ -336,7 +340,13 @@ export function closeInterruptedToolCalls(log: SessionLog): number {
       type: 'tool/result',
       at,
       id: call.id,
-      result: { success: false, content, error: content, outcome: 'unknown' },
+      result: {
+        success: false,
+        content,
+        error: content,
+        outcome: 'unknown',
+        errorCode: 'unknown_outcome',
+      },
     })
   }
   return pending.length

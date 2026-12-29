@@ -46,14 +46,21 @@ export interface SandboxWrapOptions {
   env?: NodeJS.ProcessEnv
   /** Test seam: does this executable exist? Defaults to a PATH / absolute check. */
   executable?: (file: string) => boolean
+  /** Extra workspace roots registered with `/add-dir` (writable alongside cwd). */
+  extraRoots?: readonly string[]
 }
 
 export type SandboxCommand =
   { ok: true; file: string; args: string[] } | { ok: false; error: string }
 
 /** Wrap a command using the process-wide mode. */
-export function getSandboxCommand(file: string, args: string[], cwd: string): SandboxCommand {
-  return wrapCommand(activeMode, cwd, file, args)
+export function getSandboxCommand(
+  file: string,
+  args: string[],
+  cwd: string,
+  extraRoots: readonly string[] = [],
+): SandboxCommand {
+  return wrapCommand(activeMode, cwd, file, args, extraRoots.length > 0 ? { extraRoots } : {})
 }
 
 /** Wrap `file args…` so it runs under `mode`. Pure: no spawn, no filesystem writes. */
@@ -112,7 +119,7 @@ function resolveSystemExecutable(name: string, opts: SandboxWrapOptions): string
  */
 function writableRoots(cwd: string, opts: SandboxWrapOptions): string[] {
   const env = opts.env ?? process.env
-  const candidates = [cwd, env.TMPDIR, tmpdir(), '/tmp']
+  const candidates = [cwd, ...(opts.extraRoots ?? []), env.TMPDIR, tmpdir(), '/tmp']
   const roots = new Set<string>()
   for (const candidate of candidates) {
     if (!candidate || !isAbsolute(candidate)) continue

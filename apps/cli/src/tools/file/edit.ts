@@ -77,7 +77,7 @@ export const editTool: ToolDefinition = {
     required: ['file_path', 'old_string', 'new_string'],
   },
   async execute(params, ctx) {
-    const filePath = resolveSafe(ctx.cwd, params.file_path as string)
+    const filePath = resolveSafe(ctx.cwd, params.file_path as string, ctx.workspaceDirs)
     const oldStr = params.old_string as string
     const newStr = params.new_string as string
     const replaceAll = params.replace_all as boolean

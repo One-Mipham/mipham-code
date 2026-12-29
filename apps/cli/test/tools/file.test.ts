@@ -862,14 +862,33 @@ describe('Glob tool execution', () => {
     }
   })
 
-  it('rethrows non-ENOENT scan errors instead of masking them as no matches', async () => {
+  it('returns partial results and marks the search incomplete on non-ENOENT scan errors', async () => {
+    // A partial reading is still useful; dropping what was already found (or
+    // masking the failure as "no matches") hides both the results and the gap.
+    const spy = vi.spyOn(Glob.prototype, 'scan').mockImplementation(async function* () {
+      yield join(tmpDir, 'readable.ts')
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    })
+    try {
+      const result = await globTool.execute({ pattern: '**/*.ts', path: tmpDir }, ctx)
+      expect(result.success).toBe(true)
+      expect(result.content).toContain('readable.ts')
+      expect(result.content).toContain('search incomplete')
+      expect(result.content).toContain('EACCES')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('marks the search incomplete even when nothing was found before the scan error', async () => {
     const spy = vi.spyOn(Glob.prototype, 'scan').mockImplementation(async function* () {
       throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
     })
     try {
-      await expect(globTool.execute({ pattern: '**/*.ts', path: tmpDir }, ctx)).rejects.toThrow(
-        'EACCES',
-      )
+      const result = await globTool.execute({ pattern: '**/*.ts', path: tmpDir }, ctx)
+      expect(result.success).toBe(true)
+      expect(result.content).toContain('(no matches)')
+      expect(result.content).toContain('search incomplete')
     } finally {
       spy.mockRestore()
     }

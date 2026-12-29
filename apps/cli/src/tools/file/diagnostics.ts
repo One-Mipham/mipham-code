@@ -55,7 +55,7 @@ export const diagnosticsTool: ToolDefinition = {
 
     let paths: string[]
     try {
-      paths = raw.map((p) => resolveSafe(ctx.cwd, String(p)))
+      paths = raw.map((p) => resolveSafe(ctx.cwd, String(p), ctx.workspaceDirs))
     } catch (err) {
       return {
         success: false,
