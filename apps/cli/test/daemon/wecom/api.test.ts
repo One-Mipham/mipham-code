@@ -86,3 +86,14 @@ describe('createWecomApi', () => {
     expect(api.isDisconnected({ cmd: 'aibot_msg_callback' })).toBe(false)
   })
 })
+
+describe('createWecomApi.isConnected', () => {
+  it('attach 前 false，attach 后 true，attach(null) 后 false', () => {
+    const { api, ws } = stubWs()
+    expect(api.isConnected()).toBe(false)
+    api.attach(ws)
+    expect(api.isConnected()).toBe(true)
+    api.attach(null)
+    expect(api.isConnected()).toBe(false)
+  })
+})

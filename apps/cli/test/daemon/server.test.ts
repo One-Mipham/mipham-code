@@ -576,4 +576,25 @@ describe('Daemon HTTP Server', () => {
     })
     expect(missing.status).toBe(404)
   })
+
+  it('统一出站消息路由：GET /api/v1/channels 列出空表，未知渠道 POST → 404', async () => {
+    const listRes = await fetchApi('/api/v1/channels')
+    expect(listRes.status).toBe(200)
+    expect(await listRes.json()).toEqual({ ok: true, data: { channels: [] } })
+
+    const sendRes = await fetchApi('/api/v1/channels/ghost/send', {
+      method: 'POST',
+      body: JSON.stringify({ text: 'hi' }),
+    })
+    expect(sendRes.status).toBe(404)
+    const body = (await sendRes.json()) as { ok: boolean; code?: string }
+    expect(body.ok).toBe(false)
+    expect(body.code).toBe('unknown-channel')
+
+    const badRes = await fetchApi('/api/v1/channels/ghost/send', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+    expect(badRes.status).toBe(400)
+  })
 })

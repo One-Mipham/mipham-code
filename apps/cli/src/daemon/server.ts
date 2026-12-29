@@ -36,6 +36,10 @@ import type { WecomConfig } from './wecom/types.js'
 import { createDingtalkAdapter } from './dingtalk/adapter.js'
 import { createDingtalkApi } from './dingtalk/api.js'
 import type { DingtalkConfig } from './dingtalk/types.js'
+import { createSlackAdapter } from './slack/adapter.js'
+import { createSlackApi } from './slack/api.js'
+import type { SlackConfig } from './slack/types.js'
+import { createChannelRegistry, routeChannelRequest } from './channel-outbound.js'
 import { startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog, daemonSkillsFor } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
@@ -68,6 +72,7 @@ interface ServerConfig {
   telegram?: { config: TelegramConfig; cwd: string; provider: string; model: string }
   wecom?: { config: WecomConfig; cwd: string; provider: string; model: string }
   dingtalk?: { config: DingtalkConfig; cwd: string; provider: string; model: string }
+  slack?: { config: SlackConfig; cwd: string; provider: string; model: string }
   /**
    * Re-arm wakeups persisted by the previous daemon process (see
    * `wakeup-resume.ts`). Opt-in: creating a server in a test must not read — or
@@ -245,6 +250,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
     telegram,
     wecom,
     dingtalk,
+    slack,
   } = config
 
   // Mutable: `POST /api/v1/auth/rotate` replaces the live token. Destructuring
@@ -574,6 +580,32 @@ export function createServer(config: ServerConfig): Server<WsData> {
     : undefined
   dingtalkAdapter?.start()
 
+  // ── Slack remote-control adapter（Socket Mode 长连接）──
+  const slackAdapter = slack
+    ? createSlackAdapter(slack.config, createSlackApi(slack.config), {
+        sm,
+        getOrCreateWorker,
+        rateLimiter,
+        cwd: slack.cwd,
+        provider: slack.provider,
+        model: slack.model,
+        runCrsiCommand: runCrsiForSession,
+      })
+    : undefined
+  slackAdapter?.start()
+
+  // ── 统一出站消息注册表：所有已配置渠道经同一入口主动发送 ──
+  const channelRegistry = createChannelRegistry()
+  for (const adapter of [
+    feishuAdapter,
+    telegramAdapter,
+    wecomAdapter,
+    dingtalkAdapter,
+    slackAdapter,
+  ]) {
+    if (adapter) channelRegistry.register(adapter)
+  }
+
   // ── 心跳式通知：定时扫 pending（goal/schedule），只通知、不自主行动 ──
   const heartbeatSource = {
     listGoals: () => sm.listSessions().flatMap((s) => goalManager.getGoals(s.id)),
@@ -693,6 +725,14 @@ export function createServer(config: ServerConfig): Server<WsData> {
         } catch {
           return {}
         }
+      }
+
+      // ── Channels: unified outbound messaging ────────
+      if (path === '/api/v1/channels' || path.startsWith('/api/v1/channels/')) {
+        const body = method === 'POST' ? await jsonBody() : {}
+        const routed = await routeChannelRequest(channelRegistry, method, path, body)
+        if (routed) return json(routed.body, { status: routed.status })
+        return json({ ok: false, error: 'Not found' }, { status: 404 })
       }
 
       // ── Health ──────────────────────────────────────
@@ -1169,6 +1209,16 @@ export function createServer(config: ServerConfig): Server<WsData> {
                 method: 'POST',
                 path: '/api/v1/auth/rotate',
                 description: 'Rotate API token (requires auth)',
+              },
+              {
+                method: 'GET',
+                path: '/api/v1/channels',
+                description: 'List configured outbound messaging channels',
+              },
+              {
+                method: 'POST',
+                path: '/api/v1/channels/:channel/send',
+                description: 'Send an outbound text message (body: { text, target? })',
               },
               {
                 method: 'GET',

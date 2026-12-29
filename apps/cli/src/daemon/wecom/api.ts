@@ -6,6 +6,7 @@ export interface WecomApi {
   ping(ws: WebSocket): void
   attach(ws: WebSocket | null): void
   respond(userId: string, text: string): void
+  isConnected(): boolean
   parseMessage(frame: unknown): WecomMessage | null
   isDisconnected(frame: unknown): boolean
 }
@@ -32,6 +33,9 @@ export function createWecomApi(config: WecomConfig): WecomApi {
     },
     attach(ws) {
       activeWs = ws
+    },
+    isConnected() {
+      return activeWs !== null
     },
     respond(userId, text) {
       if (activeWs) {

@@ -5,6 +5,7 @@ import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { startWecomWs } from './ws-client.js'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
+import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
 
 export interface WecomAdapterDeps {
   sm: SessionManager
@@ -17,9 +18,11 @@ export interface WecomAdapterDeps {
 }
 
 export interface WecomAdapter {
+  readonly channel: 'wecom'
   start(): () => void
   handleMessage(msg: WecomMessage): Promise<void>
   isAllowed(userId: string): boolean
+  sendMessage(text: string, target?: string): Promise<string[]>
 }
 
 export function createWecomAdapter(
@@ -52,8 +55,17 @@ export function createWecomAdapter(
   }
 
   return {
+    channel: 'wecom',
     handleMessage,
     isAllowed: (userId) => allowed.has(userId),
+    async sendMessage(text, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      if (!api.isConnected()) {
+        throw new ChannelSendError('not-connected', 'wecom websocket is not connected')
+      }
+      for (const id of targets) api.respond(id, text)
+      return targets
+    },
     start() {
       if (stopWs) return stopWs
       stopWs = startWecomWs(api, handleMessage)

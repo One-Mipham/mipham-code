@@ -4,6 +4,7 @@ import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
+import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
 import { startTelegramPoller } from './poller.js'
 
 export interface TelegramAdapterDeps {
@@ -17,9 +18,11 @@ export interface TelegramAdapterDeps {
 }
 
 export interface TelegramAdapter {
+  readonly channel: 'telegram'
   start(): () => void
   handleMessage(msg: TelegramMessage): Promise<void>
   isAllowed(chatId: string): boolean
+  sendMessage(text: string, target?: string): Promise<string[]>
 }
 
 export function createTelegramAdapter(
@@ -50,8 +53,18 @@ export function createTelegramAdapter(
   }
 
   return {
+    channel: 'telegram',
     handleMessage,
     isAllowed: (chatId) => allowed.has(chatId),
+    async sendMessage(text, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      try {
+        for (const id of targets) await api.sendText(id, text)
+      } catch (err) {
+        throw new ChannelSendError('send-failed', err instanceof Error ? err.message : String(err))
+      }
+      return targets
+    },
     start() {
       if (stopPoller) return stopPoller
       stopPoller = startTelegramPoller(api, handleMessage)

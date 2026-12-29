@@ -5,6 +5,7 @@ import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
+import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
 
 export interface FeishuAdapterDeps {
   sm: SessionManager
@@ -17,8 +18,10 @@ export interface FeishuAdapterDeps {
 }
 
 export interface FeishuAdapter {
+  readonly channel: 'feishu'
   handleEvent(request: Request): Promise<Response>
   isAllowed(openId: string): boolean
+  sendMessage(text: string, target?: string): Promise<string[]>
 }
 
 /**
@@ -99,7 +102,17 @@ export function createFeishuAdapter(config: FeishuConfig, deps: FeishuAdapterDep
   const dispatcher = createFeishuEventDispatcher(config, onMessage)
 
   return {
+    channel: 'feishu',
     isAllowed: (openId) => allowed.has(openId),
+    async sendMessage(text, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      try {
+        for (const id of targets) await api.sendText(id, text)
+      } catch (err) {
+        throw new ChannelSendError('send-failed', err instanceof Error ? err.message : String(err))
+      }
+      return targets
+    },
     async handleEvent(request: Request): Promise<Response> {
       const bounded = await readBoundedBody(request)
       if (!bounded.ok) {

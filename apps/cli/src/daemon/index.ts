@@ -30,6 +30,8 @@ import { parseWecomEnv } from './wecom/env.js'
 import type { WecomConfig } from './wecom/types.js'
 import { parseDingtalkEnv } from './dingtalk/env.js'
 import type { DingtalkConfig } from './dingtalk/types.js'
+import { parseSlackEnv } from './slack/env.js'
+import type { SlackConfig } from './slack/types.js'
 import { loadConfig, loadSandboxMode } from '../config/loader'
 import { parseSandboxMode, setSandboxMode } from '../security/sandbox'
 import { miphamHome } from '../core/paths.ts'
@@ -239,6 +241,20 @@ export async function startDaemon(): Promise<{ port: number; token: string }> {
     }
   }
 
+  // Slack remote-control adapter（Socket Mode 长连接，env 未配置时跳过）
+  const slackConfig = parseSlackEnv()
+  let slack: { config: SlackConfig; cwd: string; provider: string; model: string } | undefined
+  if (slackConfig) {
+    const cfg = loadConfig()
+    const provider = cfg.providers.find((p) => p.status !== 'upcoming') ?? cfg.providers[0]
+    slack = {
+      config: slackConfig,
+      cwd: process.env.SLACK_CWD || process.cwd(),
+      provider: provider?.id ?? 'anthropic',
+      model: provider?.models?.[0]?.id ?? 'claude-sonnet-5',
+    }
+  }
+
   // Start HTTP server (Bun.serve starts listening immediately)
   const server = createServer({
     db,
@@ -257,6 +273,7 @@ export async function startDaemon(): Promise<{ port: number; token: string }> {
     telegram,
     wecom,
     dingtalk,
+    slack,
   })
   activeServer = server
 

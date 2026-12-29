@@ -187,3 +187,26 @@ describe('createFeishuAdapter', () => {
     expect(deps.processPrompt).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('createFeishuAdapter — unified outbound sendMessage', () => {
+  it('省略目标广播给允许名单、显式目标只发该目标、非白名单目标拒绝', async () => {
+    const deps = makeDeps()
+    const a = createFeishuAdapter({ ...config, allowedOpenIds: ['ou_1', 'ou_2'] }, deps)
+    await expect(a.sendMessage('hi')).resolves.toEqual(['ou_1', 'ou_2'])
+    expect(messageCreateMock).toHaveBeenCalledTimes(2)
+    messageCreateMock.mockClear()
+    await expect(a.sendMessage('hi', 'ou_2')).resolves.toEqual(['ou_2'])
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    await expect(a.sendMessage('hi', 'ou_9')).rejects.toMatchObject({
+      code: 'target-not-allowed',
+    })
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    expect(a.channel).toBe('feishu')
+  })
+
+  it('API 失败 → send-failed', async () => {
+    messageCreateMock.mockRejectedValue(new Error('feishu boom'))
+    const a = createFeishuAdapter(config, makeDeps())
+    await expect(a.sendMessage('hi', 'ou_1')).rejects.toMatchObject({ code: 'send-failed' })
+  })
+})
