@@ -8,6 +8,13 @@
 
 Mipham Code 终端可通过这两种方式之一接入。配置写入 `.mcp.json`（项目级）或 `~/.mipham/mcp.json`（用户级），也可写入 `config.yml` 的 `skills.mcpServers`。
 
+> **默认配置（C3）**：仓库根目录 `.mcp.json` 已预置 `mipham-kg` 条目，通过
+> Shared MCP Gateway 的 stdio 传输启动（`python -m shared.mcp_gateway --stdio`，
+> tenant=`localdev`、scope=`mcp:write`），CRSI 的 `record_decision` /
+> `evaluate_decision` 会自动经 Gateway 别名路由到 `mipham_forge_record_decision` /
+> `mipham_forge_evaluate_decision`。需要在 monorepo 中安装 Shared 依赖（`uv`），
+> 且 Gateway 后端 Forge（`FORGE_URL` / `FORGE_API_KEY`）可达。
+
 ---
 
 ## 方式一：stdio（终端与 Forge 同机）
