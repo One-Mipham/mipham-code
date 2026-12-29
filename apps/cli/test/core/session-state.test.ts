@@ -13,6 +13,7 @@ vi.mock('node:os', async (importOriginal) => {
 })
 
 import { SessionStore } from '../../src/core/session-store'
+import { SessionLog } from '../../src/core/session-log'
 import { createSideBranch } from '../../src/core/session-branch'
 import { getCommand } from '../../src/ui/commands'
 import { miphamHome } from '../../src/core/paths.ts'
@@ -109,6 +110,43 @@ describe('session read/unread and archive state', () => {
     const readMarked = await handler(ctx as never, ['read', 'cmd-a'])
     expect(readMarked.content).toContain('read')
     expect(SessionStore.list().find((s) => s.name === 'cmd-a')?.read).toBe(true)
+  })
+})
+
+describe('auto-unread and bulk read state', () => {
+  it('preserves and updates read state through save/saveLog metadata', () => {
+    const msgs: Message[] = [{ role: 'user', content: 'headless result' }]
+    SessionStore.save('auto-unread', msgs, { read: false })
+    expect(SessionStore.list().find((s) => s.name === 'auto-unread')?.read).toBe(false)
+    // A later save without an explicit read flag keeps the stored state.
+    SessionStore.save('auto-unread', msgs)
+    expect(SessionStore.list().find((s) => s.name === 'auto-unread')?.read).toBe(false)
+    // Interactive completion marks it read.
+    SessionStore.save('auto-unread', msgs, { read: true })
+    expect(SessionStore.list().find((s) => s.name === 'auto-unread')?.read).toBe(true)
+
+    SessionStore.saveLog('log-unread', new SessionLog('log-unread'), { read: false })
+    expect(SessionStore.list().find((s) => s.name === 'log-unread')?.read).toBe(false)
+  })
+
+  it('marks all sessions read/unread while leaving the running session alone', async () => {
+    SessionStore.save('bulk-a', [{ role: 'user', content: 'a' }], { read: false })
+    SessionStore.save('bulk-b', [{ role: 'user', content: 'b' }], { read: true })
+    SessionStore.save('bulk-run', [{ role: 'user', content: 'run' }], { read: true })
+    expect(SessionStore.setReadAll(false, 'bulk-run')).toBe(1)
+    expect(SessionStore.list().find((s) => s.name === 'bulk-a')?.read).toBe(false)
+    expect(SessionStore.list().find((s) => s.name === 'bulk-b')?.read).toBe(false)
+    expect(SessionStore.list().find((s) => s.name === 'bulk-run')?.read).toBe(true)
+    expect(SessionStore.setReadAll(true)).toBe(2)
+    expect(SessionStore.list().find((s) => s.name === 'bulk-a')?.read).toBe(true)
+
+    const handler = getCommand('/resume')!
+    const ctx = fakeCtx([], 'running-session')
+    SessionStore.save('bulk-c', [{ role: 'user', content: 'c' }], { read: true })
+    const unreadAll = await handler(ctx as never, ['unread', 'all'])
+    expect(unreadAll.content).toContain('Marked 4 session(s) as unread')
+    const readAll = await handler(ctx as never, ['read', 'all'])
+    expect(readAll.content).toContain('Marked 4 session(s) as read')
   })
 })
 

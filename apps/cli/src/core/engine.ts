@@ -752,6 +752,10 @@ export class QueryEngine {
       for (const p of [...access.read, ...access.write]) this.touchedFiles.add(p)
       return
     }
+    if (toolName === 'ApplyPatch') {
+      for (const p of writtenPathsFor(toolName, params)) this.touchedFiles.add(p)
+      return
+    }
     const fileTools = ['Read', 'Write', 'Edit', 'Glob', 'Grep']
     if (!fileTools.includes(toolName)) return
     const filePath = (params.file_path || params.path || params.file) as string | undefined

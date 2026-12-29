@@ -98,7 +98,13 @@ export class SessionStore {
   static save(
     name: string,
     messages: Message[],
-    metadata?: { provider?: string; model?: string; cwd?: string; branchedFrom?: string },
+    metadata?: {
+      provider?: string
+      model?: string
+      cwd?: string
+      branchedFrom?: string
+      read?: boolean
+    },
   ): void {
     ensureDir()
     const path = filePath(name)
@@ -112,6 +118,7 @@ export class SessionStore {
         model: metadata?.model || 'unknown',
         messageCount: messages.length,
         cwd: metadata?.cwd,
+        ...(metadata?.read !== undefined ? { read: metadata.read } : {}),
         ...(metadata?.branchedFrom ? { branchedFrom: metadata.branchedFrom } : {}),
       },
       messages,
@@ -136,7 +143,13 @@ export class SessionStore {
   static saveLog(
     name: string,
     log: SessionLog,
-    meta?: { provider?: string; model?: string; cwd?: string; branchedFrom?: string },
+    meta?: {
+      provider?: string
+      model?: string
+      cwd?: string
+      branchedFrom?: string
+      read?: boolean
+    },
   ): void {
     ensureDir()
     const events = log.events()
@@ -154,6 +167,7 @@ export class SessionStore {
         model: meta?.model || 'unknown',
         messageCount: messages.length,
         cwd: meta?.cwd,
+        ...(meta?.read !== undefined ? { read: meta.read } : {}),
         ...(meta?.branchedFrom ? { branchedFrom: meta.branchedFrom } : {}),
       }
       SessionStore.updateIndexEntry(name, metadata)
@@ -446,7 +460,11 @@ export class SessionStore {
       cwd: metadata.cwd,
       summary: existing?.summary,
       tags: existing?.tags,
-      ...(existing?.read !== undefined ? { read: existing.read } : {}),
+      ...(metadata.read !== undefined
+        ? { read: metadata.read }
+        : existing?.read !== undefined
+          ? { read: existing.read }
+          : {}),
       ...(existing?.archived !== undefined ? { archived: existing.archived } : {}),
       ...(metadata.branchedFrom !== undefined
         ? { branchedFrom: metadata.branchedFrom }
@@ -580,6 +598,39 @@ export class SessionStore {
     } catch {
       return false
     }
+  }
+
+  /**
+   * Mark every saved session read (`true`) or unread (`false`). Returns how
+   * many sessions changed state. Used by `/resume read all|unread all` and by
+   * headless session completion (auto-unread).
+   */
+  static setReadAll(read: boolean, exceptName?: string): number {
+    const sessions = SessionStore.list()
+    const index = SessionStore.loadIndexRaw()
+    let changed = 0
+    const changedNames: string[] = []
+    for (const session of sessions) {
+      if (exceptName && session.name === exceptName) continue
+      const entry = SessionStore.ensureIndexEntry(index, session.name)
+      if (!entry) continue
+      if (read && entry.read !== false) continue
+      if (!read && entry.read === false) continue
+      entry.read = read
+      changed++
+      changedNames.push(session.name)
+    }
+    if (changed > 0) {
+      try {
+        SessionStore.persistIndex(index)
+      } catch {
+        return 0
+      }
+      if (isSqliteSessionStorageEnabled()) {
+        for (const name of changedNames) setSessionStateSqlite(name, { read })
+      }
+    }
+    return changed
   }
 
   /** Archive (`true`) or restore (`false`) one saved session. */

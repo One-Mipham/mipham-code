@@ -665,17 +665,18 @@ const helpCmd: CommandHandler = (ctx) => {
       /stats         Session usage statistics
       /files         List files in CWD
       /cd <path>     Change working directory
-      /export        Export conversation to file
+      /export [--full] Export conversation (--full: complete session log history)
       /doctor        System diagnostics
       /resume        List saved sessions
       /resume last   Restore most recent session
       /resume search <query>  Search saved sessions by content
       /resume delete <name>   Delete a saved session
       /resume unread|archived Manage read/archive state
-      /resume read|unread <name>
+      /resume read|unread <name|all>
       /resume archive|unarchive <name|all>
       /branch <name> Fork conversation
       /side [name]   Branch this conversation into a side session
+      /session import <claude|codex|dsh|path> [path] [--dry-run]  Import saved sessions
 
       ── History ─────────────────────────
       /rewind        Undo last AI turn (messages + Write/Edit files)
@@ -978,6 +979,92 @@ const statusCmd: CommandHandler = async (ctx) => {
     }
   ).getSelfCheckStatus?.()
 
+  const statusExtras: string[] = []
+  try {
+    const isRemote = Boolean((ctx.engine as { isRemote?: boolean }).isRemote)
+    const extraDirs =
+      (ctx.engine as { getWorkspaceDirs?: () => string[] }).getWorkspaceDirs?.() ?? []
+    statusExtras.push(
+      `Workspaces        ${extraDirs.length > 0 ? extraDirs.join(', ') : '(none beyond cwd)'}`,
+    )
+
+    if (isRemote) {
+      statusExtras.push('Tasks             (daemon-owned; not visible from this terminal)')
+      statusExtras.push('Background agents (daemon-owned; not visible from this terminal)')
+    } else {
+      const { getTasks } = await import('../tools/exec/task')
+      const tasks = getTasks(ctx.sessionId)
+      const open = tasks.filter(
+        (task) => task.status === 'pending' || task.status === 'in_progress',
+      )
+      const byId = new Map(tasks.map((task) => [task.id, task]))
+      const blocked = open.filter((task) =>
+        task.blockedBy.some((id) => {
+          const dep = byId.get(id)
+          return dep !== undefined && dep.status !== 'completed' && dep.status !== 'deleted'
+        }),
+      ).length
+      const inProgress = open.filter((task) => task.status === 'in_progress').length
+      statusExtras.push(
+        open.length > 0
+          ? `Tasks             ${open.length} open (${inProgress} in progress, ${blocked} blocked)`
+          : 'Tasks             none',
+      )
+      if (open.length > 0) {
+        const preview = open
+          .slice(0, 3)
+          .map((task) => `#${task.id} ${task.subject}`)
+          .join('; ')
+        statusExtras.push(`  ${preview}${open.length > 3 ? ' …' : ''}`)
+      }
+
+      const bg = (await import('../agent/background-registry')).getBackgroundAgentRegistry().list()
+      const running = bg.filter((task) => task.status === 'running')
+      statusExtras.push(
+        `Background agents  ${running.length} running, ${bg.length - running.length} completed/failed`,
+      )
+      if (running.length > 0) {
+        const preview = running
+          .slice(0, 3)
+          .map((task) => `${task.id} ${task.description}`)
+          .join('; ')
+        statusExtras.push(`  ${preview}${running.length > 3 ? ' …' : ''}`)
+      }
+    }
+
+    try {
+      const connections = McpClient.getInstance().listConnections()
+      if (connections.length === 0) {
+        statusExtras.push('MCP               none connected')
+      } else {
+        const connected = connections
+          .filter((conn) => conn.status === 'connected')
+          .map((conn) => `${conn.config.name} (${conn.tools.length} tools)`)
+        const other = connections
+          .filter((conn) => conn.status !== 'connected')
+          .map((conn) => `${conn.config.name}:${conn.status}`)
+        statusExtras.push(
+          `MCP               ${connected.length > 0 ? `connected: ${connected.join(', ')}` : 'none connected'}` +
+            (other.length > 0 ? ` | ${other.join(', ')}` : ''),
+        )
+      }
+    } catch {
+      statusExtras.push('MCP               (status unavailable)')
+    }
+
+    const storage = (await import('../core/session-sqlite')).isSqliteSessionStorageEnabled()
+    statusExtras.push(`Session storage   ${storage ? 'sqlite (mirrored)' : 'jsonl'}`)
+    try {
+      const branch = (await import('../core/git-pr')).readGitBranch(ctx.cwd ?? process.cwd())
+      if (branch) statusExtras.push(`Git branch        ${branch}`)
+    } catch {
+      // git optional
+    }
+  } catch {
+    // The extended status rows are read-only best-effort; a minimal test
+    // engine or attach stub must never make /status throw.
+  }
+
   return {
     content: stripIndent`
       ${t('commands.status.session_title')}
@@ -989,6 +1076,7 @@ const statusCmd: CommandHandler = async (ctx) => {
       ${t('commands.status.permission')} ${liveMode(ctx)}
       ${selfCheck ? `Self-check        review=${selfCheck.reviewGate ? 'on' : 'off'}  verification=${selfCheck.verification ? 'on' : 'off'}` : ''}
       Telemetry         ${telemetryStatus(ctx)}
+      ${statusExtras.join('\n')}
 
       ${t('commands.status.system_title')}
       ${t('commands.status.platform')}   ${process.platform} ${process.arch}
@@ -7852,6 +7940,93 @@ const sideCmd: CommandHandler = async (ctx, args) => {
   }
 }
 
+const sessionCmd: CommandHandler = async (ctx, args) => {
+  const usage = [
+    'Usage: /session import <claude|codex|dsh|path> [file-or-dir] [--dry-run] [--name <name>]',
+    '  claude   Import sessions from ~/.claude/projects/**/*.jsonl',
+    '  codex    Import sessions from ~/.codex/sessions/**/*.jsonl',
+    '  dsh      Import sessions from ~/.dsh/sessions/**/*.jsonl',
+    '  path     Import a specific file or directory (JSONL/JSON)',
+  ].join('\n')
+  if (args[0]?.toLowerCase() !== 'import') return { content: usage }
+
+  const rest = args.slice(1)
+  let sourceArg: string | undefined
+  let explicitPath: string | undefined
+  let explicitName: string | undefined
+  let dryRun = false
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!
+    if (arg === '--dry-run') dryRun = true
+    else if (arg === '--name') explicitName = rest[++i]
+    else if (!sourceArg) sourceArg = arg
+    else if (!explicitPath) explicitPath = arg
+  }
+  const source = sourceArg?.toLowerCase()
+  if (!source || !['claude', 'codex', 'dsh', 'path'].includes(source)) {
+    return { content: usage }
+  }
+  if (source === 'path' && !explicitPath) {
+    return { content: `Usage: /session import path <file-or-dir> [--dry-run] [--name <name>]` }
+  }
+
+  const { importSessionsFromSource } = await import('../core/session-import')
+  const report = importSessionsFromSource(source as 'claude' | 'codex' | 'dsh' | 'path', {
+    explicitPath,
+    explicitName,
+    dryRun,
+    cwd: ctx.cwd ?? process.cwd(),
+  })
+  const lines: string[] = [`── Session Import: ${sanitizeInlineField(source)} ──`, '']
+  if (report.searched.length > 0) {
+    lines.push(`Searched: ${report.searched.map(sanitizeInlineField).join(', ')}`)
+  }
+  lines.push(`Files scanned: ${report.filesScanned}`)
+  if (report.warnings.length > 0) {
+    for (const warning of report.warnings) lines.push(`⚠ ${sanitizeInlineField(warning)}`)
+  }
+  const imported = report.outcomes.filter((outcome) => outcome.ok)
+  const failed = report.outcomes.filter((outcome) => !outcome.ok)
+  if (imported.length > 0) {
+    lines.push('', `${dryRun ? 'Would import' : 'Imported'} ${imported.length} session(s):`)
+    for (const outcome of imported) {
+      const meta = [
+        `${outcome.messageCount} message(s)`,
+        outcome.provider || outcome.model
+          ? `${outcome.provider ?? 'unknown'}/${outcome.model ?? 'unknown'}`
+          : '',
+        outcome.cwd ? `cwd=${outcome.cwd}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      lines.push(
+        `  ✓ ${sanitizeInlineField(outcome.name ?? '')} — ${sanitizeInlineField(meta)} ← ${sanitizeInlineField(outcome.sourcePath)}`,
+      )
+      for (const warning of outcome.warnings.slice(0, 3)) {
+        lines.push(`      ⚠ ${sanitizeInlineField(warning)}`)
+      }
+    }
+  }
+  if (failed.length > 0) {
+    lines.push('', `Skipped ${failed.length} file(s):`)
+    for (const outcome of failed) {
+      lines.push(
+        `  ✗ ${sanitizeInlineField(outcome.sourcePath)}: ${sanitizeInlineField(outcome.error ?? 'unknown error')}`,
+      )
+    }
+  }
+  if (dryRun) {
+    lines.push('', 'Dry run — nothing was written.')
+  } else if (imported.length > 0) {
+    const first = imported[0]!.name
+    lines.push(
+      '',
+      `Open an imported session with: /resume ${first}  (or mipham --resume "${first}")`,
+    )
+  }
+  return { content: lines.join('\n') }
+}
+
 /** Parse human-readable interval to seconds. Returns null if invalid. */
 function parseInterval(raw: string): number | null {
   const m = raw.trim().match(/^(\d+)\s*(s|sec|m|min|h|hr|hour)$/i)
@@ -9677,43 +9852,177 @@ const batchCmd: CommandHandler = async (ctx) => {
 // Export
 // ═══════════════════════════════════════════════════════════════
 
-const exportCmd: CommandHandler = async (ctx) => {
+function renderMessageContentForExport(content: Message['content']): string {
+  if (typeof content === 'string') return content
+  return content
+    .map((block) => {
+      switch (block.type) {
+        case 'text':
+          return block.text
+        case 'thinking':
+          return `<thinking>\n${block.thinking}\n</thinking>`
+        case 'tool_use':
+          return `**Tool call** \`${block.name}\` (${block.id})\n\n\`\`\`json\n${JSON.stringify(block.input, null, 2)}\n\`\`\``
+        case 'tool_result':
+          return `**Tool result** (${block.tool_use_id})${block.is_error ? ' ❌' : ''}${block.errorCode ? ` [${block.errorCode}]` : ''}\n\n${block.content}`
+        case 'image_url':
+          return '[image]'
+        default:
+          return JSON.stringify(block)
+      }
+    })
+    .join('\n\n')
+}
+
+const exportCmd: CommandHandler = async (ctx, args = []) => {
   const t = resolveT(ctx)
   const { writeFileSync } = await import('node:fs')
   const { join } = await import('node:path')
 
   const cwd = process.cwd()
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const filename = `mipham-export-${timestamp}.md`
+  const full = args.includes('--full')
+  const filename = `${full ? 'mipham-export-full' : 'mipham-export'}-${timestamp}.md`
   const filepath = join(cwd, filename)
 
-  const msgs = ctx.engine.getContext().getMessages()
-  const lines: string[] = [
-    `# Mipham Code — Session Export`,
-    `> ${new Date().toISOString()}`,
-    `> Provider: ${ctx.providerId} / ${ctx.modelId}`,
-    '',
-    '---',
-    '',
-  ]
+  const context = ctx.engine.getContext()
+  const msgs = context.getMessages()
+  let lines: string[]
+  let count = msgs.length
+  let sourceLogPath: string | undefined
+  let eventsUsed = 0
 
-  for (const msg of msgs) {
-    const roleLabel =
-      msg.role === 'user' ? '🧑 User' : msg.role === 'assistant' ? '🤖 Mipham Code' : '⚠ System'
-    const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
-    lines.push(`### ${roleLabel}`)
-    lines.push('')
-    lines.push(content)
-    lines.push('')
+  if (full) {
+    const { sanitizeSessionName } = await import('../core/session-log')
+    const { SessionStore } = await import('../core/session-store')
+    const log = context.getLog?.()
+    const sessionName = log?.getName?.() ?? ctx.sessionId
+    let events = log?.events() ?? []
+    if (events.length === 0) {
+      events = SessionStore.loadLog(sessionName).events()
+    }
+    if (events.length > 0) {
+      eventsUsed = events.length
+      sourceLogPath = join(miphamHome('sessions'), `${sanitizeSessionName(sessionName)}.jsonl`)
+      lines = [
+        '# Mipham Code — Full Session Export',
+        `> ${new Date().toISOString()}`,
+        `> Session: ${sessionName}`,
+        `> Provider: ${ctx.providerId} / ${ctx.modelId}`,
+        `> Source log: ${sourceLogPath}`,
+        `> Events: ${events.length}`,
+        '',
+        '---',
+        '',
+      ]
+      for (const event of events) {
+        switch (event.type) {
+          case 'user/message':
+            lines.push('### 🧑 User', '', renderMessageContentForExport(event.message.content), '')
+            count++
+            break
+          case 'assistant/message':
+            lines.push(
+              '### 🤖 Mipham Code',
+              '',
+              ...(event.message.reasoning_content
+                ? [`<reasoning>\n${event.message.reasoning_content}\n</reasoning>`, '']
+                : []),
+              renderMessageContentForExport(event.message.content),
+              '',
+            )
+            count++
+            break
+          case 'tool/call':
+            lines.push(
+              `### 🔧 Tool call: \`${event.name}\` (${event.id})`,
+              '',
+              '```json',
+              JSON.stringify(event.input, null, 2),
+              '```',
+              '',
+            )
+            break
+          case 'tool/result': {
+            const r = event.result
+            const body = r.success ? r.content : r.error || r.content
+            lines.push(
+              `### ${r.success ? '✅' : '❌'} Tool result (${event.id})${r.success ? '' : r.errorCode ? ` [${r.errorCode}]` : ''}`,
+              '',
+              body,
+              '',
+            )
+            break
+          }
+          case 'context/inject':
+            lines.push(`### 📎 Context injection: ${event.source}`, '', event.text, '')
+            break
+          case 'compaction/summary':
+            lines.push(
+              `### 🗜️ Compaction summary (replaced ${event.replacedCount} message(s))`,
+              '',
+              event.summary,
+              '',
+            )
+            break
+          case 'compaction/rewrite':
+            lines.push(`### 🔁 Context rewritten (${event.messages.length} message(s))`, '')
+            break
+          case 'rewind':
+            lines.push(`### ⏪ Rewind (${event.messages.length} message(s))`, '')
+            break
+          default:
+            break
+        }
+      }
+    } else {
+      lines = [
+        '# Mipham Code — Full Session Export',
+        `> ${new Date().toISOString()}`,
+        `> Provider: ${ctx.providerId} / ${ctx.modelId}`,
+        '> Note: no persisted session log events were found; exporting the current context instead.',
+        '',
+        '---',
+        '',
+      ]
+      for (const msg of msgs) {
+        const roleLabel =
+          msg.role === 'user' ? '🧑 User' : msg.role === 'assistant' ? '🤖 Mipham Code' : '⚠ System'
+        lines.push(`### ${roleLabel}`, '', renderMessageContentForExport(msg.content), '')
+      }
+    }
+  } else {
+    lines = [
+      `# Mipham Code — Session Export`,
+      `> ${new Date().toISOString()}`,
+      `> Provider: ${ctx.providerId} / ${ctx.modelId}`,
+      '',
+      '---',
+      '',
+    ]
+
+    for (const msg of msgs) {
+      const roleLabel =
+        msg.role === 'user' ? '🧑 User' : msg.role === 'assistant' ? '🤖 Mipham Code' : '⚠ System'
+      lines.push(`### ${roleLabel}`)
+      lines.push('')
+      lines.push(renderMessageContentForExport(msg.content))
+      lines.push('')
+    }
   }
 
   writeFileSync(filepath, lines.join('\n'), 'utf-8')
-  return {
-    content: t('commands.export.confirmed', {
+  const content = [
+    t('commands.export.confirmed', {
       path: filepath,
-      count: String(msgs.length),
+      count: String(count),
       lines: String(lines.length),
     }),
+    ...(full && sourceLogPath ? [`Original session log: ${sourceLogPath}`] : []),
+    ...(full ? [`Events included: ${eventsUsed}`] : []),
+  ].join('\n')
+  return {
+    content,
     copyContent: filepath,
   }
 }
@@ -10011,7 +10320,18 @@ const resumeCmd: CommandHandler = async (ctx, args) => {
             (archivedCount > 0 ? `\n\nArchived: ${archivedCount} (see /resume archived)` : ''),
         }
       }
-      return { content: 'Usage: /resume read <session-name>' }
+      return { content: 'Usage: /resume read <session-name|all>' }
+    }
+    if (target === 'all') {
+      if (typeof SessionStore.setReadAll !== 'function') {
+        return { content: '✗ Bulk read state is unavailable in this build.' }
+      }
+      const count = SessionStore.setReadAll(wantRead, wantRead ? undefined : currentName)
+      return {
+        content: wantRead
+          ? `✓ Marked ${count} session(s) as read.`
+          : `✓ Marked ${count} session(s) as unread; the running session was left untouched.`,
+      }
     }
     const changed = setReadSafe(target, wantRead)
     if (!changed) {
@@ -10131,7 +10451,7 @@ const resumeCmd: CommandHandler = async (ctx, args) => {
     t('commands.resume.resume_hint'),
     t('commands.resume.resume_last_hint'),
     'Unread only:            /resume unread',
-    'Mark read/unread:       /resume read|unread <name>',
+    'Mark read/unread:       /resume read|unread <name|all>',
     'Archive:                /resume archive <name|all>  /resume unarchive <name|all>',
     t('commands.resume.delete_hint'),
     t('commands.resume.cli_hint'),
@@ -11792,6 +12112,7 @@ const commandsListCmd: CommandHandler = () => {
     '/resume delete': 'Session & Identity',
     '/branch': 'Session & Identity',
     '/side': 'Session & Identity',
+    '/session': 'Session & Identity',
     '/rewind': 'History',
     '/undo': 'History',
     '/copy': 'History',
@@ -12207,6 +12528,7 @@ registry.set('/artifact', artifactBaseCmd)
 // Lower-priority semi-stubs (WIP, backend pending)
 registry.set('/branch', branchCmd)
 registry.set('/side', sideCmd)
+registry.set('/session', sessionCmd)
 registry.set('/schedule', scheduleCmd)
 
 // GitHub & Git Workflow (Claude Code parity)
@@ -12334,7 +12656,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/goal': 'Set session goal',
   '/recap': 'Summarize session so far',
   '/save': 'Save conversation to Obsidian wiki (skill: save-to-wiki)',
-  '/export': 'Export conversation to file',
+  '/export': 'Export conversation to file (--full for complete session log history)',
   '/doctor': 'System diagnostics',
   '/skill-doctor':
     'Show unused skills and their context cost; --check-upstream compares installs with GitHub; --quarantine/--unquarantine <name> holds a skill out of the catalog',
@@ -12349,6 +12671,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/resume delete': 'Delete a saved session',
   '/branch': 'Fork conversation',
   '/side': 'Branch this conversation into a side session',
+  '/session': 'Import session history from Claude Code, Codex, DSH, or a file',
   '/rewind': 'Undo last AI turn (messages + Write/Edit files; Bash writes excluded)',
   '/undo': 'Same as /rewind',
   '/copy': 'Copy last response to clipboard',

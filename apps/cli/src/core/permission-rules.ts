@@ -1173,6 +1173,20 @@ function scanReaderWriterCommands(
   }
 }
 
+/** File paths touched by an ApplyPatch call (sources + move destinations). */
+export function extractApplyPatchPaths(toolInput: Record<string, unknown>): string[] {
+  const operations = toolInput.operations
+  if (!Array.isArray(operations)) return []
+  const paths: string[] = []
+  for (const raw of operations) {
+    if (!raw || typeof raw !== 'object') continue
+    const op = raw as { path?: unknown; to?: unknown; type?: unknown }
+    if (typeof op.path === 'string' && op.path.length > 0) paths.push(op.path)
+    if (op.type === 'move' && typeof op.to === 'string' && op.to.length > 0) paths.push(op.to)
+  }
+  return paths
+}
+
 /**
  * `matchBashRule` 真正会按参数匹配工具名的集合。**与 matchBashRule 的分支一一
  * 对应** —— 那里 `return false` 的工具，参数化规则在 validateRulePattern 里必须
@@ -1359,6 +1373,16 @@ export function matchBashRule(
     return qualifies(paths, (p) => matchPathRule(p, subPattern!, segmentMode))
   }
 
+  // ApplyPatch can touch any of its operation paths; deny/ask Write/Edit/Read
+  // path rules must govern it too, otherwise a patch bypasses a path denial
+  // aimed at the single-file writers.
+  if (
+    segmentMode !== 'all' &&
+    toolName === 'ApplyPatch' &&
+    (baseTool === 'Read' || baseTool === 'Write' || baseTool === 'Edit')
+  ) {
+    return extractApplyPatchPaths(toolInput).some((p) => matchPathRule(p, subPattern!, segmentMode))
+  }
   // A `Read` deny/ask rule protects the *path*, not one tool: Write and Edit
   // touch the same file the rule was written to keep off-limits, so routing
   // around it by overwriting the file left `Read(secrets/**)` enforceable only

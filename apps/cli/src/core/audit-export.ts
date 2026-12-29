@@ -193,7 +193,7 @@ export function foldUsageSnapshots(events: SessionEvent[]): FoldedUsage | null {
 
 const UNNAMED = '(unnamed tool)'
 const UNMATCHED = '(unmatched tool)'
-const WRITE_TOOLS = new Set(['Write', 'Edit'])
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'ApplyPatch'])
 
 function digestText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)

@@ -3,9 +3,9 @@ prompt-exclude:
   - 终极愿景：CRSI
   - 技术栈
   - Provider 层（13 家，按字母序）
-  - 工具层（34 个工具）
+  - 工具层（35 个工具）
   - Skills 系统（28 个内置技能）
-  - Slash 命令系统（162 个）
+  - Slash 命令系统（163 个）
   - 记忆系统
   - 遥测与崩溃上报（T1 CLI 侧 + T1b 接收端）
   - 核心引擎
@@ -28,9 +28,9 @@ prompt-exclude-header: true
 > **仓库**: One-Mipham/mipham-code
 > **公司**: One Mipham Corporation | 品牌: MiphamAI
 > **产品**: 多模型开源智能编程终端
-> **版本**: 2.95.58
-> **最后更新**: 2026-12-29 — **DSH backlog 五项落地：多目录工作区 + 会话归档/分支 + 工具错误码 + 待办提醒 + MCP 导入/SQLite 会话（2.95.58）** —— `/add-dir` 改为真实工作区目录白名单（`core/workspace-dirs.ts`，`~/.mipham/workspace-dirs.json` 0600、最多 32 目录、拒绝受保护系统路径；`resolveSafe(cwd, inputPath, additionalRoots)` 扩展文件工具与 OS 沙箱可写根，`engine.setWorkspaceDirs` 接 CLI + daemon）；会话已读/未读与归档（`SessionStore.setRead/setArchived/archiveAll/unarchiveAll`，`/resume read|unread|archive|unarchive|archived`，`getLatest` 跳过归档）与 `/side [name]` 分支对话（`core/session-branch.ts`，`session/start.branchedFrom` 血缘）；结构化工具错误码 `ToolErrorCode` 贯穿 `ToolResult` / `tool_result` / `StreamChunk` / 会话日志 / Anthropic 与 OpenAI 兼容投影（`core/tool-error-codes.ts` 确定性分类 + `[errorCode: X]` 文本后缀）；`harness.staleTaskReminder`（默认关闭）待办久未更新提醒（`core/task-reminder.ts`，有界 5 项/1200 字符）；`/mcp import <codex|cursor|claude|path>`（`config/mcp-import.ts`，Codex TOML 子集 + JSON，合并写 `~/.mipham/mcp.json`、已有优先）与可选 SQLite 会话存储（`config.sessionStorage` / `MIPHAM_SESSION_SQLITE[_PATH]`，`core/session-sqlite.ts` 跨 Bun `bun:sqlite` / Node `node:sqlite`，JSONL 缺失时回读恢复与状态同步；项目级配置忽略并告警）。命令 161 → 162（新增 `/side`）；套件 9,046 → **9,080**（9,075 passed + 5 skipped / 657 文件）。
-> **前一条（2.95.57）**: 2026-12-29 — **DSH 12 月四版对标：会话全文搜索 + 辅助模型配置 + 压缩稳固化（2.95.57）** —— 新增 `core/session-search.ts`（跨标题 / 消息 / 思考 / 工具调用 / 工具结果 / 压缩摘要 / 注入上下文的 AND 大小写不敏感全文检索，有界片段 + 命中上限 + truncated 显式标记）与延迟加载工具 `SessionSearch`（只读，返回会话名与 `/resume <name>` 提示，`/resume search <query>` 同源）；`MiphamConfig.auxiliaryModels`（`compaction` / `critique` 的 `{ provider?, model }`，仅用户级——项目级配置在 `stripProjectPermission` 忽略并告警）与 `ChatRequest.provider?`（按请求指定 provider、不改变活动选择）；`engine.setAuxiliaryModels` 接 CLI + daemon，摘要请求继承会话 `effort`、优先 `auxiliaryModels.compaction` / 最近回答的 provider·model，遇上下文超限 shrink-and-retry（最多 3 次），`SelfCritique` 读取 `auxiliaryModels.critique`；`Glob` 扫描遇非 ENOENT 错误返回部分结果并标注 `search incomplete`。工具 33 → 34、延迟工具 11 → 12；套件 9,020 → **9,046**（9,041 passed + 5 skipped / 649 文件）。
+> **版本**: 2.95.59
+> **最后更新**: 2026-12-29 — **DSH 10–11 月借鉴五项：多文件原子补丁 + 会话导入 + /status 总览 + /export --full + 自动未读（2.95.59）** —— 新增 `ApplyPatch` 文件工具（`tools/file/apply-patch.ts`，一次调用原子完成 add/update/delete/move，全部操作先校验再落盘、失败回滚；路径走 `resolveSafe` + `workspaceDirs`，遵守读前校验/外部修改摘要，Write/Edit/Read 路径 deny/ask 规则经 `permission-rules` 桥接，写路径提取与 review gate/审计统计同步）；`/session import <claude|codex|dsh|path> [path] [--dry-run] [--name]`（`core/session-import.ts`，解析 Claude Code JSONL、Codex rollout JSONL、Mipham/DSH 事件日志与通用 JSONL，写回 SessionLog/SessionStore，支持去重命名并接入 `/resume`）；`/status` 增加 Workspaces / Tasks（含阻塞数）/ Background agents / MCP / Session storage / Git branch 行（attached 模式标注 daemon-owned）；`/export --full` 从 SessionLog 全量事件导出完整 Markdown（含工具调用、错误码、压缩摘要、原始日志路径）；未读自动标记（`-p/--print` 无头完成写 `read:false`，交互完成写 `read:true`）与 `/resume read|unread all`（`SessionStore.setReadAll`）。工具 34 → 35、命令 162 → 163；套件 9,080 → **9,098**（9,093 passed + 5 skipped / 661 文件）。
+> **前一条（2.95.58）**: 2026-12-29 — **DSH backlog 五项落地：多目录工作区 + 会话归档/分支 + 工具错误码 + 待办提醒 + MCP 导入/SQLite 会话（2.95.58）** —— `/add-dir` 改为真实工作区目录白名单（`core/workspace-dirs.ts`，`~/.mipham/workspace-dirs.json` 0600、最多 32 目录、拒绝受保护系统路径；`resolveSafe(cwd, inputPath, additionalRoots)` 扩展文件工具与 OS 沙箱可写根，`engine.setWorkspaceDirs` 接 CLI + daemon）；会话已读/未读与归档（`SessionStore.setRead/setArchived/archiveAll/unarchiveAll`，`/resume read|unread|archive|unarchive|archived`，`getLatest` 跳过归档）与 `/side [name]` 分支对话（`core/session-branch.ts`，`session/start.branchedFrom` 血缘）；结构化工具错误码 `ToolErrorCode` 贯穿 `ToolResult` / `tool_result` / `StreamChunk` / 会话日志 / Anthropic 与 OpenAI 兼容投影（`core/tool-error-codes.ts` 确定性分类 + `[errorCode: X]` 文本后缀）；`harness.staleTaskReminder`（默认关闭）待办久未更新提醒（`core/task-reminder.ts`，有界 5 项/1200 字符）；`/mcp import <codex|cursor|claude|path>`（`config/mcp-import.ts`，Codex TOML 子集 + JSON，合并写 `~/.mipham/mcp.json`、已有优先）与可选 SQLite 会话存储（`config.sessionStorage` / `MIPHAM_SESSION_SQLITE[_PATH]`，`core/session-sqlite.ts` 跨 Bun `bun:sqlite` / Node `node:sqlite`，JSONL 缺失时回读恢复与状态同步；项目级配置忽略并告警）。命令 161 → 162（新增 `/side`）；套件 9,046 → **9,080**（9,075 passed + 5 skipped / 657 文件）。
 > **前一条（2.95.56）**: 2026-12-29 — **渠道审批卡片与心跳通知端到端验证与关闭清理（2.95.56）** —— 新增 `test/daemon/channel-e2e.test.ts`（4 测试：同一审批请求经真实 `ChannelRegistry` + 五渠道适配器广播原生卡片、各渠道 `/approve` / `/deny` 文本命令与 Telegram/Slack 按钮回调解析同一 broker、单渠道投递失败时存活渠道仍可审批、`broadcastHeartbeat` 广播五渠道并隔离失败渠道）、`test/daemon/server-lifecycle.test.ts`（`server.stop()` 幂等停止心跳、关闭审批 broker 并停 Telegram/WeCom/DingTalk/Slack 长连接）、`test/daemon/feishu/route.test.ts` +2（`GET /api/v1/channels`、`POST /api/v1/channels/feishu/approval-card` 与 `/send` 卡片/文本投递、飞书入站 `/approve` 文本命令拦截不建模型会话）；`daemon/server.ts` 新增关闭收尾（停止心跳、拒绝在途审批、停止渠道轮询/长连接）。套件 9,013 → **9,020**（9,015 passed + 5 skipped / 646 文件）。
 
 > **维护人**: One Mipham Corporation 技术委员会
@@ -157,9 +157,10 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **ErrorBook 两项台账**（ErrorBook-RSI，arXiv 2612.16674，只读先验 · 不进闸门）— `core/crsi-error-book.ts`：从改进台账逐题 `taskEvidence` / `brokenTasks` / `fixedTasks` / `postFailureTraces` 编译两项台账 —— `regressions`（要修复：基线通过、候选退化，按 Δpp 最负排序，附脱敏有界失败细节）与 `gains`（要保留：基线失败、候选修好）；旧记录仅产条目、比率/Δ 记未测得（不补 0），多次出现合并 `occurrences` 并保留最新读数；`renderErrorBookBlock` 有界 ≤1800 字符只读先验注入 prose 生成提示词（自 v1.17.0 引入，当前提示词 v1.18.0，带「先修 regressions、不得牺牲 gains、无法兼顾保留原文」使用原则；空台账则提示词逐字不变），`renderErrorBookReport` 进 `/crsi stats` 只读段；另加入 proposer 先验消融块 `errorBook`（默认 8 块）。只读，不改判定、闸门或路由。
 - **DSH 12 月四版对标**（DeepSeek Harness 0.2.3-alpha.4 / 0.3.0-alpha.1 / 0.3.0-rc.1 / 0.4.0-rc.1 借鉴）— ① 会话全文搜索：`core/session-search.ts` 跨标题 / 消息 / 思考 / 工具调用 / 工具结果 / 压缩摘要 / 注入上下文做 AND 大小写不敏感检索（有界片段 + 命中上限 + truncated 显式标记），接入 `/resume search <query>` 与延迟加载工具 `SessionSearch`（只读、返回会话名与 `/resume <name>` 提示）；② 辅助模型配置：`MiphamConfig.auxiliaryModels`（`compaction` / `critique` 的 `{ provider?, model }`，仅用户级配置——项目级在 `stripProjectPermission` 忽略并告警），`ChatRequest.provider?` 支持按请求指定 provider 且不切换活动选择；`engine.setAuxiliaryModels` 接线 CLI + daemon（能力对等守卫通过），compaction 摘要优先用 `auxiliaryModels.compaction`、否则最近回答的 provider/model、否则活动模型，摘要请求继承会话 `effort` 且遇上下文超限按保守边界 shrink-and-retry（最多 3 次）；`SelfCritique` 读取 `auxiliaryModels.critique`；③ `Glob` 遇非 ENOENT 扫描错误改为返回已找到的部分结果并标注 `search incomplete`（不再整批丢弃）。
 - **DSH backlog 五项** — ① 多目录工作区：`core/workspace-dirs.ts` 持久化每个主工作区的附加目录白名单（`/add-dir [path|list|remove <path>|clear]`，拒绝缺失/根目录/受保护系统路径），`security/path.ts` `resolveSafe` 接受 `additionalRoots`，Read/Write/Edit/Glob/Grep/Diagnostics 与 Bash/Git OS 沙箱可写根同步，`engine.setWorkspaceDirs` 接 CLI + daemon；② 会话状态：`SessionStore` 增 `read`/`archived`/`branchedFrom`，`/resume` 支持 `read` / `unread` / `archive <name|all>` / `unarchive` / `archived`，`getLatest` 跳过归档会话，`/side [name]` 经 `core/session-branch.ts` 从当前消息创建带 `branchedFrom` 血缘的独立分支；③ 结构化工具错误码：`ToolErrorCode`（`invalid_input`/`not_found`/`permission_denied`/`path_outside_workspace`/`path_blocked`/`timeout`/`cancelled`/`not_run`/`tool_not_found`/`replay_blocked`/`cwd_unavailable`/`policy_blocked`/`unknown_outcome`/`execution_failed`）贯穿引擎失败返回、`ContextManager`、`session-log` 往返与两种 provider 投影（失败结果附 `[errorCode: X]` 文本后缀，成功不附）；④ 待办久未更新提醒：`harness.staleTaskReminder`（默认关闭、`staleTaskReminderTurns` 默认 5、上限 50）在连续非 Task 工具轮次后注入有界提醒（最多 5 项/1200 字符），不改任何工具结果或闸门；⑤ MCP 导入与 SQLite 会话：`/mcp import <codex|cursor|claude|path> [--dry-run]` 解析 Codex `mcp_servers` TOML 子集 / Claude·Cursor JSON 并合并入 `~/.mipham/mcp.json`（已有配置优先、损坏文件不覆盖），`config.sessionStorage` 或 `MIPHAM_SESSION_SQLITE[_PATH]` 开启 `core/session-sqlite.ts` 镜像（Bun `bun:sqlite` / Node `node:sqlite`，JSONL 缺失时列表/加载/日志恢复与已读归档状态仍可用）。
+- **DSH 10–11 月借鉴五项** — ① `ApplyPatch` 多文件原子补丁工具（add/update/delete/move 先全量校验再落盘、失败回滚；路径走 `resolveSafe` + `workspaceDirs`，遵守读前/外部修改摘要，Write/Edit/Read deny/ask 规则桥接 + review gate/审计写路径提取）；② `/session import <claude|codex|dsh|path>` 会话导入（`core/session-import.ts`，Claude Code JSONL / Codex rollout / DSH 事件日志 / 通用 JSONL，写回 SessionLog/SessionStore，去重命名，支持 `--dry-run`、`--name`）；③ `/status` 会话状态总览（Workspaces、Tasks 含阻塞数、Background agents、MCP、Session storage、Git branch；attached 模式明示 daemon-owned）；④ `/export --full` 完整会话历史导出（全量 SessionLog 事件 + 工具调用/错误码/压缩摘要 + 原始日志路径，默认导出仍限当前上下文）；⑤ 自动未读（`-p/--print` 无头完成写 `read:false`，交互完成写 `read:true`，`/resume read|unread all` 经 `SessionStore.setReadAll`）。
 - **Vajra 保护域补齐** — `core/crsi-sandbox.ts` 把 `apps/cli/src/vajra/` 整个内核（context/service/events/compose/leaf/constitution）及统一装配根 `core/vajra-runtime.ts`、`tools/seam.ts`、`skills/seam.ts`、`providers/llm.ts` 收入 `PROTECTED_ROLES.selfImprovement`，并加入 `PROTECTED_CRITICAL_FILES` 金丝雀；自修改提案无法再改 Vajra 内核/缝绕过对齐门、工具缝、技能缝或 LLM 缝。
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood|--engine --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses] [--reset-target <ref>]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|report --repro [path]|inbox [--ignore <序号...|below|all>|--clear <序号...|below|all>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：9,080 测试（9,075 passed + 5 skipped，657 文件）
+  测试：9,098 测试（9,093 passed + 5 skipped，661 文件）
 
 ---
 
@@ -187,7 +188,7 @@ mipham-code/
 │   │   │   ├── core/           # engine, context, permission, hooks, instructions, rules-loader, session-log
 │   │   │   ├── vajra/          # Vajra-Hṛdaya 自建内核（context/service/events/compose/leaf）
 │   │   │   ├── providers/      # anthropic, openai-compat, registry, bootstrap
-│   │   │   ├── tools/          # 34 个工具（file/exec/agent/network/system/scheduling/artifact/computer）
+│   │   │   ├── tools/          # 35 个工具（file/exec/agent/network/system/scheduling/artifact/computer）
 │   │   │   ├── skills/         # loader（Skills 唯一接线路径）
 │   │   │   ├── mcp/            # MCP 客户端 + Tool Search
 │   │   │   ├── lsp/            # LSP 客户端（Diagnostics 工具 + 写后自动诊断：initialize/didOpen/publishDiagnostics）
@@ -197,7 +198,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 657 个测试文件，9080 个测试
+│   │   ├── test/               # 661 个测试文件，9098 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -223,7 +224,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（9080 个测试）
+pnpm test         # vitest run（9098 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -279,11 +280,11 @@ pnpm format       # Prettier
 
 `harness.completionEvidence`（`off|warn|block`，默认 `warn`）是 **Task 完成证据闸**：`completed` 按「最近一次进入 `in_progress` 以来」（没进过则自创建起）的 supported 事后决策（Bash exit 0 / Write 文件存在 / Edit 已应用）标记 `supported`（附检查器来源）或 `unverified`；`block` 拒绝无证据的完成且不改任何状态，`off` 不写标记。CLI 与 daemon 都经 `setCompletionEvidenceGate` 注入。
 
-### 工具层（34 个工具）
+### 工具层（35 个工具）
 
 | 分类            | 工具                                                                                                       |
 | --------------- | ---------------------------------------------------------------------------------------------------------- |
-| File（6）       | read, write, edit, glob, grep, diagnostics                                                                 |
+| File（7）       | read, write, edit, apply-patch, glob, grep, diagnostics                                                    |
 | Exec（6）       | bash, BashOutput（后台 shell 读/停）, git, task, EnterWorktree, ExitWorktree                               |
 | Agent（10）     | agent, skill, plan, memory, workflow, EnterPlanMode, ExitPlanMode, ReportFindings, SendMessage, listAgents |
 | Network（2）    | web-fetch, web-search                                                                                      |
@@ -308,7 +309,7 @@ pnpm format       # Prettier
 
 **市场安装完整性（2026-12-05）**：`skills/provenance.ts` 把每次安装的 **git blob sha1**（与 GitHub tree API 条目同一算法：`sha1("blob <byteLen>\0" + bytes)`）记入 `~/.mipham/skills/.provenance.json`（0600、原子写）。市场安装**先校验下载字节**与 listing 返回的 blob sha 再写盘 —— 缺失或不等一律拒绝且不落盘（分支在 listing 与下载之间移动、或下载被改动，只有这一步能发现）；升级沿用「先 remove 再 install」的显式两步。`/skill-doctor` 重算本地文件摘要并报告 `modified`（安装后被改过）与 `missing`。**是完整性，不是真实性**：没有签名链，回答不了「上游作者是不是本人」。**上游漂移（`/skill-doctor --check-upstream`）**：`skills/upstream.ts` 按记录里的 `owner/repo` + `path` 查 GitHub tree API 的当前 blob 摘要（每仓库一次 listing），分型 `current` / `changed` / `gone` / `unreachable` / `not-checkable` —— 网络失败不能读成「上游没变」，URL 安装没有可比较对象也不能读成「已是最新」；默认 doctor 路径不联网，显式 flag 才查，且比较对象是默认分支 tip 而非安装时的那个提交。**安装内容闸（SKILL-INJECT §7.5 / §10.3）**：三条外部安装路径（社区注册表 / marketplace / 直接 URL）在写盘前都过 `validateExternalSkillContent`（与 CRSI 同一套确定性筛查：隐藏 Unicode / 凭据形状 / 判题私有内容 / 基准任务 id / 提示注入，skill 代码段豁免注入检查），拒绝时不落盘、不记溯源，错误串只报类别与计数。
 
-### Slash 命令系统（162 个）
+### Slash 命令系统（163 个）
 
 按分类：Session & Identity / Workflow / Tools & Skills / Model & Provider / Project / Code Quality / History / GitHub / Environment / Account / Agents / Artifact / Other（总数随版本演进，以 `/help` 实际列出为准）。
 
@@ -438,10 +439,10 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 266     | 4291     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
-| tools           | 46      | 1079     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
+| core            | 267     | 4299     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| tools           | 47      | 1085     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 52      | 470      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
-| ui              | 83      | 987      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
+| ui              | 85      | 991      | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
 | agent           | 21      | 195      | sub-agent / background-registry / pattern-analyzer / effectiveness-tracker                                                                                                                                                           |
 | security        | 17      | 156      | fd / path / url 净化 + **sandbox（策略 + 真 sandbox-exec 集成）** + permission-gate + penetration（6 个攻击面）                                                                                                                      |
 | providers       | 15      | 257      | anthropic / openai-compat / registry（含 fork）/ llm-replay / bootstrap                                                                                                                                                              |
@@ -461,7 +462,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **657** | **9080** | 0 失败（9,075 passed + 5 skipped，657 文件）                                                                                                                                                                                         |
+| **合计**        | **661** | **9098** | 0 失败（9,093 passed + 5 skipped，661 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 

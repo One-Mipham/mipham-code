@@ -1124,12 +1124,14 @@ export async function runApp(options: RunOptions): Promise<void> {
         provider: defaultProvider,
         model: defaultModel,
         cwd: process.cwd(),
+        read: !options.print,
       })
     } else {
       SessionStore.save(sessionName, context.getMessages(), {
         provider: defaultProvider,
         model: defaultModel,
         cwd: process.cwd(),
+        read: !options.print,
       })
     }
   }

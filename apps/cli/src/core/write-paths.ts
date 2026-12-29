@@ -13,6 +13,18 @@ export function writtenPathsFor(toolName: string, params: Record<string, unknown
     const command = params.command
     return typeof command === 'string' ? extractBashFileAccess(command).write : []
   }
+  if (toolName === 'ApplyPatch') {
+    const operations = params.operations
+    if (!Array.isArray(operations)) return []
+    const paths: string[] = []
+    for (const raw of operations) {
+      if (!raw || typeof raw !== 'object') continue
+      const op = raw as { path?: unknown; to?: unknown; type?: unknown }
+      if (typeof op.path === 'string' && op.path.length > 0) paths.push(op.path)
+      if (op.type === 'move' && typeof op.to === 'string' && op.to.length > 0) paths.push(op.to)
+    }
+    return paths
+  }
   if (toolName !== 'Write' && toolName !== 'Edit') return []
   const p = params.file_path
   return typeof p === 'string' && p.length > 0 ? [p] : []

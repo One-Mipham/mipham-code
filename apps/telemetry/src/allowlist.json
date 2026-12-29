@@ -130,6 +130,7 @@
       "/schedule",
       "/security",
       "/security-review",
+      "/session",
       "/settings",
       "/setup",
       "/ship",
@@ -170,6 +171,7 @@
     ],
     "tool_calls": [
       "Agent",
+      "ApplyPatch",
       "Artifact",
       "Bash",
       "BashOutput",
