@@ -183,6 +183,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.102 实测（2026-12-29）：`.vsix` **112,624 B** / sha256 `a7255bd2…` / **10** 文件 / 包内 `0.85.102`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为统一出站接入心跳通知与渠道审批卡片，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.102`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 10:58:51 GMT`、`0.85.102` 命中 **6** 次、内嵌 `"version":"0.85.102"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 153 → **154 条**、`versions[0].version` = `0.85.102`、`flags` = `validated`、`lastUpdated` = `2026-12-29T10:58:51.763Z`。上传登记 `10:52:04Z`（形态②：公开页 `LastUpdatedDateString` = `10:52:04 GMT`，`Version` 仍上一版）→ 校验窗口 ≈ **6 分 47 秒**（`10:52:04` → `10:58:51`；上传时刻取自公开页形态②读数）。
 
+0.85.103 实测（2026-12-29）：`.vsix` **113,004 B** / sha256 `c909bd7f…` / **10** 文件 / 包内 `0.85.103`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为终端对标系列更新（会话搜索、辅助模型、多目录工作区、ApplyPatch、会话导入、P2 六项），扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.103`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 14:07:26 GMT`、`0.85.103` 命中 **6** 次、内嵌 `"version":"0.85.103"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 154 → **155 条**、`versions[0].version` = `0.85.103`、`flags` = `validated`、`lastUpdated` = `2026-12-29T14:07:26.873Z`。首个探针即形态③（上传时刻未捕获 ⇒ 不记校验窗口）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
