@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.101] — 2026-12-29
+
+### Added
+
+- **统一出站消息 API** —— `daemon/channel-outbound.ts` 定义 `ChannelAdapter` / `ChannelRegistry` / `resolveOutboundTargets`；新增 `GET /api/v1/channels` 与 `POST /api/v1/channels/:channel/send`（body `{ text, target? }`，Bearer 鉴权），飞书 / Telegram / 企业微信 / 钉钉统一接入；目标必须在渠道允许名单内，省略 `target` 广播全部允许目标，空名单 / 未连接 / 钉钉无活跃 sessionWebhook 分别明确报错。
+- **Slack Socket Mode 渠道** —— 新增 `daemon/slack/`：`SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN` fail-closed、`SLACK_ALLOWED_CHANNEL_IDS` 白名单；`apps.connections.open` + Socket Mode 长连接，envelope 先 ack、忽略 `bot_id`/`subtype`、线程内回复，出站 `chat.postMessage`。
+
+### Tests
+
+- 套件 8,935 → **8,966**（8,961 passed + 5 skipped / 643 文件）；新增统一出站注册表 / 路由 / Slack env·api·adapter 测试与四渠道 `sendMessage` 测试；命令 161。
+
 ## [0.85.100] — 2026-12-29
 
 ### Added

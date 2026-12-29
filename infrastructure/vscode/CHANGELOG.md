@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.101 (2026-12-29)
+
+- Version sync with Mipham Code CLI 0.85.101
+- Added: unified outbound channel API (`GET /api/v1/channels`, `POST /api/v1/channels/:channel/send`) across Feishu, Telegram, WeCom, DingTalk and new Slack Socket Mode adapter.
+
 ## 0.85.100 (2026-12-29)
 
 - Version sync with Mipham Code CLI 0.85.100
