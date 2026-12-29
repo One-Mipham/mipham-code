@@ -212,6 +212,7 @@ import {
   renderComponentAttributionReport,
 } from '../core/crsi-component-attribution'
 import { classifyCoevolution, renderCoevolutionReport } from '../core/crsi-coevolution'
+import { buildCausalTransferReport, renderCausalTransferReport } from '../core/crsi-causal-transfer'
 import {
   appendRetentionLooRecord,
   prepareRetentionLoo,
@@ -1995,6 +1996,10 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     }
     if (groups.length > 10) lines.push(`… 另有 ${groups.length - 10} 组未列出`)
   }
+
+  // ── 因果继承（SIM arXiv 2611.18856 v2）：病因 · 假设 · 验证因果，只读 ──
+  lines.push('')
+  lines.push(renderCausalTransferReport(buildCausalTransferReport({ records, decisions })))
 
   // ── 逐题修复（区间支持度）：三个桶分开报，缺席与「零修复」不同形 ──
   const fx = fixedSummary(records)

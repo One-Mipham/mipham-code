@@ -7753,3 +7753,54 @@ describe('/crsi stats 的 CoEvo-RSI 体验路由段（只读）', () => {
     }
   })
 })
+
+describe('/crsi stats 的因果继承段（只读）', () => {
+  it('段落接进 /crsi stats 输出：已合并决定的病因 · 假设 · 验证因果', async () => {
+    h.readImprovements.mockReturnValue([
+      {
+        id: 'ct1',
+        timestamp: '2026-01-01T00:00:00Z',
+        skillName: 'tdd',
+        changeSet: ['apps/cli/skills/standard/tdd.SKILL.md'],
+        causal: true,
+        baselineScores: [50],
+        postScores: [70],
+        deltaMean: 20,
+        noise: 0,
+        minEffect: 20,
+        verdict: 'improved',
+        problemKey: 'tdd: empty input accepted',
+        rationale: 'reject empty input early',
+        predictedDelta: 20,
+        predictionHit: true,
+        origin: 'prose',
+      },
+    ])
+    h.readDecisions.mockReturnValue([
+      {
+        id: 'ct1',
+        source: 'human',
+        decision: 'approved',
+        outcome: 'merged',
+        reason: 'approved',
+        problemKey: 'tdd: empty input accepted',
+        generalizationPlan: 'reject visible-only gains',
+        commitHash: 'abcdef1234567890',
+        timestamp: '2026-01-01T00:00:00Z',
+      },
+    ])
+    try {
+      const content = await runCrsiStats()
+      expect(content).toContain('### 🧬 因果继承（病因 · 假设 · 验证因果，只读 · 未判定）')
+      expect(content).toContain('arXiv 2611.18856')
+      expect(content).toContain('已合并决定（代码已被继承）1 条')
+      expect(content).toContain('三元组完整 1')
+      expect(content).toContain('病因: tdd: empty input accepted')
+      expect(content).toContain('假设: 预测 Δ +20.0 · 含泛化声明')
+      expect(content).toContain('验证因果: improved Δ +20.0 · 预测命中')
+    } finally {
+      h.readImprovements.mockReturnValue([])
+      h.readDecisions.mockReturnValue([])
+    }
+  })
+})
