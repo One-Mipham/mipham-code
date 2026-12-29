@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.102] — 2026-12-29
+
+### Added
+
+- **渠道审批卡片** —— `daemon/channel-outbound.ts` 新增 `ApprovalCard` / `validateApprovalCard` / `formatApprovalCardText` / `ChannelAdapter.sendApprovalCard` 与 `POST /api/v1/channels/:channel/approval-card`；五渠道统一渲染（飞书 `interactive` 交互卡片、Telegram inline keyboard、Slack Block Kit、钉钉 markdown 卡片、企业微信文本卡片）。新增 `daemon/channel-approval.ts`（`buildApprovalCard` / `createChannelApprovalBroker`）：广播审批卡片并接受 `/approve <id> [always]` / `/deny <id>` 命令（Slack / Telegram 按钮回调复用同一命令），首选回答生效；无渠道 / 全部投递失败 / 5 分钟超时 fail-closed 拒绝。daemon 配置渠道时权限 `ask` 经审批卡片等待白名单用户回答；未配置渠道保持原拒绝语义。
+- **统一出站接入心跳通知** —— `daemon/heartbeat.ts` 新增 `broadcastHeartbeat`：心跳提醒经统一 `ChannelRegistry` 广播到全部已配置渠道（飞书 / Telegram / 企业微信 / 钉钉 / Slack），单渠道失败不影响其它渠道。
+
+### Changed
+
+- 心跳不再分别直连飞书 / Telegram，改为共用统一出站注册表；移除 `daemon:setApprovalPrompter` 能力对等豁免。
+
+### Tests
+
+- 套件 8,966 → **9,013**（9,008 passed + 5 skipped / 644 文件）；新增审批卡片 / broker / 渠道渲染与回调、心跳广播及引擎审批 prompter 接线测试。
+
 ## [0.85.101] — 2026-12-29
 
 ### Added
