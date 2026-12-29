@@ -109,15 +109,17 @@ describe('ModelPicker 的 onSelect 也必须先看 isRemote', () => {
     return APP.slice(start, end)
   }
 
-  it('守卫在 switchProvider 之前，且该段只有一处 switchProvider 调用', () => {
+  it('守卫在切换之前，且该段只有一处切换调用（走带预压缩的 helper）', () => {
     const block = pickerOnSelect()
     const guard = block.indexOf('engine.isRemote')
-    const call = block.indexOf('engine.switchProvider(')
+    const call = block.indexOf('applyModelSwitch(')
 
     expect(guard, 'picker 的 onSelect 里没有 isRemote 守卫').toBeGreaterThan(-1)
     expect(call).toBeGreaterThan(-1)
     expect(guard).toBeLessThan(call)
+    // 直接调用 engine.switchProvider 会绕过远程守卫与预压缩 helper。
+    expect(block).not.toContain('engine.switchProvider(')
     // 守卫之后又冒出一处切换调用 ⇒ 那一处绕过了守卫。
-    expect(block.indexOf('engine.switchProvider(', call + 1)).toBe(-1)
+    expect(block.indexOf('applyModelSwitch(', call + 1)).toBe(-1)
   })
 })

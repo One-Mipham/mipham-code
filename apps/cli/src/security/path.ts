@@ -1,5 +1,6 @@
 import { resolve, normalize } from 'node:path'
 import { realpathSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 
 /**
  * Sensitive system paths that tools should never access.
@@ -87,7 +88,15 @@ export function resolveSafe(
     )
   }
 
-  const raw = resolve(cwd, inputPath)
+  // Expand a leading `~` (only bare `~` / `~/` / `~\` — not `~user`) before
+  // resolving. The boundary check below still applies, so a home path outside
+  // the workspace is rejected unless registered with `/add-dir`.
+  let expanded = inputPath
+  if (inputPath === '~') expanded = homedir()
+  else if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
+    expanded = resolve(homedir(), inputPath.slice(2))
+  }
+  const raw = resolve(cwd, expanded)
   const normalized = normalize(raw)
 
   // Resolve symlinks if the path (or its parent) already exists on disk

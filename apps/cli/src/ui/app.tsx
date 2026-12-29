@@ -696,6 +696,46 @@ export function App({
     ],
   )
 
+  const applyModelSwitch = useCallback(
+    async (
+      providerId: string,
+      modelId: string,
+    ): Promise<{ ok: true; note: string } | { ok: false; note: string }> => {
+      const candidate = engine as typeof engine & {
+        switchProviderWithCompaction?: (
+          providerId: string,
+          modelId?: string,
+        ) => Promise<
+          | {
+              ok: true
+              warning?: string
+              compacted?: boolean
+              beforeTokens?: number
+              afterTokens?: number
+            }
+          | { ok: false; error: string }
+        >
+      }
+      const result: Awaited<
+        ReturnType<NonNullable<typeof candidate.switchProviderWithCompaction>>
+      > =
+        typeof candidate.switchProviderWithCompaction === 'function'
+          ? await candidate.switchProviderWithCompaction(providerId, modelId)
+          : { ok: true as const, warning: engine.switchProvider(providerId, modelId) ?? undefined }
+      if (!result.ok) return { ok: false, note: `✗ ${result.error}` }
+      const compactedNote = result.compacted
+        ? ` (compacted: ${(result.beforeTokens ?? 0).toLocaleString('en-US')} → ${(result.afterTokens ?? 0).toLocaleString('en-US')} tokens)`
+        : ''
+      return {
+        ok: true,
+        note:
+          `✓ Switched to ${providerId}/${modelId}${compactedNote}` +
+          (result.warning ? `\n${result.warning}` : ''),
+      }
+    },
+    [engine],
+  )
+
   const handleApiKeySubmit = useCallback(
     (submittedKey: string) => {
       if (!apiKeyPrompt || !submittedKey.trim()) return
@@ -709,25 +749,29 @@ export function App({
         provider.apiKey = trimmed
       }
 
-      // Execute the switch now that we have the key
-      engine.switchProvider(apiKeyPrompt.providerId, apiKeyPrompt.modelId)
-      setProviderId(apiKeyPrompt.providerId)
-      setModelId(apiKeyPrompt.modelId)
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'system',
-          content: saved
-            ? `✓ API Key saved for ${apiKeyPrompt.providerName}. Switched to ${apiKeyPrompt.providerId}/${apiKeyPrompt.modelId}.`
-            : `⚠ Could not persist API Key to config, but switched to ${apiKeyPrompt.providerId}/${apiKeyPrompt.modelId} for this session.`,
-        },
-      ])
-
-      setApiKeyPrompt(null)
-      setApiKeyInput('')
+      const target = { ...apiKeyPrompt }
+      void (async () => {
+        const result = await applyModelSwitch(target.providerId, target.modelId)
+        setApiKeyPrompt(null)
+        setApiKeyInput('')
+        if (!result.ok) {
+          setMessages((prev) => [...prev, { role: 'system', content: result.note }])
+          return
+        }
+        setProviderId(target.providerId)
+        setModelId(target.modelId)
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'system',
+            content: saved
+              ? `✓ API Key saved for ${target.providerName}. Switched to ${target.providerId}/${target.modelId}.`
+              : `⚠ Could not persist API Key to config, but switched to ${target.providerId}/${target.modelId} for this session.`,
+          },
+        ])
+      })()
     },
-    [apiKeyPrompt, config, engine],
+    [apiKeyPrompt, config, applyModelSwitch],
   )
 
   // ── runTurn: renders a single AI turn (user-submitted or /loop re-invoked) ──
@@ -1726,14 +1770,17 @@ export function App({
                     ])
                     return
                   }
-                  engine.switchProvider(newProvider, newModel)
-                  setProviderId(newProvider)
-                  setModelId(newModel)
-                  setPickerOpen(false)
-                  setMessages((prev) => [
-                    ...prev,
-                    { role: 'system', content: `✓ Switched to ${newProvider}/${newModel}` },
-                  ])
+                  void (async () => {
+                    const result = await applyModelSwitch(newProvider, newModel)
+                    setPickerOpen(false)
+                    if (!result.ok) {
+                      setMessages((prev) => [...prev, { role: 'system', content: result.note }])
+                      return
+                    }
+                    setProviderId(newProvider)
+                    setModelId(newModel)
+                    setMessages((prev) => [...prev, { role: 'system', content: result.note }])
+                  })()
                 }}
                 onNeedsApiKey={(providerId, modelId, providerName) => {
                   setApiKeyPrompt({ providerId, modelId, providerName })
@@ -1756,6 +1803,9 @@ export function App({
                 <InputBar
                   onSubmit={handleSubmit}
                   isLoading={isLoading}
+                  workspaceDirs={(
+                    engine as typeof engine & { getWorkspaceDirs?: () => string[] }
+                  ).getWorkspaceDirs?.()}
                   history={inputHistory}
                   onHistoryAppend={(v) => setInputHistory((prev) => [...prev, v])}
                   draft={inputDraft}

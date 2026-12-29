@@ -509,3 +509,37 @@ export function mergeMcpServersIntoUserConfig(
     servers: servers.filter((s) => added.includes(s.name)),
   }
 }
+
+/** Remove one server from `~/.mipham/mcp.json`. Returns whether it was present. */
+export function removeMcpServerFromUserConfig(
+  name: string,
+  targetPath: string,
+): { path: string; removed: boolean; remaining: number; error?: string } {
+  if (!existsSync(targetPath)) return { path: targetPath, removed: false, remaining: 0 }
+  const raw = readText(targetPath)
+  if (raw === null) return { path: targetPath, removed: false, remaining: 0 }
+  let parsed: { mcpServers?: unknown }
+  try {
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as { mcpServers?: unknown }
+  } catch (err) {
+    return {
+      path: targetPath,
+      removed: false,
+      remaining: 0,
+      error: `could not parse ${targetPath}: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  const servers =
+    parsed?.mcpServers && typeof parsed.mcpServers === 'object' && !Array.isArray(parsed.mcpServers)
+      ? { ...(parsed.mcpServers as Record<string, unknown>) }
+      : {}
+  if (!Object.prototype.hasOwnProperty.call(servers, name)) {
+    return { path: targetPath, removed: false, remaining: Object.keys(servers).length }
+  }
+  delete servers[name]
+  mkdirSync(dirname(targetPath), { recursive: true })
+  atomicWriteFileSync(targetPath, JSON.stringify({ mcpServers: servers }, null, 2) + '\n', {
+    mode: 0o600,
+  })
+  return { path: targetPath, removed: true, remaining: Object.keys(servers).length }
+}

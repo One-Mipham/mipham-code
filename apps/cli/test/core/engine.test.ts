@@ -3153,3 +3153,93 @@ describe('QueryEngine — /goal stops when the turn is aborted (354-049)', () =>
     expect(called).toBe(false)
   })
 })
+
+describe('switchProviderWithCompaction', () => {
+  function smallWindowRegistry(): ProviderRegistry {
+    const registry = mockProviderRegistry()
+    registry.register('small', {
+      config: {
+        id: 'small',
+        name: 'Small',
+        protocol: 'openai-compatible' as const,
+        apiKey: 'k',
+        models: [
+          {
+            id: 'small-model',
+            name: 'Small Model',
+            providerId: 'small',
+            contextWindow: 10_000,
+            maxOutput: 1_000,
+            vision: false,
+            status: 'active',
+          },
+        ],
+      },
+      chat: async function* () {
+        yield { type: 'stop' as const }
+      },
+      listModels: async () => [],
+      healthCheck: async () => true,
+    })
+    return registry
+  }
+
+  function loadedContext(): ContextManager {
+    const context = mockContext() // 100_000 tokens, threshold 0.9
+    for (let i = 0; i < 12; i++) {
+      context.addMessage({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: 'x'.repeat(5000),
+      })
+    }
+    return context
+  }
+
+  it('compacts with the old model under the target window, then switches', async () => {
+    const registry = smallWindowRegistry()
+    const context = loadedContext()
+    const engine = new QueryEngine(registry, context, makeToolMap([]))
+
+    const result = await engine.switchProviderWithCompaction('small', 'small-model')
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.compacted).toBe(true)
+      expect(result.beforeTokens).toBeGreaterThan(result.afterTokens!)
+    }
+    expect(registry.getActiveModel()).toBe('small-model')
+    expect(context.getMaxTokens()).toBe(10_000)
+  })
+
+  it('restores the old budget and keeps the old model when compaction fails', async () => {
+    const registry = smallWindowRegistry()
+    const context = loadedContext()
+    const engine = new QueryEngine(registry, context, makeToolMap([]))
+    vi.spyOn(context, 'compact').mockRejectedValueOnce(new Error('summarizer failed'))
+
+    const result = await engine.switchProviderWithCompaction('small', 'small-model')
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('summarizer failed')
+    expect(registry.getActiveModel()).toBe('test-model')
+    expect(context.getMaxTokens()).toBe(100_000)
+  })
+})
+
+describe('trajectory snapshots in engine', () => {
+  it('records a snapshot before a model request', async () => {
+    const context = mockContext()
+    const log = new SessionLog('trajectory-engine-test')
+    context.setLog(log)
+    const engine = new QueryEngine(mockProviderRegistry(), context, makeToolMap([]))
+    for await (const _ of engine.process('hello')) void _
+    const snapshots = log.events().filter((e) => e.type === 'trajectory/snapshot')
+    expect(snapshots.length).toBeGreaterThan(0)
+    const first = snapshots[0] as Extract<
+      (typeof snapshots)[number],
+      { type: 'trajectory/snapshot' }
+    >
+    expect(first.snapshot.model).toBe('test-model')
+    expect(first.snapshot.requestKind).toBe('turn')
+  })
+})

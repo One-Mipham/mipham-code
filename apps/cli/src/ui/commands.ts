@@ -7,6 +7,7 @@
 import type { QueryEngine } from '../core/engine'
 import type { MiphamConfig } from '../shared/index.ts'
 import { formatContextWindow } from '../shared/format'
+import { maskSecrets } from '../core/secret-mask'
 import { sanitizeInlineField } from '../shared/sanitize'
 import { internalGitEnv } from '../shared/git-env'
 import { truncateSkillDescription, type SkillsLoader } from '../skills/loader'
@@ -665,7 +666,8 @@ const helpCmd: CommandHandler = (ctx) => {
       /stats         Session usage statistics
       /files         List files in CWD
       /cd <path>     Change working directory
-      /export [--full] Export conversation (--full: complete session log history)
+      /export [--full] [--reveal] Export conversation (--full: complete session log history; secrets masked by default)
+      /trajectory [--json] Show reproducible trajectory snapshots (prompt/tool hashes, context)
       /doctor        System diagnostics
       /resume        List saved sessions
       /resume last   Restore most recent session
@@ -1220,11 +1222,64 @@ const costCmd: CommandHandler = (ctx) => {
   }
 }
 
+const trajectoryCmd: CommandHandler = async (ctx, args = []) => {
+  const json = args.includes('--json')
+  let events = ctx.engine.getContext?.().getLog?.()?.events?.() ?? []
+  if (events.length === 0) {
+    try {
+      const { SessionStore } = await import('../core/session-store')
+      const log = SessionStore.loadLog(ctx.sessionId)
+      events = log.events()
+    } catch {
+      /* no readable log */
+    }
+  }
+  if (events.length === 0) {
+    return { content: `No trajectory snapshots recorded for session ${ctx.sessionId}.` }
+  }
+  const { formatTrajectoryReport, trajectoryToJson } = await import('../core/trajectory')
+  return {
+    content: json
+      ? trajectoryToJson(events, ctx.sessionId)
+      : formatTrajectoryReport(events, ctx.sessionId),
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════
 // Model & Provider
 // ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════
 
-const modelCmd: CommandHandler = (ctx, args) => {
+async function performModelSwitch(
+  ctx: CommandContext,
+  providerId: string,
+  modelId: string,
+): Promise<
+  | { ok: true; warning?: string; compacted?: boolean; beforeTokens?: number; afterTokens?: number }
+  | { ok: false; error: string }
+> {
+  const engine = ctx.engine as QueryEngine & {
+    switchProviderWithCompaction?: (
+      providerId: string,
+      modelId?: string,
+    ) => Promise<
+      | {
+          ok: true
+          warning?: string
+          compacted?: boolean
+          beforeTokens?: number
+          afterTokens?: number
+        }
+      | { ok: false; error: string }
+    >
+  }
+  if (typeof engine.switchProviderWithCompaction === 'function') {
+    return engine.switchProviderWithCompaction(providerId, modelId)
+  }
+  return { ok: true, warning: ctx.engine.switchProvider(providerId, modelId) }
+}
+
+const modelCmd: CommandHandler = async (ctx, args) => {
   const t = resolveT(ctx)
   const requested = args[0]?.trim()
   // `/model <name>` used to drop its argument on the floor and print the
@@ -1270,11 +1325,16 @@ const modelCmd: CommandHandler = (ctx, args) => {
       },
     }
   }
-  const warning = ctx.engine.switchProvider(provider.id, model.id)
+  const switched = await performModelSwitch(ctx, provider.id, model.id)
+  if (!switched.ok) return { content: `✗ ${switched.error}` }
+  const compactedNote = switched.compacted
+    ? `\nCompacted context before switching (${(switched.beforeTokens ?? 0).toLocaleString('en-US')} → ${(switched.afterTokens ?? 0).toLocaleString('en-US')} tokens).`
+    : ''
   return {
     content:
       t('commands.switch.confirmed', { provider: provider.id, model: model.id }) +
-      (warning ? `\n${warning}` : ''),
+      compactedNote +
+      (switched.warning ? `\n${switched.warning}` : ''),
     nextProvider: provider.id,
     nextModel: model.id,
   }
@@ -1427,7 +1487,7 @@ function isApiKeyMissing(apiKey: string): boolean {
   return false
 }
 
-const switchCmd: CommandHandler = (ctx, args) => {
+const switchCmd: CommandHandler = async (ctx, args) => {
   const t = resolveT(ctx)
   const [newProvider, newModel] = args
   if (!newProvider || !newModel) {
@@ -1461,11 +1521,16 @@ const switchCmd: CommandHandler = (ctx, args) => {
     }
   }
 
-  const warning = ctx.engine.switchProvider(newProvider, newModel)
+  const switched = await performModelSwitch(ctx, newProvider, newModel)
+  if (!switched.ok) return { content: `✗ ${switched.error}` }
+  const compactedNote = switched.compacted
+    ? `\nCompacted context before switching (${(switched.beforeTokens ?? 0).toLocaleString('en-US')} → ${(switched.afterTokens ?? 0).toLocaleString('en-US')} tokens).`
+    : ''
   return {
     content:
       t('commands.switch.confirmed', { provider: newProvider, model: newModel }) +
-      (warning ? `\n${warning}` : ''),
+      compactedNote +
+      (switched.warning ? `\n${switched.warning}` : ''),
     nextProvider: newProvider,
     nextModel: newModel,
   }
@@ -7559,23 +7624,35 @@ const copyCmd: CommandHandler = (ctx, args) => {
   const c = ctx.engine.getContext()
   const msgs = c.getMessages()
   const assistantMsgs = msgs.filter((m) => m.role === 'assistant')
+  const reveal = args.includes('--reveal')
+  const positional = args.filter((a) => a !== '--reveal')
+  let maskedCount = 0
 
   if (assistantMsgs.length === 0) {
     return { content: t('commands.copy.no_responses') }
   }
 
-  const textOf = (m: (typeof assistantMsgs)[number]) =>
-    typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+  const textOf = (m: (typeof assistantMsgs)[number]) => {
+    const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+    if (reveal) return raw
+    const masked = maskSecrets(raw)
+    maskedCount += masked.count
+    return masked.text
+  }
+  const maskedNote = () =>
+    maskedCount > 0
+      ? `\nMasked ${maskedCount} secret-like value(s). Use /copy --reveal to copy them unmasked.`
+      : ''
 
   // `/copy N` — explicit count, unchanged: no picker, straight to the clipboard.
-  if (args[0]) {
-    const n = parseInt(args[0]!, 10)
+  if (positional[0]) {
+    const n = parseInt(positional[0]!, 10)
     if (isNaN(n) || n < 1) {
       return { content: t('commands.copy.usage') }
     }
     const toCopy = assistantMsgs.slice(-n)
     return {
-      content: t('commands.copy.confirmed', { count: String(toCopy.length) }),
+      content: t('commands.copy.confirmed', { count: String(toCopy.length) }) + maskedNote(),
       copyContent: toCopy.map(textOf).join('\n\n---\n\n'),
     }
   }
@@ -7584,18 +7661,23 @@ const copyCmd: CommandHandler = (ctx, args) => {
   // stock of them opens the picker instead of guessing at "the last one".
   if (assistantMsgs.length === 1) {
     return {
-      content: t('commands.copy.confirmed', { count: '1' }),
+      content: t('commands.copy.confirmed', { count: '1' }) + maskedNote(),
       copyContent: textOf(assistantMsgs[0]!),
     }
   }
 
+  const candidates = assistantMsgs.map((m, i) => {
+    const body = textOf(m)
+    const firstLine = (body.split('\n', 1)[0] ?? '').slice(0, 60)
+    return { label: `#${assistantMsgs.length - i} · ${firstLine}`, text: body }
+  })
   return {
-    content: t('commands.copy.pick_prompt'),
-    openCopyPicker: assistantMsgs.map((m, i) => {
-      const body = textOf(m)
-      const firstLine = (body.split('\n', 1)[0] ?? '').slice(0, 60)
-      return { label: `#${assistantMsgs.length - i} · ${firstLine}`, text: body }
-    }),
+    content:
+      t('commands.copy.pick_prompt') +
+      (maskedCount > 0
+        ? `\nMasked ${maskedCount} secret-like value(s); use /copy --reveal to copy unmasked.`
+        : ''),
+    openCopyPicker: candidates,
   }
 }
 
@@ -9537,6 +9619,22 @@ const cdCmd: CommandHandler = async (ctx, args) => {
     // on screen (CC 2.1.176-012).
     ctx.setGitBranch?.((await import('../core/git-pr')).readGitBranch())
 
+    // Re-anchor the additional-workdir allowlist to the new primary workspace.
+    // The registry is keyed by canonical primary cwd, so carrying the old
+    // directory's siblings forward would grant access the new workspace's own
+    // allowlist never specified.
+    const reanchorWorkspaceDirs = async (): Promise<string | null> => {
+      const setter = (ctx.engine as { setWorkspaceDirs?: (dirs: readonly string[]) => void })
+        .setWorkspaceDirs
+      if (typeof setter !== 'function') return null
+      const { loadWorkspaceDirs } = await import('../core/workspace-dirs')
+      const dirs = loadWorkspaceDirs(resolved)
+      setter.call(ctx.engine, dirs)
+      return dirs.length > 0
+        ? `Workspace allowlist re-anchored for this directory (${dirs.length} additional dir(s)).`
+        : 'Workspace allowlist re-anchored for this directory (no additional directories).'
+    }
+
     // `/cd` 只搬了 cwd，而**按目录装载的闸门**分两半：
     //   • 能在这里重放的 —— `.mipham/rules/*.md`、settings.json 的 permission 规则，
     //     以及指令文件（CLAUDE.md 链，`reloadInstructions` 重新锚定装载器并重刷系统提示）；
@@ -9544,6 +9642,12 @@ const cdCmd: CommandHandler = async (ctx, args) => {
     // 后者必须说出口：否则用户以为自己已经在新项目的策略下，而实际生效的
     // 是上一个仓库的那一套。重放前半段是纯收紧/纯重放，不会放宽任何东西。
     const notes: string[] = []
+    try {
+      const wsNote = await reanchorWorkspaceDirs()
+      if (wsNote) notes.push(wsNote)
+    } catch (err) {
+      notes.push(`Could not reload this directory's workspace allowlist: ${(err as Error).message}`)
+    }
     try {
       const { loadSettingsJson } = await import('../config/loader')
       const { RulesLoader } = await import('../core/rules-loader')
@@ -9882,6 +9986,7 @@ const exportCmd: CommandHandler = async (ctx, args = []) => {
   const cwd = process.cwd()
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const full = args.includes('--full')
+  const reveal = args.includes('--reveal')
   const filename = `${full ? 'mipham-export-full' : 'mipham-export'}-${timestamp}.md`
   const filepath = join(cwd, filename)
 
@@ -9968,6 +10073,14 @@ const exportCmd: CommandHandler = async (ctx, args = []) => {
           case 'compaction/rewrite':
             lines.push(`### 🔁 Context rewritten (${event.messages.length} message(s))`, '')
             break
+          case 'trajectory/snapshot':
+            lines.push(
+              `### 🧭 Trajectory snapshot: ${event.snapshot.provider}/${event.snapshot.model}`,
+              '',
+              `Prompt hash: ${event.snapshot.effectivePromptHash} (${event.snapshot.systemPromptChars} chars) · tools: ${event.snapshot.toolNames.length}`,
+              '',
+            )
+            break
           case 'rewind':
             lines.push(`### ⏪ Rewind (${event.messages.length} message(s))`, '')
             break
@@ -10011,7 +10124,15 @@ const exportCmd: CommandHandler = async (ctx, args = []) => {
     }
   }
 
-  writeFileSync(filepath, lines.join('\n'), 'utf-8')
+  let output = lines.join('\n')
+  let maskedCount = 0
+  if (!reveal) {
+    const { maskSecrets } = await import('../core/secret-mask')
+    const masked = maskSecrets(output)
+    output = masked.text
+    maskedCount = masked.count
+  }
+  writeFileSync(filepath, output, 'utf-8')
   const content = [
     t('commands.export.confirmed', {
       path: filepath,
@@ -10020,6 +10141,11 @@ const exportCmd: CommandHandler = async (ctx, args = []) => {
     }),
     ...(full && sourceLogPath ? [`Original session log: ${sourceLogPath}`] : []),
     ...(full ? [`Events included: ${eventsUsed}`] : []),
+    ...(maskedCount > 0
+      ? [
+          `Masked ${maskedCount} secret-like value(s). Re-run with /export --reveal to include them unmasked.`,
+        ]
+      : []),
   ].join('\n')
   return {
     content,
@@ -11038,9 +11164,165 @@ const deepResearchCmd: CommandHandler = (_ctx, args) => {
 // Theme — display theme toggle
 // ═══════════════════════════════════════════════════════════════
 
+type McpConfigLike = {
+  name: string
+  command?: string
+  args?: string[]
+  url?: string
+  auth?: { type?: string; clientId?: string; authorizationUrl?: string; tokenUrl?: string }
+  source?: string
+}
+
+async function describeMcpOAuth(config: McpConfigLike): Promise<string> {
+  if (config.auth?.type !== 'oauth') return ''
+  try {
+    const { TokenStore } = await import('../mcp/token-store')
+    const { credentialBinding } = await import('../mcp/oauth')
+    const token = new TokenStore().load(config.name)
+    if (!token) return 'OAuth: not authorized'
+    if (token.boundTo !== credentialBinding(config as never)) {
+      return 'OAuth: credential binding mismatch — re-authenticate with /mcp connect'
+    }
+    const expiry = Date.parse(token.expiresAt)
+    if (!Number.isFinite(expiry)) return 'OAuth: authorized (expiry unknown)'
+    const refresh = token.refreshToken ? ' · refresh token available' : ''
+    if (expiry <= Date.now()) {
+      return `OAuth: expired ${new Date(expiry).toISOString()}${refresh}`
+    }
+    return `OAuth: valid until ${new Date(expiry).toISOString()}${refresh}`
+  } catch (err) {
+    return `OAuth: status unavailable (${sanitizeInlineField(String(err))})`
+  }
+}
+
 const mcpCmd: CommandHandler = async (ctx, args) => {
   const client = McpClient.getInstance()
   const sub = args[0]?.toLowerCase()
+
+  // /mcp probe [name] — bounded reachability check without registering tools
+  if (sub === 'probe') {
+    const requested = args[1]
+    const mcpServers = (ctx.config.skills?.mcpServers ?? []) as McpConfigLike[]
+    if (mcpServers.length === 0) return { content: '── MCP Probe ──\n\nNo MCP servers configured.' }
+    const targets = requested ? mcpServers.filter((s) => s.name === requested) : mcpServers
+    if (requested && targets.length === 0) {
+      return {
+        content: `Server "${sanitizeInlineField(requested)}" not found in config.\nConfigured: ${mcpServers.map((s) => sanitizeInlineField(s.name)).join(', ')}`,
+      }
+    }
+    const disabled = loadDisabledMcpServers()
+    const lines: string[] = ['── MCP Probe ──', '']
+    for (const config of targets) {
+      if (disabled.has(config.name)) {
+        lines.push(`⏸ ${sanitizeInlineField(config.name)} — disabled, skipped.`)
+        continue
+      }
+      const live = client.getConnection(config.name)
+      if (live) {
+        lines.push(
+          `${live.status === 'connected' ? '🟢' : live.status === 'error' ? '🔴' : '🟡'} ${sanitizeInlineField(config.name)} — ${live.status}${live.tools.length > 0 ? ` (${live.tools.length} tools)` : ''}${live.error ? ` · ${sanitizeInlineField(live.error)}` : ''}`,
+        )
+        const oauth = await describeMcpOAuth(config)
+        if (oauth) lines.push(`   ${oauth}`)
+        continue
+      }
+      if (config.auth?.type === 'oauth') {
+        const oauth = await describeMcpOAuth(config)
+        lines.push(`⚪ ${sanitizeInlineField(config.name)} — not connected · ${oauth}`)
+        continue
+      }
+      try {
+        await client.connect(config as never)
+        const count = client.getTools(config.name).length
+        lines.push(`🟢 ${sanitizeInlineField(config.name)} — reachable (${count} tools).`)
+        client.disconnect(config.name)
+      } catch (err) {
+        lines.push(
+          `🔴 ${sanitizeInlineField(config.name)} — failed: ${sanitizeInlineField(String(err))}`,
+        )
+      }
+    }
+    return { content: lines.join('\n') }
+  }
+
+  // /mcp restart <name|all> — disconnect + reconnect selected servers
+  if (sub === 'restart') {
+    const mcpServers = (ctx.config.skills?.mcpServers ?? []) as McpConfigLike[]
+    const target = args[1]
+    if (mcpServers.length === 0) {
+      return { content: '── MCP Restart ──\n\nNo MCP servers configured.' }
+    }
+    if (!target) return { content: 'Usage: /mcp restart <server-name|all>' }
+    if (target !== 'all' && !mcpServers.some((s) => s.name === target)) {
+      return {
+        content: `Server "${sanitizeInlineField(target)}" not found in config.\nConfigured: ${mcpServers.map((s) => sanitizeInlineField(s.name)).join(', ')}`,
+      }
+    }
+    const disabled = loadDisabledMcpServers()
+    const targets = target === 'all' ? mcpServers : mcpServers.filter((s) => s.name === target)
+    const lines: string[] = [
+      `── MCP Restart: ${target === 'all' ? 'all' : sanitizeInlineField(target)} ──`,
+      '',
+    ]
+    for (const config of targets) {
+      if (disabled.has(config.name)) {
+        lines.push(`⏸ ${sanitizeInlineField(config.name)} — disabled, skipped.`)
+        continue
+      }
+      client.disconnect(config.name)
+      unregisterMcpServerTools(config.name, ctx.engine.getTools())
+      try {
+        await client.connect(config as never)
+        const registered = registerMcpServerTools(config.name, ctx.engine.getTools())
+        lines.push(`🟢 ${sanitizeInlineField(config.name)} — restarted (${registered} tool(s)).`)
+      } catch (err) {
+        lines.push(
+          `🔴 ${sanitizeInlineField(config.name)} — restart failed: ${sanitizeInlineField(String(err))}`,
+        )
+      }
+    }
+    return { content: lines.join('\n') }
+  }
+
+  // /mcp remove <name> — remove from user config, live registry, and token store
+  if (sub === 'remove') {
+    const name = args[1]
+    if (!name) return { content: 'Usage: /mcp remove <server-name>' }
+    const mcpServers = (ctx.config.skills?.mcpServers ?? []) as McpConfigLike[]
+    const { removeMcpServerFromUserConfig } = await import('../config/mcp-import')
+    const { miphamHome } = await import('../core/paths.ts')
+    const { join } = await import('node:path')
+    const targetPath = join(miphamHome(), 'mcp.json')
+    const removedConfig = removeMcpServerFromUserConfig(name, targetPath)
+    if (removedConfig.error) {
+      return {
+        content: `── MCP Remove: ${sanitizeInlineField(name)} ──\n\nFailed: ${sanitizeInlineField(removedConfig.error)}`,
+      }
+    }
+    client.disconnect(name)
+    unregisterMcpServerTools(name, ctx.engine.getTools())
+    try {
+      const { TokenStore } = await import('../mcp/token-store')
+      new TokenStore().delete(name)
+    } catch {
+      /* token cleanup is best-effort */
+    }
+    if (ctx.config.skills?.mcpServers) {
+      ctx.config.skills.mcpServers = ctx.config.skills.mcpServers.filter((s) => s.name !== name)
+    }
+    const existed = mcpServers.some((s) => s.name === name) || removedConfig.removed
+    const lines = [
+      `── MCP Remove: ${sanitizeInlineField(name)} ──`,
+      '',
+      removedConfig.removed
+        ? `Removed from ${targetPath}.`
+        : existed
+          ? `Not present in ${targetPath}; removed from this session.`
+          : `Not found in config or ${targetPath}.`,
+    ]
+    lines.push('Any project .mcp.json or config.yml declaration is separate — remove it there too.')
+    return { content: lines.join('\n') }
+  }
 
   // /mcp import <codex|cursor|claude|path> [--dry-run]
   if (sub === 'import') {
@@ -11345,13 +11627,22 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
     return { content: lines.join('\n') }
   }
 
-  // /mcp (default status)
-  const configuredServers = ctx.config.skills?.mcpServers ?? []
+  // /mcp (default status; `/mcp status [name]` is the explicit form)
+  const statusFilter = sub === 'status' ? args[1] : undefined
+  const allConfigured = ctx.config.skills?.mcpServers ?? []
+  const configuredServers = statusFilter
+    ? allConfigured.filter((s) => s.name === statusFilter)
+    : allConfigured
   const liveConnections = client.listConnections()
   const disabledServers = loadDisabledMcpServers()
 
   const lines: string[] = ['── MCP Servers ──', '']
 
+  if (statusFilter && configuredServers.length === 0) {
+    return {
+      content: `Server "${sanitizeInlineField(statusFilter)}" not found in config.\nConfigured: ${allConfigured.map((s) => sanitizeInlineField(s.name)).join(', ') || '(none)'}`,
+    }
+  }
   if (configuredServers.length > 0) {
     lines.push(`Configured servers (${configuredServers.length}):`)
     lines.push('')
@@ -11380,6 +11671,8 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
         lines.push(`     Tools: ${live.tools.length} registered`)
       }
       if (live?.error) lines.push(`     Error: ${sanitizeInlineField(live.error)}`)
+      const oauth = await describeMcpOAuth(s as McpConfigLike)
+      if (oauth) lines.push(`     ${oauth}`)
       lines.push('')
     }
   } else {
@@ -11391,6 +11684,10 @@ const mcpCmd: CommandHandler = async (ctx, args) => {
   lines.push('  /mcp disconnect <name>  Disconnect from a server')
   lines.push('  /mcp reconnect <name>  Reconnect a dropped server (with backoff)')
   lines.push('  /mcp reload            Disconnect all and reconnect')
+  lines.push('  /mcp status [name]     Show server status and OAuth token expiry')
+  lines.push('  /mcp probe [name]      Bounded reachability check (does not register tools)')
+  lines.push('  /mcp restart <name|all> Restart one server or all servers')
+  lines.push('  /mcp remove <name>     Remove a server from user config, tools, and tokens')
   lines.push('  /mcp enable <name|all>  Enable a disabled server (persisted, user level)')
   lines.push('  /mcp disable <name|all> Disable a server so it stops starting')
   lines.push(
@@ -12100,6 +12397,7 @@ const commandsListCmd: CommandHandler = () => {
     '/recap': 'Session & Identity',
     '/save': 'Session & Identity',
     '/export': 'Session & Identity',
+    '/trajectory': 'Session & Identity',
     '/doctor': 'Session & Identity',
     '/skill-doctor': 'Session & Identity',
     '/dream': 'Session & Identity',
@@ -12482,6 +12780,7 @@ registry.set('/doctor', doctorCmd)
 registry.set('/skill-doctor', skillDoctorCmd)
 registry.set('/fix', fixCmd)
 registry.set('/export', exportCmd)
+registry.set('/trajectory', trajectoryCmd)
 registry.set('/resume', resumeCmd)
 registry.set('/resume last', resumeLastCmd)
 registry.set('/resume delete', resumeDeleteCmd)
@@ -12656,7 +12955,9 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/goal': 'Set session goal',
   '/recap': 'Summarize session so far',
   '/save': 'Save conversation to Obsidian wiki (skill: save-to-wiki)',
-  '/export': 'Export conversation to file (--full for complete session log history)',
+  '/export':
+    'Export conversation to file (--full for complete session log history; --reveal to include masked secrets)',
+  '/trajectory': 'Show reproducible trajectory snapshots (--json for machine-readable output)',
   '/doctor': 'System diagnostics',
   '/skill-doctor':
     'Show unused skills and their context cost; --check-upstream compares installs with GitHub; --quarantine/--unquarantine <name> holds a skill out of the catalog',
@@ -12847,6 +13148,14 @@ export function getCommandList(): CommandEntry[] {
  * Description matches are still included (a user looking for "fork" should see
  * a command *described* as forking); they simply no longer outrank names.
  */
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0
+  for (let j = 0; j < haystack.length && i < needle.length; j++) {
+    if (haystack[j] === needle[i]) i++
+  }
+  return i === needle.length
+}
+
 export function rankCommandMatches<T extends CommandEntry>(commands: T[], query: string): T[] {
   const q = query.trim().toLowerCase()
   if (!q) return commands
@@ -12859,6 +13168,9 @@ export function rankCommandMatches<T extends CommandEntry>(commands: T[], query:
     else if (bare.startsWith(q)) rank = 1
     else if (bare.includes(q)) rank = 2
     else if (cmd.description.toLowerCase().includes(q)) rank = 3
+    // Fuzzy subsequence fallback (e.g. "mdlp" → /model-picker) ranks below all
+    // exact/prefix/substring/description hits so it never outranks a direct hit.
+    else if (q.length >= 2 && isSubsequence(q, bare)) rank = 4
     else continue
     scored.push({ cmd, rank })
   }

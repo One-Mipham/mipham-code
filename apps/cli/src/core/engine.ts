@@ -21,6 +21,7 @@ import type { ChatRequest } from '../providers/registry'
 import type { BudgetStatus, CostBudget } from './budget'
 import type { Llm } from '../providers/llm'
 import { ContextManager } from './context'
+import { buildTrajectorySnapshot } from './trajectory'
 import { createSerialQueue, type SerialQueue } from './approval-queue'
 import { collectAssistantContext, collectUserIntent } from './user-intent'
 import {
@@ -1330,6 +1331,7 @@ export class QueryEngine {
     const systemPrompt = applyUltracodeMode(this.context.getSystemPrompt(), this.ultracode)
     const messages = this.context.getMessages()
     const toolDefs = this.getToolDefinitions()
+    this.recordTrajectorySnapshot(systemPrompt, toolDefs, 'turn')
 
     // ── PreInference DLP checkpoint ──
     if (isInferenceHookEnabled(this.inferenceHookConfig)) {
@@ -1862,6 +1864,7 @@ export class QueryEngine {
       }
       const systemPrompt = applyUltracodeMode(this.context.getSystemPrompt(), this.ultracode)
       const messages = this.context.getMessages()
+      this.recordTrajectorySnapshot(systemPrompt, toolDefs, 'tool-round')
 
       // ── PreInference DLP checkpoint (every tool-calling turn) ──
       if (isInferenceHookEnabled(this.inferenceHookConfig)) {
@@ -2633,6 +2636,39 @@ export class QueryEngine {
         error: errorContent,
         errorCode: classifyToolError(message, { toolName: name }),
       }
+    }
+  }
+
+  /** Append a reproducible trajectory snapshot for the request about to be sent. */
+  private recordTrajectorySnapshot(
+    systemPrompt: string,
+    toolDefs: readonly Record<string, unknown>[],
+    requestKind: 'turn' | 'tool-round',
+  ): void {
+    const log = this.context.getLog()
+    if (!log) return
+    try {
+      let provider = 'unknown'
+      try {
+        provider = this.registry.getActive().config.id
+      } catch {
+        /* active provider unavailable — still record the rest */
+      }
+      const snapshot = buildTrajectorySnapshot({
+        provider,
+        model: this.registry.getActiveModel(),
+        requestKind,
+        systemPrompt,
+        toolDefinitions: toolDefs,
+        messageCount: this.context.getMessageCount(),
+        estimatedTokens: this.context.getEstimatedTokens(),
+        maxTokens: this.context.getMaxTokens(),
+        compactionThreshold: this.context.getCompactionThreshold(),
+        permissionMode: this.permission.getMode(),
+      })
+      log.append({ type: 'trajectory/snapshot', at: snapshot.at, snapshot })
+    } catch {
+      /* diagnostics must never break a model request */
     }
   }
 
@@ -3590,6 +3626,84 @@ export class QueryEngine {
     const maxTokens = DISABLE_1M && model.contextWindow > 200_000 ? 200_000 : model.contextWindow
     this.context.updateMaxTokens(maxTokens, model.contextWindow)
     return undefined
+  }
+
+  /**
+   * Switch provider/model, compacting with the OLD model first when the target
+   * model's effective context window is smaller than what the conversation
+   * currently needs.
+   *
+   * The compaction runs while the registry still points at the old provider so
+   * the summarizer is the old model, but the context budget is temporarily set
+   * to the target window so `compact()` shrinks far enough. On a blocked
+   * compaction, an error, or when the result still does not fit the target
+   * window, the old budget is restored and the switch is NOT applied.
+   */
+  async switchProviderWithCompaction(
+    providerId: string,
+    modelId?: string,
+  ): Promise<
+    | {
+        ok: true
+        warning?: string
+        compacted?: boolean
+        beforeTokens?: number
+        afterTokens?: number
+      }
+    | { ok: false; error: string }
+  > {
+    if (!modelId) {
+      return { ok: true, warning: this.switchProvider(providerId) }
+    }
+    const model = this.registry.findModel(modelId)
+    if (!model) {
+      // Unknown target: keep the existing switch warning behavior.
+      return { ok: true, warning: this.switchProvider(providerId, modelId) }
+    }
+    const targetMax = this.effectiveWindow(modelId) ?? model.contextWindow
+    if (!this.context.wouldExceedForWindow(targetMax, model.contextWindow)) {
+      return { ok: true, warning: this.switchProvider(providerId, modelId) }
+    }
+
+    const oldMax = this.context.getMaxTokens()
+    const oldWindow = this.context.getContextWindow()
+    const beforeTokens = this.context.getEstimatedTokens()
+    // Apply the target budget before compacting so the compaction passes stop
+    // under the NEW limit; the registry still selects the old model/provider.
+    this.context.updateMaxTokens(targetMax, model.contextWindow)
+    let compacted:
+      | { blocked: true; reason?: string }
+      | { blocked: false; result: { before: number; after: number; stillOverBudget: boolean } }
+    try {
+      compacted = await this.compactConversation(
+        'switching to a model with a smaller context window',
+      )
+    } catch (err) {
+      this.context.restoreTokenLimits(oldMax, oldWindow)
+      return {
+        ok: false,
+        error: `Could not compact context before switching: ${err instanceof Error ? err.message : String(err)}. Kept the current model.`,
+      }
+    }
+    if (compacted.blocked) {
+      this.context.restoreTokenLimits(oldMax, oldWindow)
+      return {
+        ok: false,
+        error: `Could not compact context before switching: ${compacted.reason ?? 'compaction was blocked'}. Kept the current model.`,
+      }
+    }
+    const afterTokens = this.context.getEstimatedTokens()
+    if (afterTokens > targetMax) {
+      this.context.restoreTokenLimits(oldMax, oldWindow)
+      return {
+        ok: false,
+        error:
+          `Context is still too large for ${modelId} (${afterTokens.toLocaleString('en-US')} > ` +
+          `${targetMax.toLocaleString('en-US')} tokens) after compaction. Kept the current model.`,
+      }
+    }
+    const warning = this.switchProvider(providerId, modelId)
+    return { ok: true, warning, compacted: true, beforeTokens, afterTokens }
   }
 
   /**

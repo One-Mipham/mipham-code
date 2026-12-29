@@ -4,6 +4,7 @@ import { getCommandList, rankCommandMatches } from './commands.js'
 import { CommandPicker } from './command-picker.js'
 import { useI18n } from '../i18n-context'
 import { discoverSessions } from '../agent/cross-session/discovery'
+import { collectMentionHints } from './mention-suggestions'
 import { requestSuggestion, shouldAutocomplete, type RecentMessage } from '../core/autocomplete'
 import type { Llm } from '../providers/llm'
 import { sanitizeInlineField } from '../shared/sanitize'
@@ -49,6 +50,8 @@ interface InputBarProps {
   draft?: string
   /** 每次草稿变化同步给调用方。 */
   onDraftChange?: (value: string) => void
+  /** Additional workspace roots for @ file/dir suggestions. */
+  workspaceDirs?: string[]
 }
 
 // ── Loading verb keys (i18n) ──
@@ -406,6 +409,7 @@ export function InputBar({
   autocompleteDebounceMs = 400,
   draft,
   onDraftChange,
+  workspaceDirs,
 }: InputBarProps) {
   const { t } = useI18n()
   // The draft is seeded from the caller's copy and mirrored back on every change.
@@ -478,14 +482,15 @@ export function InputBar({
     return rankCommandMatches(allCommands, filter).slice(0, 8)
   }, [value])
   const commandTotal = getCommandList().length
-  // ── @mention hints (cross-session recipients) ──
+  // ── @mention hints (cross-session recipients + workspace files/dirs) ──
   const mentionHints = useMemo(() => {
     if (!value.startsWith('@')) return []
-    const filter = value.slice(1).toLowerCase()
-    const names = discoverSessions().map((s) => s.name)
-    if (!filter) return names.slice(0, 12)
-    return names.filter((n) => n.toLowerCase().includes(filter)).slice(0, 8)
-  }, [value])
+    return collectMentionHints(value, {
+      sessionNames: discoverSessions().map((s) => s.name),
+      cwd: process.cwd(),
+      workspaceDirs,
+    })
+  }, [value, workspaceDirs])
 
   // Rotate gerunds while loading — use tRef to avoid re-running when i18n context re-renders
   useEffect(() => {

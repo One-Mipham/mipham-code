@@ -279,6 +279,36 @@ export class ContextManager {
     return this.config.maxTokens
   }
 
+  /** Current context-window value (undefined until the model declares one). */
+  getContextWindow(): number | undefined {
+    return this.config.contextWindow
+  }
+
+  /**
+   * Would the current estimate exceed a candidate model's compaction budget?
+   * Uses the same threshold rule `calculateThresholds()` applies, including an
+   * explicit `/autocompact` override. Read-only: callers decide what to do.
+   */
+  wouldExceedForWindow(maxTokens: number, contextWindow?: number): boolean {
+    const threshold =
+      this.compactionThresholdOverride !== null
+        ? this.compactionThresholdOverride
+        : contextWindow
+          ? Math.max(0.9, 1 - 50000 / contextWindow)
+          : this.config.compactionThreshold
+    return this.getEstimatedTokens() > maxTokens * threshold
+  }
+
+  /**
+   * Restore the pre-switch token limits exactly (including an undefined window).
+   * Used when a pre-switch compaction attempt is aborted or fails.
+   */
+  restoreTokenLimits(maxTokens: number, contextWindow: number | undefined): void {
+    this.config.maxTokens = maxTokens
+    this.config.contextWindow = contextWindow
+    this.calculateThresholds()
+  }
+
   /** Set an optional LLM summarizer for intelligent compaction. */
   setSummarizer(fn: Summarizer): void {
     this.summarizer = fn

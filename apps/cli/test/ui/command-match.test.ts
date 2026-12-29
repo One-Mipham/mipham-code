@@ -64,3 +64,22 @@ describe('/settings 别名', () => {
     expect(getCommandList().some((c) => c.name === '/settings')).toBe(true)
   })
 })
+
+describe('fuzzy subsequence command matching', () => {
+  it('matches a subsequence below direct hits', () => {
+    const ranked = rankCommandMatches(cmds, 'mdlp')
+    expect(ranked.map((c) => c.name)).toEqual(['/model-picker'])
+  })
+
+  it('does not let fuzzy matches outrank description or prefix hits', () => {
+    const all = rankCommandMatches(getCommandList(), 'memory')
+    expect(all[0]!.name).toBe('/memory')
+    // A query that is exactly a prefix must rank the prefix command first.
+    const pref = rankCommandMatches(getCommandList(), 'mod')
+    expect(pref[0]!.name.startsWith('/mod')).toBe(true)
+  })
+
+  it('single-character queries do not fuzzy-match everything', () => {
+    expect(rankCommandMatches(cmds, 'z')).not.toContain(cmds[0])
+  })
+})

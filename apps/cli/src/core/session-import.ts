@@ -71,6 +71,7 @@ const MIPHAM_EVENT_TYPES = new Set([
   'rewind',
   'checker/decision',
   'usage/snapshot',
+  'trajectory/snapshot',
 ])
 
 function safeParseJson(value: unknown): Record<string, unknown> {

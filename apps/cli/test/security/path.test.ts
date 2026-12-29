@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { resolveSafe, isUncOrDevicePath } from '../../src/security/path'
 
 describe('resolveSafe', () => {
@@ -27,6 +27,14 @@ describe('resolveSafe', () => {
       const result = resolveSafe(tmpDir, '.')
       // On macOS, /var is a symlink to /private/var, so use endsWith
       expect(result.endsWith(tmpDir.replace(/^\/private/, '')) || result === tmpDir).toBe(true)
+    })
+
+    it('expands a leading ~/ before the workspace boundary check', () => {
+      const home = homedir()
+      mkdirSync(home, { recursive: true })
+      expect(resolveSafe(home, '~/')).toBe(realpathSync(home))
+      // `~` outside the workspace is still rejected by the boundary check.
+      expect(() => resolveSafe(tmpDir, '~/')).toThrow(/outside the project workspace/)
     })
 
     it('resolves nested subdirectories', () => {

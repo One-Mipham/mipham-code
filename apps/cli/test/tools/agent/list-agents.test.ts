@@ -79,3 +79,25 @@ describe('ListAgents tool', () => {
     expect(result.content).toContain('2 active session')
   })
 })
+
+describe('ListAgents collaboration capacity', () => {
+  it('reports sub-agent capacity and running members', async () => {
+    const { getBackgroundAgentRegistry } = await import('../../../src/agent/background-registry')
+    const reg = getBackgroundAgentRegistry()
+    const id = reg.spawn(
+      'review capacity test',
+      'explore',
+      () => new Promise<string>((resolve) => setTimeout(() => resolve('done'), 50)),
+    )
+    try {
+      const result = await listAgentsTool.execute({ scope: 'local' }, {} as any)
+      expect(result.content).toContain('Sub-agent collaboration capacity')
+      expect(result.content).toContain('Running:')
+      expect(result.content).toContain('max nesting depth: 5')
+      expect(result.content).toContain(id)
+      expect(result.content).toContain('review capacity test')
+    } finally {
+      reg.stop(id)
+    }
+  })
+})

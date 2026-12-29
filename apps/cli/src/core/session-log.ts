@@ -84,6 +84,15 @@ export type SessionEvent =
    * 它记的是读数而不是发生过的事，故不计入审计的 `session.events`。
    */
   | { type: 'usage/snapshot'; at: number; usage: UsageSummary }
+  /**
+   * 可复现调试快照：每次模型请求前记录有效提示词摘要/工具面/上下文规模。
+   * 只记摘要与计数，不记提示词/工具正文（可能含秘密）。
+   */
+  | {
+      type: 'trajectory/snapshot'
+      at: number
+      snapshot: import('./trajectory').TrajectorySnapshot
+    }
 
 export function messageToEvents(msg: Message, at = 0): SessionEvent[] {
   if (msg.role === 'user') {

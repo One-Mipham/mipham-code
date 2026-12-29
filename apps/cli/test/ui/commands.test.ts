@@ -3921,11 +3921,17 @@ describe('/resume and /cd session-directory state', () => {
     const chdirSpy = vi.spyOn(process, 'chdir').mockImplementation((next: string) => {
       fakeCwd = next
     })
-    const ctx = mkCtx() as ReturnType<typeof mkCtx> & { setGitBranch?: ReturnType<typeof vi.fn> }
+    const ctx = mkCtx() as unknown as {
+      setGitBranch?: ReturnType<typeof vi.fn>
+      engine: Record<string, unknown>
+    }
     ctx.setGitBranch = vi.fn()
+    const setWorkspaceDirs = vi.fn()
+    ctx.engine.setWorkspaceDirs = setWorkspaceDirs
     try {
       await getCommand('/cd')!(ctx as never, [dir])
       expect(ctx.setGitBranch).toHaveBeenCalledTimes(1)
+      expect(setWorkspaceDirs).toHaveBeenCalledWith([])
     } finally {
       cwdSpy.mockRestore()
       chdirSpy.mockRestore()

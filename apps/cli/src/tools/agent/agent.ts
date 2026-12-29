@@ -3,6 +3,7 @@ import type { ToolDefinition } from '../../shared/index.ts'
 import { SubAgent } from '../../agent/sub-agent'
 import type { SubAgentType } from '../../agent/types'
 import { getBackgroundAgentRegistry } from '../../agent/background-registry'
+import { runExternalAgent, type ExternalCli } from '../../agent/external-delegation'
 
 const VALID_TYPES: SubAgentType[] = ['general', 'explore', 'plan', 'code-review', 'fork']
 
@@ -108,6 +109,13 @@ export const agentTool: ToolDefinition = {
           'streaming idle budget so a long thinking pass is not mistaken for a stalled connection. ' +
           'Omit to inherit the provider default.',
       },
+      external_cli: {
+        type: 'string',
+        enum: ['codex', 'claude'],
+        description:
+          'Optional: delegate the task synchronously to a locally installed external CLI ' +
+          '(codex exec / claude -p) instead of an in-process sub-agent. Runs in the current workspace.',
+      },
     },
     required: ['description', 'prompt'],
   },
@@ -148,6 +156,35 @@ export const agentTool: ToolDefinition = {
         success: false,
         content: '',
         error: `Invalid effort "${effort}". Valid levels: ${VALID_EFFORTS.join(', ')}`,
+      }
+    }
+
+    const externalCli = params.external_cli as string | undefined
+    if (externalCli !== undefined && externalCli !== 'codex' && externalCli !== 'claude') {
+      return {
+        success: false,
+        content: '',
+        error: `Invalid external_cli "${externalCli}". Valid values: codex, claude`,
+      }
+    }
+    if (externalCli) {
+      const delegated = await runExternalAgent(externalCli as ExternalCli, prompt, {
+        cwd: ctx.cwd,
+        signal: ctx.signal,
+      })
+      if (!delegated.success) {
+        return {
+          success: false,
+          content: delegated.output,
+          error: delegated.error ?? `External CLI "${externalCli}" failed.`,
+        }
+      }
+      return {
+        success: true,
+        content:
+          `── External delegate: ${externalCli} ──\n\n` +
+          (delegated.output || '(no output)') +
+          (delegated.truncated ? '\n\n[output truncated at 1,000,000 characters]' : ''),
       }
     }
 

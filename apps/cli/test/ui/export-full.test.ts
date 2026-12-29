@@ -125,3 +125,35 @@ describe('/export --full', () => {
     expect(res.content).not.toContain('Original session log')
   })
 })
+
+describe('/export secret masking', () => {
+  it('masks secret-like values by default and reveals them with --reveal', async () => {
+    const log = new SessionLog('secret-export-session')
+    const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456'
+    const ctx = {
+      engine: {
+        getContext: () => ({
+          getMessages: () => [{ role: 'user', content: `my key is ${secret}` }],
+          getLog: () => log,
+        }),
+      },
+      sessionId: log.getName(),
+      providerId: 'p',
+      modelId: 'm',
+      t: (key: string, params?: Record<string, string>) =>
+        params ? `${key}:${Object.values(params).join(' ')}` : key,
+    } as never
+    const masked = (await getCommand('/export')!(ctx, [])) as { content: string }
+    const files = readdirSync(workDir).filter((f) => f.startsWith('mipham-export-'))
+    expect(files).toHaveLength(1)
+    const maskedFile = readFileSync(join(workDir, files[0]!), 'utf-8')
+    expect(maskedFile).not.toContain(secret)
+    expect(maskedFile).toContain('[REDACTED]')
+    expect(masked.content).toContain('Masked 1 secret-like value')
+
+    const revealed = (await getCommand('/export')!(ctx, ['--reveal'])) as { content: string }
+    const revealedFile = readFileSync(join(workDir, files[0]!), 'utf-8')
+    expect(revealedFile).toContain(secret)
+    expect(revealed.content).not.toContain('Masked')
+  })
+})
