@@ -231,14 +231,6 @@ const EXEMPT: Record<string, Exemption> = {
       '评审活动回调的唯一消费者是 TUI 的「独立评审中…」提示行（app.tsx）；daemon 没有常驻界面，attach 协议里也没有对应的 phase 帧，接上无人读',
     anchor: { file: 'src/ui/app.tsx', contains: '.setReviewActivityListener(' },
   },
-  'daemon:setApprovalPrompter': {
-    reason:
-      '交互式审批弹窗需要屏幕前的人回答：daemon / 飞书 / Telegram / 企业微信 / 钉钉与 attach 客户端都没有可渲染的提示面，接上只会把一个 ask 变成永远等不到答案的挂起（子代理同样明确拒绝，见 anchor）',
-    anchor: {
-      file: 'src/agent/sub-agent.ts',
-      contains: 'Cannot execute in non-interactive sub-agent context',
-    },
-  },
   'cli:setSessionBudget': {
     reason:
       '交互式 CLI 是单会话进程：费用帽直接装在 registry 上（index.tsx 的 registry.setBudget），每个请求都经过它。CLI 没有第二个会话可区分，再装一份按会话账只会与 registry 帽子重复计费',

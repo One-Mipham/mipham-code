@@ -2586,9 +2586,10 @@ export class QueryEngine {
   }
 
   /**
-   * Hand in the CLI's interactive approval channel (or `undefined` to remove
-   * it). Only the TUI sets this: a headless engine that did would wait forever
-   * on a question nobody can see, so the absence is the safe default.
+   * Hand in the interactive approval channel (or `undefined` to remove it).
+   * The TUI sets this; the daemon sets it only when an outbound channel can
+   * deliver an approval card, so a headless engine with no reachable channel
+   * keeps its safe default (an `ask` is a flat refusal, never a hang).
    */
   setApprovalPrompter(prompter: ApprovalPrompter | undefined): void {
     this.approvalPrompter = prompter

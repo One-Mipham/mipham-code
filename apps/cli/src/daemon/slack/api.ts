@@ -1,10 +1,14 @@
-import type { SlackConfig, SlackMessage } from './types.js'
+import type { SlackAction, SlackConfig, SlackMessage } from './types.js'
 
 export interface SlackApi {
   openConnection(): Promise<{ url: string }>
   open(url: string): WebSocket
   sendText(channelId: string, text: string, threadTs?: string): Promise<void>
+  /** 发送 Block Kit 卡片（`text` 为通知栏/降级文本）。 */
+  sendCard(channelId: string, card: { text: string; blocks: unknown[] }): Promise<void>
   parseMessage(frame: unknown): SlackMessage | null
+  /** 解析 Socket Mode 里的 Block Kit 按钮点击（`interactive` envelope）。 */
+  parseAction(frame: unknown): SlackAction | null
   parseEnvelopeId(frame: unknown): string | null
   isDisconnect(frame: unknown): boolean
   ack(ws: WebSocket, envelopeId: string): void
@@ -14,6 +18,7 @@ interface SlackFrame {
   type?: string
   envelope_id?: string
   payload?: {
+    type?: string
     event?: {
       type?: string
       channel?: string
@@ -24,6 +29,9 @@ interface SlackFrame {
       bot_id?: string
       subtype?: string
     }
+    channel?: { id?: string }
+    user?: { id?: string }
+    actions?: Array<{ action_id?: string; value?: string }>
   }
 }
 
@@ -74,6 +82,26 @@ export function createSlackApi(config: SlackConfig, fetchImpl: typeof fetch = fe
       }
     },
 
+    async sendCard(channelId, card) {
+      const res = await fetchImpl('https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          channel: channelId,
+          text: card.text,
+          blocks: card.blocks,
+        }),
+      })
+      if (!res.ok) throw new Error(`slack chat.postMessage ${res.status}`)
+      const data = (await res.json()) as { ok?: boolean; error?: string }
+      if (!data.ok) {
+        throw new Error(`slack chat.postMessage failed: ${data.error ?? res.status}`)
+      }
+    },
+
     parseMessage(frame) {
       const f = frame as SlackFrame | null
       if (!f || typeof f !== 'object') return null
@@ -91,6 +119,23 @@ export function createSlackApi(config: SlackConfig, fetchImpl: typeof fetch = fe
         text,
         ts: event.ts ?? '',
         ...(event.thread_ts ? { threadTs: event.thread_ts } : {}),
+      }
+    },
+
+    parseAction(frame) {
+      const f = frame as SlackFrame | null
+      if (!f || typeof f !== 'object') return null
+      if (f.type !== 'interactive' || f.payload?.type !== 'block_actions') return null
+      const action = f.payload.actions?.[0]
+      const channelId = f.payload.channel?.id
+      const actionId = action?.action_id
+      const value = action?.value
+      if (!channelId || !actionId || !value) return null
+      return {
+        channelId,
+        userId: f.payload.user?.id ?? '',
+        actionId,
+        value,
       }
     },
 

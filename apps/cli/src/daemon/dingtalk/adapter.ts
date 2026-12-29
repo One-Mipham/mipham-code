@@ -5,7 +5,12 @@ import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { startDingtalkWs } from './ws-client.js'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
-import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
+import {
+  ChannelSendError,
+  formatApprovalCardText,
+  resolveOutboundTargets,
+  type ApprovalCard,
+} from '../channel-outbound.js'
 
 export interface DingtalkAdapterDeps {
   sm: SessionManager
@@ -15,6 +20,7 @@ export interface DingtalkAdapterDeps {
   provider: string
   model: string
   runCrsiCommand?: ChannelCrsiRunner
+  handleApprovalCommand?: (text: string) => string | null | Promise<string | null>
 }
 
 export interface DingtalkAdapter {
@@ -23,6 +29,7 @@ export interface DingtalkAdapter {
   handleMessage(msg: DingtalkMessage): Promise<void>
   isAllowed(staffId: string): boolean
   sendMessage(text: string, target?: string): Promise<string[]>
+  sendApprovalCard(card: ApprovalCard, target?: string): Promise<string[]>
 }
 
 export function createDingtalkAdapter(
@@ -51,6 +58,7 @@ export function createDingtalkAdapter(
       model: deps.model,
       // 钉钉回发走每条消息自带的 sessionWebhook（非持久 userId 路由）
       runCrsiCommand: deps.runCrsiCommand,
+      handleApprovalCommand: deps.handleApprovalCommand,
       sendText: async (_staffId, text) => {
         await api.reply(msg.sessionWebhook, text)
       },
@@ -94,6 +102,48 @@ export function createDingtalkAdapter(
       for (const id of sendable) {
         try {
           await api.reply(webhooks.get(id)!, text)
+        } catch (err) {
+          throw new ChannelSendError(
+            'send-failed',
+            err instanceof Error ? err.message : String(err),
+          )
+        }
+        delivered.push(id)
+      }
+      return delivered
+    },
+    async sendApprovalCard(card, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      const cardPayload = { title: card.title, text: formatApprovalCardText(card) }
+      if (target !== undefined) {
+        const webhook = webhooks.get(target)
+        if (!webhook) {
+          throw new ChannelSendError(
+            'no-session-webhook',
+            'no active session webhook for target (wait for an inbound message)',
+          )
+        }
+        try {
+          await api.replyCard(webhook, cardPayload)
+        } catch (err) {
+          throw new ChannelSendError(
+            'send-failed',
+            err instanceof Error ? err.message : String(err),
+          )
+        }
+        return [target]
+      }
+      const sendable = targets.filter((id) => webhooks.has(id))
+      if (sendable.length === 0) {
+        throw new ChannelSendError(
+          'no-session-webhook',
+          'no active session webhooks (wait for an inbound message)',
+        )
+      }
+      const delivered: string[] = []
+      for (const id of sendable) {
+        try {
+          await api.replyCard(webhooks.get(id)!, cardPayload)
         } catch (err) {
           throw new ChannelSendError(
             'send-failed',

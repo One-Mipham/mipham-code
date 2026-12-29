@@ -34,6 +34,7 @@ function makeApi() {
       close() {},
     })),
     reply: vi.fn(async () => {}),
+    replyCard: vi.fn(async () => {}),
     parseMessage: vi.fn(() => null),
     isPing: vi.fn(() => false),
     ack: vi.fn(),
@@ -102,5 +103,41 @@ describe('createDingtalkAdapter', () => {
     const s2 = a.start()
     expect(s1).toBe(s2)
     s1()
+  })
+
+  it('sendApprovalCard uses replyCard on the remembered sessionWebhook', async () => {
+    const api = makeApi()
+    const deps = makeDeps()
+    const a = createDingtalkAdapter(config, api, deps)
+    const card = { id: 'ap-1', title: '🔐 审批', text: '工具：Bash', allowAlways: true }
+    await expect(a.sendApprovalCard(card)).rejects.toMatchObject({ code: 'no-session-webhook' })
+
+    await a.handleMessage(makeMsg())
+    api.replyCard.mockClear()
+    await expect(a.sendApprovalCard(card)).resolves.toEqual(['alice'])
+    expect(api.replyCard).toHaveBeenCalledWith(
+      'https://oapi.dingtalk.com/robot/sendBySession/abc',
+      { title: '🔐 审批', text: expect.stringContaining('/approve ap-1 always') },
+    )
+
+    api.replyCard.mockRejectedValueOnce(new Error('dingtalk boom'))
+    await expect(a.sendApprovalCard(card, 'alice')).rejects.toMatchObject({ code: 'send-failed' })
+    await expect(a.sendApprovalCard(card, 'bob')).rejects.toMatchObject({
+      code: 'target-not-allowed',
+    })
+  })
+
+  it('/approve text is intercepted and replied via webhook', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const api = makeApi()
+    const a = createDingtalkAdapter(config, api, { ...deps, handleApprovalCommand })
+    await a.handleMessage({ ...makeMsg(), text: '/approve ap-1' })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    expect(api.reply).toHaveBeenCalledWith(
+      'https://oapi.dingtalk.com/robot/sendBySession/abc',
+      '✅ 已批准',
+    )
   })
 })

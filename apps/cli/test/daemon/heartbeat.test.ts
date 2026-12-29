@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
+  broadcastHeartbeat,
   collectPendingItems,
   buildHeartbeatMessage,
   heartbeatTick,
@@ -104,6 +105,36 @@ describe('heartbeatTick', () => {
       push,
     )
     expect(push).not.toHaveBeenCalled()
+  })
+})
+
+describe('broadcastHeartbeat', () => {
+  it('sends one message to every registered channel and returns delivered channels', async () => {
+    const send = vi.fn(async () => ({ channel: 'x', delivered: ['t'] }))
+    const delivered = await broadcastHeartbeat({ list: () => ['feishu', 'slack'], send }, 'hi')
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledWith('feishu', 'hi')
+    expect(send).toHaveBeenCalledWith('slack', 'hi')
+    expect(delivered).toEqual(['feishu', 'slack'])
+  })
+
+  it('isolates a failing channel so the others still receive the message', async () => {
+    const send = vi.fn(async (channel: string) => {
+      if (channel === 'dingtalk') throw new Error('no webhook')
+      return { channel, delivered: ['t'] }
+    })
+    const delivered = await broadcastHeartbeat(
+      { list: () => ['dingtalk', 'feishu', 'slack'], send },
+      'hi',
+    )
+    expect(send).toHaveBeenCalledTimes(3)
+    expect(delivered).toEqual(['feishu', 'slack'])
+  })
+
+  it('empty registry ⇒ no send calls and empty result', async () => {
+    const send = vi.fn(async () => ({}))
+    await expect(broadcastHeartbeat({ list: () => [], send }, 'hi')).resolves.toEqual([])
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

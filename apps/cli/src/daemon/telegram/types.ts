@@ -8,3 +8,11 @@ export interface TelegramMessage {
   messageId: number
   text: string
 }
+
+export interface TelegramCallbackQuery {
+  id: string
+  chatId: string
+  messageId: number
+  data: string
+  userId?: string
+}

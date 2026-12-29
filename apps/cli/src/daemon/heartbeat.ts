@@ -2,7 +2,7 @@
 //
 // 借鉴 Claude Code KAIROS 的「主动感知」思路，但严格约束为「只通知、不自主行动」：
 //   - 定时扫描 pending 的 goal（active）与 schedule（enabled）
-//   - 有 pending 时推送一条摘要（默认走 Feishu），无 pending 时静默
+//   - 有 pending 时经统一出站注册表推送给所有已配置渠道，无 pending 时静默
 //   - 绝不替用户执行任何动作——「主动感知可以，自主行动必须有闸门」（CRSI 受约束哲学）
 //
 // 纯函数（collectPendingItems / buildHeartbeatMessage / heartbeatTick）便于测试；
@@ -71,6 +71,31 @@ export interface HeartbeatDeps {
   source: HeartbeatSource
   push: (message: string) => void
   intervalMs?: number
+}
+
+/** 心跳广播所需的最小注册表面（与 `ChannelRegistry` 结构兼容，便于测试替身）。 */
+export interface HeartbeatBroadcastSink {
+  list(): string[]
+  send(channel: string, text: string): Promise<unknown>
+}
+
+/**
+ * 把一条心跳消息广播给所有已配置渠道（每个渠道各自广播给其允许目标）。
+ * 单个渠道失败不打断其它渠道；返回实际投递成功的渠道列表。
+ */
+export async function broadcastHeartbeat(
+  registry: HeartbeatBroadcastSink,
+  message: string,
+): Promise<string[]> {
+  const channels = registry.list()
+  if (channels.length === 0) return []
+  const results = await Promise.allSettled(
+    channels.map(async (channel) => {
+      await registry.send(channel, message)
+      return channel
+    }),
+  )
+  return results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
 }
 
 /** 启动心跳定时器（unref 不阻止进程退出），返回 stop 函数。 */

@@ -3,6 +3,8 @@ import type { FeishuConfig } from './types.js'
 
 export interface FeishuApi {
   sendText(openId: string, text: string): Promise<void>
+  /** 发送飞书交互卡片（`msg_type: 'interactive'`）。 */
+  sendCard(openId: string, card: Record<string, unknown>): Promise<void>
 }
 
 export function createFeishuApi(config: FeishuConfig): FeishuApi {
@@ -17,6 +19,16 @@ export function createFeishuApi(config: FeishuConfig): FeishuApi {
       await client.im.message.create({
         params: { receive_id_type: 'open_id' },
         data: { receive_id: openId, msg_type: 'text', content: JSON.stringify({ text }) },
+      })
+    },
+    async sendCard(openId: string, card: Record<string, unknown>): Promise<void> {
+      await client.im.message.create({
+        params: { receive_id_type: 'open_id' },
+        data: {
+          receive_id: openId,
+          msg_type: 'interactive',
+          content: JSON.stringify(card),
+        },
       })
     },
   }

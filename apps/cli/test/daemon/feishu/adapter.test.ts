@@ -210,3 +210,54 @@ describe('createFeishuAdapter — unified outbound sendMessage', () => {
     await expect(a.sendMessage('hi', 'ou_1')).rejects.toMatchObject({ code: 'send-failed' })
   })
 })
+
+describe('createFeishuAdapter — approval cards and commands', () => {
+  it('sendApprovalCard sends an interactive card to allowed targets and validates target', async () => {
+    const a = createFeishuAdapter({ ...config, allowedOpenIds: ['ou_1', 'ou_2'] }, makeDeps())
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: '🔐 审批', text: '工具：Bash', allowAlways: true }),
+    ).resolves.toEqual(['ou_1', 'ou_2'])
+    expect(messageCreateMock).toHaveBeenCalledTimes(2)
+    const call = messageCreateMock.mock.calls[0]![0] as any
+    expect(call.data.msg_type).toBe('interactive')
+    const card = JSON.parse(call.data.content)
+    expect(card.header.title.content).toBe('🔐 审批')
+    expect(card.header.template).toBe('orange')
+    expect(card.elements[0].text.content).toBe('工具：Bash')
+    expect(JSON.stringify(card)).toContain('/approve ap-1 always')
+
+    messageCreateMock.mockClear()
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, 'ou_2'),
+    ).resolves.toEqual(['ou_2'])
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, 'ou_9'),
+    ).rejects.toMatchObject({ code: 'target-not-allowed' })
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+
+    messageCreateMock.mockRejectedValueOnce(new Error('boom'))
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, 'ou_1'),
+    ).rejects.toMatchObject({ code: 'send-failed' })
+  })
+
+  it('/approve command goes to handleApprovalCommand, not the model', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const a = createFeishuAdapter(
+      { ...config, allowedOpenIds: ['ou_1'] },
+      { ...deps, handleApprovalCommand },
+    )
+    const body = {
+      ...textEventBody,
+      message: { ...textEventBody.message, content: JSON.stringify({ text: '/approve ap-1' }) },
+    }
+    const res = await a.handleEvent(requestWithBody(body))
+    expect(res.status).toBe(200)
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    expect(messageCreateMock).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(messageCreateMock.mock.calls[0]![0])).toContain('✅ 已批准')
+  })
+})

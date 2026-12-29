@@ -5,7 +5,12 @@ import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { startWecomWs } from './ws-client.js'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
-import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
+import {
+  ChannelSendError,
+  formatApprovalCardText,
+  resolveOutboundTargets,
+  type ApprovalCard,
+} from '../channel-outbound.js'
 
 export interface WecomAdapterDeps {
   sm: SessionManager
@@ -15,6 +20,7 @@ export interface WecomAdapterDeps {
   provider: string
   model: string
   runCrsiCommand?: ChannelCrsiRunner
+  handleApprovalCommand?: (text: string) => string | null | Promise<string | null>
 }
 
 export interface WecomAdapter {
@@ -23,6 +29,7 @@ export interface WecomAdapter {
   handleMessage(msg: WecomMessage): Promise<void>
   isAllowed(userId: string): boolean
   sendMessage(text: string, target?: string): Promise<string[]>
+  sendApprovalCard(card: ApprovalCard, target?: string): Promise<string[]>
 }
 
 export function createWecomAdapter(
@@ -46,6 +53,7 @@ export function createWecomAdapter(
       provider: deps.provider,
       model: deps.model,
       runCrsiCommand: deps.runCrsiCommand,
+      handleApprovalCommand: deps.handleApprovalCommand,
       sendText: async (userId, text) => {
         api.respond(userId, text)
       },
@@ -64,6 +72,19 @@ export function createWecomAdapter(
         throw new ChannelSendError('not-connected', 'wecom websocket is not connected')
       }
       for (const id of targets) api.respond(id, text)
+      return targets
+    },
+    async sendApprovalCard(card, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      if (!api.isConnected()) {
+        throw new ChannelSendError('not-connected', 'wecom websocket is not connected')
+      }
+      try {
+        const text = formatApprovalCardText(card)
+        for (const id of targets) api.respond(id, text)
+      } catch (err) {
+        throw new ChannelSendError('send-failed', err instanceof Error ? err.message : String(err))
+      }
       return targets
     },
     start() {

@@ -36,6 +36,7 @@ function makeApi() {
     ping: vi.fn(),
     attach: vi.fn(),
     respond: vi.fn(async () => {}),
+    isConnected: vi.fn(() => true),
     parseMessage: vi.fn(() => null),
     isDisconnected: vi.fn(() => false),
   } as any
@@ -82,5 +83,35 @@ describe('createWecomAdapter', () => {
     const s2 = a.start()
     expect(s1).toBe(s2)
     s1()
+  })
+
+  it('sendApprovalCard renders the card text via respond and requires connection', async () => {
+    const api = makeApi()
+    const a = createWecomAdapter(config, api, makeDeps())
+    const card = { id: 'ap-1', title: '🔐 审批', text: '工具：Bash', allowAlways: true }
+    await expect(a.sendApprovalCard(card)).resolves.toEqual(['alice'])
+    expect(api.respond).toHaveBeenCalledWith('alice', expect.stringContaining('工具：Bash'))
+    expect(api.respond).toHaveBeenCalledWith(
+      'alice',
+      expect.stringContaining('/approve ap-1 always'),
+    )
+
+    api.isConnected.mockReturnValue(false)
+    await expect(a.sendApprovalCard(card)).rejects.toMatchObject({ code: 'not-connected' })
+    api.isConnected.mockReturnValue(true)
+    await expect(a.sendApprovalCard(card, 'bob')).rejects.toMatchObject({
+      code: 'target-not-allowed',
+    })
+  })
+
+  it('/approve text is intercepted and replied via respond', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const api = makeApi()
+    const a = createWecomAdapter(config, api, { ...deps, handleApprovalCommand })
+    await a.handleMessage({ userId: 'alice', chatId: 'c1', msgId: 'm1', text: '/approve ap-1' })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    expect(api.respond).toHaveBeenCalledWith('alice', '✅ 已批准')
   })
 })

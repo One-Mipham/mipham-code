@@ -1503,8 +1503,8 @@ export function App({
 
   // The engine's approval channel: it awaits this promise while the tool call
   // is held, and the modal resolves it. Attach mode (`RemoteEngine`) has no
-  // setter — the daemon has no UI to ask — so the guard keeps its denial path
-  // exactly as it was.
+  // setter — the daemon owns approvals (channel cards when configured) — so
+  // the guard keeps this client's denial path exactly as it was.
   useEffect(() => {
     if (!('setApprovalPrompter' in engine)) return
     engine.setApprovalPrompter(

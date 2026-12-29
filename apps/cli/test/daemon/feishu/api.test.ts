@@ -29,6 +29,18 @@ beforeEach(() => {
   messageCreateMock.mockClear()
 })
 
+describe('createFeishuApi.sendCard', () => {
+  it('sends msg_type:interactive with JSON string content', async () => {
+    const api = createFeishuApi(config)
+    const card = { header: { title: { tag: 'plain_text', content: '审批' } } }
+    await api.sendCard('ou_1', card)
+    expect(messageCreateMock).toHaveBeenCalledWith({
+      params: { receive_id_type: 'open_id' },
+      data: { receive_id: 'ou_1', msg_type: 'interactive', content: JSON.stringify(card) },
+    })
+  })
+})
+
 describe('createFeishuApi.sendText', () => {
   it('构造 Client 并调用 im.message.create', async () => {
     const api = createFeishuApi(config)

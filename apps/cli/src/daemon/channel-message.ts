@@ -23,6 +23,12 @@ export interface ChannelMessageOptions {
   logPrefix: string // '[feishu]' / '[telegram]' / '[wecom]'
   /** Optional daemon-side `/crsi` runner (channels can reach CRSI remotely). */
   runCrsiCommand?: ChannelCrsiRunner
+  /**
+   * Optional approval-command handler (`/approve <id> [always]`, `/deny <id>`).
+   * Returns a reply string when the text was an approval command (consumed here,
+   * never handed to the model), or null to let the message flow on.
+   */
+  handleApprovalCommand?: (text: string) => string | null | Promise<string | null>
 }
 
 /** 四频道共享的消息处理骨架：白名单→限流→会话→processPrompt→回发。 */
@@ -42,10 +48,17 @@ export async function handleChannelMessage(opts: ChannelMessageOptions): Promise
     maxLen,
     logPrefix,
     runCrsiCommand,
+    handleApprovalCommand,
   } = opts
   try {
     if (!allowed.has(externalId)) return
     if (!rateLimiter.check(`${channel}:${externalId}`).allowed) return
+
+    if (handleApprovalCommand && /^\/(?:approve|deny)(?:\s|$)/i.test(text.trim())) {
+      const reply = await handleApprovalCommand(text)
+      if (reply) await sendText(externalId, reply.slice(0, maxLen))
+      return
+    }
 
     const session = sm.getOrCreateByExternalUser(channel, externalId, cwd, provider, model)
     if (runCrsiCommand && /^\/crsi(?:\s|$)/i.test(text.trim())) {

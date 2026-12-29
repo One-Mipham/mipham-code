@@ -28,7 +28,9 @@ function makeApi() {
     openConnection: vi.fn(async () => ({ url: 'wss://example' })),
     open: vi.fn(() => new MockWS('wss://example')),
     sendText: vi.fn(async () => {}),
+    sendCard: vi.fn(async () => {}),
     parseMessage: vi.fn(),
+    parseAction: vi.fn(() => null),
     parseEnvelopeId: vi.fn((f: any) => f?.envelope_id ?? null),
     isDisconnect: vi.fn((f: any) => f?.type === 'disconnect'),
     ack: vi.fn(),
@@ -105,6 +107,71 @@ describe('createSlackAdapter', () => {
     await expect(a.sendMessage('hi', 'C1')).rejects.toMatchObject({ code: 'send-failed' })
   })
 
+  it('sendApprovalCard sends Block Kit blocks with approve/always/deny actions', async () => {
+    const api = makeApi()
+    const a = createSlackAdapter(config, api, makeDeps())
+    const card = { id: 'ap-1', title: '🔐 审批', text: '工具：Bash', allowAlways: true }
+    await expect(a.sendApprovalCard(card)).resolves.toEqual(['C1'])
+    const [channelId, payload] = api.sendCard.mock.calls[0]!
+    expect(channelId).toBe('C1')
+    expect(payload.text).toContain('工具：Bash')
+    const actions = payload.blocks.find((b: any) => b.type === 'actions')
+    expect(actions.elements.map((b: any) => [b.action_id, b.value])).toEqual([
+      ['approval:approve', 'ap-1'],
+      ['approval:always', 'ap-1'],
+      ['approval:deny', 'ap-1'],
+    ])
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, 'C9'),
+    ).rejects.toMatchObject({ code: 'target-not-allowed' })
+    api.sendCard.mockRejectedValueOnce(new Error('slack boom'))
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, 'C1'),
+    ).rejects.toMatchObject({ code: 'send-failed' })
+  })
+
+  it('handleAction maps Block Kit actions to approval commands and replies', async () => {
+    const api = makeApi()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const a = createSlackAdapter(config, api, { ...makeDeps(), handleApprovalCommand })
+
+    await a.handleAction({
+      channelId: 'C9',
+      userId: 'U1',
+      actionId: 'approval:approve',
+      value: 'ap-1',
+    })
+    expect(handleApprovalCommand).not.toHaveBeenCalled()
+
+    await a.handleAction({
+      channelId: 'C1',
+      userId: 'U1',
+      actionId: 'approval:always',
+      value: 'ap-1',
+    })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1 always')
+    expect(api.sendText).toHaveBeenCalledWith('C1', '✅ 已批准')
+
+    await a.handleAction({
+      channelId: 'C1',
+      userId: 'U1',
+      actionId: 'approval:deny',
+      value: 'ap-1',
+    })
+    expect(handleApprovalCommand).toHaveBeenLastCalledWith('/deny ap-1')
+  })
+
+  it('/approve text goes to handleApprovalCommand instead of the model', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const api = makeApi()
+    const a = createSlackAdapter(config, api, { ...deps, handleApprovalCommand })
+    await a.handleMessage({ channelId: 'C1', userId: 'U1', text: '/approve ap-1', ts: '1' })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    expect(api.sendText).toHaveBeenCalledWith('C1', '✅ 已批准', undefined)
+  })
+
   it('start 幂等 + Socket Mode 帧先 ack 再触发 prompt', async () => {
     vi.stubGlobal('WebSocket', MockWS as any)
     const deps = makeDeps()
@@ -122,5 +189,31 @@ describe('createSlackAdapter', () => {
     expect(api.ack).toHaveBeenCalledWith(ws, 'env-1')
     stop()
     expect(a.channel).toBe('slack')
+  })
+
+  it('start 把 interactive 按钮点击交给 handleAction', async () => {
+    vi.stubGlobal('WebSocket', MockWS as any)
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const api = makeApi()
+    api.parseAction.mockImplementation((f: any) =>
+      f?.type === 'interactive'
+        ? { channelId: 'C1', userId: 'U1', actionId: f.actionId, value: f.value }
+        : null,
+    )
+    const a = createSlackAdapter(config, api, { ...deps, handleApprovalCommand })
+    const stop = a.start()
+    await vi.waitFor(() => expect(MockWS.instances.length).toBe(1))
+    const ws = MockWS.instances[0]!
+    ws.emitMessage({
+      type: 'interactive',
+      envelope_id: 'env-2',
+      actionId: 'approval:approve',
+      value: 'ap-1',
+    })
+    await vi.waitFor(() => expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1'))
+    expect(api.ack).toHaveBeenCalledWith(ws, 'env-2')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    stop()
   })
 })

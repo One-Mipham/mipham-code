@@ -80,6 +80,54 @@ describe('createSlackApi.sendText', () => {
   })
 })
 
+describe('createSlackApi.sendCard / parseAction', () => {
+  it('sendCard POST chat.postMessage with fallback text + blocks', async () => {
+    stubFetch({ ok: true })
+    const api = makeApi()
+    const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: 'hi' } }]
+    await api.sendCard('C1', { text: 'fallback', blocks })
+    const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit]
+    expect(url).toBe('https://slack.com/api/chat.postMessage')
+    expect(JSON.parse(init.body as string)).toEqual({
+      channel: 'C1',
+      text: 'fallback',
+      blocks,
+    })
+    stubFetch({ ok: false, error: 'not_in_channel' })
+    await expect(api.sendCard('C1', { text: 'x', blocks: [] })).rejects.toThrow('not_in_channel')
+  })
+
+  it('parseAction parses interactive block_actions and ignores everything else', () => {
+    const api = makeApi()
+    const frame = {
+      type: 'interactive',
+      payload: {
+        type: 'block_actions',
+        channel: { id: 'C1' },
+        user: { id: 'U1' },
+        actions: [{ action_id: 'approval:approve', value: 'ap-1' }],
+      },
+    }
+    expect(api.parseAction(frame)).toEqual({
+      channelId: 'C1',
+      userId: 'U1',
+      actionId: 'approval:approve',
+      value: 'ap-1',
+    })
+    expect(api.parseAction({ type: 'events_api' })).toBeNull()
+    expect(
+      api.parseAction({ type: 'interactive', payload: { type: 'view_submission' } }),
+    ).toBeNull()
+    expect(
+      api.parseAction({
+        type: 'interactive',
+        payload: { type: 'block_actions', channel: { id: 'C1' }, actions: [] },
+      }),
+    ).toBeNull()
+    expect(api.parseAction(null)).toBeNull()
+  })
+})
+
 describe('createSlackApi.open / parseMessage / ack', () => {
   it('open 用传到的 url 新建 WebSocket', () => {
     vi.stubGlobal('WebSocket', MockWS as any)

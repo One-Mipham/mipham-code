@@ -58,6 +58,7 @@ import { loadPlugins } from '../plugin/plugin-loader'
 import { ConstitutionLoader } from '../core/constitution-loader'
 import { SKILLS_KEY } from '../skills/seam'
 import type { Skills } from '../skills/seam'
+import type { ApprovalPrompter } from '../core/approval-prompt'
 import { LLM_KEY } from '../providers/llm'
 import type { Llm } from '../providers/llm'
 import type { SessionLifecycleEvent, VajraRuntime } from '../core/vajra-runtime'
@@ -87,6 +88,11 @@ export interface DaemonEngineCapabilities {
   mcpServers?: McpServerConfig[]
   /** 共享 Vajra 装配根：按会话开子 scope、挂 skills/llm 缝并走生命周期事件。 */
   vajra?: VajraRuntime
+  /**
+   * 渠道审批卡片 prompter：只有配置了出站渠道时才由 server 传入；缺省保持
+   * headless 的既有语义（`ask` 即拒绝，不挂起等一个没人能回答的提示）。
+   */
+  approvalPrompter?: ApprovalPrompter
 }
 
 /**
@@ -296,6 +302,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   const seamSkills = sessionContext?.get<Skills>(SKILLS_KEY) ?? skills
   const seamLlm = sessionContext?.get<Llm>(LLM_KEY) ?? opts.registry
   engine.setSkills(seamSkills)
+  engine.setApprovalPrompter(opts.approvalPrompter)
   engine.setConstitutionLoader(opts.vajra?.constitutionLoader ?? new ConstitutionLoader())
   engine.setCrsiConfig(opts.crsiConfig)
 

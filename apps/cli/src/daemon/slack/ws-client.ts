@@ -1,5 +1,5 @@
 import type { SlackApi } from './api.js'
-import type { SlackMessage } from './types.js'
+import type { SlackAction, SlackMessage } from './types.js'
 import { nextBackoff } from '../backoff.js'
 
 /**
@@ -9,6 +9,7 @@ import { nextBackoff } from '../backoff.js'
 export function startSlackWs(
   api: SlackApi,
   onMessage: (msg: SlackMessage) => Promise<void>,
+  onAction?: (action: SlackAction) => Promise<void>,
 ): () => void {
   let stopped = false
   let ws: WebSocket | null = null
@@ -56,6 +57,8 @@ export function startSlackWs(
       }
       const msg = api.parseMessage(frame)
       if (msg) void onMessage(msg).catch(() => {})
+      const action = api.parseAction?.(frame)
+      if (action && onAction) void onAction(action).catch(() => {})
     }
     ws.onclose = () => {
       ws = null

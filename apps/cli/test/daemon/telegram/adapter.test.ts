@@ -27,6 +27,7 @@ function makeApi() {
   return {
     getUpdates: vi.fn(() => new Promise(() => {})), // 默认挂起，供 start() 测试
     sendText: vi.fn(async () => {}),
+    answerCallbackQuery: vi.fn(async () => {}),
   } as any
 }
 
@@ -91,5 +92,74 @@ describe('createTelegramAdapter', () => {
     const s2 = a.start()
     expect(s1).toBe(s2)
     s1()
+  })
+
+  it('sendApprovalCard sends text + inline keyboard with approve/always/deny buttons', async () => {
+    const deps = makeDeps()
+    const api = makeApi()
+    const a = createTelegramAdapter(config, api, deps)
+    const card = { id: 'ap-1', title: '🔐 审批', text: '工具：Bash', allowAlways: true }
+    await expect(a.sendApprovalCard(card)).resolves.toEqual(['111'])
+    const [chatId, text, opts] = api.sendText.mock.calls[0]!
+    expect(chatId).toBe('111')
+    expect(text).toContain('工具：Bash')
+    expect(text).toContain('/approve ap-1 always')
+    const keyboard = opts.reply_markup.inline_keyboard[0]
+    expect(keyboard.map((b: any) => b.callback_data)).toEqual([
+      'approval:ap-1:approve',
+      'approval:ap-1:deny',
+      'approval:ap-1:always',
+    ])
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, '999'),
+    ).rejects.toMatchObject({ code: 'target-not-allowed' })
+    api.sendText.mockRejectedValueOnce(new Error('tg boom'))
+    await expect(
+      a.sendApprovalCard({ id: 'ap-1', title: 't', text: 'x' }, '111'),
+    ).rejects.toMatchObject({ code: 'send-failed' })
+  })
+
+  it('handleCallback maps button data to approval command and answers the callback', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准审批 ap-1。')
+    const api = makeApi()
+    const a = createTelegramAdapter(config, api, { ...deps, handleApprovalCommand })
+
+    await a.handleCallback({
+      id: 'cb-1',
+      chatId: '999',
+      messageId: 1,
+      data: 'approval:ap-1:approve',
+    })
+    expect(handleApprovalCommand).not.toHaveBeenCalled()
+    expect(api.answerCallbackQuery).not.toHaveBeenCalled()
+
+    await a.handleCallback({
+      id: 'cb-1',
+      chatId: '111',
+      messageId: 1,
+      data: 'approval:ap-1:always',
+    })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1 always')
+    expect(api.answerCallbackQuery).toHaveBeenCalledWith('cb-1', '✅ 已批准审批 ap-1。')
+
+    await a.handleCallback({
+      id: 'cb-2',
+      chatId: '111',
+      messageId: 1,
+      data: 'approval:ap-1:deny',
+    })
+    expect(handleApprovalCommand).toHaveBeenLastCalledWith('/deny ap-1')
+  })
+
+  it('/approve text is intercepted before processPrompt', async () => {
+    const deps = makeDeps()
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准')
+    const api = makeApi()
+    const a = createTelegramAdapter(config, api, { ...deps, handleApprovalCommand })
+    await a.handleMessage({ chatId: '111', messageId: 1, text: '/approve ap-1' })
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(deps.processPrompt).not.toHaveBeenCalled()
+    expect(api.sendText).toHaveBeenCalledWith('111', '✅ 已批准')
   })
 })

@@ -1113,6 +1113,30 @@ describe('daemon 会话费用帽（共享 registry 下的按会话账）', () =>
     expect(rebuilt.getBudgetStatus()!.spent).toBeCloseTo(1, 9)
   })
 
+  it('approval prompter is passed through to the engine (channel approval cards)', () => {
+    const cwd = makeWorkspace()
+    const registry = scriptedRegistry([
+      async function* () {
+        yield { type: 'stop' } as StreamChunk
+      },
+    ])
+    const prompter = async () => 'allow-once' as const
+    const engine = newEngine(registry)
+    const spy = vi.spyOn(engine, 'setApprovalPrompter')
+    wireDaemonEngine(engine, {
+      cwd,
+      registry,
+      sessionId: 'test-approval',
+      approvalPrompter: prompter,
+    })
+    expect(spy).toHaveBeenCalledWith(prompter)
+
+    const plain = newEngine(registry)
+    const plainSpy = vi.spyOn(plain, 'setApprovalPrompter')
+    wireDaemonEngine(plain, { cwd, registry, sessionId: 'test-approval-none' })
+    expect(plainSpy).toHaveBeenCalledWith(undefined)
+  })
+
   it('没有 limits → 不装会话预算（不凭空造状态）', () => {
     const cwd = makeWorkspace()
     const registry = scriptedRegistry([

@@ -85,6 +85,46 @@ describe('handleChannelMessage', () => {
   })
 })
 
+describe('handleChannelMessage — approval commands', () => {
+  it('/approve and /deny are consumed by the handler, never sent to the model', async () => {
+    const handleApprovalCommand = vi.fn(() => '✅ 已批准审批 ap-1。')
+    const o = makeOpts({ text: '/approve ap-1', handleApprovalCommand })
+    await handleChannelMessage(o)
+    expect(handleApprovalCommand).toHaveBeenCalledWith('/approve ap-1')
+    expect(o.sm.getOrCreateByExternalUser).not.toHaveBeenCalled()
+    expect(o.getOrCreateWorker).not.toHaveBeenCalled()
+    expect(o.sendText).toHaveBeenCalledWith('ou_1', '✅ 已批准审批 ap-1。')
+  })
+
+  it('/deny is also intercepted and its reply is truncated to maxLen', async () => {
+    const handleApprovalCommand = vi.fn(() => 'abcdefghij')
+    const o = makeOpts({ text: '/deny ap-1', handleApprovalCommand, maxLen: 4 })
+    await handleChannelMessage(o)
+    expect(o.sm.getOrCreateByExternalUser).not.toHaveBeenCalled()
+    expect(o.sendText).toHaveBeenCalledWith('ou_1', 'abcd')
+  })
+
+  it('whitelist miss never reaches the approval handler', async () => {
+    const handleApprovalCommand = vi.fn(() => 'reply')
+    const o = makeOpts({
+      text: '/approve ap-1',
+      allowed: new Set([]),
+      handleApprovalCommand,
+    })
+    await handleChannelMessage(o)
+    expect(handleApprovalCommand).not.toHaveBeenCalled()
+    expect(o.sendText).not.toHaveBeenCalled()
+  })
+
+  it('non-approval text still flows to the worker even when a handler is present', async () => {
+    const handleApprovalCommand = vi.fn(() => null)
+    const o = makeOpts({ text: 'hey /approve later', handleApprovalCommand })
+    await handleChannelMessage(o)
+    expect(handleApprovalCommand).not.toHaveBeenCalled()
+    expect(o.getOrCreateWorker).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('handleChannelMessage — /crsi remote command', () => {
   it('/crsi arguments go to the daemon CRSI runner, not the model prompt', async () => {
     const runCrsiCommand = vi.fn(async () => ({ ok: true as const, content: 'RULE LIST' }))

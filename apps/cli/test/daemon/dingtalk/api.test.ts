@@ -92,6 +92,29 @@ describe('createDingtalkApi.reply', () => {
   })
 })
 
+describe('createDingtalkApi.replyCard', () => {
+  it('POST sessionWebhook + markdown body', async () => {
+    stubFetch({ errcode: 0 })
+    const api = makeApi()
+    await api.replyCard('https://x/sendBySession/abc', { title: '审批', text: '**内容**' })
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('https://x/sendBySession/abc')
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      msgtype: 'markdown',
+      markdown: { title: '审批', text: '**内容**' },
+    })
+  })
+
+  it('errcode != 0 抛错，空 webhook 静默', async () => {
+    stubFetch({ errcode: 40014, errmsg: 'invalid token' })
+    const api = makeApi()
+    await expect(api.replyCard('https://x', { title: 't', text: 'x' })).rejects.toThrow(
+      'errcode=40014',
+    )
+    await expect(api.replyCard('', { title: 't', text: 'x' })).resolves.toBeUndefined()
+  })
+})
+
 describe('createDingtalkApi.parseMessage', () => {
   it('CALLBACK + data JSON 字符串 → DingtalkMessage', () => {
     const api = makeApi()

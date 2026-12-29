@@ -25,7 +25,6 @@ import { PermissionSystem } from '../core/permission'
 import type { ProviderRegistry } from '../providers/registry'
 import type { ToolDefinition, PermissionMode, PermissionRestrictions } from '../shared/types'
 import { createFeishuAdapter } from './feishu/adapter.js'
-import { createFeishuApi } from './feishu/api.js'
 import type { FeishuConfig } from './feishu/types.js'
 import { createTelegramAdapter } from './telegram/adapter.js'
 import { createTelegramApi } from './telegram/api.js'
@@ -40,7 +39,8 @@ import { createSlackAdapter } from './slack/adapter.js'
 import { createSlackApi } from './slack/api.js'
 import type { SlackConfig } from './slack/types.js'
 import { createChannelRegistry, routeChannelRequest } from './channel-outbound.js'
-import { startHeartbeat } from './heartbeat'
+import { createChannelApprovalBroker } from './channel-approval'
+import { broadcastHeartbeat, startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog, daemonSkillsFor } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
 import { attachListUsage, LIST_USAGE_DISK_BUDGET_BYTES, sessionUsage } from './session-usage'
@@ -122,8 +122,9 @@ export const DAEMON_PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set<Perm
 
 /**
  * Resolve the daemon's permission mode from env, defaulting to least-privilege
- * 'default'. Headless daemon sessions can never prompt, so 'ask'-level tools
- * (Bash/Write/Edit) are blocked rather than auto-approved.
+ * 'default'. Headless daemon sessions have no terminal prompt; when at least one
+ * outbound channel is configured, `ask`-level calls become approval cards via
+ * `channel-approval.ts`; otherwise they remain blocked rather than auto-approved.
  */
 function resolveDaemonPermission(): PermissionMode {
   const fromEnv = process.env.MIPHAM_DAEMON_PERMISSION
@@ -291,6 +292,13 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // ── Lazy engine & worker initialization ──────────────────────────────
   // Shared across all sessions — lazily initialized on first prompt.
   const engineCache = new Map<string, QueryEngine>()
+  // 统一出站注册表与审批 broker 先声明：引擎装配（`wireDaemonEngine`）与各渠道
+  // 适配器都引用同一份实例，渠道在下方注册后即可用。
+  const channelRegistry = createChannelRegistry()
+  const approvalBroker = createChannelApprovalBroker({ registry: channelRegistry })
+  // 按配置（而非注册表此刻的内容）判断：resumeWakeupsOnBoot 可能在适配器注册前
+  // 就构建引擎，prompter 的实际投递仍发生在请求时刻（那时适配器已注册）。
+  const hasConfiguredChannel = Boolean(feishu || telegram || wecom || dingtalk || slack)
   // daemon 的 Vajra 装配根（延迟到首个会话时建）：credentials（用户级）+ constitution +
   // 共享工具服务。每会话在子 scope 上挂 skills/llm；释放引擎时一并释放该 scope。
   let vajraRuntime: VajraRuntime | null = null
@@ -409,6 +417,9 @@ export function createServer(config: ServerConfig): Server<WsData> {
       crsiConfig: daemonConfig.crsi,
       mcpServers: daemonConfig.skills?.mcpServers,
       vajra: vajraRuntime ?? undefined,
+      approvalPrompter: hasConfiguredChannel
+        ? (request) => approvalBroker.request(request)
+        : undefined,
     })
     const activeGoal = goalManager.getGoals(sessionId).find((g) => g.status === 'active')
     if (activeGoal) engine.setGoal(activeGoal.description)
@@ -535,6 +546,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         provider: feishu.provider,
         model: feishu.model,
         runCrsiCommand: runCrsiForSession,
+        handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
 
@@ -548,6 +560,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         provider: telegram.provider,
         model: telegram.model,
         runCrsiCommand: runCrsiForSession,
+        handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
   telegramAdapter?.start()
@@ -562,6 +575,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         provider: wecom.provider,
         model: wecom.model,
         runCrsiCommand: runCrsiForSession,
+        handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
   wecomAdapter?.start()
@@ -576,6 +590,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         provider: dingtalk.provider,
         model: dingtalk.model,
         runCrsiCommand: runCrsiForSession,
+        handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
   dingtalkAdapter?.start()
@@ -590,12 +605,12 @@ export function createServer(config: ServerConfig): Server<WsData> {
         provider: slack.provider,
         model: slack.model,
         runCrsiCommand: runCrsiForSession,
+        handleApprovalCommand: approvalBroker.handleCommand,
       })
     : undefined
   slackAdapter?.start()
 
   // ── 统一出站消息注册表：所有已配置渠道经同一入口主动发送 ──
-  const channelRegistry = createChannelRegistry()
   for (const adapter of [
     feishuAdapter,
     telegramAdapter,
@@ -611,29 +626,14 @@ export function createServer(config: ServerConfig): Server<WsData> {
     listGoals: () => sm.listSessions().flatMap((s) => goalManager.getGoals(s.id)),
     listSchedules: () => sm.listSessions().flatMap((s) => scheduleManager.getSchedules(s.id)),
   }
-  if (feishu) {
-    const feishuApi = createFeishuApi(feishu.config)
+  if (channelRegistry.list().length > 0) {
     startHeartbeat({
       source: heartbeatSource,
       push: (message) => {
-        for (const openId of feishu.config.allowedOpenIds) {
-          void feishuApi.sendText(openId, message).catch(() => {
-            /* 推送失败静默，不打断心跳 */
-          })
-        }
-      },
-    })
-  }
-  if (telegram) {
-    const telegramApi = createTelegramApi(telegram.config)
-    startHeartbeat({
-      source: heartbeatSource,
-      push: (message) => {
-        for (const chatId of telegram.config.allowedChatIds) {
-          void telegramApi.sendText(chatId, message).catch(() => {
-            /* 推送失败静默，不打断心跳 */
-          })
-        }
+        // 统一出站入口覆盖全部已配置渠道；单渠道失败由 broadcastHeartbeat 隔离。
+        void broadcastHeartbeat(channelRegistry, message).catch(() => {
+          /* 推送失败静默，不打断心跳 */
+        })
       },
     })
   }
@@ -1219,6 +1219,12 @@ export function createServer(config: ServerConfig): Server<WsData> {
                 method: 'POST',
                 path: '/api/v1/channels/:channel/send',
                 description: 'Send an outbound text message (body: { text, target? })',
+              },
+              {
+                method: 'POST',
+                path: '/api/v1/channels/:channel/approval-card',
+                description:
+                  'Send a structured approval card (body: { id, title, text, allowAlways?, target? })',
               },
               {
                 method: 'GET',

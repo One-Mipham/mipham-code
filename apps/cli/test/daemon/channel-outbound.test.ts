@@ -2,9 +2,11 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   ChannelSendError,
   createChannelRegistry,
+  formatApprovalCardText,
   resolveOutboundTargets,
   routeChannelRequest,
   type ChannelAdapter,
+  type ApprovalCard,
 } from '../../src/daemon/channel-outbound.js'
 import { createTelegramAdapter } from '../../src/daemon/telegram/adapter.js'
 import { createWecomAdapter } from '../../src/daemon/wecom/adapter.js'
@@ -31,9 +33,12 @@ function makeDeps() {
 function fakeAdapter(
   channel: ChannelAdapter['channel'],
   sendMessage: ChannelAdapter['sendMessage'],
+  sendApprovalCard: ChannelAdapter['sendApprovalCard'] = vi.fn(async () => ['target-1']),
 ) {
-  return { channel, sendMessage } as ChannelAdapter
+  return { channel, sendMessage, sendApprovalCard } as ChannelAdapter
 }
+
+const sampleCard: ApprovalCard = { id: 'ap-1', title: '审批', text: '工具：Bash' }
 
 describe('resolveOutboundTargets', () => {
   it('显式目标在允许名单内 → 只发该目标', () => {
@@ -71,6 +76,41 @@ describe('createChannelRegistry', () => {
     const result = await reg.send('feishu', 'hi', 'ou_1')
     expect(sendMessage).toHaveBeenCalledWith('hi', 'ou_1')
     expect(result).toEqual({ channel: 'feishu', delivered: ['ou_1'] })
+  })
+
+  it('sendApprovalCard 转发卡片并校验；无效卡片 → invalid-card', async () => {
+    const sendApprovalCard = vi.fn(async () => ['ou_1'])
+    const reg = createChannelRegistry()
+    reg.register(
+      fakeAdapter(
+        'feishu',
+        vi.fn(async () => []),
+        sendApprovalCard,
+      ),
+    )
+    const result = await reg.sendApprovalCard('feishu', sampleCard, 'ou_1')
+    expect(sendApprovalCard).toHaveBeenCalledWith(sampleCard, 'ou_1')
+    expect(result).toEqual({ channel: 'feishu', delivered: ['ou_1'] })
+    expect(sendApprovalCard).toHaveBeenCalledTimes(1)
+    await expect(
+      reg.sendApprovalCard('feishu', { id: '', title: 'x', text: 'y' }),
+    ).rejects.toMatchObject({ code: 'invalid-card' })
+    await expect(reg.sendApprovalCard('ghost', sampleCard)).rejects.toMatchObject({
+      code: 'unknown-channel',
+    })
+    expect(sendApprovalCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('formatApprovalCardText 包含正文与命令；allowAlways 才输出始终允许', () => {
+    const plain = formatApprovalCardText(sampleCard)
+    expect(plain).toContain('工具：Bash')
+    expect(plain).toContain('审批编号：ap-1')
+    expect(plain).toContain('/approve ap-1')
+    expect(plain).toContain('/deny ap-1')
+    expect(plain).not.toContain('/approve ap-1 always')
+    expect(formatApprovalCardText({ ...sampleCard, allowAlways: true })).toContain(
+      '/approve ap-1 always',
+    )
   })
 
   it('未知渠道 → unknown-channel；空白文本 → empty-text（adapter 不被调用）', async () => {
@@ -144,6 +184,60 @@ describe('routeChannelRequest', () => {
       (await routeChannelRequest(reg2, 'POST', '/api/v1/channels/feishu/send', { text: 'x' }))!
         .status,
     ).toBe(502)
+  })
+
+  it('POST /api/v1/channels/:channel/approval-card 成功 / 400 / 404', async () => {
+    const reg = createChannelRegistry()
+    const sendApprovalCard = vi.fn(async () => ['C1'])
+    reg.register(
+      fakeAdapter(
+        'slack',
+        vi.fn(async () => []),
+        sendApprovalCard,
+      ),
+    )
+    const ok = await routeChannelRequest(reg, 'POST', '/api/v1/channels/slack/approval-card', {
+      id: 'ap-1',
+      title: '审批',
+      text: '内容',
+      allowAlways: true,
+      target: 'C1',
+    })
+    expect(ok).toEqual({
+      status: 200,
+      body: { ok: true, data: { channel: 'slack', delivered: ['C1'] } },
+    })
+    expect(sendApprovalCard).toHaveBeenCalledWith(
+      { id: 'ap-1', title: '审批', text: '内容', allowAlways: true },
+      'C1',
+    )
+
+    expect(
+      (await routeChannelRequest(reg, 'POST', '/api/v1/channels/slack/approval-card', {}))!.status,
+    ).toBe(400)
+    expect(
+      (await routeChannelRequest(reg, 'POST', '/api/v1/channels/slack/approval-card', {
+        id: 'ap-1',
+        title: 't',
+        text: 'x',
+        allowAlways: 'yes',
+      }))!.status,
+    ).toBe(400)
+    expect(
+      (await routeChannelRequest(reg, 'POST', '/api/v1/channels/slack/approval-card', {
+        id: 'ap-1',
+        title: 't',
+        text: 'x',
+        target: 5,
+      }))!.status,
+    ).toBe(400)
+    expect(
+      (await routeChannelRequest(reg, 'POST', '/api/v1/channels/ghost/approval-card', {
+        id: 'ap-1',
+        title: 't',
+        text: 'x',
+      }))!.status,
+    ).toBe(404)
   })
 
   it('非匹配路径 / 方法 → null（交给后续路由）', async () => {

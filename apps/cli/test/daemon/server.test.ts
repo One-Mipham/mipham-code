@@ -596,5 +596,19 @@ describe('Daemon HTTP Server', () => {
       body: JSON.stringify({}),
     })
     expect(badRes.status).toBe(400)
+
+    const cardRes = await fetchApi('/api/v1/channels/ghost/approval-card', {
+      method: 'POST',
+      body: JSON.stringify({ id: 'ap-1', title: '审批', text: '内容' }),
+    })
+    expect(cardRes.status).toBe(404)
+    expect(((await cardRes.json()) as { code?: string }).code).toBe('unknown-channel')
+
+    const badCard = await fetchApi('/api/v1/channels/ghost/approval-card', {
+      method: 'POST',
+      body: JSON.stringify({ id: 'ap-1' }),
+    })
+    expect(badCard.status).toBe(400)
+    expect(((await badCard.json()) as { code?: string }).code).toBe('invalid-card')
   })
 })

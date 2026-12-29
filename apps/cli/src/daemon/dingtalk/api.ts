@@ -6,6 +6,8 @@ export interface DingtalkApi {
   register(): Promise<{ endpoint: string; ticket: string }>
   open(endpoint: string, ticket: string): WebSocket
   reply(sessionWebhook: string, text: string): Promise<void>
+  /** 发送 markdown 卡片消息（钉钉机器人卡片式呈现；交互回传仍走文本命令）。 */
+  replyCard(sessionWebhook: string, card: { title: string; text: string }): Promise<void>
   parseMessage(frame: unknown): DingtalkMessage | null
   isPing(frame: unknown): boolean
   ack(ws: WebSocket, frame: unknown): void
@@ -75,6 +77,23 @@ export function createDingtalkApi(
       const data = (await res.json()) as { errcode?: number; errmsg?: string }
       if (data.errcode != null && data.errcode !== 0) {
         throw new Error(`dingtalk reply errcode=${data.errcode}: ${data.errmsg ?? 'unknown'}`)
+      }
+    },
+
+    async replyCard(sessionWebhook, card) {
+      if (!sessionWebhook) return
+      const res = await fetchImpl(sessionWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          msgtype: 'markdown',
+          markdown: { title: card.title, text: card.text },
+        }),
+      })
+      if (!res.ok) throw new Error(`dingtalk replyCard ${res.status}`)
+      const data = (await res.json()) as { errcode?: number; errmsg?: string }
+      if (data.errcode != null && data.errcode !== 0) {
+        throw new Error(`dingtalk replyCard errcode=${data.errcode}: ${data.errmsg ?? 'unknown'}`)
       }
     },
 

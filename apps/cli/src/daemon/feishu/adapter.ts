@@ -5,7 +5,7 @@ import type { SessionManager } from '../session-manager'
 import type { SessionWorker } from '../session-worker'
 import type { RateLimiter } from '../rate-limiter'
 import { handleChannelMessage, type ChannelCrsiRunner } from '../channel-message.js'
-import { ChannelSendError, resolveOutboundTargets } from '../channel-outbound.js'
+import { ChannelSendError, resolveOutboundTargets, type ApprovalCard } from '../channel-outbound.js'
 
 export interface FeishuAdapterDeps {
   sm: SessionManager
@@ -15,6 +15,28 @@ export interface FeishuAdapterDeps {
   provider: string
   model: string
   runCrsiCommand?: ChannelCrsiRunner
+  handleApprovalCommand?: (text: string) => string | null | Promise<string | null>
+}
+
+/** 飞书交互卡片（不依赖外部回调地址：命令仍可文本回复；按钮为平台能力预留不在本期伪造）。 */
+function buildFeishuApprovalCard(card: ApprovalCard): Record<string, unknown> {
+  const commandLine =
+    `回复 /approve ${card.id} 批准，/deny ${card.id} 拒绝` +
+    (card.allowAlways ? `；始终允许：/approve ${card.id} always` : '')
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: card.title },
+      template: 'orange',
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: card.text } },
+      {
+        tag: 'note',
+        elements: [{ tag: 'plain_text', content: `审批编号：${card.id} · ${commandLine}` }],
+      },
+    ],
+  }
 }
 
 export interface FeishuAdapter {
@@ -22,6 +44,7 @@ export interface FeishuAdapter {
   handleEvent(request: Request): Promise<Response>
   isAllowed(openId: string): boolean
   sendMessage(text: string, target?: string): Promise<string[]>
+  sendApprovalCard(card: ApprovalCard, target?: string): Promise<string[]>
 }
 
 /**
@@ -93,6 +116,7 @@ export function createFeishuAdapter(config: FeishuConfig, deps: FeishuAdapterDep
       provider: deps.provider,
       model: deps.model,
       runCrsiCommand: deps.runCrsiCommand,
+      handleApprovalCommand: deps.handleApprovalCommand,
       sendText: (id, t) => api.sendText(id, t),
       maxLen: 4000,
       logPrefix: '[feishu]',
@@ -108,6 +132,15 @@ export function createFeishuAdapter(config: FeishuConfig, deps: FeishuAdapterDep
       const targets = resolveOutboundTargets(allowed, target)
       try {
         for (const id of targets) await api.sendText(id, text)
+      } catch (err) {
+        throw new ChannelSendError('send-failed', err instanceof Error ? err.message : String(err))
+      }
+      return targets
+    },
+    async sendApprovalCard(card, target) {
+      const targets = resolveOutboundTargets(allowed, target)
+      try {
+        for (const id of targets) await api.sendCard(id, buildFeishuApprovalCard(card))
       } catch (err) {
         throw new ChannelSendError('send-failed', err instanceof Error ? err.message : String(err))
       }

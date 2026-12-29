@@ -1,5 +1,5 @@
 import type { TelegramApi } from './api.js'
-import type { TelegramMessage } from './types.js'
+import type { TelegramCallbackQuery, TelegramMessage } from './types.js'
 import { nextBackoff } from '../backoff.js'
 
 /** 从 update 提取文本消息；非文本/缺 message → null。chat.id 统一字符串化比对（id < 2^53；超范围 bigint 后续再引入）。 */
@@ -9,6 +9,28 @@ export function extractTextMessage(update: unknown): TelegramMessage | null {
   )?.message
   if (!msg?.text || msg.chat?.id == null) return null
   return { chatId: String(msg.chat.id), messageId: msg.message_id ?? 0, text: msg.text }
+}
+
+/** 从 update 提取 callback_query（inline 按钮回调）；非回调/缺字段 → null。 */
+export function extractCallbackQuery(update: unknown): TelegramCallbackQuery | null {
+  const cb = (
+    update as {
+      callback_query?: {
+        id?: string
+        data?: string
+        from?: { id?: number | string }
+        message?: { message_id?: number; chat?: { id?: number | string } }
+      }
+    }
+  )?.callback_query
+  if (!cb?.id || !cb.data || cb.message?.chat?.id == null) return null
+  return {
+    id: cb.id,
+    chatId: String(cb.message.chat.id),
+    messageId: cb.message.message_id ?? 0,
+    data: cb.data,
+    ...(cb.from?.id != null ? { userId: String(cb.from.id) } : {}),
+  }
 }
 
 /** 推进 offset：最大 update_id + 1；空列表沿用 prev。 */
@@ -21,7 +43,10 @@ export function nextOffset(updates: Array<{ update_id?: number }>, prevOffset: n
 export function startTelegramPoller(
   api: TelegramApi,
   onMessage: (msg: TelegramMessage) => Promise<void>,
-  opts?: { pollTimeoutSeconds?: number },
+  opts?: {
+    pollTimeoutSeconds?: number
+    onCallback?: (cb: TelegramCallbackQuery) => Promise<void>
+  },
 ): () => void {
   let offset = 0
   let backoffMs = 1000
@@ -37,6 +62,15 @@ export function startTelegramPoller(
         if (msg) {
           try {
             await onMessage(msg)
+          } catch {
+            /* 单条失败不中断轮询 */
+          }
+          continue
+        }
+        const cb = extractCallbackQuery(u)
+        if (cb && opts?.onCallback) {
+          try {
+            await opts.onCallback(cb)
           } catch {
             /* 单条失败不中断轮询 */
           }

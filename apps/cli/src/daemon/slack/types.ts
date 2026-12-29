@@ -11,3 +11,10 @@ export interface SlackMessage {
   ts: string
   threadTs?: string
 }
+
+export interface SlackAction {
+  channelId: string
+  userId: string
+  actionId: string
+  value: string
+}
