@@ -153,6 +153,8 @@ import {
   renderConsolidationReport,
 } from '../core/crsi-consolidation'
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
+import { detectScopeReversals, renderScopeReversalReport } from '../core/crsi-scope-reversal'
+import { detectBaselineDrift, renderBaselineDriftReport } from '../core/crsi-drift'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -1948,6 +1950,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 跨域迁移矩阵（RSIBench，只读 · 未判定）：源 skill × 目标任务类别 ──
   lines.push(renderTransferMatrixReport(computeTransferMatrix(records, loadPerformanceTasks())))
 
+  // ── 范围符号反转登记（RedRSI-Serve 作用域经验记忆，只读 · 未判定）：类别间符号相反 ──
+  lines.push(renderScopeReversalReport(detectScopeReversals(records, loadPerformanceTasks())))
+
   // ── ErrorBook 两项台账（ErrorBook-RSI，只读 · 未判定）：要修复的退化 / 要保留的收益 ──
   lines.push(renderErrorBookReport(records))
 
@@ -2118,6 +2123,9 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 平台期逃脱读数（RSI-Kernel 2612.33075 RQ2，只读）：停滞 → 逃脱的步数与 token 成本 ──
   lines.push('', renderPlateauEscapeReport(detectPlateauEpisodes(records)))
+
+  // ── 系统基线漂移检测（RedRSI-Serve stagnation doctor，只读）：锚点下方窄带成簇回落 ──
+  lines.push('', renderBaselineDriftReport(detectBaselineDrift(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')

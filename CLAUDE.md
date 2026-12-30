@@ -77,6 +77,8 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **试用期（probation）** — `core/probation.ts`：有任务表现测量的 skill 合并后开 3 次观察窗（同 skill、gate 池、k≥3），噪声自适应地板 `max(stdDev, 2×(100/poolSize))` 出 verdict；`regressed` **只打印** `git revert <sha>`，不执行；无随机仪器的合并登记 `noInstrument`，`/crsi stats` 明说「没有可用仪器」而不是静默跳过；结算前置 = 参考解可信 ∧ 正对照不为非零（可算时）∧ 每轮可测 ∧ 两臂仪器一致；捕获率 `null`（off 臂饱和、无 headroom）不阻塞观察窗，按 on 臂绝对分推进；仪器钉住 = model + 任务电池 digest + `JUDGE_VERSION`（任一已知轴变化即窗口作废，原因按轴的组合说明）
 - **跨代接力（handoff）** `/crsi handoff` — `core/crsi-handoff.ts`：单步点火量具（Weco Level 2）—— 把合并前与合并后的脚手架当两个改进器，同模型 / skill / 任务电池各跑一遍，两臂**只让常驻教训块不同**（旧 = `git show <since>^:apps/cli/crsi-lessons.md`，新 = 工作树文件，均过同一 `selectResidentLessons` 选择点）；`--ablate-lessons` 为 Freehand 消融：旧臂改用**空常驻教训块**、新臂仍为当前块，记录 `ablation: 'lessons-on-vs-off'`（diff = 有教训 − 无教训，正 diff 表示教训在帮忙）；配对差均值 vs `max(20, 2×噪声)` 出四态 `better|not-better|inconclusive|unmeasurable`（n=1 恒 `inconclusive`；**覆盖不完整**——预算截断或存在不可测对——判定上限 `inconclusive`；`null ≠ 0 ≠ 100`）；`--since` 默认取最后一条 `filePath === crsi-lessons.md` 的 probation 记录，信号按归一化标题防泄漏选入，并按电池 `taskIds` 的 skill 归属排除其它 skill 的信号（未知/合成 id 保守保留）；**饱和电池**（每题基线恒过）判 `no-headroom` 并另给次级「伤害差」读数，**永不进裁决**；sealed 结构上不进（`loadPerformanceTasks()` 只取 gate）；`--reset-target <ref>` 为 meta-level reset（ClinEvolve）：两臂目标 skill 内容均改从 `<ref>:<filePath>` 的归档基线读取（`readSkillAt`，ref 不存在即报错），记录 `resetTarget {ref,filePath,chars}` 并在预览/报告显示「目标任务程序重置」；只记台账 `~/.mipham/crsi/handoffs.jsonl`，**不拦合并**
 - **因果继承读本**（SIM arXiv 2611.18856 v2，只读 · 未判定）— `core/crsi-causal-transfer.ts`：按已合并决定（`approved` + `merged`）与改进台账的精确 `id` join 抽取三元组「病因（`problemKey` + 基线失败构成/摘要 + `rationale`）· 假设（`predictedDelta` / `predictedFixes` / `generalizationPlan`）· 验证因果（`verdict` / `deltaMean` / `predictionHit` / 修好/漏/弄坏 / `proposalChecks` / `clauseEffect` / 决定理由 / `commitHash`）」，分 `complete` / `partial` / `unmeasured` 并数缺失项；报可随 SIM 传给下一代的条数（已测且带 `problemKey`）与未随的已合并决定 id、病因跨 ≥2 skill 复用、同一 `baselineFailureDigest` 对应不同 `problemKey` 的别名候选线索；接 `/crsi stats` 只读段（`### 🧬 因果继承（病因 · 假设 · 验证因果，只读 · 未判定）`），缺席记未测得、不补 0，不改判定、不进任何闸门 / 试用期
+- **系统基线漂移检测**（RedRSI-Serve stagnation doctor，只读 · 未判定 · 不进闸门）— `core/crsi-drift.ts`：逐 skill 取最近一条 improved 锚点（post 臂均值），看其后非 improved 记录的 baseline 臂均值（当前已接受状态重测值）；最近 6 条里 ≥4 条可测读数全部落在相对锚点 deficit 0.5%–5.8% 窄带且彼此极差/均值 ≤2.2% ⇒ 标「⚠️ 怀疑基线漂移」并提示先重测/重校锚点（不要当成 model-bound）；缺失/可测不足记未测得（不硬判）、不补 0；接 `/crsi stats` 只读段（`### 系统基线漂移检测（RedRSI-Serve stagnation doctor，只读 · 未判定 · 不进闸门）`），阈值借用论文、是启发式不是证明，不改判定、不进任何闸门 / 试用期
+- **范围符号反转登记**（RedRSI-Serve 作用域经验记忆，只读 · 未判定 · 不进闸门）— `core/crsi-scope-reversal.ts`：逐条带 `taskEvidence` 记录按任务类别（`categoryTransfer` 口径：只计两臂都量到的题与电池题 id）算两臂通过率差；某类别均值 >0 且另一类别均值 <0（严格符号；0 不算符号）⇒ 记一次范围符号反转；汇总反转记录数、单类别可计记录数（无法比较符号）与逐条类别 delta（至多列 10 条、时间倒序），提示可收窄 rubric `applicableContext` / 教训作用域；无 taskEvidence / 无可计类别记未测得、不补 0；接 `/crsi stats` 只读段（`### 范围符号反转登记（RedRSI-Serve 作用域经验记忆，只读 · 未判定 · 不进闸门）`），不改判定、不进任何闸门 / 试用期
 - **预设负担审计 + 模型档位**（Freehand 2612.02442，只读）— `core/crsi-prescription.ts`：`assessPrescriptiveLoad(skillText, lessonsText)` 纯算术统计字符/≈tokens、指令行、祈使/禁止行（must/always/never/do not/only 及中文对应）与重复/近重复指令；`/crsi stats` 与 `/crsi health` 以「只读 · 未判定」段展示，另按模型档位汇总改进台账（缺席档位记为未知，不冒充 standard）；`formatPrescriptionDeltaHeuristic` 在 prose 回执、手工 modify 回执与批准回执上对「新增 blanket 禁止或祈使/禁止行急增 ≥50%」给出只读启发式提示（未触发整行不打，不进任何闸）；改进记录与 SIM 设置轴新增可选 `modelTier`（仅 provider 显式声明 tier 时写入，异档位标「异设置：档位」）；不进任何 verdict / 闸门
 - **提示词版本 provenance**（AIDE² / AlphaEvolve）— `PROSE_GENERATE_PROMPT_VERSION` 随 prose 测量写入记录 `promptVersion`（旧记录/手工路径缺席，不冒充版本）；SIM 设置轴比较提示词版本（异版本标「异设置：提示词」），尝试行显示「提示词 vX」
 - **泛化落差台账**（RSI-Exam 1.0）— `core/crsi-generalization.ts`：`/crsi bench --capture` 合格轮次算 gate vs sealed 的 on−off 配对增益差 `gap = (visibleGain − holdoutGain) / visibleGain`（缺一臂/可见增益 ≤ 0 ⇒ `null` 带 reason，无 headroom 剔除），落账 `~/.mipham/crsi/generalization.jsonl`；`/crsi stats` 的泛化落差段显示 n、最新/均值 gap、gate 选择复用次数与「sealed 只作旁证、从不参与选择/裁定」；只读，不进 verdict / 闸门 / 试用期
@@ -163,7 +165,7 @@ Mipham Code 的终极目标是达到 **CRSI（Continuous Recursive Self-Improvem
 - **终端对标 10–11 月 P2（六至十二项）** — ① 命令匹配增加低优先级子序列模糊（`mdlp` → `/model-picker`，仍低于精确/前缀/子串/描述）与 `@` 工作区文件/目录补全（会话名优先，有界遍历跳过 `.git`/`node_modules`）；② `/cd` 按新主目录重新加载 `workspace-dirs` 允许表并更新引擎，`resolveSafe` 支持前导 `~/` 展开（仍受工作区边界校验）；③ `switchProviderWithCompaction`：切到更小窗口模型前先以旧 provider 在目标预算下压缩，被 PreCompact 阻止/异常/仍超目标窗口时恢复旧预算并保留旧模型；CLI `/model`、`/switch`、模型选择器与 API-key 补录均走异步路径；④ 轨迹快照：每次模型请求前落 `trajectory/snapshot`（有效提示词/工具面 sha256、上下文 token/阈值、权限模式，不存正文），`/trajectory [--json]` 与 `/export --full` 可读；⑤ `ListAgents` 报告 SubAgent 并发容量/最大嵌套/运行成员；`Agent` 工具支持 `external_cli: codex|claude` 显式同步委派到本机外部 CLI（argv 无 shell、5 分钟超时、输出截断 1M 字符，可用 `MIPHAM_EXTERNAL_*_BIN` 覆盖路径）；⑥ `/export` 默认遮蔽常见密钥/令牌/JWT/私钥/赋值型凭据（`secret-mask.ts`），`--reveal` 显式揭示并报告遮蔽计数；⑦ `/mcp status|probe|restart|remove` 补齐运维面，状态显示 OAuth 令牌到期/绑定匹配（不打印令牌），`remove` 同时清理用户配置、内存注册、工具与令牌。
 - **Vajra 保护域补齐** — `core/crsi-sandbox.ts` 把 `apps/cli/src/vajra/` 整个内核（context/service/events/compose/leaf/constitution）及统一装配根 `core/vajra-runtime.ts`、`tools/seam.ts`、`skills/seam.ts`、`providers/llm.ts` 收入 `PROTECTED_ROLES.selfImprovement`，并加入 `PROTECTED_CRITICAL_FILES` 金丝雀；自修改提案无法再改 Vajra 内核/缝绕过对齐门、工具缝、技能缝或 LLM 缝。
   CLI 命令：`/crsi rules|disable|analyze|restore|stats|health|inventory|modify|propose [--rule|--pending|--prose [--continue <id>]|--crossover|--explore]|direction [list|--end <id> [理由]]|prose-clear|lessons|review [--confirm <序号|all>|--advisory <targetId> <note...>]|eval|bench [--capture|--sealed|--ood|--engine --skill <name>]|handoff [--skill <name>] [--ablate-lessons|--ablate-clauses] [--reset-target <ref>]|prior-ablation [--skill <name>]|retention-loo [--skill <name>]|validity [--sync|--validate|--invalidate|--supersede]|recovery [--record|--sync]|dependencies [--sync|--rebaseline <id>]|report --repro [path]|inbox [--ignore <序号...|below|all>|--clear <序号...|below|all>]|meta|interpret|critique|red-team` + `/sis errors|stats|clear|cleanup`
-  测试：9,126 测试（9,121 passed + 5 skipped，666 文件）
+  测试：9,140 测试（9,135 passed + 5 skipped，668 文件）
 
 ---
 
@@ -201,7 +203,7 @@ mipham-code/
 │   │   │   ├── config/         # loader + defaults
 │   │   │   └── ui/             # app, chat, input, commands, picker
 │   │   ├── skills/             # 28 个内置技能（22 standard + 6 mipham）
-│   │   ├── test/               # 666 个测试文件，9126 个测试
+│   │   ├── test/               # 668 个测试文件，9140 个测试
 │   │   └── assets/             # icon.jpg, icon.icns
 │   ├── telemetry/              # 遥测接收端（T1b，Node 22 + systemd 部署，本仓库唯一对外服务）
 │   │   ├── src/                # config schema validate request dedup aggregate store crypto ratelimit server report
@@ -227,7 +229,7 @@ mipham-code/
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（9126 个测试）
+pnpm test         # vitest run（9140 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -442,7 +444,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 
 | 目录（`test/`） | 文件数  | 测试数   | 覆盖范围                                                                                                                                                                                                                             |
 | --------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| core            | 269     | 4309     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
+| core            | 271     | 4323     | engine / context / permission / hooks / crsi / memory / instructions / paths / **budget** / **audit-export** / **session-budget** / **harness-audit** 等                                                                             |
 | tools           | 48      | 1090     | bash / **BashOutput（后台 shell）** / file / exec / skill / agent / scheduling / seam / **sandbox 接线**                                                                                                                             |
 | daemon          | 52      | 470      | feishu / telegram / 钉钉 / 企业微信渠道 + session / auth / auth-rotate / workspace-guard / logger + **引擎接线行为**（`engine-capabilities`，含按会话费用账 / `session-engine` / `session-usage` / `session-audit`）                 |
 | ui              | 87      | 1003     | commands / input / config-wizard / loop / skill-doctor / ctrl-c / command-reachability                                                                                                                                               |
@@ -465,7 +467,7 @@ v2.0.0，定义 AI 交互人格：和平、友好、友善、友爱、包容、�
 | platform        | 1       | 3        | 真 Windows 行为：shell 解析后执行 / `taskkill /T` 终止进程树 / `findstr` 回退（非 win32 跳过，windows-smoke job 真跑）                                                                                                               |
 | integrity       | 29      | 196      | 引用完整性守卫 + ESLint 规则生效证明 + **遥测契约**（CLI ↔ `apps/telemetry` 逐字段，含 endpoint ↔ vhost 目的地）+ **变异测试范围**（`mutate` 清单 vs 磁盘枚举，延后表明写）+ **跳过记账**（`test-report-audit`：未登记的 skip 即红） |
 | telemetry       | 9       | 130      | redact / consent / queue / payload / crash / transport / endpoint / 门面 / 双路径计数一致性                                                                                                                                          |
-| **合计**        | **666** | **9126** | 0 失败（9,121 passed + 5 skipped，666 文件）                                                                                                                                                                                         |
+| **合计**        | **668** | **9140** | 0 失败（9,135 passed + 5 skipped，668 文件）                                                                                                                                                                                         |
 
 ### 测试注意事项
 
