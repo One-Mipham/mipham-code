@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.104] — 2026-12-30
+
+### Added
+
+- **Mipham Code 桌面端（`apps/desktop`）** —— Electron + React + Vite 桌面窗口：侧栏会话列表 / 搜索 / 关闭，顶栏 Agent Mode（默认）/ Chat（只读 `plan`）切换、权限策略与 provider/model，流式时间线（可折叠工具卡片、内联权限审批卡片 Allow once / Always allow / Deny）、自动增高输入框与 Stop，右侧 Inspector（Context / Agents / Activity），新建会话弹窗（可信工作区选择 + 模型列表）。主进程持有 daemon token 并代理 HTTP/WS；daemon 新增 WS `permission_request` / `permission_response` 审批帧（5 分钟 fail-closed，无客户端回退渠道审批或拒绝）、`GET /api/v1/config`（脱敏）、`GET/POST /api/v1/workspaces`。根脚本 `dev:desktop` / `build:desktop`。
+- **终端对标批次** —— 新建文件默认 0644，原子替换保留原权限位与私有临时写；`ApplyPatch` 移动 / 回滚保留源权限位；`/add-dir` 拒绝安装目录内文件夹（`--force` 显式接受）；失败文案本地化原因 + 下一步且 AUTH / QUOTA 不回显原始 provider 文本；自动权限分类器 v3（DeepSeek 审查模型严格判据 + 风险距离阶梯 + 无效裁决追加一次纠正追问）；Linux 沙箱 `--unshare-pid` / `--proc /proc`；Bash 生命周期记录首个停止原因；Vajra `Context.use()` 别名与 `isLive` / `isReady` / `isDisposed` / unmount abort `signal`；子代理按定义或当次调用选择 provider / model；会话导入保留规范化权限模式。
+- **RedRSI-Serve 只读诊断** —— `core/crsi-drift.ts` 基线漂移检测（锚点下方 0.5–5.8% 窄带成簇）与 `core/crsi-scope-reversal.ts` 范围符号反转登记，接入 `/crsi stats` 只读段，不进任何闸门。
+
+### Tests
+
+- 套件 9,140 → **9,150**（9,145 passed + 5 skipped / 669 文件）；工具 35、命令 164。
+
 ## [0.85.103] — 2026-12-29
 
 ### Added

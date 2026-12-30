@@ -3,6 +3,13 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.104 (2026-12-30)
+
+- Version sync with Mipham Code CLI 0.85.104
+- Added: Mipham Code Desktop (`apps/desktop`, Electron + React + Vite) over the daemon — sessions sidebar, Agent Mode / Chat switch, streaming timeline with tool cards, inline permission approval cards, Inspector (Context / Agents / Activity), new-session modal; daemon WS `permission_request` / `permission_response` frames, `GET /api/v1/config` and `GET/POST /api/v1/workspaces`.
+- Added: terminal parity batch — 0644 new-file mode and permission preservation on atomic replace / `ApplyPatch` move-rollback, `/add-dir` installation-directory guard with `--force`, localized failure cause/next-step copy with raw AUTH / QUOTA text dropped, auto-classifier v3 strict judging and correction follow-up, Linux sandbox private PID namespace, first Bash stop cause, Vajra `use()` / lifecycle getters / abort signal, subagent provider/model selection, session-import permission mode.
+- Added: CRSI baseline-drift detector and scope sign-reversal register in `/crsi stats` (read-only).
+
 ## 0.85.103 (2026-12-29)
 
 - Version sync with Mipham Code CLI 0.85.103
