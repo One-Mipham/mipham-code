@@ -21,7 +21,7 @@ import {
   readPersistedWakeups,
   scheduleWakeupTool,
 } from '../../src/tools/scheduling/schedule-wakeup'
-import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionEvent } from '../../src/core/session-log'
@@ -610,5 +610,57 @@ describe('Daemon HTTP Server', () => {
     })
     expect(badCard.status).toBe(400)
     expect(((await badCard.json()) as { code?: string }).code).toBe('invalid-card')
+  })
+
+  it('GET /api/v1/config exposes defaults and providers without secrets', async () => {
+    const res = await fetchApi('/api/v1/config')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      ok: boolean
+      data: {
+        defaultProvider: string
+        defaultModel: string
+        providers: Array<Record<string, unknown>>
+      }
+    }
+    expect(body.ok).toBe(true)
+    expect(typeof body.data.defaultProvider).toBe('string')
+    expect(typeof body.data.defaultModel).toBe('string')
+    expect(Array.isArray(body.data.providers)).toBe(true)
+    for (const provider of body.data.providers) {
+      expect(provider).not.toHaveProperty('apiKey')
+    }
+  })
+
+  it('trusted workspace endpoints validate and persist a directory', async () => {
+    const listRes = await fetchApi('/api/v1/workspaces')
+    expect(listRes.status).toBe(200)
+    const listBody = (await listRes.json()) as { ok: boolean; data: { directories: string[] } }
+    expect(Array.isArray(listBody.data.directories)).toBe(true)
+
+    const missing = await fetchApi('/api/v1/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+    expect(missing.status).toBe(400)
+
+    const nonexistent = await fetchApi('/api/v1/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ path: '/tmp/mipham-definitely-not-a-real-dir-xyz' }),
+    })
+    expect(nonexistent.status).toBe(404)
+
+    const dir = mkdtempSync(join(realpathSync('/tmp'), 'mipham-trust-'))
+    try {
+      const created = await fetchApi('/api/v1/workspaces', {
+        method: 'POST',
+        body: JSON.stringify({ path: dir }),
+      })
+      expect(created.status).toBe(201)
+      const body = (await created.json()) as { ok: boolean; data: { directories: string[] } }
+      expect(body.data.directories).toContain(realpathSync(dir))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

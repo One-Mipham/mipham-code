@@ -36,8 +36,19 @@ export interface ClientCrsiCommandMessage {
   requestId: string
   args: string[]
 }
+/** A human decision on a daemon `permission_request` frame (desktop/attach UI). */
+export interface ClientPermissionResponseMessage {
+  type: 'permission_response'
+  sessionId: string
+  requestId: string
+  decision: 'allow-once' | 'allow-always' | 'deny'
+}
 export type ClientMessage =
-  ClientPromptMessage | ClientInterruptMessage | ClientSetModeMessage | ClientCrsiCommandMessage
+  | ClientPromptMessage
+  | ClientInterruptMessage
+  | ClientSetModeMessage
+  | ClientCrsiCommandMessage
+  | ClientPermissionResponseMessage
 
 export interface ServerTextMessage {
   type: 'text'
@@ -152,6 +163,18 @@ export interface ServerCrsiResultMessage {
   error?: string
 }
 
+/** A tool call waiting for a human allow/deny decision from a connected client. */
+export interface ServerPermissionRequestMessage {
+  type: 'permission_request'
+  sessionId: string
+  requestId: string
+  tool: string
+  input: Record<string, unknown>
+  mode: PermissionMode
+  reason: string
+  rule?: string
+  cwd?: string
+}
 export type ServerMessage =
   | ServerTextMessage
   | ServerToolUseMessage
@@ -164,3 +187,4 @@ export type ServerMessage =
   | ServerModeMessage
   | ServerStatsMessage
   | ServerCrsiResultMessage
+  | ServerPermissionRequestMessage

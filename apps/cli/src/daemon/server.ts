@@ -40,7 +40,14 @@ import { createSlackAdapter } from './slack/adapter.js'
 import { createSlackApi } from './slack/api.js'
 import type { SlackConfig } from './slack/types.js'
 import { createChannelRegistry, routeChannelRequest } from './channel-outbound.js'
-import { createChannelApprovalBroker } from './channel-approval'
+import {
+  createChannelApprovalBroker,
+  DEFAULT_CHANNEL_APPROVAL_TIMEOUT_MS,
+} from './channel-approval'
+import type { ApprovalChoice, ApprovalRequest } from '../core/approval-prompt'
+import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { resolve as resolvePath } from 'node:path'
 import { broadcastHeartbeat, startHeartbeat } from './heartbeat'
 import { wireDaemonEngine, attachDaemonSessionLog, daemonSkillsFor } from './engine-capabilities'
 import { createDaemonEngine } from './session-engine'
@@ -297,6 +304,57 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // 适配器都引用同一份实例，渠道在下方注册后即可用。
   const channelRegistry = createChannelRegistry()
   const approvalBroker = createChannelApprovalBroker({ registry: channelRegistry })
+  // WebSocket-attached clients (desktop / attach UI) can answer approval
+  // requests directly. Returns null when nobody is attached so the caller can
+  // fall back to channels or a fail-closed deny.
+  const wsApprovalPending = new Map<
+    string,
+    { resolve: (choice: ApprovalChoice) => void; timer: ReturnType<typeof setTimeout> }
+  >()
+  const requestClientApproval = (
+    sessionId: string,
+    request: ApprovalRequest,
+  ): Promise<ApprovalChoice | null> => {
+    const clients = wsClients.get(sessionId)
+    if (!clients || clients.size === 0) return Promise.resolve(null)
+    const requestId = `ap-${randomUUID().slice(0, 8)}`
+    const frame = JSON.stringify({
+      type: 'permission_request',
+      sessionId,
+      requestId,
+      tool: request.tool,
+      input: request.input,
+      mode: request.mode,
+      reason: request.reason,
+      ...(request.rule ? { rule: request.rule } : {}),
+      ...(request.cwd ? { cwd: request.cwd } : {}),
+    })
+    let delivered = 0
+    for (const client of clients) {
+      try {
+        client.send(frame)
+        delivered++
+      } catch {
+        // A dead socket should not stop the remaining clients from answering.
+      }
+    }
+    if (delivered === 0) return Promise.resolve(null)
+    return new Promise<ApprovalChoice>((resolve) => {
+      const timer = setTimeout(() => {
+        wsApprovalPending.delete(requestId)
+        resolve('deny')
+      }, DEFAULT_CHANNEL_APPROVAL_TIMEOUT_MS)
+      wsApprovalPending.set(requestId, { resolve, timer })
+    })
+  }
+  const resolveClientApproval = (requestId: string, decision: ApprovalChoice): boolean => {
+    const entry = wsApprovalPending.get(requestId)
+    if (!entry) return false
+    wsApprovalPending.delete(requestId)
+    clearTimeout(entry.timer)
+    entry.resolve(decision)
+    return true
+  }
   // 按配置（而非注册表此刻的内容）判断：resumeWakeupsOnBoot 可能在适配器注册前
   // 就构建引擎，prompter 的实际投递仍发生在请求时刻（那时适配器已注册）。
   const hasConfiguredChannel = Boolean(feishu || telegram || wecom || dingtalk || slack)
@@ -422,9 +480,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
       auxiliaryModels: daemonConfig.auxiliaryModels,
       mcpServers: daemonConfig.skills?.mcpServers,
       vajra: vajraRuntime ?? undefined,
-      approvalPrompter: hasConfiguredChannel
-        ? (request) => approvalBroker.request(request)
-        : undefined,
+      approvalPrompter: async (request) => {
+        const clientChoice = await requestClientApproval(sessionId, request)
+        if (clientChoice !== null) return clientChoice
+        return hasConfiguredChannel ? approvalBroker.request(request) : 'deny'
+      },
     })
     const activeGoal = goalManager.getGoals(sessionId).find((g) => g.status === 'active')
     if (activeGoal) engine.setGoal(activeGoal.description)
@@ -765,6 +825,55 @@ export function createServer(config: ServerConfig): Server<WsData> {
       if (method === 'GET' && path === '/api/v1/stats') {
         const stats = db.getStats()
         return json({ ok: true, data: stats })
+      }
+
+      // ── Client bootstrap config (no secrets) ────────
+      if (method === 'GET' && path === '/api/v1/config') {
+        const cfg = loadConfig(daemonRoot)
+        return json({
+          ok: true,
+          data: {
+            defaultProvider: cfg.defaultProvider,
+            defaultModel: cfg.defaultModel,
+            providers: (cfg.providers ?? []).map((p) => ({
+              id: p.id,
+              name: p.name,
+              models: (p.models ?? []).map((m) => ({ id: m.id, name: m.name })),
+            })),
+          },
+        })
+      }
+
+      // ── Trusted workspaces ──────────────────────────
+      if (method === 'GET' && path === '/api/v1/workspaces') {
+        return json({ ok: true, data: { directories: getWorkspaceTrust().listTrusted() } })
+      }
+
+      if (method === 'POST' && path === '/api/v1/workspaces') {
+        const body = await jsonBody()
+        const raw = body.path
+        if (typeof raw !== 'string' || !raw.trim()) {
+          return json({ ok: false, error: '"path" field is required' }, { status: 400 })
+        }
+        const resolved = resolvePath(raw)
+        if (resolved === resolvePath('/')) {
+          return json(
+            { ok: false, error: 'Refusing to trust the filesystem root' },
+            { status: 400 },
+          )
+        }
+        try {
+          if (!statSync(resolved).isDirectory()) {
+            return json({ ok: false, error: 'Path is not a directory' }, { status: 400 })
+          }
+        } catch {
+          return json({ ok: false, error: 'Directory does not exist' }, { status: 404 })
+        }
+        const trust = getWorkspaceTrust()
+        if (!trust.trust(resolved)) {
+          return json({ ok: false, error: 'Failed to persist trusted workspace' }, { status: 500 })
+        }
+        return json({ ok: true, data: { directories: trust.listTrusted() } }, { status: 201 })
       }
 
       // ── Sessions CRUD ───────────────────────────────
@@ -1314,6 +1423,17 @@ export function createServer(config: ServerConfig): Server<WsData> {
             break
           }
 
+          case 'permission_response': {
+            const requestId = (parsed as { requestId?: unknown }).requestId
+            const decision = (parsed as { decision?: unknown }).decision
+            if (typeof requestId !== 'string') return
+            if (decision !== 'allow-once' && decision !== 'allow-always' && decision !== 'deny') {
+              return
+            }
+            resolveClientApproval(requestId, decision)
+            break
+          }
+
           case 'set_mode': {
             // The client pressed Shift+Tab; the gate moves **here**, not in the client's
             // footer. `sessionId` comes from the socket, never from the payload: the same
@@ -1402,6 +1522,11 @@ export function createServer(config: ServerConfig): Server<WsData> {
       cleanedUp = true
       stopHeartbeat?.()
       approvalBroker.close()
+      for (const [id, entry] of wsApprovalPending) {
+        clearTimeout(entry.timer)
+        wsApprovalPending.delete(id)
+        entry.resolve('deny')
+      }
       for (const stop of channelStops.splice(0)) {
         try {
           stop()

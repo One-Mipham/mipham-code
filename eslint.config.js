@@ -62,6 +62,7 @@ export default [
             'apps/cli/scripts/sync-mipham-models.ts',
             'apps/cli/vitest.config.ts',
             'apps/cli/vitest.setup.ts',
+            'apps/desktop/vite.config.ts',
             'apps/telemetry/vitest.config.ts',
           ],
         },
