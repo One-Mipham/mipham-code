@@ -11,8 +11,9 @@
  * `/etc` into the list.
  */
 
-import { existsSync, mkdirSync, statSync, realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, realpathSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { miphamHome } from './paths.ts'
 import { atomicWriteFileSync } from '../shared/atomic-write'
@@ -20,6 +21,100 @@ import { readRegularFileSync } from '../shared/regular-file'
 import { isProtectedSystemPath, isUncOrDevicePath } from '../security/path'
 
 export const MAX_WORKSPACE_DIRS = 32
+
+export interface WorkspaceDirOptions {
+  /** Explicit installation directory (tests / packaging); detected when omitted. */
+  installationDirectory?: string | readonly string[]
+  /** Accept a directory inside the installation directory (`/add-dir --force`). */
+  acceptInstallationDirectory?: boolean
+}
+
+function canonicalDir(path: string): string | undefined {
+  try {
+    return realpathSync(path)
+  } catch {
+    return undefined
+  }
+}
+
+/** Case-insensitive, separator-normalised containment check (Windows-safe). */
+function containsPath(child: string, parent: string): boolean {
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
+  const c = norm(child)
+  const p = norm(parent)
+  if (!p) return false
+  return c === p || c.startsWith(p + '/')
+}
+
+function insideSourceCheckout(dir: string): boolean {
+  let current = dir
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(join(current, '.git'))) return true
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return false
+}
+
+/** Package root of `@miphamai/cli` for an installed copy (not a source checkout). */
+function packageInstallationDirectory(moduleDir: string | undefined): string | undefined {
+  if (!moduleDir) return undefined
+  let dir = moduleDir
+  for (let i = 0; i < 8; i++) {
+    const pkgPath = join(dir, 'package.json')
+    if (existsSync(pkgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { name?: unknown }
+        if (parsed.name !== '@miphamai/cli') return undefined
+      } catch {
+        return undefined
+      }
+      if (insideSourceCheckout(dir)) return undefined
+      return canonicalDir(dir)
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
+/**
+ * Directories an update of Mipham Code replaces as a whole.
+ *
+ * A compiled `mipham` binary lives in its install directory; an npm/global
+ * package install lives under its package root. A source checkout (a `.git`
+ * at or above the package) is developing, not replacing, so it is not guarded.
+ */
+export function detectInstallationDirectories(
+  opts: { execPath?: string; moduleDir?: string; env?: NodeJS.ProcessEnv } = {},
+): string[] {
+  const dirs = new Set<string>()
+  const env = opts.env ?? process.env
+  const fromEnv = env.MIPHAM_INSTALLATION_DIR?.trim()
+  if (fromEnv) {
+    const canonical = canonicalDir(fromEnv) ?? resolve(fromEnv)
+    dirs.add(canonical)
+  }
+  const execPath = opts.execPath ?? process.execPath
+  const execName = basename(execPath).toLowerCase()
+  if (execName === 'mipham' || execName === 'mipham.exe') {
+    const dir = canonicalDir(dirname(execPath)) ?? resolve(dirname(execPath))
+    dirs.add(dir)
+  }
+  let moduleDir = opts.moduleDir
+  if (moduleDir === undefined) {
+    try {
+      moduleDir = dirname(fileURLToPath(import.meta.url))
+    } catch {
+      moduleDir = undefined
+    }
+  }
+  const pkgDir = packageInstallationDirectory(moduleDir)
+  if (pkgDir) dirs.add(pkgDir)
+  return [...dirs]
+}
 
 interface WorkspaceDirsFile {
   version: 1
@@ -98,6 +193,7 @@ export function expandWorkspacePath(cwd: string, input: string): string {
 export function validateWorkspaceDir(
   cwd: string,
   input: string,
+  options: WorkspaceDirOptions = {},
 ): { ok: true; dir: string; primary: boolean } | { ok: false; error: string } {
   if (!input || !input.trim()) return { ok: false, error: 'Directory path is required.' }
   if (isUncOrDevicePath(input)) {
@@ -125,6 +221,23 @@ export function validateWorkspaceDir(
   }
   if (isProtectedSystemPath(canonical)) {
     return { ok: false, error: `Refusing to add a protected system directory: ${canonical}` }
+  }
+  if (!options.acceptInstallationDirectory) {
+    const installDirs =
+      options.installationDirectory !== undefined
+        ? typeof options.installationDirectory === 'string'
+          ? [options.installationDirectory]
+          : [...options.installationDirectory]
+        : detectInstallationDirectories()
+    if (installDirs.some((dir) => containsPath(canonical, dir))) {
+      return {
+        ok: false,
+        error:
+          `Refusing to add a directory inside the Mipham Code installation directory ` +
+          `(an update replaces it as a whole): ${canonical}. ` +
+          'Re-run as /add-dir --force <path> to accept.',
+      }
+    }
   }
   const primary = workspaceKey(cwd)
   return { ok: true, dir: canonical, primary: canonical === primary }
@@ -160,8 +273,12 @@ export function normalizeWorkspaceDirs(dirs: readonly string[]): string[] {
   return out
 }
 
-export function addWorkspaceDir(cwd: string, input: string): AddWorkspaceDirResult {
-  const checked = validateWorkspaceDir(cwd, input)
+export function addWorkspaceDir(
+  cwd: string,
+  input: string,
+  options: WorkspaceDirOptions = {},
+): AddWorkspaceDirResult {
+  const checked = validateWorkspaceDir(cwd, input, options)
   if (!checked.ok) return { ok: false, error: checked.error, dirs: loadWorkspaceDirs(cwd) }
   if (checked.primary) {
     return { ok: true, dir: checked.dir, alreadyPrimary: true, dirs: loadWorkspaceDirs(cwd) }

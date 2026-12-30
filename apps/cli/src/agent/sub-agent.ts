@@ -372,15 +372,42 @@ export class SubAgent {
     // Resolve the sub-agent's model first, so its context window is known
     // before the isolated context is created (model-aware sizing).
     const modelToUse = options.modelOverride || agentDef?.model || model
-    // 'inherit' means use parent model
-    const resolvedModel = modelToUse === 'inherit' ? model : modelToUse
+    const inheritModel = modelToUse === 'inherit'
+    const resolvedModel = inheritModel ? model : modelToUse
+    // A provider is an explicit route pair: `provider + model` (or `inherit`,
+    // which always means the parent's model on the parent's provider).
+    const requestedProvider = inheritModel
+      ? undefined
+      : options.providerOverride || agentDef?.provider
 
-    // Validate resolved model exists in registry; fall back to parent model with warning
+    // Validate the resolved route; an unknown provider or a model absent from
+    // that provider falls back to the parent model with a warning.
     let finalModel = resolvedModel
-    if (resolvedModel !== model) {
-      const modelExists = this.registry.findModel(resolvedModel) !== undefined
-      if (!modelExists) {
-        const warnMsg = `Warning: model "${resolvedModel}" not found in provider registry. Falling back to "${model}".`
+    let finalProvider: string | undefined
+    let modelInfo = this.registry.findModel(finalModel) as
+      ReturnType<ProviderRegistry['findModel']> | undefined
+    if (resolvedModel !== model || requestedProvider !== undefined) {
+      let reason: string | undefined
+      if (requestedProvider !== undefined) {
+        const providerInstance =
+          typeof this.registry.get === 'function' ? this.registry.get(requestedProvider) : undefined
+        const providerModel =
+          typeof this.registry.findModelInProvider === 'function'
+            ? this.registry.findModelInProvider(requestedProvider, resolvedModel)
+            : undefined
+        if (!providerInstance) {
+          reason = `provider "${requestedProvider}" not found in provider registry`
+        } else if (!providerModel) {
+          reason = `model "${resolvedModel}" not found in provider "${requestedProvider}".`
+        } else {
+          modelInfo = providerModel
+          finalProvider = requestedProvider
+        }
+      } else if (!modelInfo) {
+        reason = `model "${resolvedModel}" not found in provider registry.`
+      }
+      if (reason) {
+        const warnMsg = `Warning: ${reason} Falling back to "${model}".`
         console.warn(warnMsg)
 
         // Post warning to message bus for UI display
@@ -394,6 +421,8 @@ export class SubAgent {
         )
 
         finalModel = model
+        finalProvider = undefined
+        modelInfo = this.registry.findModel(finalModel)
       }
     }
 
@@ -402,8 +431,7 @@ export class SubAgent {
     // declared `tier` decides. The prompt is not touched — a sub-agent's prompt
     // is its own definition or a one-line builtin, not a harness scaffold.
     const harnessProfile =
-      this.services?.harnessProfileFor?.(finalModel) ??
-      resolveHarnessProfile(this.registry.findModel(finalModel)?.tier)
+      this.services?.harnessProfileFor?.(finalModel) ?? resolveHarnessProfile(modelInfo?.tier)
     // Create isolated context with tool scoping, sized to the resolved model.
     // `systemPrompt` 是运行时**解析出来的那一份**（定义 > 调用方传入 > 内建类型），
     // 定义自己没写时就落到解析结果上 —— 否则 `createAgentContext()` 拿到的是空串，
@@ -428,7 +456,7 @@ export class SubAgent {
         .filter(Boolean),
     )
 
-    const contextWindow = this.registry.findModel(finalModel)?.contextWindow
+    const contextWindow = (modelInfo ?? this.registry.findModel(finalModel))?.contextWindow
     // `autoCompactWindow` (frontmatter) lets an agent declare a **tighter** budget
     // than its model's native window so it compacts sooner; it can never widen the
     // real window, so take the min. Absent the field, nothing changes — the
@@ -674,6 +702,8 @@ export class SubAgent {
 
         for await (const chunk of (this.llm ?? this.registry).chat({
           model: finalModel,
+          // Per-provider route (provider + model); omitted = the active provider.
+          ...(finalProvider ? { provider: finalProvider } : {}),
           messages: currentMessages,
           systemPrompt: requestSystemPrompt,
           tools: toolDefs,

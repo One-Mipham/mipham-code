@@ -114,8 +114,13 @@ describe('请求超窗 ⇒ 压缩后重问', () => {
 
     expect(requests).toHaveLength(1)
     expect(context.getMessages().length).toBeGreaterThan(20)
-    expect(chunks.some((c) => c.type === 'error' && /invalid api key/.test(c.error ?? ''))).toBe(
-      true,
+    // Auth failures now surface a cause + next step and drop the recorded
+    // provider text (it can echo the rejected credential).
+    expect(
+      chunks.some((c) => c.type === 'error' && /Authentication failed/.test(c.error ?? '')),
+    ).toBe(true)
+    expect(chunks.some((c) => c.type === 'error' && /invalid api key/i.test(c.error ?? ''))).toBe(
+      false,
     )
   })
 

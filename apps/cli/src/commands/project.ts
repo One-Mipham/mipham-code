@@ -923,8 +923,14 @@ const addDirCmd: CommandHandler = async (ctx, args) => {
     return lines.join('\n')
   }
 
-  const raw = args.join(' ').trim()
-  const sub = args[0]?.toLowerCase()
+  let force = false
+  let argList = args
+  if (args[0] === '--force' || args[0] === '-f') {
+    force = true
+    argList = args.slice(1)
+  }
+  const raw = argList.join(' ').trim()
+  const sub = argList[0]?.toLowerCase()
 
   if (!raw || sub === 'list') {
     return {
@@ -932,6 +938,7 @@ const addDirCmd: CommandHandler = async (ctx, args) => {
         formatList(currentDirs()),
         '',
         'Usage: /add-dir <path>',
+        '       /add-dir --force <path>',
         '       /add-dir remove <path>',
         '       /add-dir clear',
         '',
@@ -942,7 +949,7 @@ const addDirCmd: CommandHandler = async (ctx, args) => {
   }
 
   if (sub === 'remove' || sub === 'rm') {
-    const target = args.slice(1).join(' ').trim()
+    const target = argList.slice(1).join(' ').trim()
     if (!target) return { content: 'Usage: /add-dir remove <path>' }
     const result = removeWorkspaceDir(cwd, target)
     if (!result.removed) {
@@ -965,12 +972,12 @@ const addDirCmd: CommandHandler = async (ctx, args) => {
   }
 
   if (sub === '--remove') {
-    const target = args.slice(1).join(' ').trim()
+    const target = argList.slice(1).join(' ').trim()
     if (!target) return { content: 'Usage: /add-dir remove <path>' }
     return addDirCmd(ctx, ['remove', target])
   }
 
-  const result = addWorkspaceDir(cwd, raw)
+  const result = addWorkspaceDir(cwd, raw, { acceptInstallationDirectory: force })
   if (!result.ok) {
     return { content: `✗ ${result.error}\n\n${formatList(result.dirs ?? currentDirs())}` }
   }

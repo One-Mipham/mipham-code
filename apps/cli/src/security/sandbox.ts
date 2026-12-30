@@ -199,8 +199,21 @@ function wrapLinux(
     }
   }
 
-  const bwrapArgs = ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc']
-  for (const root of writableRoots(cwd, opts)) {
+  // `--unshare-pid` gives the command a private PID namespace: it can manage
+  // its own descendants but cannot see host processes, so procfs links such as
+  // `/proc/1/root` cannot bypass the read-only root mount.
+  const bwrapArgs = [
+    '--die-with-parent',
+    '--ro-bind',
+    '/',
+    '/',
+    '--dev',
+    '/dev',
+    '--unshare-pid',
+    '--proc',
+    '/proc',
+  ]
+  for (const root of new Set(writableRoots(cwd, opts))) {
     bwrapArgs.push('--bind', root, root)
   }
   if (mode === 'strict') bwrapArgs.push('--unshare-net')

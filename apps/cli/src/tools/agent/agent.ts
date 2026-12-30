@@ -109,6 +109,17 @@ export const agentTool: ToolDefinition = {
           'streaming idle budget so a long thinking pass is not mistaken for a stalled connection. ' +
           'Omit to inherit the provider default.',
       },
+      model: {
+        type: 'string',
+        description:
+          'Optional model for this sub-agent: a model id, a tier alias (sonnet/opus/haiku), or ' +
+          '"inherit" for the parent model. Unknown models fall back to the parent model.',
+      },
+      provider: {
+        type: 'string',
+        description:
+          'Optional provider id paired with model (per-provider selection). Omit to use the active provider.',
+      },
       external_cli: {
         type: 'string',
         enum: ['codex', 'claude'],
@@ -156,6 +167,22 @@ export const agentTool: ToolDefinition = {
         success: false,
         content: '',
         error: `Invalid effort "${effort}". Valid levels: ${VALID_EFFORTS.join(', ')}`,
+      }
+    }
+
+    const modelParam = typeof params.model === 'string' ? params.model.trim() : ''
+    const providerParam = typeof params.provider === 'string' ? params.provider.trim() : ''
+    if (params.model !== undefined && typeof params.model !== 'string') {
+      return { success: false, content: '', error: 'model must be a string.' }
+    }
+    if (params.provider !== undefined && typeof params.provider !== 'string') {
+      return { success: false, content: '', error: 'provider must be a string.' }
+    }
+    if (providerParam && !modelParam) {
+      return {
+        success: false,
+        content: '',
+        error: 'provider requires a model id (or set both in the agent definition).',
       }
     }
 
@@ -253,6 +280,10 @@ export const agentTool: ToolDefinition = {
         agentDef,
         runInBackground,
         effort,
+        // Per-provider model selection: a provider param is only valid with a
+        // model param; an empty one leaves the definition's own route intact.
+        ...(modelParam ? { modelOverride: modelParam } : {}),
+        ...(providerParam ? { providerOverride: providerParam } : {}),
         // Byte-identical parent prefix (see SubAgent's `inheritContext`), so the
         // fork starts from the conversation rather than from the prompt alone.
         ...(inheritedMessages ? { inheritContext: { messages: inheritedMessages } } : {}),

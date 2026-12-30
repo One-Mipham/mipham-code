@@ -14,4 +14,15 @@ export interface Mounted {
   dispose(): void
   status(): ServiceStatus
   readonly error?: Error
+  /** True from mount until `dispose()` is called. */
+  readonly isLive: boolean
+  /** True while the service is active and has not begun unloading. */
+  readonly isReady: boolean
+  /** True once `dispose()` has been called. */
+  readonly isDisposed: boolean
+  /**
+   * Aborted synchronously when `dispose()` starts (unloading). Services and
+   * callers can pass it to in-flight work so it stops before effects unwind.
+   */
+  readonly signal: AbortSignal
 }

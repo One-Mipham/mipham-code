@@ -156,6 +156,30 @@ export class ProviderRegistry implements Llm {
     return this.activeModelId
   }
 
+  /** The provider id the active selection belongs to. */
+  getActiveProviderId(): string {
+    return this.activeProviderId
+  }
+
+  /**
+   * Resolve a model id (exact id or tier alias) within ONE provider.
+   *
+   * `findModel` searches every provider, so a model id shared by two providers
+   * resolves to whichever was registered first — a sub-agent named with
+   * `provider: alpha, model: shared` must be checked against alpha only.
+   */
+  findModelInProvider(providerId: string, modelId: string): ModelInfo | undefined {
+    const provider = this.providers.get(providerId)
+    if (!provider) return undefined
+    const exact = provider.config.models.find((m) => m.id === modelId)
+    if (exact) return exact
+    if (!MODEL_TIER_ALIASES.has(modelId)) return undefined
+    const tier = provider.config.models.filter(
+      (m) => m.status === 'active' && m.id.toLowerCase().includes(`-${modelId}-`),
+    )
+    return tier.at(-1)
+  }
+
   switchProvider(providerId: string, modelId?: string): void {
     if (!this.providers.has(providerId)) {
       throw new Error(

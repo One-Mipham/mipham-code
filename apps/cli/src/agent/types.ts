@@ -10,6 +10,8 @@ export interface AgentFrontmatter {
   tools?: string // comma-separated allowlist
   disallowedTools?: string
   model?: string // 'sonnet' | 'opus' | 'haiku' | 'inherit' | full model ID
+  /** Optional provider id for `model`; omitted = the active provider. */
+  provider?: string
   // Hand-written union rather than `PermissionMode`: it also admits the legacy
   // `'bypass'` alias that `resolveAgentMode` normalizes. Adding a mode to
   // `PermissionMode` does **not** fail to compile here — keep the two in step.
@@ -35,6 +37,8 @@ export interface AgentDefinition {
   tools?: string
   disallowedTools?: string
   model: string
+  /** Optional provider id paired with `model`. */
+  provider?: string
   permissionMode: string
   maxTurns?: number
   skills?: string[]
@@ -53,6 +57,8 @@ export interface SubAgentOptions {
   systemPrompt?: string
   allowedTools?: string[]
   modelOverride?: string
+  /** Optional provider id paired with `modelOverride` (per-provider selection). */
+  providerOverride?: string
   /**
    * Reasoning effort (`low|medium|high|xhigh|max`) for this run, matching the
    * session-level level `/effort` sets. Threaded into the provider request as

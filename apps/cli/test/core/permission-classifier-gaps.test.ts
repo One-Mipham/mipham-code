@@ -40,7 +40,7 @@ function req(overrides: Partial<ClassifierRequest> = {}): ClassifierRequest {
 
 describe('classifier 常量与 prompt 规则资产', () => {
   it('版本与默认入参上限是固定值', () => {
-    expect(PROMPT_VERSION).toBe('mipham-auto-classifier/2')
+    expect(PROMPT_VERSION).toBe('mipham-auto-classifier/3')
     expect(DEFAULT_MAX_INPUT_CHARS).toBe(4000)
   })
 

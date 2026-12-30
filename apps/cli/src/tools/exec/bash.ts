@@ -1709,9 +1709,15 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         // Remember whether we were the ones who killed it: the exit code is 137 and
         // stderr is empty either way, so the model cannot tell a timeout from the
         // command's own failure (measured with real bun — both are `Exit code 137: `).
-        let timedOut = false
+        // Record the FIRST stop cause that fires: once a timer or an abort has
+        // killed the group, a later signal must not relabel the outcome. A timeout
+        // followed a moment later by a user cancel is still the timeout that
+        // stopped the command; and a signal after the process settled is ignored.
+        let stopCause: 'timeout' | 'abort' | null = null
+        let settled = false
         const timer = setTimeout(() => {
-          timedOut = true
+          if (settled || stopCause !== null) return
+          stopCause = 'timeout'
           killProcessGroup(proc.pid)
         }, timeout)
 
@@ -1719,9 +1725,9 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         // model stream, so a long-running command had no way to be stopped: nothing
         // it received ever changed. Abort has to reach the process group, or Escape
         // kills the turn while the command keeps writing to the user's disk.
-        let aborted = false
         const onAbort = () => {
-          aborted = true
+          if (settled || stopCause !== null) return
+          stopCause = 'abort'
           killProcessGroup(proc.pid)
         }
         if (ctx.signal) {
@@ -1730,9 +1736,12 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
         }
 
         const exitCode = await proc.exited
+        settled = true
         liveProcessGroups.delete(proc.pid)
         clearTimeout(timer)
         ctx.signal?.removeEventListener('abort', onAbort)
+        const timedOut = stopCause === 'timeout'
+        const aborted = stopCause === 'abort'
 
         // The shell is gone, so only a pipe-holding descendant can still be
         // holding these up. Released by the group kill, at most once.

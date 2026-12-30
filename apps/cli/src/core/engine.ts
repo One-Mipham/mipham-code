@@ -24,6 +24,7 @@ import { ContextManager } from './context'
 import { buildTrajectorySnapshot } from './trajectory'
 import { createSerialQueue, type SerialQueue } from './approval-queue'
 import { collectAssistantContext, collectUserIntent } from './user-intent'
+import { formatFailure, isContextOverflowMessage } from './failure-copy'
 import {
   deriveAllowRule,
   isPromptable,
@@ -1407,7 +1408,7 @@ export class QueryEngine {
           // attributing the failure to the assistant.
           this.context.addMessage({
             role: 'system',
-            content: t('errors.model_error', { error: chunk.error ?? 'Unknown error' }),
+            content: t('errors.model_error', { error: formatFailure(chunk.error) }),
           })
           return
         }
@@ -3095,7 +3096,7 @@ export class QueryEngine {
         restart: true,
       }
     }
-    const detail = explainTransportFailure(failure ?? 'Unknown error')
+    const detail = formatFailure(failure ?? 'Unknown error')
 
     // Deterministic failure: re-sending it to another provider cannot change the
     // answer, so surface it once rather than burning the fallback on it.
@@ -3162,13 +3163,17 @@ export class QueryEngine {
         signal,
         effort: this.effort,
       })) {
-        if (chunk.type === 'error') fallbackFailed = true
+        if (chunk.type === 'error') {
+          fallbackFailed = true
+          yield { ...chunk, error: formatFailure(chunk.error) }
+          continue
+        }
         yield chunk
       }
       if (!fallbackFailed) this.recordAnswered(defaultId, fallbackModel)
     } catch (err) {
       if (isAbortError(err)) throw err
-      yield { type: 'error', error: String(err) }
+      yield { type: 'error', error: formatFailure(String(err)) }
     }
   }
 
@@ -4143,10 +4148,7 @@ function toolResultText(content: ContentBlock[]): string {
  * one a 1M-context model returns while the account has not enabled the charge.
  */
 export function isContextOverflowError(message: string | null | undefined): boolean {
-  if (!message) return false
-  return /context[_ ]length|context window|prompt is too long|input is too long|too many tokens|maximum context length|exceeds? the (?:model'?s )?(?:maximum )?context|usage credits required for 1m context|\b413\b|payload too large|request entity too large|request (?:body |size )?too large/i.test(
-    message,
-  )
+  return isContextOverflowMessage(message)
 }
 
 /**

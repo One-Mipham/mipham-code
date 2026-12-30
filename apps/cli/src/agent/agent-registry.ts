@@ -128,6 +128,9 @@ export class AgentRegistry {
           tools: data.tools as string | undefined,
           disallowedTools: data.disallowedTools as string | undefined,
           model: (data.model as string) || 'inherit',
+          ...(typeof data.provider === 'string' && data.provider.trim()
+            ? { provider: data.provider.trim() }
+            : {}),
           permissionMode: (data.permissionMode as string) || 'inherit',
           maxTurns: data.maxTurns as number | undefined,
           skills: data.skills

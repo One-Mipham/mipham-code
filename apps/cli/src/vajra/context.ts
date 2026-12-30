@@ -83,9 +83,13 @@ export class Context {
       this.waiters.push(waiter)
     }
 
+    const controller = new AbortController()
     const mounted: Mounted = {
       dispose: () => {
         disposed = true
+        // Abort synchronously when unloading starts, before effects unwind, so
+        // in-flight work sees the stop before its teardown runs.
+        controller.abort()
         this.waiters = this.waiters.filter((w) => w !== waiter)
         if (status === 'active') {
           status = 'unloading'
@@ -98,9 +102,27 @@ export class Context {
         }
       },
       status: () => status,
+      get isLive() {
+        return !disposed
+      },
+      get isReady() {
+        return status === 'active' && !disposed
+      },
+      get isDisposed() {
+        return disposed
+      },
+      signal: controller.signal,
     }
     Object.defineProperty(mounted, 'error', { get: () => error })
     return mounted
+  }
+
+  /**
+   * Mount a service — alias for `mount()`, matching Cordis's `ctx.use()`
+   * naming. Both return the same `Mounted` handle.
+   */
+  use(service: Service): Mounted {
+    return this.mount(service)
   }
 
   get<T>(key: string): T | undefined {

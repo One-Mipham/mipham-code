@@ -160,7 +160,16 @@ describe('wrapCommand — linux', () => {
     // workspace-local file executed *as the sandbox* (346-062).
     expect(result.file).toBe('/usr/bin/bwrap')
     const args = result.args
-    expect(args.slice(0, 6)).toEqual(['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev'])
+    expect(args.slice(0, 8)).toEqual([
+      '--die-with-parent',
+      '--ro-bind',
+      '/',
+      '/',
+      '--dev',
+      '/dev',
+      '--unshare-pid',
+      '--proc',
+    ])
     expect(args).toContain('--bind')
     expect(args).toContain(cwd)
     expect(args.slice(-3)).toEqual(['bash', '-c', 'echo hi'])

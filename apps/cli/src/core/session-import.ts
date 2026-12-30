@@ -31,6 +31,8 @@ export interface ParsedImportSession {
   provider?: string
   model?: string
   cwd?: string
+  /** Permission mode recorded by the source session, when it names one. */
+  permissionMode?: string
   warnings: string[]
 }
 
@@ -42,8 +44,25 @@ export interface ImportSessionOutcome {
   provider?: string
   model?: string
   cwd?: string
+  permissionMode?: string
   warnings: string[]
   error?: string
+}
+
+const IMPORTABLE_PERMISSION_MODES = new Set([
+  'default',
+  'acceptEdits',
+  'plan',
+  'auto',
+  'bypassPermissions',
+])
+
+/** Normalize a permission mode from another tool; unknown values are not guessed. */
+export function normalizeImportedPermissionMode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === 'bypass') return 'bypassPermissions'
+  return IMPORTABLE_PERMISSION_MODES.has(trimmed) ? trimmed : undefined
 }
 
 export interface ImportSourceOutcome {
@@ -146,6 +165,7 @@ function parseClaudeSession(lines: unknown[]): ParsedImportSession {
   let cwd: string | undefined
   let model: string | undefined
   let provider: string | undefined
+  let permissionMode: string | undefined
   let summary: string | undefined
   let firstUserText: string | undefined
 
@@ -156,9 +176,13 @@ function parseClaudeSession(lines: unknown[]): ParsedImportSession {
       isMeta?: unknown
       cwd?: unknown
       summary?: unknown
+      permissionMode?: unknown
       message?: { role?: unknown; content?: unknown; model?: unknown }
     }
     if (typeof entry.cwd === 'string' && entry.cwd) cwd = entry.cwd
+    if (permissionMode === undefined) {
+      permissionMode = normalizeImportedPermissionMode(entry.permissionMode)
+    }
     if (typeof entry.message?.model === 'string' && entry.message.model) {
       model = entry.message.model
       provider = 'anthropic'
@@ -191,6 +215,7 @@ function parseClaudeSession(lines: unknown[]): ParsedImportSession {
     provider,
     model,
     cwd,
+    permissionMode,
     warnings,
   }
 }
@@ -294,7 +319,14 @@ function parseEventLog(lines: unknown[]): ParsedImportSession | null {
   }
   const events = lines as SessionEvent[]
   const start = events.find((e) => e.type === 'session/start') as
-    { provider?: string; model?: string; cwd?: string; sessionId?: string } | undefined
+    | {
+        provider?: string
+        model?: string
+        cwd?: string
+        sessionId?: string
+        permissionMode?: string
+      }
+    | undefined
   const messages = deriveMessages(events).filter(isValidMessage)
   return {
     name: start?.sessionId,
@@ -302,6 +334,7 @@ function parseEventLog(lines: unknown[]): ParsedImportSession | null {
     provider: start?.provider,
     model: start?.model,
     cwd: start?.cwd,
+    permissionMode: normalizeImportedPermissionMode(start?.permissionMode),
     warnings: [],
   }
 }
@@ -547,6 +580,7 @@ export function importSessionFile(
       ...(parsed.provider ? { provider: parsed.provider } : {}),
       ...(parsed.model ? { model: parsed.model } : {}),
       ...(parsed.cwd ? { cwd: parsed.cwd } : {}),
+      ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {}),
     }
     const log = new SessionLog(name)
     log.append({
@@ -570,6 +604,7 @@ export function importSessionFile(
     provider: parsed.provider,
     model: parsed.model,
     cwd: parsed.cwd,
+    permissionMode: parsed.permissionMode,
     warnings: parsed.warnings,
   }
 }

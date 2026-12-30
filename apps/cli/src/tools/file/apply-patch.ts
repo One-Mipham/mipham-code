@@ -5,6 +5,7 @@ import {
   fstatSync,
   mkdirSync,
   readFileSync,
+  statSync,
   unlinkSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
@@ -33,6 +34,10 @@ interface FileState {
   originalContent: string | null
   content: string | null
   createdInPatch: boolean
+  /** Mode bits of the file this state was loaded from, when it existed. */
+  mode?: number
+  /** Mode bits of the original on-disk file, for rollback restoration. */
+  originalMode?: number
 }
 
 function error(message: string): { ok: false; error: string } {
@@ -175,11 +180,14 @@ export const applyPatchTool: ToolDefinition = {
               'Read it again before patching.',
           )
         }
+        const mode = statSync(canonical).mode & 0o777
         const state: FileState = {
           originalExists: true,
           originalContent: read.content,
           content: read.content,
           createdInPatch: false,
+          mode,
+          originalMode: mode,
         }
         states.set(canonical, state)
         return { ok: true, state }
@@ -323,7 +331,11 @@ export const applyPatchTool: ToolDefinition = {
           }
           destLoaded.state.content = state.content
           destLoaded.state.createdInPatch = true
+          // A move carries the source file's permission bits, not the new-file
+          // default (host umask would otherwise mask them).
+          destLoaded.state.mode = state.mode
           state.content = null
+          state.mode = undefined
           actions.push(`  R ${canonical} -> ${destination}`)
         }
       }
@@ -348,25 +360,43 @@ export const applyPatchTool: ToolDefinition = {
     }
 
     const undo: Array<
-      | { kind: 'write'; path: string; originalExists: boolean; originalContent: string | null }
-      | { kind: 'delete'; path: string; originalContent: string }
+      | {
+          kind: 'write'
+          path: string
+          originalExists: boolean
+          originalContent: string | null
+          originalMode?: number
+        }
+      | { kind: 'delete'; path: string; originalContent: string; originalMode?: number }
     > = []
     try {
       for (const write of writes) {
         const state = states.get(write.path)!
         mkdirSync(dirname(write.path), { recursive: true })
-        atomicReplaceFileSync(write.path, write.content)
+        // Only a file created by a move carries explicit bits; edits of
+        // existing files preserve their mode inside atomicReplaceFileSync.
+        atomicReplaceFileSync(
+          write.path,
+          write.content,
+          state.originalExists || state.mode === undefined ? undefined : { exactMode: state.mode },
+        )
         undo.push({
           kind: 'write',
           path: write.path,
           originalExists: state.originalExists,
           originalContent: state.originalContent,
+          originalMode: state.originalMode,
         })
       }
       for (const path of deletes) {
         const state = states.get(path)!
         unlinkSync(path)
-        undo.push({ kind: 'delete', path, originalContent: state.originalContent ?? '' })
+        undo.push({
+          kind: 'delete',
+          path,
+          originalContent: state.originalContent ?? '',
+          originalMode: state.originalMode,
+        })
       }
     } catch (err) {
       // Restore every file already touched so a failed patch is not half-applied.
@@ -375,12 +405,20 @@ export const applyPatchTool: ToolDefinition = {
         try {
           if (entry.kind === 'write') {
             if (entry.originalExists && entry.originalContent !== null) {
-              atomicReplaceFileSync(entry.path, entry.originalContent)
+              atomicReplaceFileSync(
+                entry.path,
+                entry.originalContent,
+                entry.originalMode !== undefined ? { exactMode: entry.originalMode } : undefined,
+              )
             } else if (existsSync(entry.path)) {
               unlinkSync(entry.path)
             }
           } else {
-            atomicReplaceFileSync(entry.path, entry.originalContent)
+            atomicReplaceFileSync(
+              entry.path,
+              entry.originalContent,
+              entry.originalMode !== undefined ? { exactMode: entry.originalMode } : undefined,
+            )
           }
         } catch {
           // Best-effort rollback; report the original failure below.

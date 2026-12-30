@@ -1,4 +1,4 @@
-import { writeFileSync, renameSync, unlinkSync, lstatSync, chmodSync } from 'node:fs'
+import { writeFileSync, renameSync, unlinkSync, lstatSync, chmodSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
 /**
@@ -56,13 +56,23 @@ export function atomicWriteFileSync(
  * directory, full disk, failing network filesystem), the save fails and the old
  * file is left untouched instead of being truncated (CC 2.1.354-031).
  *
- * Existing file permissions are preserved. A target that is a symlink fails
- * closed with ELOOP (matching the no-follow write path's contract).
+ * Existing file permissions are preserved. A new file is created with `0644`
+ * (subject to the host umask), matching the default the file tools advertise:
+ * `0666` under `umask 000` would leave a world-writable source file. The
+ * incomplete content is held at `0600` while the temp file is being written
+ * and only receives its final bits immediately before the atomic rename, so
+ * another account cannot read a half-written file. `exactMode` sets the final
+ * bits verbatim (used by move to carry the source file's permissions).
+ *
+ * A target that is a symlink fails closed with ELOOP (matching the no-follow
+ * write path's contract).
  */
+export const DEFAULT_NEW_FILE_MODE = 0o644
+
 export function atomicReplaceFileSync(
   path: string,
   content: string,
-  options: { mode?: number } = {},
+  options: { mode?: number; exactMode?: number } = {},
 ): void {
   let existingMode: number | undefined
   try {
@@ -78,10 +88,27 @@ export function atomicReplaceFileSync(
   }
 
   const tmp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  const mode = options.mode ?? existingMode ?? 0o666
+  const requestedMode =
+    options.exactMode !== undefined
+      ? options.exactMode
+      : options.mode !== undefined
+        ? options.mode
+        : existingMode !== undefined
+          ? existingMode
+          : DEFAULT_NEW_FILE_MODE
   try {
-    writeFileSync(tmp, content, { encoding: 'utf-8', mode, flag: 'wx' })
-    if (options.mode === undefined && existingMode !== undefined) chmodSync(tmp, existingMode)
+    // Create empty first so the host umask applies exactly as it would to the
+    // final file; read back the mode that actually landed.
+    writeFileSync(tmp, '', { encoding: 'utf-8', mode: requestedMode, flag: 'wx' })
+    const finalMode =
+      options.exactMode !== undefined
+        ? options.exactMode
+        : options.mode === undefined && existingMode !== undefined
+          ? existingMode
+          : statSync(tmp).mode & 0o777
+    chmodSync(tmp, 0o600)
+    writeFileSync(tmp, content, { encoding: 'utf-8' })
+    chmodSync(tmp, finalMode)
     renameSync(tmp, path)
   } catch (err) {
     try {
