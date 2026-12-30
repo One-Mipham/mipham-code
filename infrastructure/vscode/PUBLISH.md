@@ -185,6 +185,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.103 实测（2026-12-29）：`.vsix` **113,004 B** / sha256 `c909bd7f…` / **10** 文件 / 包内 `0.85.103`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为终端对标系列更新（会话搜索、辅助模型、多目录工作区、ApplyPatch、会话导入、P2 六项），扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.103`、`LastUpdatedDateString` = `Tue, 29 Dec 2026 14:07:26 GMT`、`0.85.103` 命中 **6** 次、内嵌 `"version":"0.85.103"`、`PublisherName` = `miphamai`（`verified`）；同刻 API（flags 63）`versions[]` 154 → **155 条**、`versions[0].version` = `0.85.103`、`flags` = `validated`、`lastUpdated` = `2026-12-29T14:07:26.873Z`。首个探针即形态③（上传时刻未捕获 ⇒ 不记校验窗口）。
 
+0.85.104 实测（2026-12-30）：`.vsix` **113,573 B** / sha256 `fcfa2df5…` / **10** 文件 / 包内 `0.85.104`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 Mipham Code 桌面端（`apps/desktop`）、终端对标批次与 CRSI 基线与范围符号只读诊断，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.104`、`LastUpdatedDateString` = `Wed, 30 Dec 2026 15:26:52 GMT`、`0.85.104` 命中 **6** 次、内嵌 `"version":"0.85.104"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 155 → **156 条**、`versions[0].version` = `0.85.104`、`flags` = `validated`、`lastUpdated` = `2026-12-30T15:26:52.47Z`。上传登记 `15:19:31Z`（形态②：公开页 `LastUpdatedDateString` = `15:19:31 GMT`，`Version` 仍上一版；API 155 条）→ 校验窗口 ≈ **7 分 21 秒**（`15:19:31` → `15:26:52`；上传时刻取自公开页形态②读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
