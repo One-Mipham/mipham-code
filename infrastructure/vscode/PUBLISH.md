@@ -191,6 +191,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.106 实测（2026-12-31）：`.vsix` **114,250 B** / sha256 `1d6e5e85…` / **10** 文件 / 包内 `0.85.106`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 RSI 九篇参考来源只读诊断第三、四批，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.106`、`LastUpdatedDateString` = `Thu, 31 Dec 2026 08:08:31 GMT`、`0.85.106` 命中 **6** 次、内嵌 `"version":"0.85.106"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 157 → **158 条**、`versions[0].version` = `0.85.106`、`flags` = `validated`、`lastUpdated` = `2026-12-31T08:08:31.48Z`。上传登记 `08:01:42Z`（形态②：公开页 `LastUpdatedDateString` = `08:01:42 GMT`，`Version` 仍上一版；API 157 条）→ 校验窗口 ≈ **6 分 49 秒**（`08:01:42` → `08:08:31`）。
 
+0.85.107 实测（2026-12-31）：`.vsix` **114,661 B** / sha256 `a2c3bc93…` / **10** 文件 / 包内 `0.85.107`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 review gate / auto 模式 / `--dump-config` / 凭据告警 / 转录降噪修复 + CLAUDE.md 文档搬迁，扩展本体不变 ⇒ 包内仍 10 文件。**只打包、未上传**（用户手动上传 Marketplace；上传后用公开页/API 探针回填 validated 读数）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
