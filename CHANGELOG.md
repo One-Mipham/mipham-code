@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.106] — 2026-12-31
+
+### Added
+
+- **RSI 九篇参考来源 · 只读诊断第三批** —— `core/crsi-prediction-calibration.ts` 预测校准（Brier / MAE / bias / 命中率与幅度分桶）；`core/crsi-self-report-audit.ts` 自述–记录对账（7 类 discrepancy）；`core/crsi-approval-concordance.ts` 人裁–测量一致度（人类决定 × verdict 2×3 交叉与批准/拒绝精确率）；`core/crsi-rejected-reentry.ts` 拒绝内容再进入（精确 / 字符二元组 Jaccard ≥ 0.8）；`core/crsi-signal-freshness.ts` 信号新鲜度（hash-match / stale / 未测得）；`core/crsi-scheduler-regret.ts` 调度悔值（四策略臂 oracle 上界 vs 实际）。全部接入 `/crsi stats` 只读段。
+- **RSI 九篇参考来源 · 只读诊断第四批** —— `core/crsi-aux-checks.ts` 六项确定性补充质量检验（broken-tasks / judge-errors / judge-timeouts / null-model / token-inflation / duration-inflation）与指标–质量背离；`core/crsi-meta-edit-yield.ts` 改进器自改产出（protected-edit / self-edit / task-edit / unclassified + 双侧精确符号检验）；`core/crsi-chain-transfer.ts` 迁移链位趋势（pairedTaskId 配对图 BFS 深度上的 Δpp，电池深度仅 1 明示未测得）；`core/crsi-style-confound.ts` 风格混杂代理读数（token / 耗时比值与分数 Pearson 相关，无人类偏好票源）。全部接入 `/crsi stats` 只读段，均不进任何闸门。
+
+### Tests
+
+- 套件 9,199 → **9,259**（9,254 passed + 5 skipped / 688 文件）；工具 35、命令 165。
+
 ## [0.85.105] — 2026-12-31
 
 ### Added

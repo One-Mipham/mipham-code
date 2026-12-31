@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.106 (2026-12-31)
+
+- Version sync with Mipham Code CLI 0.85.106
+- Added: CRSI read-only diagnostics from nine RSI references (third and fourth batches) — prediction calibration, self-report audit, approval concordance, rejected re-entry, signal freshness, scheduler regret, auxiliary quality checks, meta-edit yield, chain transfer depth, and style-confound proxies in `/crsi stats` (read-only, no gates).
+
 ## 0.85.105 (2026-12-31)
 
 - Version sync with Mipham Code CLI 0.85.105
