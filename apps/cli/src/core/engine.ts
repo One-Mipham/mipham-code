@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type {
   StreamChunk,
@@ -3990,15 +3990,21 @@ export class QueryEngine {
       }
     }
 
-    // Only files that still exist are reviewable. A turn that wrote a scratch
-    // script and removed it before answering leaves nothing to inspect — the
-    // reviewer was handed a dangling path, wandered around with tools it was
-    // not supposed to use, and ended without a VERDICT. Skip instead of
-    // spending a review round on a file that is not there.
+    // Only regular files are reviewable. A turn that wrote a scratch script
+    // and removed it before answering, or a path that only looks written (a
+    // device like /dev/null, a directory), leaves nothing to inspect — the
+    // reviewer was handed a non-file, wandered around with tools it was not
+    // supposed to use, and ended without a VERDICT. Skip instead of spending a
+    // review round on something that is not a file.
     const reviewCwd = typeof gate.cwd === 'function' ? gate.cwd() : gate.cwd
-    const changedFiles = [...this.turnWrites].filter((p) =>
-      existsSync(isAbsolute(p) ? p : resolve(reviewCwd, p)),
-    )
+    const changedFiles = [...this.turnWrites].filter((p) => {
+      const full = isAbsolute(p) ? p : resolve(reviewCwd, p)
+      try {
+        return statSync(full).isFile()
+      } catch {
+        return false
+      }
+    })
     if (changedFiles.length === 0) {
       this.reviewedAtOps = this.reviewWriteOps
       return { block: null }

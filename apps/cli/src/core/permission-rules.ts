@@ -500,7 +500,201 @@ export function extractBashFileAccess(command: string): BashFileAccess {
 
   // 展开放在出口这一处，而不是每个 push 点 —— 重定向与读/写命令、以及它们的
   // 递归内层都汇进这两个数组，一处展开即全覆盖。
-  return { read: uniq(read.map(expandKnownPathVars)), write: uniq(write.map(expandKnownPathVars)) }
+  const clean = (paths: string[]): string[] =>
+    uniq(paths.map(expandKnownPathVars).filter((p) => !isDeviceSinkPath(p)))
+  return { read: clean(read), write: clean(write) }
+}
+
+/**
+ * Character-device paths that are never a file write: `/dev/null` (and the
+ * stdio aliases) are sinks, not files. Counting them as writes made a read-only
+ * command like `ls 2>/dev/null` look like a file edit — the review gate then
+ * opened a review round on a turn that changed nothing.
+ */
+const DEVICE_SINK_PATHS = new Set([
+  '/dev/null',
+  '/dev/stdout',
+  '/dev/stderr',
+  '/dev/stdin',
+  '/dev/tty',
+])
+
+function isDeviceSinkPath(p: string): boolean {
+  return DEVICE_SINK_PATHS.has(p) || p.startsWith('/dev/fd/')
+}
+
+/**
+ * Remove heredoc bodies from a command before it is scanned as shell syntax.
+ *
+ * `splitShellSegments` splits on every newline, so body lines like
+ * `# resolves under <name>.yml)` were scanned as commands and their `<`/`>`
+ * characters read as redirects. The body is data, not a command — except when
+ * the heredoc feeds a shell interpreter (`bash <<EOF`), where it *is* code and
+ * is handed back for recursive scanning.
+ */
+function stripHeredocBodies(command: string): { text: string; shellBodies: string[] } {
+  const lines = command.split(/\r?\n/)
+  const kept: string[] = []
+  const shellBodies: string[] = []
+  const pending: Array<{
+    delim: string
+    stripTabs: boolean
+    feedsShell: boolean
+    body: string[]
+  }> = []
+
+  for (const line of lines) {
+    if (pending.length > 0) {
+      const head = pending[0]!
+      const candidate = head.stripTabs ? line.replace(/^\t+/, '') : line
+      if (candidate === head.delim) {
+        pending.shift()
+        if (head.feedsShell) shellBodies.push(head.body.join('\n'))
+      } else {
+        head.body.push(line)
+      }
+      continue
+    }
+    kept.push(line)
+    const specs = heredocSpecs(line)
+    if (specs.length === 0) continue
+    const base = (effectiveCommand(line.split(/\s+/).filter(Boolean)).base || '').split('/').pop()
+    const feedsShell = !!base && SHELL_INTERPRETERS.has(base)
+    for (const spec of specs) pending.push({ ...spec, feedsShell, body: [] })
+  }
+  // An unterminated heredoc's body is still data the command consumed; for a
+  // shell interpreter keep it so the recursion can judge it.
+  for (const head of pending) {
+    if (head.feedsShell) shellBodies.push(head.body.join('\n'))
+  }
+  return { text: kept.join('\n'), shellBodies }
+}
+
+/**
+ * Scan a segment for redirect targets with quote awareness.
+ *
+ * The old regex ran over the raw segment, so `sed 's/x/<masked>/'` and
+ * `echo "a > b"` yielded fake write paths (`/'`, `b`) that reached the review
+ * gate's changed-file list. Quotes suppress redirect syntax in a shell; a
+ * quoted redirect target (`> "/tmp/my file"`) is still one file path.
+ */
+function scanRedirects(
+  seg: string,
+  resolve: (p: string) => string,
+  read: string[],
+  write: string[],
+): void {
+  const n = seg.length
+  let i = 0
+
+  /** Read one shell word starting at `start` (quotes removed, spaces in quotes kept). */
+  const readWord = (start: number): { word: string; end: number } => {
+    let j = start
+    let word = ''
+    let quote: string | null = null
+    while (j < n) {
+      const c = seg[j]!
+      if (quote) {
+        if (c === '\\' && quote === '"' && j + 1 < n) {
+          word += seg[j + 1]!
+          j += 2
+          continue
+        }
+        if (c === quote) {
+          quote = null
+          j++
+          continue
+        }
+        word += c
+        j++
+        continue
+      }
+      if (c === '\\' && j + 1 < n) {
+        word += seg[j + 1]!
+        j += 2
+        continue
+      }
+      if (c === "'" || c === '"') {
+        quote = c
+        j++
+        continue
+      }
+      if (/[\s;|&<>()]/.test(c)) break
+      word += c
+      j++
+    }
+    return { word, end: j }
+  }
+
+  while (i < n) {
+    const c = seg[i]!
+    if (c === '\\') {
+      i += 2
+      continue
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      const q = c
+      i++
+      while (i < n) {
+        if (seg[i] === '\\' && q === '"' && i + 1 < n) {
+          i += 2
+          continue
+        }
+        if (seg[i] === q) {
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+
+    let op: '>' | '>>' | '<' | null = null
+    let opLen = 0
+    if (c === '&' && seg[i + 1] === '>') {
+      op = seg[i + 2] === '>' ? '>>' : '>'
+      opLen = op === '>>' ? 3 : 2
+    } else if (c === '>') {
+      op = seg[i + 1] === '>' ? '>>' : '>'
+      opLen = op === '>>' ? 2 : 1
+    } else if (c === '<') {
+      if (seg[i + 1] === '<') {
+        // `<<<` here-string / `<<` heredoc: the following word is data or a
+        // delimiter, never a path.
+        i += seg[i + 2] === '<' ? 3 : 2
+        while (i < n && /\s/.test(seg[i]!)) i++
+        i = readWord(i).end
+        continue
+      }
+      op = '<'
+      opLen = 1
+    }
+    if (!op) {
+      i++
+      continue
+    }
+    i += opLen
+    // `2>&1`, `>&2`, `<&0` duplicate a file descriptor; not a path. `>&file`
+    // redirects both streams to a file, so a non-fd word after `&` is a target.
+    if (seg[i] === '&') {
+      const after = seg[i + 1]
+      if (after === '-' || (after !== undefined && /[0-9]/.test(after))) {
+        i += 2
+        while (i < n && /[0-9-]/.test(seg[i]!)) i++
+        continue
+      }
+      i++
+    }
+    while (i < n && /\s/.test(seg[i]!)) i++
+    if (i >= n) break
+    if (/[;|&<>()]/.test(seg[i]!)) continue
+    const { word, end } = readWord(i)
+    i = end
+    if (!word) continue
+    const target = resolve(word)
+    if (op === '<') read.push(target)
+    else write.push(target)
+  }
 }
 
 /** Extract the inner commands of `$(...)` and backtick substitutions. */
@@ -1043,7 +1237,9 @@ function scanReaderWriterCommands(
   const resolve = (p: string): string =>
     cwd && !isAbsolute(p) && !p.startsWith('~') ? join(cwd, p) : p
 
-  for (const seg of splitShellSegments(command)) {
+  const { text, shellBodies } = stripHeredocBodies(command)
+
+  for (const seg of splitShellSegments(text)) {
     const dest = cdDestination(seg)
     if (dest !== undefined) {
       cwd = dest === null ? null : isAbsolute(dest) ? dest : cwd ? join(cwd, dest) : dest
@@ -1051,21 +1247,10 @@ function scanReaderWriterCommands(
     }
     // Redirect targets. Handles `> file`, `>file`, and the same operators right
     // after a substitution/subshell (`(echo x)>file`, `x=$(date)>file`).
-    // Requiring a separator before the operator (the old shape) missed every
-    // no-space form, so `Edit(path)`/`Write(path)` deny rules were bypassable
-    // with `echo hi>path`. Heredocs (`<<`) and fd-dup targets (`2>&1`) are
-    // skipped — their "target" is a delimiter or file descriptor, not a path.
-    const redirectRe = /([0-9]*&?)?(>>|<<|<|>)\s*([^\s;|&<>]+)/g
-    let m: RegExpExecArray | null
-    while ((m = redirectRe.exec(seg)) !== null) {
-      const op = m[2]!
-      if (op === '<<') continue // heredoc delimiter
-      // Process substitution `<(...)` / `>(...)` is not a redirect to a file.
-      if (m[3]!.startsWith('(')) continue
-      const target = resolve(stripQuotes(m[3]!))
-      if (op === '<') read.push(target)
-      else write.push(target)
-    }
+    // Quote-aware so quoted text containing `<`/`>` is not read as a redirect;
+    // heredocs (`<<`) and fd-dup targets (`2>&1`) are skipped — their "target"
+    // is a delimiter or file descriptor, not a path.
+    scanRedirects(seg, resolve, read, write)
     // 先剥前导噪声再 tokenize：`IFS=x cat secret` / `! cat secret` /
     // `time -p cat secret` 读的是同一个文件，Read() 规则必须看得见 `cat`。
     // 与 flattenCommand 共用 stripLeadingShellNoise —— 两条路径一份归一化。
@@ -1169,6 +1354,12 @@ function scanReaderWriterCommands(
     }
     for (const inner of extractSubstitutions(seg)) {
       scanReaderWriterCommands(inner, read, write, depth + 1, cwd)
+    }
+  }
+  // Heredoc bodies that feed a shell interpreter are code: scan them too.
+  if (depth < MAX_COMMAND_DEPTH) {
+    for (const body of shellBodies) {
+      scanReaderWriterCommands(body, read, write, depth + 1, cwd)
     }
   }
 }

@@ -799,6 +799,43 @@ describe('AnthropicProvider', () => {
     expect(capturedHeaders['x-api-key']).toBeUndefined()
   })
 
+  it('warns clearly when the env API key is the credential-masking sentinel', async () => {
+    process.env.MASKED_ANTHROPIC_KEY = '__MIPHAM_CREDENTIAL_MASKED__'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      globalThis.fetch = vi.fn().mockImplementation(async () => {
+        return makeSSEResponse(['data: {"type":"message_stop"}'])
+      }) as unknown as typeof fetch
+      const provider = new AnthropicProvider(makeConfig({ apiKey: '${MASKED_ANTHROPIC_KEY}' }))
+      await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+      const written = stderrSpy.mock.calls.map((c) => String(c[0])).join('')
+      expect(written).toContain('MASKED_ANTHROPIC_KEY')
+      expect(written).toContain('credential-masking sentinel')
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  it('warns clearly when ANTHROPIC_AUTH_TOKEN is the credential-masking sentinel', async () => {
+    delete process.env.ANTHROPIC_API_KEY
+    process.env.ANTHROPIC_AUTH_TOKEN = '__MIPHAM_CREDENTIAL_MASKED__'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      globalThis.fetch = vi.fn().mockImplementation(async () => {
+        return makeSSEResponse(['data: {"type":"message_stop"}'])
+      }) as unknown as typeof fetch
+      const provider = new AnthropicProvider(makeConfig({ apiKey: '${ANTHROPIC_API_KEY}' }))
+      await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
+
+      const written = stderrSpy.mock.calls.map((c) => String(c[0])).join('')
+      expect(written).toContain('ANTHROPIC_AUTH_TOKEN')
+      expect(written).toContain('credential-masking sentinel')
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
   it('honours ANTHROPIC_BASE_URL when the provider config sets none', async () => {
     process.env.ANTHROPIC_BASE_URL = 'https://gateway.example/v1/'
     process.env.ANTHROPIC_AUTH_TOKEN = 'gateway-token'

@@ -1350,8 +1350,7 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
   if (process.argv.includes('--dump-config')) {
     const { homedir } = await import('node:os')
     const { join } = await import('node:path')
-    const { existsSync } = await import('node:fs')
-    const { loadProfile, loadBundle, assemble, dumpConfig } = await import('../src/vajra/compose')
+    const { dumpProfileFromDir } = await import('../src/vajra/compose')
 
     const profileIdx = process.argv.indexOf('--profile')
     if (profileIdx !== -1) {
@@ -1364,18 +1363,16 @@ npm:  https://www.npmjs.com/package/@miphamai/cli`)
         process.exit(1)
       }
     }
-    const profileName = profileIdx !== -1 ? process.argv[profileIdx + 1]! : 'default'
+    const explicit = profileIdx !== -1
+    const profileName = explicit ? process.argv[profileIdx + 1]! : 'default'
     const dir = join(homedir(), '.mipham', 'profiles')
-    const profilePath = join(dir, `${profileName}.yml`)
+    const result = dumpProfileFromDir(profileName, dir, { explicit })
 
-    if (!existsSync(profilePath)) {
-      console.error(`Profile "${profileName}" not found at ${profilePath}`)
+    if (!result.ok) {
+      console.error(result.error)
       process.exit(1)
     }
-
-    const profile = loadProfile(profilePath)
-    const resolveBundle = (name: string) => loadBundle(join(dir, `${name}.yml`))
-    console.log(dumpConfig(assemble(profile, resolveBundle)))
+    if (result.output) console.log(result.output)
     process.exit(0)
   }
 

@@ -762,6 +762,25 @@ describe('OpenAICompatProvider', () => {
     expect(capturedHeaders['Authorization']).toBe('Bearer ')
   })
 
+  it('warns clearly when an env credential is the credential-masking sentinel', async () => {
+    process.env.MASKED_OPENAI_KEY = '__MIPHAM_CREDENTIAL_MASKED__'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      globalThis.fetch = vi.fn().mockImplementation(async () => {
+        return makeSSEResponse(['data: [DONE]'])
+      }) as unknown as typeof fetch
+      const provider = new OpenAICompatProvider(makeConfig({ apiKey: '${MASKED_OPENAI_KEY}' }))
+      await collectChunks(provider.chat({ model: 'gpt-5', messages: [] }))
+
+      const written = stderrSpy.mock.calls.map((c) => String(c[0])).join('')
+      expect(written).toContain('MASKED_OPENAI_KEY')
+      expect(written).toContain('credential-masking sentinel')
+      expect(written).toContain('own terminal')
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
   // ═══════════════════════════════════════════
   // listModels
   // ═══════════════════════════════════════════

@@ -22,6 +22,10 @@ describe('writtenPathsFor', () => {
     expect(writtenPathsFor('Read', { file_path: '/a.txt' })).toEqual([])
     expect(writtenPathsFor('Bash', { command: 'cat /tmp/x.txt' })).toEqual([])
   })
+
+  it('does not count 2>/dev/null as a write', () => {
+    expect(writtenPathsFor('Bash', { command: 'ls -la 2>/dev/null' })).toEqual([])
+  })
 })
 
 describe('parseReviewVerdict', () => {
@@ -206,6 +210,53 @@ describe('createReviewRunner', () => {
       toolRegistry: new Map(),
     })
     await expect(runner(request)).resolves.toMatchObject({ status: 'error' })
+  })
+
+  it('names the reviewer reply excerpt when no VERDICT line was produced', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([
+          {
+            type: 'text',
+            content:
+              'I could not read /dev/null as a source file.\nPlease check the changed files.',
+          },
+          { type: 'stop' },
+        ]),
+      ),
+      toolRegistry: new Map(),
+    })
+    const result = await runner(request)
+    expect(result.status).toBe('error')
+    const message = result.status === 'error' ? result.message : ''
+    expect(message).toContain('reviewer produced no VERDICT line')
+    expect(message).toContain('I could not read /dev/null')
+  })
+
+  it('bounds the excerpt in the missing-verdict error', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(
+        mockProvider([{ type: 'text', content: 'x'.repeat(500) }, { type: 'stop' }]),
+      ),
+      toolRegistry: new Map(),
+    })
+    const result = await runner(request)
+    expect(result.status).toBe('error')
+    const message = result.status === 'error' ? result.message : ''
+    expect(message).toContain('x'.repeat(20))
+    expect(message).toContain('…')
+    expect(message.length).toBeLessThan(300)
+  })
+
+  it('says the reviewer reply was empty when there is no verdict and no text', async () => {
+    const runner = createReviewRunner({
+      registry: runnerRegistry(mockProvider([{ type: 'stop' }])),
+      toolRegistry: new Map(),
+    })
+    await expect(runner(request)).resolves.toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('empty reply'),
+    })
   })
 
   it('still obtains a verdict after the reviewer spends its tool turns reading', async () => {

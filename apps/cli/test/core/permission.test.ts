@@ -1517,6 +1517,32 @@ describe('PermissionSystem', () => {
       expect(ps.check(bash(), { command: 'pnpm test -- --coverage' })).toBe('bypass')
     })
 
+    it('裸工具名 Bash 的 allow 规则在 auto 档同样不短路分类器', async () => {
+      const ps = new PermissionSystem('auto')
+      ps.allow('Bash')
+      expect(ps.check(bash(), input)).toBe('ask')
+
+      const asked: string[] = []
+      ps.setClassifier({
+        version: 'test',
+        classify: async (req) => {
+          asked.push(req.reason)
+          return { allow: true }
+        },
+      })
+      expect(await ps.resolveApproval(bash(), input)).toMatchObject({
+        level: 'bypass',
+        source: 'classifier',
+      })
+      expect(asked).toEqual(['mode-baseline'])
+    })
+
+    it('同一条裸 Bash allow 规则在 default 档仍然放行（对照）', () => {
+      const ps = new PermissionSystem('default')
+      ps.allow('Bash')
+      expect(ps.check(bash(), input)).toBe('bypass')
+    })
+
     it('同一条 Bash(*) 在 default 档仍然放行（规则不是被删除，只是 auto 不信它）', () => {
       const ps = new PermissionSystem('default')
       ps.allow('Bash(*)')

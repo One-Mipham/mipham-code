@@ -167,6 +167,14 @@ const REVIEW_SYSTEM_PROMPT = [
   '最后一行必须是 `VERDICT: PASS` 或 `VERDICT: FAIL`；无法检查时也必须给出 `VERDICT: PASS` 并说明原因。',
 ].join('\n')
 
+const REPLY_EXCERPT_CHARS = 160
+
+/** One-line, bounded excerpt of a reviewer reply for error messages. */
+function replyExcerpt(text: string, maxChars = REPLY_EXCERPT_CHARS): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > maxChars ? `${flat.slice(0, maxChars)}…` : flat
+}
+
 export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
   return async (req) => {
     const agentDef: AgentDefinition = {
@@ -206,7 +214,18 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
             message: `reviewer produced no VERDICT line (${firstLine.replace(/^\[|\]$/g, '')})`,
           }
         }
-        return { status: 'error', message: 'reviewer produced no VERDICT line' }
+        // A silent "no VERDICT line" gave the operator nothing to debug with:
+        // the reviewer may have been confused by the file list, ignored the
+        // format, or answered in prose. Show a bounded excerpt of what it
+        // actually said.
+        const excerpt = replyExcerpt(out)
+        return {
+          status: 'error',
+          message:
+            excerpt === ''
+              ? 'reviewer produced no VERDICT line (empty reply)'
+              : `reviewer produced no VERDICT line (reply: "${excerpt}")`,
+        }
       }
       return parsed.verdict === 'pass'
         ? { status: 'pass' }

@@ -35,6 +35,31 @@ function writeTool(): ToolDefinition {
   }
 }
 
+function bashTool(): ToolDefinition {
+  return {
+    name: 'Bash',
+    description: 'stub bash',
+    category: 'exec',
+    permission: 'self',
+    parameters: { type: 'object', properties: {} },
+    execute: async () => ({ success: true, content: 'ok' }),
+  }
+}
+
+/** A turn that runs one read-only shell command, then answers. */
+function bashTurnChats(command: string): StreamChunk[][] {
+  return [
+    [
+      {
+        type: 'tool_use',
+        toolUse: { type: 'tool_use', id: 'c1', name: 'Bash', input: { command } },
+      },
+      { type: 'stop' },
+    ],
+    [{ type: 'text', content: 'done' }, { type: 'stop' }],
+  ]
+}
+
 /** A turn that writes once, then answers twice (room for one gate round-trip). */
 function writeTurnChats(): StreamChunk[][] {
   return [
@@ -114,6 +139,35 @@ describe('engine review gate', () => {
     const { engine } = buildEngine(chatOnlyTurn(), runner)
     await collect(engine.process('hello'))
     expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('read-only Bash with 2>/dev/null does not trigger the review gate', async () => {
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine(bashTurnChats('ls -la 2>/dev/null'), runner, {
+      tools: [bashTool()],
+    })
+    await collect(engine.process('check startup'))
+    expect(runner).not.toHaveBeenCalled()
+  })
+
+  it('a directory in turn writes is not passed to the reviewer', async () => {
+    const runner = vi.fn<ReviewRunner>(async () => ({ status: 'pass' as const }))
+    const { engine } = buildEngine(chatOnlyTurn(), runner)
+    const state = engine as unknown as {
+      reviewWriteOps: number
+      turnWrites: Set<string>
+      turnPrompt: string
+      stopCheck: (
+        roundsLeft: number,
+        signal?: AbortSignal,
+      ) => Promise<{ block: unknown; systemMessage?: string }>
+    }
+    state.reviewWriteOps = 1
+    state.turnWrites.add(TMP_DIR) // a directory, not a reviewable file
+    state.turnPrompt = 'check startup'
+    const result = await state.stopCheck(1)
+    expect(runner).not.toHaveBeenCalled()
+    expect(result.block).toBeNull()
   })
 
   it('passes once and does not block', async () => {

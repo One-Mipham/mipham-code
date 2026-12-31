@@ -12,6 +12,7 @@ import {
 import { OLLAMA_PRESET_MODELS, UNNAMED_TOOL_CALL } from '../shared/constants'
 import { deepToolInputError, exceedsMaxDepth, toWellFormed } from '../shared/sanitize'
 import { appendErrorCode } from '../core/tool-error-codes'
+import { warnIfMaskedEnvCredential } from './masked-credential'
 
 /**
  * `JSON.stringify` a tool call's input with lone surrogates made well-formed.
@@ -674,6 +675,7 @@ export class OpenAICompatProvider implements ProviderInstance {
         )
         return ''
       }
+      warnIfMaskedEnvCredential(varName, envValue, warnPrefix)
       return envValue
     }
     return value

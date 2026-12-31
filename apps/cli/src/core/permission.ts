@@ -705,10 +705,14 @@ export class PermissionSystem {
       if (this.mode === 'plan' && tool.category === 'file' && !isReadOnlyTool(tool)) continue
       // In `auto`, a rule that names no program does not stand in for the safety
       // classifier. An allow rule sits *ahead* of the mode baseline, so
-      // `allow: ["Bash(*)"]` would otherwise make the one mode that examines
-      // commands examine none of them — the rule would be a universal bypass of
-      // the mode's entire check. The rule still grants in every other mode.
-      if (this.mode === 'auto' && tool.name === 'Bash' && isUnboundedBashAllowRule(rule.pattern)) {
+      // `allow: ["Bash(*)"]` — or the bare `allow: ["Bash"]`, which compiles to
+      // a tool-name match and reaches this branch without a `(...)` shape —
+      // would otherwise make the one mode that examines commands examine none
+      // of them. A paren-less pattern that matched Bash via `ruleMatches` is
+      // unbounded for Bash by construction. The rule still grants in every
+      // other mode.
+      const unboundedForBash = !rule.pattern.includes('(') || isUnboundedBashAllowRule(rule.pattern)
+      if (this.mode === 'auto' && tool.name === 'Bash' && unboundedForBash) {
         continue
       }
       const result = this.allowRuleDecision(tool, input)

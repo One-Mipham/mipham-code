@@ -1,5 +1,11 @@
 import { it, expect } from 'vitest'
-import { assemble, dumpConfig, loadBundle, loadProfile } from '../../src/vajra/compose'
+import {
+  assemble,
+  dumpConfig,
+  dumpProfileFromDir,
+  loadBundle,
+  loadProfile,
+} from '../../src/vajra/compose'
 import type { Bundle, BundleLine, Profile } from '../../src/vajra/compose'
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,6 +43,33 @@ it('dumpConfig of an assembled profile prints one tab-separated line per line', 
   const dumped = dumpConfig(lines)
   expect(dumped).toContain('plan-runner\tservice')
   expect(dumped).toContain('"model":"gpt-4o"')
+})
+
+it('dumpProfileFromDir: a missing implicit default is an empty dump, not an error', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm3-dump-'))
+  expect(dumpProfileFromDir('default', dir)).toEqual({ ok: true, output: '' })
+  rmSync(dir, { recursive: true, force: true })
+})
+
+it('dumpProfileFromDir: a missing explicitly named profile still fails with its path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm3-dump-'))
+  const result = dumpProfileFromDir('staging', dir, { explicit: true })
+  expect(result.ok).toBe(false)
+  if (!result.ok) {
+    expect(result.error).toContain('Profile "staging" not found')
+    expect(result.error).toContain('staging.yml')
+  }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+it('dumpProfileFromDir: an existing profile dumps its assembled lines', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'm3-dump-'))
+  writeFileSync(join(dir, 'b.yml'), 'name: b\nlines:\n  - id: t1\n    kind: tool\n    config: {}\n')
+  writeFileSync(join(dir, 'default.yml'), 'name: default\nbundles:\n  - b\n')
+  const result = dumpProfileFromDir('default', dir)
+  expect(result.ok).toBe(true)
+  if (result.ok) expect(result.output).toBe('t1\ttool\t{}')
+  rmSync(dir, { recursive: true, force: true })
 })
 
 it('loadBundle parses a yaml bundle file', () => {

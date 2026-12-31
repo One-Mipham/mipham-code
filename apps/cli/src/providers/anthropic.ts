@@ -17,6 +17,7 @@ import {
   readErrorBody,
 } from './fetch-utils'
 import { appendErrorCode } from '../core/tool-error-codes'
+import { warnIfMaskedEnvCredential } from './masked-credential'
 
 interface AnthropicContentBlock {
   type: string
@@ -734,6 +735,11 @@ export class AnthropicProvider implements ProviderInstance {
     if (/^\$\{?ANTHROPIC_AUTH_TOKEN\}?$/.test(raw.trim())) {
       return { apiKey: '', authToken: this.resolveApiKey(raw).trim() }
     }
+    warnIfMaskedEnvCredential(
+      'ANTHROPIC_AUTH_TOKEN',
+      process.env.ANTHROPIC_AUTH_TOKEN?.trim(),
+      'Anthropic provider: authToken',
+    )
     return {
       apiKey: this.resolveApiKey(raw),
       authToken: process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? '',
@@ -766,6 +772,7 @@ export class AnthropicProvider implements ProviderInstance {
         )
         return ''
       }
+      warnIfMaskedEnvCredential(varName, value, 'Anthropic provider: apiKey')
       return value
     }
     return keyTemplate

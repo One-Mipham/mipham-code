@@ -197,6 +197,39 @@ describe('extractBashFileAccess', () => {
     expect(extractBashFileAccess('echo $(cat .git-credentials)').read).toContain('.git-credentials')
     expect(extractBashFileAccess('echo `cat .git-credentials`').read).toContain('.git-credentials')
   })
+
+  it('does not treat /dev/null and other device sinks as written files', () => {
+    expect(extractBashFileAccess('ls -la 2>/dev/null').write).toEqual([])
+    expect(extractBashFileAccess('cat /etc/hosts > /dev/null').write).toEqual([])
+    expect(extractBashFileAccess('echo x 2>/dev/stderr').write).toEqual([])
+  })
+
+  it('does not read redirect operators inside quoted strings as file targets', () => {
+    expect(extractBashFileAccess("sed -E 's/x/<masked>/' file.txt").write).toEqual([])
+    expect(extractBashFileAccess('echo "a > b" file.txt').write).toEqual([])
+    expect(extractBashFileAccess('echo "x > out.txt"').write).toEqual([])
+  })
+
+  it('still extracts a quoted redirect target', () => {
+    expect(extractBashFileAccess('echo x > "/tmp/with space.txt"').write).toContain(
+      '/tmp/with space.txt',
+    )
+  })
+
+  it('does not treat heredoc bodies as commands or redirects', () => {
+    const command = [
+      "cat > /tmp/profile.yml <<'EOF'",
+      '# names resolve under <name>.yml)',
+      'name: default',
+      'EOF',
+    ].join('\n')
+    expect(extractBashFileAccess(command).write).toEqual(['/tmp/profile.yml'])
+  })
+
+  it('still scans a heredoc that feeds a shell interpreter as code', () => {
+    const command = ["bash <<'EOF'", 'echo hi > /tmp/real.txt', 'EOF'].join('\n')
+    expect(extractBashFileAccess(command).write).toContain('/tmp/real.txt')
+  })
 })
 
 describe('matchBashRule — Bash rules match compound-command segments', () => {
