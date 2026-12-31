@@ -188,6 +188,10 @@ import {
 import { computeRejectedReentry, renderRejectedReentryReport } from '../core/crsi-rejected-reentry'
 import { computeSignalFreshness, renderSignalFreshnessReport } from '../core/crsi-signal-freshness'
 import { computeSchedulerRegret, renderSchedulerRegretReport } from '../core/crsi-scheduler-regret'
+import { computeAuxChecks, renderAuxChecksReport } from '../core/crsi-aux-checks'
+import { computeMetaEditYield, renderMetaEditYieldReport } from '../core/crsi-meta-edit-yield'
+import { computeChainTransfer, renderChainTransferReport } from '../core/crsi-chain-transfer'
+import { computeStyleConfound, renderStyleConfoundReport } from '../core/crsi-style-confound'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -2227,6 +2231,18 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 调度悔值（MetaRSI，只读）：事后最佳策略臂 vs 实际臂序列 ──
   lines.push(renderSchedulerRegretReport(computeSchedulerRegret(records)))
+
+  // ── 补充质量检验（RSI4S-Bench 辅助表，只读）：台账可得的代理读数 ──
+  lines.push(renderAuxChecksReport(computeAuxChecks(records)))
+
+  // ── 改进器自改产出（RSI4S-Bench L4 哨兵，只读）：self-edit vs task-edit ──
+  lines.push(renderMetaEditYieldReport(computeMetaEditYield({ decisions, records })))
+
+  // ── 迁移链位趋势（RSI4S-Bench L5 类比，只读）：配对图深度上的 Δpp ──
+  lines.push(renderChainTransferReport(computeChainTransfer({ records, tasks: allTasks })))
+
+  // ── 风格混杂代理读数（RSI Arena，只读）：长度/耗时 vs 分数 ──
+  lines.push(renderStyleConfoundReport(computeStyleConfound(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
