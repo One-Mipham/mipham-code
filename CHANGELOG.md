@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.105] — 2026-12-31
+
+### Added
+
+- **RSI 九篇参考来源 · 只读诊断第一批** —— `core/crsi-gain-decomposition.ts` 增益分解（放大 vs 导入，MetaRSI Law 5）；`core/crsi-transfer-envelope.ts` 迁移包络（Base→Near 负迁移 / 衰减 / 保留 / 放大）；`core/crsi-leak-scan.ts` 8-word shingle 题面泄漏扫描（不回显正文）；`crsi-rsi-compass.ts` Tier 2 四臂投影接入同源实验与评估噪声稳定化 σ；`crsi-handoff.ts` 预算对等读行（两臂 token 不对称 >10% 标 ⚠️）。
+- **RSI 九篇参考来源 · 只读诊断第二批** —— `core/crsi-rule-replay.ts` 受管理规则离线回放（reopen / protect / false alarms / missed failures）；`core/crsi-state-briefing.ts` ≤1200 字符确定性实验状态简报 + 条件化负结果（tested-negative / re-evaluable / unmeasured），新增 `/crsi briefing [skill]`（命令 164 → 165）；`core/crsi-feedback-provenance.ts` What × Who 反馈来源矩阵与已合并无逐题证据清单；`core/crsi-router-ceiling.ts` actual / random / oracle / router 天花板读数；`core/crsi-prior-reliability.ts` 先验可靠性三态 ρ（insufficient / unreliable / reliable）；`core/crsi-pair-retest.ts` 跨组件 / 跨载体 pair 复测标记（pair-conflict / pair-checked / pair-unchecked）。全部接入 `/crsi stats` 只读段，不进任何闸门。
+
+### Tests
+
+- 套件 9,150 → **9,199**（9,194 passed + 5 skipped / 678 文件）；工具 35、命令 165。
+
 ## [0.85.104] — 2026-12-30
 
 ### Added

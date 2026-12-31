@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.105 (2026-12-31)
+
+- Version sync with Mipham Code CLI 0.85.105
+- Added: CRSI read-only diagnostics from nine RSI references — gain decomposition (amplification vs import), transfer envelope (Base→Near), 8-word shingle task leak scan, RSI-Compass Tier 2 four-arm projection and stability sigma, handoff budget parity, managed-rule offline replay (reopen / protect), state briefing with conditioned negative results and `/crsi briefing [skill]`, feedback provenance What x Who matrix, router ceiling (actual / random / oracle / router), prior reliability rho, and pair retest markers in `/crsi stats` (read-only, no gates).
+
 ## 0.85.104 (2026-12-30)
 
 - Version sync with Mipham Code CLI 0.85.104
