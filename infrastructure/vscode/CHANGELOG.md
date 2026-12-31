@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.107 (2026-12-31)
+
+- Version sync with Mipham Code CLI 0.85.107
+- Fixed: review gate false writes from redirects (`2>/dev/null`, quoted/heredoc `>`), device-sink and non-file changed paths; clearer no-VERDICT diagnostics with bounded reply excerpt; bare `Bash` allow rules skipped in auto mode and classifier prompt v4 (naming target file by name/path); `--dump-config` silent on missing implicit default profile; deduplicated warning when a provider reads the credential-masking placeholder.
+- Changed: default view folds runs of ≥3 tool rows into `tools (N)` (Ctrl+O toggles); focus-mode preference persists across launches; empty-stderr exit errors render `Exit code N` without trailing colon.
+
 ## 0.85.106 (2026-12-31)
 
 - Version sync with Mipham Code CLI 0.85.106

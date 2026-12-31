@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.107] — 2026-12-31
+
+### Fixed
+
+- **Review gate 误触发** —— `extractBashFileAccess` 改为引号感知的重定向扫描，忽略 `/dev/null` 等设备汇点与 heredoc 正文（shell 解释器除外）；review diff 的 `changedFiles` 只接受真实文件（`statSync().isFile()`），不再因为 `ls ... 2>/dev/null` 或引号/heredoc 里的 `>` 把 `/dev/null` 或伪路径当成写入而消耗评审轮次。
+- **Review gate 诊断** —— 无 `VERDICT` 行时错误附带有限长度的 reviewer 回复摘录（空回复另行说明），不再只有一句无上下文的提示。
+- **Auto 模式权限** —— 无限制的裸 `Bash` allow 规则在 auto 模式下也被跳过（与 `Bash(...)` 无界规则一致），不再绕过权限分类器；分类器提示词升至 `mipham-auto-classifier/4`，明确用户以文件名/路径点名目标文件即视为指定目标。
+- **`--dump-config`** —— 隐式默认 profile 缺失时静默输出空串（不再因全新安装缺 `default.yml` 失败）；显式 `--profile <name>` 缺失仍报错。
+- **凭据掩盖占位符告警** —— 子进程环境里的 `__MIPHAM_CREDENTIAL_MASKED__` 占位符被 provider 读取时输出一条去重 stderr 提示（AUTH 失败不再毫无线索）。
+- **终端噪音** —— 默认视图把 ≥3 条连续工具行折叠为 `tools (N)` 摘要（列出工具名），Ctrl+O 展开/收起；`/focus` 与 Ctrl+F 的 focus 视图偏好持久化到 `~/.mipham/preferences.json`；Bash 非零退出且 stderr 为空时只显示 `Exit code N`（去掉悬空冒号）。
+
+### Tests
+
+- 套件 9,259 → **9,288**（9,283 passed + 5 skipped / 688 passed + 1 skipped 文件）；工具 35、命令 165。
+
 ## [0.85.106] — 2026-12-31
 
 ### Added
