@@ -117,31 +117,41 @@ describe('公开面计数：落盘值 = 进程内真源', () => {
  * 「总数一直更新、某一行却停在旧值」那次漂移（daemon 42 vs 45）的机械防线。
  */
 describe('测试总数：活文档与落盘值一致', () => {
-  const CLAUDE_MD = join(REPO_ROOT, 'CLAUDE.md')
+  // 计数声明随文档迁移分散到 CLAUDE.md 与 docs/ 下的参考资料；扫描面固定为这四份，
+  // 不能只扫 CLAUDE.md（迁移后 `head`/`table` 两种写法已不在 CLAUDE.md 里）。
+  const COUNT_DOCS = [
+    join(REPO_ROOT, 'CLAUDE.md'),
+    join(REPO_ROOT, 'docs', 'crsi-overview.md'),
+    join(REPO_ROOT, 'docs', 'cli-reference.md'),
+    join(REPO_ROOT, 'docs', 'testing-overview.md'),
+  ]
   const HEAD_RE = /测试：(\d[\d,]*) 测试（/g
   const TREE_RE = /(\d{4,}) 个测试/g
   const TABLE_RE = /\|\s*\*\*合计\*\*\s*\|\s*\*\*\d+\*\*\s*\|\s*\*\*(\d+)\*\*/g
 
-  it('CLAUDE.md 的三种写法都与 TEST_COUNT 一致', () => {
+  it('活文档里的三种写法都与 TEST_COUNT 一致', () => {
     const expected = storedValue(STORED_FILES[2]!, 'TEST_COUNT')
-    const lines = readFileSync(CLAUDE_MD, 'utf-8').split('\n')
     const problems: string[] = []
     const hits: Record<string, number> = { head: 0, tree: 0, table: 0 }
 
-    lines.forEach((line, i) => {
-      const check = (re: RegExp, kind: keyof typeof hits) => {
-        for (const m of line.matchAll(re)) {
-          hits[kind]!++
-          const declared = Number(m[1]!.replace(/,/g, ''))
-          if (declared !== expected) {
-            problems.push(`  CLAUDE.md:${i + 1}: 声明 ${declared}，落盘值 ${expected}`)
+    for (const doc of COUNT_DOCS) {
+      const rel = doc.slice(REPO_ROOT.length + 1)
+      const lines = readFileSync(doc, 'utf-8').split('\n')
+      lines.forEach((line, i) => {
+        const check = (re: RegExp, kind: keyof typeof hits) => {
+          for (const m of line.matchAll(re)) {
+            hits[kind]!++
+            const declared = Number(m[1]!.replace(/,/g, ''))
+            if (declared !== expected) {
+              problems.push(`  ${rel}:${i + 1}: 声明 ${declared}，落盘值 ${expected}`)
+            }
           }
         }
-      }
-      check(HEAD_RE, 'head')
-      check(TREE_RE, 'tree')
-      check(TABLE_RE, 'table')
-    })
+        check(HEAD_RE, 'head')
+        check(TREE_RE, 'tree')
+        check(TABLE_RE, 'table')
+      })
+    }
 
     // 三种写法**各自**都要至少命中一次 —— 否则是正则与文档脱节（静默恒真），
     // 而不是「文档里恰好没有」。
@@ -151,7 +161,7 @@ describe('测试总数：活文档与落盘值一致', () => {
 
     expect(
       problems.join('\n'),
-      `CLAUDE.md 的测试总数与落盘值不一致：\n${problems.join('\n')}\n\n` +
+      `活文档的测试总数与落盘值不一致：\n${problems.join('\n')}\n\n` +
         `落盘值 = ${expected}（package-info）。改测试数的提交必须**同一提交内**回填这些数，` +
         `并跑 \`bun run scripts/sync-counts.ts --test-report <vitest.json>\` 重写落盘值。`,
     ).toBe('')

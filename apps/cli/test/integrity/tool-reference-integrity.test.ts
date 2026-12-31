@@ -90,6 +90,10 @@ const liveDocs = [
   join(REPO_ROOT, 'infrastructure', 'vscode', 'README.md'),
   // 非 .md 载体：扩展清单。它进 VSIX、直接渲染在 Marketplace 列表页，与 README 同为公开文案。
   join(REPO_ROOT, 'infrastructure', 'vscode', 'package.json'),
+  // 从 CLAUDE.md 的 `prompt-exclude` 文档章节迁出的参考资料（仍属活文档，计数声明照旧受守卫）。
+  join(REPO_ROOT, 'docs', 'cli-reference.md'),
+  join(REPO_ROOT, 'docs', 'crsi-overview.md'),
+  join(REPO_ROOT, 'docs', 'testing-overview.md'),
 ]
 
 /**
@@ -439,7 +443,11 @@ describe('技能清单引用完整性', () => {
   /** 总分声明，形如 `ships with 17 built-in skills` / `28 个内置技能`。 */
   const TOTAL_RE = /ships with (\d+) built-in skills|(\d+)\s*个内置技能/g
 
-  const docs = [...walkFiles([join(CLI_DIR, 'skills')], ['.md']), join(REPO_ROOT, 'CLAUDE.md')]
+  const docs = [
+    ...walkFiles([join(CLI_DIR, 'skills')], ['.md']),
+    join(REPO_ROOT, 'CLAUDE.md'),
+    join(REPO_ROOT, 'docs', 'cli-reference.md'),
+  ]
 
   it('磁盘上确实有技能（判据本身的前提）', () => {
     expect(real.Standard.length).toBeGreaterThan(0)

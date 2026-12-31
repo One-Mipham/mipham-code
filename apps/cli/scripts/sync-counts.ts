@@ -18,8 +18,8 @@
  *   bun run scripts/sync-counts.ts --test-report coverage/vitest-report.json   # 连测试数一起写
  *   bun run scripts/sync-counts.ts --check                      # 只比对，不写；不一致则 exit 1
  *   bun run scripts/sync-counts.ts --check-table --test-report <json>
- *                                                    # 比对 CLAUDE.md 测试表逐行（文件数/测试数
- *                                                    # vs 本次报告）；独立开关，需配 --test-report
+ *                                                    # 比对 docs/testing-overview.md 测试表逐行
+ *                                                    # （文件数/测试数 vs 本次报告）；独立开关，需配 --test-report
  *
  * 那份 JSON 报告由 `pnpm coverage` 产出（它的脚本里已挂 `--reporter=json`，落在
  * 已 gitignore 的 `coverage/` 下）。**不要**写成 `pnpm test -- --reporter=json …` ——
@@ -108,7 +108,7 @@ function rewriteJson(raw: string, updates: Record<string, number>): string {
   return JSON.stringify(data, null, 2) + '\n'
 }
 
-const CLAUDE_MD = resolve(REPO_DIR, 'CLAUDE.md')
+const TEST_TABLE_MD = resolve(REPO_DIR, 'docs/testing-overview.md')
 
 interface TestTableRow {
   dir: string
@@ -117,20 +117,20 @@ interface TestTableRow {
 }
 
 /**
- * The per-directory rows of CLAUDE.md's test table.
+ * The per-directory rows of the test table (docs/testing-overview.md).
  *
- * Scoped to its own section (`### 测试目录一览` … next `###`): the file has other
- * three-column tables (revision history) whose first cell is not a directory.
+ * Scoped to its own section (`# 测试目录一览` … next heading) so a future
+ * three-column table in that document cannot be mistaken for directory rows.
  */
 function parseTestTable(md: string): TestTableRow[] {
   const rows: TestTableRow[] = []
   let inTable = false
   for (const line of md.split('\n')) {
-    if (line.startsWith('### 测试目录一览')) {
+    if (line.startsWith('# 测试目录一览')) {
       inTable = true
       continue
     }
-    if (inTable && line.startsWith('### ')) break
+    if (inTable && /^#{1,3} /.test(line)) break
     if (!inTable) continue
     const m = line.match(/^\|\s*([A-Za-z][\w-]*)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|/)
     if (m) rows.push({ dir: m[1]!, files: Number(m[2]), tests: Number(m[3]) })
@@ -159,7 +159,7 @@ function deriveTestTable(report: unknown): Map<string, { files: number; tests: n
 }
 
 /**
- * CLAUDE.md's per-row numbers vs the report this run produced.
+ * docs/testing-overview.md's per-row numbers vs the report this run produced.
  *
  * The totals are guarded by `published-counts`; the **rows** were not, and that
  * is exactly the drift that happened: totals were kept current commit to commit,
@@ -171,7 +171,7 @@ function checkTestTable(md: string, report: unknown): string[] {
   const rows = parseTestTable(md)
   const derived = deriveTestTable(report)
   if (rows.length === 0)
-    return ['CLAUDE.md: 测试表的逐行数据一行都没解析到 —— 正则可能已与文档脱节']
+    return ['docs/testing-overview.md: 测试表的逐行数据一行都没解析到 —— 正则可能已与文档脱节']
 
   const problems: string[] = []
   const seen = new Set<string>()
@@ -179,18 +179,24 @@ function checkTestTable(md: string, report: unknown): string[] {
     seen.add(row.dir)
     const truth = derived.get(row.dir)
     if (!truth) {
-      problems.push(`CLAUDE.md 测试表：行 ${row.dir} 在报告里没有对应目录（陈旧行？）`)
+      problems.push(
+        `docs/testing-overview.md 测试表：行 ${row.dir} 在报告里没有对应目录（陈旧行？）`,
+      )
       continue
     }
     if (row.files !== truth.files) {
-      problems.push(`CLAUDE.md 测试表：${row.dir} 文件数 ${row.files}，报告 ${truth.files}`)
+      problems.push(
+        `docs/testing-overview.md 测试表：${row.dir} 文件数 ${row.files}，报告 ${truth.files}`,
+      )
     }
     if (row.tests !== truth.tests) {
-      problems.push(`CLAUDE.md 测试表：${row.dir} 测试数 ${row.tests}，报告 ${truth.tests}`)
+      problems.push(
+        `docs/testing-overview.md 测试表：${row.dir} 测试数 ${row.tests}，报告 ${truth.tests}`,
+      )
     }
   }
   for (const dir of derived.keys()) {
-    if (!seen.has(dir)) problems.push(`CLAUDE.md 测试表：缺少目录 ${dir} 的行`)
+    if (!seen.has(dir)) problems.push(`docs/testing-overview.md 测试表：缺少目录 ${dir} 的行`)
   }
   return problems
 }
@@ -262,14 +268,14 @@ async function main() {
     // Own switch, not part of `--check`: `--check` is what the skip-accounting
     // test drives with synthetic reports, and comparing those against the real
     // table would make that test's fixture carry the whole document.
-    const tableProblems = checkTestTable(readFileSync(CLAUDE_MD, 'utf-8'), testReport)
+    const tableProblems = checkTestTable(readFileSync(TEST_TABLE_MD, 'utf-8'), testReport)
     if (tableProblems.length > 0) {
       console.error(
-        `❌ CLAUDE.md 测试表的逐行数字与本次报告不一致：\n   ${tableProblems.join('\n   ')}`,
+        `❌ docs/testing-overview.md 测试表的逐行数字与本次报告不一致：\n   ${tableProblems.join('\n   ')}`,
       )
       process.exit(1)
     }
-    console.log('✅ CLAUDE.md 测试表逐行数字与本次报告一致')
+    console.log('✅ docs/testing-overview.md 测试表逐行数字与本次报告一致')
   }
 
   if (!reportPath) {
