@@ -619,6 +619,14 @@ const FROZEN_FILES = new Map<string, string>([
   ['PRODUCT.md', '点时刻文档（2026-06-10 快照），已被总数守卫豁免'],
   ['MIPHAM.md', '人格定义，其 version 是人格文档自己的版本'],
   ['docs/claude-md-history.md', '修订历史存档：逐条历史'],
+  [
+    'docs/cli-reference.md',
+    '从 CLAUDE.md 迁出的架构/依赖参考：工具链版本（Bun/React/Ink 等）与内部里程碑版本号均为点时刻陈述，不随产品版本走',
+  ],
+  [
+    'docs/crsi-overview.md',
+    '从 CLAUDE.md 迁出的 CRSI 章节：提示词/引擎版本号与论文编号是历史陈述，不随产品版本走',
+  ],
   ['docs/slash-commands-audit.md', '当初那次审计的快照（v0.7.9）'],
   ['docs/mipham-code-v0.5.9-wechat-article.md', '介绍 0.5.9 的推广文章'],
   ['docs/telemetry.md', '数据字典，版本号只作示例值（`e.g. 0.81.6`）'],
