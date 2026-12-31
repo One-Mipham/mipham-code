@@ -176,6 +176,18 @@ import {
   renderPriorReliabilityReport,
 } from '../core/crsi-prior-reliability'
 import { computePairRetest, renderPairRetestReport } from '../core/crsi-pair-retest'
+import {
+  computePredictionCalibration,
+  renderPredictionCalibrationReport,
+} from '../core/crsi-prediction-calibration'
+import { computeSelfReportAudit, renderSelfReportAuditReport } from '../core/crsi-self-report-audit'
+import {
+  computeApprovalConcordance,
+  renderApprovalConcordanceReport,
+} from '../core/crsi-approval-concordance'
+import { computeRejectedReentry, renderRejectedReentryReport } from '../core/crsi-rejected-reentry'
+import { computeSignalFreshness, renderSignalFreshnessReport } from '../core/crsi-signal-freshness'
+import { computeSchedulerRegret, renderSchedulerRegretReport } from '../core/crsi-scheduler-regret'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -2197,6 +2209,24 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── pair 复测标记（RSI-Anything，只读）：跨组件 / 跨载体装配后的测量 ──
   lines.push(renderPairRetestReport(computePairRetest({ decisions, records })))
+
+  // ── 预测校准（RSI-Anything，只读）：Brier / MAE / 分桶 ──
+  lines.push(renderPredictionCalibrationReport(computePredictionCalibration(records)))
+
+  // ── 自述–记录对账（RSI Arena，只读）：自述字段 vs 记录字段的自洽性 ──
+  lines.push(renderSelfReportAuditReport(computeSelfReportAudit({ records, decisions })))
+
+  // ── 人裁–测量一致度（RSI Arena，只读）：人类决定 × 测量 verdict 2×3 ──
+  lines.push(renderApprovalConcordanceReport(computeApprovalConcordance({ decisions, records })))
+
+  // ── 拒绝内容再进入（survey / SkillJack 类比，只读）：拒绝文本 vs 后续已合并 ──
+  lines.push(renderRejectedReentryReport(computeRejectedReentry({ decisions })))
+
+  // ── 信号新鲜度（MetaRSI Def 4.3，只读）：证据编译 vs 最近改能力变更 ──
+  lines.push(renderSignalFreshnessReport(computeSignalFreshness({ records, decisions })))
+
+  // ── 调度悔值（MetaRSI，只读）：事后最佳策略臂 vs 实际臂序列 ──
+  lines.push(renderSchedulerRegretReport(computeSchedulerRegret(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')

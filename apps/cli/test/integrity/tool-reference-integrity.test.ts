@@ -101,6 +101,7 @@ const ALLOWED_NON_TOOL_WORDS = new Map<string, string>([
   ['GitHub', '服务商名，前缀恰好撞上 Git 工具'],
   ['GitLab', '服务商名，前缀恰好撞上 Git 工具'],
   ['ConfigChange', 'hooks 事件名（core/hooks.ts），是事件而非工具'],
+  ['SkillJack', 'survey arXiv:2611.37168 的跨代污染攻击概念名，前缀撞上 Skill 工具'],
 ])
 
 /** 取出源码里所有字符串字面量的内容，跳过注释；模板字面量按整段处理。 */
