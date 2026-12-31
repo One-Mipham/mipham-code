@@ -155,6 +155,15 @@ import {
 import { computeTransferMatrix, renderTransferMatrixReport } from '../core/crsi-transfer-matrix'
 import { detectScopeReversals, renderScopeReversalReport } from '../core/crsi-scope-reversal'
 import { detectBaselineDrift, renderBaselineDriftReport } from '../core/crsi-drift'
+import {
+  computeGainDecomposition,
+  renderGainDecompositionReport,
+} from '../core/crsi-gain-decomposition'
+import { collectTaskLeakScan, renderLeakScanReport } from '../core/crsi-leak-scan'
+import {
+  computeTransferEnvelope,
+  renderTransferEnvelopeReport,
+} from '../core/crsi-transfer-envelope'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -1974,8 +1983,17 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
     )}`,
   )
 
-  // ── RSI-Compass 三层投影（只读）：Tier 0/1 台账投影，Tier 2 显式未测得 ──
-  lines.push(`\n${renderRsiCompassReport(computeRsiCompassProjection(records))}`)
+  // ── RSI-Compass 三层投影（只读）：Tier 0/1 台账投影；Tier 2 有实验台账时按同源 DiD 投影 ──
+  const allTasks = loadPerformanceTasks({ pool: 'all' })
+  const tier2Experiment = latestTier2Experiment(readTier2Experiments())
+  lines.push(
+    `\n${renderRsiCompassReport(
+      computeRsiCompassProjection(
+        records,
+        tier2Experiment?.did ? { did: tier2Experiment.did } : undefined,
+      ),
+    )}`,
+  )
 
   // ── 承诺–适应分类 / 低方差过程指标 / Tier 2 协议骨架（只读） ──
   lines.push(
@@ -2005,8 +2023,6 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       }),
     )}`,
   )
-  const allTasks = loadPerformanceTasks({ pool: 'all' })
-  const tier2Experiment = latestTier2Experiment(readTier2Experiments())
   const tier2Resolution = readTier2Resolution(tier2Experiment?.resultsFile)
   lines.push(
     `\n${renderTier2ProtocolReport(tier2Experiment?.did, {
@@ -2126,6 +2142,23 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 系统基线漂移检测（RedRSI-Serve stagnation doctor，只读）：锚点下方窄带成簇回落 ──
   lines.push('', renderBaselineDriftReport(detectBaselineDrift(records)))
+
+  // ── 增益分解（MetaRSI Law 5，只读）：放大（基线已过题）vs 导入（基线未过题） ──
+  lines.push('', renderGainDecompositionReport(computeGainDecomposition(records)))
+
+  // ── 迁移包络分类（RSI-Compass，只读）：负迁移 / 衰减 / 保留 / 放大 ──
+  lines.push('', renderTransferEnvelopeReport(computeTransferEnvelope(records, allTasks)))
+
+  // ── 基准题面 shingle 泄漏扫描（RSI Arena 8-word shingle，只读）：写入面 vs 题面 ──
+  lines.push(
+    '',
+    renderLeakScanReport(
+      collectTaskLeakScan(
+        allTasks.map((t) => ({ id: t.id, prompt: t.prompt })),
+        commandCwd(ctx),
+      ),
+    ),
+  )
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')

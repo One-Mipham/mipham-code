@@ -763,6 +763,54 @@ export async function runHandoff(
 
 // ── 渲染 ──
 
+/** 两臂 token 预算对等上限：误差超过该比例即打 ⚠️（survey §10.2「匹配续跑预算」）。 */
+export const HANDOFF_BUDGET_PARITY_MAX_ASYMMETRY_PCT = 10
+
+export interface HandoffBudgetParity {
+  measured: boolean
+  tokensOld: number | null
+  tokensNew: number | null
+  /** |old − new| / max(old, new) × 100；读数缺失或 ≤0 = null。 */
+  asymmetryPct: number | null
+  /** 不对称超阈值或 token 记账不完整时打 ⚠️。 */
+  warning: boolean
+  reason?: string
+}
+
+export function summarizeHandoffBudgetParity(
+  aggregate: HandoffRecord['aggregate'],
+): HandoffBudgetParity {
+  const old = aggregate.tokensOld
+  const next = aggregate.tokensNew
+  if (
+    old === null ||
+    next === null ||
+    !Number.isFinite(old) ||
+    !Number.isFinite(next) ||
+    old <= 0 ||
+    next <= 0
+  ) {
+    return {
+      measured: false,
+      tokensOld: old,
+      tokensNew: next,
+      asymmetryPct: null,
+      warning: false,
+      reason: '两臂 token 读数缺失或为零（未测得 ≠ 0）',
+    }
+  }
+  const asymmetryPct = (Math.abs(old - next) / Math.max(old, next)) * 100
+  const incomplete = aggregate.tokenAccounting !== 'full'
+  return {
+    measured: true,
+    tokensOld: old,
+    tokensNew: next,
+    asymmetryPct,
+    warning: asymmetryPct > HANDOFF_BUDGET_PARITY_MAX_ASYMMETRY_PCT || incomplete,
+    ...(incomplete ? { reason: 'token 记账不完整' } : {}),
+  }
+}
+
 function signed(n: number | null): string {
   if (n === null) return '未测得'
   return `${n >= 0 ? '+' : ''}${n.toFixed(1)}`
@@ -821,6 +869,14 @@ export function renderHandoffReport(record: HandoffRecord): string {
   lines.push(
     `token 记账: ${a.tokenAccounting}${a.tokenAccounting === 'full' ? '' : '（不完整 ⇒ budget 只是近似止损）'}`,
   )
+  const parity = summarizeHandoffBudgetParity(a)
+  if (!parity.measured) {
+    lines.push(`预算对等: 未测得（${parity.reason}；候选生成成本另计不进两臂）`)
+  } else {
+    lines.push(
+      `预算对等: old ${parity.tokensOld} / new ${parity.tokensNew} token（不对称 ${parity.asymmetryPct!.toFixed(1)}%${parity.warning ? ` ⚠️ >${HANDOFF_BUDGET_PARITY_MAX_ASYMMETRY_PCT}% 或记账不完整` : ''}；候选生成成本另计不进两臂）`,
+    )
+  }
 
   if (a.damageOld !== null && a.damageNew !== null && a.damageDiff !== null) {
     const rel =

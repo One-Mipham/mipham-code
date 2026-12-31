@@ -4,6 +4,7 @@ import {
   classifyHandoff,
   computeDamage,
   handoffPath,
+  HANDOFF_BUDGET_PARITY_MAX_ASYMMETRY_PCT,
   normalizeTitle,
   pairedStats,
   prepareHandoff,
@@ -15,6 +16,7 @@ import {
   resolveHandoffTarget,
   runHandoff,
   selectEligibleSignals,
+  summarizeHandoffBudgetParity,
   type HandoffRecord,
   type PreparedHandoff,
 } from '../../src/core/crsi-handoff'
@@ -769,6 +771,38 @@ describe('renderHandoffReport', () => {
     })
     expect(text).toContain('token 记账: none')
     expect(text).toContain('近似止损')
+  })
+
+  it('预算对等披露：对称不出 ⚠️；不对称 >10% 或缺读数/记账不完整则标注', () => {
+    expect(HANDOFF_BUDGET_PARITY_MAX_ASYMMETRY_PCT).toBe(10)
+    const base = record()
+    const ok = summarizeHandoffBudgetParity(base.aggregate)
+    expect(ok.measured).toBe(true)
+    expect(ok.asymmetryPct).toBe(0)
+    expect(ok.warning).toBe(false)
+    expect(renderHandoffReport(base)).toContain('预算对等: old 10 / new 10 token（不对称 0.0%')
+
+    const skewAgg = { ...base.aggregate, tokensOld: 100, tokensNew: 50 }
+    const skew = summarizeHandoffBudgetParity(skewAgg)
+    expect(skew.asymmetryPct).toBeCloseTo(50, 6)
+    expect(skew.warning).toBe(true)
+    const skewText = renderHandoffReport({ ...base, aggregate: skewAgg })
+    expect(skewText).toContain('不对称 50.0%')
+    expect(skewText).toContain('⚠️ >10%')
+
+    const partial = summarizeHandoffBudgetParity({
+      ...base.aggregate,
+      tokensOld: 100,
+      tokensNew: 98,
+      tokenAccounting: 'partial',
+    })
+    expect(partial.warning).toBe(true)
+
+    const missingAgg = { ...base.aggregate, tokensOld: null, tokensNew: null }
+    const missing = summarizeHandoffBudgetParity(missingAgg)
+    expect(missing.measured).toBe(false)
+    expect(missing.asymmetryPct).toBeNull()
+    expect(renderHandoffReport({ ...base, aggregate: missingAgg })).toContain('预算对等: 未测得')
   })
 
   it('k<3 ⇒ 标注统计功效不足；结尾声明信号防泄漏的残留风险', () => {

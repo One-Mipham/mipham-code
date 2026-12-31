@@ -118,4 +118,93 @@ describe('crsi-rsi-compass', () => {
     expect(out).toContain('Tier 0 研究能力 P(R0): 未测得')
     expect(out).toContain('Tier 1 自改进 ΔSI: 未测得')
   })
+
+  it('传入同源 Tier 2 DiD 时按该读数投影四臂分数 / ΔRSI / 单调进展', () => {
+    const did = {
+      measured: true,
+      protocolValid: true,
+      protocolProblems: [],
+      r0: 50,
+      r1: 60,
+      r2Control: 55,
+      r2Treatment: 70,
+      delta1: 10,
+      delta0: 5,
+      deltaRsi: 5,
+      delta1Normalized: 0.25,
+      delta0Normalized: 0.1,
+      deltaRsiNormalized: 0.15,
+      monotonic: true,
+    }
+    const report = computeRsiCompassProjection([record()], { did })
+    expect(report.tier2.measured).toBe(true)
+    expect(report.tier2.r0).toBe(50)
+    expect(report.tier2.r2Treatment).toBe(70)
+    expect(report.tier2.deltaRsi).toBe(5)
+    expect(report.tier2.deltaRsiNormalized).toBe(0.15)
+    expect(report.tier2.monotonic).toBe(true)
+    const out = renderRsiCompassReport(report)
+    expect(out).toContain('+5.00')
+    expect(out).toContain('单调进展 P(R2(1)) > P(R1) > P(R0): 是')
+    expect(out).toContain('来自 Tier 2 实验台账')
+  })
+
+  it('Tier 2 协议不完整时保持未测得并列协议问题', () => {
+    const did = {
+      measured: false,
+      protocolValid: false,
+      protocolProblems: ['独立留出评估集 T_eval 未确认（heldOutEval=false）'],
+      r0: null,
+      r1: null,
+      r2Control: null,
+      r2Treatment: null,
+      delta1: null,
+      delta0: null,
+      deltaRsi: null,
+      delta1Normalized: null,
+      delta0Normalized: null,
+      deltaRsiNormalized: null,
+      monotonic: null,
+      reason: 'Tier 2 DiD 协议不完整，ΔRSI 未测得（不是 0）',
+    }
+    const report = computeRsiCompassProjection([record()], { did })
+    expect(report.tier2.measured).toBe(false)
+    expect(report.tier2.deltaRsi).toBeNull()
+    expect(report.tier2.missingRequirements).toEqual(did.protocolProblems)
+    expect(renderRsiCompassReport(report)).toContain('T_eval')
+  })
+
+  it('σ 稳定化：逐记录组内样本标准差按 skill 与总体汇总；比值在 base=0 时为 null', () => {
+    const report = computeRsiCompassProjection([
+      // σ_base = √200 ≈ 14.142，σ_post = √200 ≈ 14.142 ⇒ ratio 1
+      record({ id: 'r1', baselineScores: [40, 60], postScores: [60, 80] }),
+      // σ_base = √50 ≈ 7.071，σ_post = 0 ⇒ 均值 base=(14.142+7.071)/2≈10.607, post≈7.071
+      record({ id: 'r2', baselineScores: [45, 55], postScores: [70, 70] }),
+    ])
+    expect(report.stability.measured).toBe(true)
+    expect(report.stability.records).toBe(2)
+    expect(report.stability.sigmaBase).toBeCloseTo((Math.sqrt(200) + Math.sqrt(50)) / 2, 6)
+    expect(report.stability.sigmaPost).toBeCloseTo(Math.sqrt(200) / 2, 6)
+    expect(report.stability.sigmaRatio).toBeCloseTo(
+      Math.sqrt(200) / 2 / ((Math.sqrt(200) + Math.sqrt(50)) / 2),
+      6,
+    )
+    expect(report.stability.bySkill).toHaveLength(1)
+    const out = renderRsiCompassReport(report)
+    expect(out).toContain('评估噪声稳定化 σ')
+
+    const flat = computeRsiCompassProjection([
+      record({ id: 'r1', baselineScores: [50, 50], postScores: [70, 70] }),
+    ])
+    expect(flat.stability.measured).toBe(true)
+    expect(flat.stability.sigmaBase).toBe(0)
+    expect(flat.stability.sigmaRatio).toBeNull()
+
+    const noRepeats = computeRsiCompassProjection([
+      record({ id: 'r1', baselineScores: [50], postScores: [70] }),
+    ])
+    expect(noRepeats.stability.measured).toBe(false)
+    expect(noRepeats.stability.sigmaBase).toBeNull()
+    expect(renderRsiCompassReport(noRepeats)).toContain('评估噪声稳定化 σ: 未测得')
+  })
 })
