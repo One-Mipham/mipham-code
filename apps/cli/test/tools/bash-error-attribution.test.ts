@@ -113,6 +113,13 @@ describe('超时被收掉时要说「超时」，不是光甩一个退出码', (
     expect(result.error).toContain('Exit code 2')
     expect(result.error).not.toContain('timed out')
   })
+
+  it('stderr 为空时错误串不留悬空冒号（`Exit code 2`）', async () => {
+    mockSpawn({ exitCode: 2 })
+    const result = await createBashTool().execute({ command: 'exit 2' }, ctx('/tmp'))
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Exit code 2')
+  })
 })
 
 describe('负数 timeout 当场拒绝，不做成 1ms 的定时器', () => {

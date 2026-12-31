@@ -100,6 +100,19 @@ describe('/autocompact', () => {
   })
 })
 
+describe('/focus', () => {
+  it('persists the toggled state', async () => {
+    const setFocusMode = vi.fn()
+    await run('/focus', mkCtx({ getFocusMode: () => false, setFocusMode }))
+    expect(setFocusMode).toHaveBeenCalledWith(true)
+    expect(setPreference).toHaveBeenCalledWith('focusMode', 'on')
+
+    await run('/focus', mkCtx({ getFocusMode: () => true, setFocusMode }))
+    expect(setFocusMode).toHaveBeenCalledWith(false)
+    expect(setPreference).toHaveBeenCalledWith('focusMode', 'off')
+  })
+})
+
 describe('/statusline', () => {
   it('maps modes to visible segments; permission label is always kept', () => {
     expect(statuslineVisibility('full')).toEqual({ graft: true, hints: true, git: true })

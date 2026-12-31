@@ -1811,7 +1811,9 @@ export function createBashTool(credentialConfig?: CredentialMaskingConfig): Tool
                 ? `Command timed out after ${timeout}ms (killed): ${stderr.slice(0, 1_000)}`
                 : diskFull
                   ? `The disk is full (ENOSPC) — the command could not finish, and anything it had written may be partial: ${stderr.slice(0, 1_000)}`
-                  : `Exit code ${exitCode}: ${stderr.slice(0, 1_000)}`,
+                  : stderr.trim()
+                    ? `Exit code ${exitCode}: ${stderr.slice(0, 1_000)}`
+                    : `Exit code ${exitCode}`,
           }
         }
 

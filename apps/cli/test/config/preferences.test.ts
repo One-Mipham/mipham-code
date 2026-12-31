@@ -13,7 +13,12 @@ vi.mock('node:os', async (importOriginal) => {
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { getPreference, setPreference } from '../../src/config/preferences.js'
+import {
+  getFocusModePreference,
+  getPreference,
+  setFocusModePreference,
+  setPreference,
+} from '../../src/config/preferences.js'
 
 const TEST_HOME = join(tmpdir(), 'mipham-test-preferences')
 const PREFS_DIR = join(TEST_HOME, '.mipham')
@@ -68,5 +73,23 @@ describe('preferences', () => {
     setPreference('codeReviewEffort', 'low')
     expect(getPreference('codeReviewEffort', 'high')).toBe('low') // 正控：内容真的改了
     expect(statSync(PREFS_FILE).ino).not.toBe(before)
+  })
+})
+
+describe('focus mode preference', () => {
+  it('defaults to off when nothing is stored', () => {
+    expect(getFocusModePreference()).toBe(false)
+  })
+
+  it('round-trips on and off', () => {
+    setFocusModePreference(true)
+    expect(getFocusModePreference()).toBe(true)
+    setFocusModePreference(false)
+    expect(getFocusModePreference()).toBe(false)
+  })
+
+  it('treats an unknown stored value as off', () => {
+    setPreference('focusMode', 'bogus')
+    expect(getFocusModePreference()).toBe(false)
   })
 })

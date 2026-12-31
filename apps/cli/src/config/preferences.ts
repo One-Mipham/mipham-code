@@ -48,3 +48,12 @@ export function setPreference(key: string, value: string): void {
   prefs[key] = value
   writePrefs(prefs)
 }
+
+/** Focus view preference (`on`/`off`; unknown stored values read as off). */
+export function getFocusModePreference(): boolean {
+  return getPreference('focusMode', 'off') === 'on'
+}
+
+export function setFocusModePreference(on: boolean): void {
+  setPreference('focusMode', on ? 'on' : 'off')
+}

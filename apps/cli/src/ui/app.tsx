@@ -15,7 +15,12 @@ import { MODE_CYCLE } from '../core/permission-config'
 import { readGitBranch, resolveGitPr, prColor, type GitPr } from '../core/git-pr'
 import type { SkillsLoader } from '../skills/loader'
 import type { PluginManager } from '../plugin/plugin-manager'
-import { getPreference, setPreference } from '../config/preferences'
+import {
+  getFocusModePreference,
+  getPreference,
+  setFocusModePreference,
+  setPreference,
+} from '../config/preferences'
 import { saveProviderApiKey } from '../config/loader'
 import { recordCommand } from '../telemetry/index'
 import { recordCrash } from '../telemetry/crash'
@@ -481,7 +486,10 @@ export function App({
     process.env.MIPHAM_TERMINAL_WINDOW === '1',
   )
   const [_effort, setEffort] = useState('high')
-  const [focusMode, setFocusMode] = useState(false)
+  const [focusMode, setFocusMode] = useState(() => getFocusModePreference())
+  // Ctrl+O expands auto-folded tool runs in the default view; toggles back to
+  // the folded summary. Session-only — it is an inspection gesture, not a pref.
+  const [toolsExpanded, setToolsExpanded] = useState(false)
   const [statuslineMode, setStatuslineMode] = useState<StatuslineMode>(() => {
     const saved = getPreference('statuslineMode', 'full')
     return saved === 'compact' || saved === 'off' ? saved : 'full'
@@ -1713,6 +1721,7 @@ export function App({
             <ChatPanel
               messages={messages}
               focusMode={focusMode}
+              autoFold={!toolsExpanded}
               turnActive={isLoading}
               version={version}
               updateStatus={updateStatus}
@@ -1819,8 +1828,13 @@ export function App({
                   autocompleteDebounceMs={config.autocomplete?.debounceMs ?? 400}
                   showCommandPicker={config.showCommandPicker ?? false}
                   onTogglePicker={() => setPickerOpen((prev) => !prev)}
-                  onToggleFocus={() => setFocusMode((prev) => !prev)}
+                  onToggleFocus={() => {
+                    const next = !focusMode
+                    setFocusMode(next)
+                    setFocusModePreference(next)
+                  }}
                   onToggleExpand={() => {
+                    setToolsExpanded((prev) => !prev)
                     setMessages((prev) => {
                       const msgs = [...prev]
                       for (let i = msgs.length - 1; i >= 0; i--) {

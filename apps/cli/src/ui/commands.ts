@@ -8027,6 +8027,7 @@ const focusCmd: CommandHandler = (ctx) => {
   // impossible to turn off.
   const next = !(ctx.getFocusMode?.() ?? false)
   ctx.setFocusMode(next)
+  setPreference('focusMode', next ? 'on' : 'off')
   return { content: t(next ? 'commands.focus.on' : 'commands.focus.off') }
 }
 

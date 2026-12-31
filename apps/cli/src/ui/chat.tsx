@@ -15,6 +15,8 @@ import type { UpdateStatus } from '../shared/update'
 interface ChatPanelProps {
   messages: ChatMessage[]
   focusMode?: boolean
+  /** Fold runs of ≥3 consecutive tool calls in the default view (Ctrl+O flips it). */
+  autoFold?: boolean
   /** A turn is in flight — the moment the focus tip is worth offering. */
   turnActive?: boolean
   /** Current CLI version, shown in the startup banner title ("Mipham Code v0.85.46"). */
@@ -230,6 +232,7 @@ const MessageRow = React.memo(
 export function ChatPanel({
   messages,
   focusMode,
+  autoFold = true,
   turnActive,
   version,
   updateStatus,
@@ -240,8 +243,8 @@ export function ChatPanel({
   // compactToolGroups/compactForFocus re-iterates the full message list on each
   // chunk, saturating the event loop at 20-50 chunks/sec.
   const displayMessages = useMemo(
-    () => (focusMode ? compactForFocus(messages) : compactToolGroups(messages)),
-    [messages, focusMode],
+    () => (focusMode ? compactForFocus(messages) : compactToolGroups(messages, autoFold)),
+    [messages, focusMode, autoFold],
   )
 
   return (
@@ -319,7 +322,7 @@ export function ChatPanel({
  * Only true duplicates (same tool name + same detail) are collapsed
  * into a single entry with a count.
  */
-function compactToolGroups(messages: ChatMessage[]): ChatMessage[] {
+function compactToolGroups(messages: ChatMessage[], autoFold = true): ChatMessage[] {
   const result: ChatMessage[] = []
   let current: ChatMessage | null = null
 
@@ -367,7 +370,36 @@ function compactToolGroups(messages: ChatMessage[]): ChatMessage[] {
 
   // Flush any remaining tool
   if (current) result.push(current)
-  return result
+  return autoFold ? foldLongToolRuns(result) : result
+}
+
+/**
+ * In the default (non-focus) view, a run of at least this many consecutive tool
+ * calls is folded into one summary row (`tools (N)` with the tool names). A
+ * quick startup probe used to scroll a dozen `⏺ Bash` rows; two or fewer tools
+ * stay itemised. Ctrl+O expands the folded row, Ctrl+F switches to full focus.
+ */
+const AUTO_FOLD_TOOL_THRESHOLD = 3
+
+function foldLongToolRuns(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = []
+  let run: ChatMessage[] = []
+  const flush = (): void => {
+    if (run.length >= AUTO_FOLD_TOOL_THRESHOLD) out.push(summarizeToolGroup(run))
+    else out.push(...run)
+    run = []
+  }
+  for (const msg of messages) {
+    // Already-grouped rows are a boundary, not something to fold again.
+    if (msg.toolMeta?.name && !msg.toolMeta.name.startsWith('tools (')) {
+      run.push(msg)
+      continue
+    }
+    flush()
+    out.push(msg)
+  }
+  flush()
+  return out
 }
 
 /**
@@ -422,7 +454,7 @@ export function summarizeToolGroup(tools: ChatMessage[]): ChatMessage {
     content: `[▶ ${tools.length} tool${tools.length > 1 ? 's' : ''}]  ${toolList}`,
     toolMeta: {
       name: `tools (${tools.length})`,
-      input: '',
+      input: toolList,
       output: tools.map((t) => t.content).join('\n'),
       collapsed: true,
     },
