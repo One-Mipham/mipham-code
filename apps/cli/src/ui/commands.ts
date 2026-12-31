@@ -164,6 +164,18 @@ import {
   computeTransferEnvelope,
   renderTransferEnvelopeReport,
 } from '../core/crsi-transfer-envelope'
+import { collectRuleReplay, renderRuleReplayReport } from '../core/crsi-rule-replay'
+import { collectCrsiStateBriefing } from '../core/crsi-state-briefing'
+import {
+  computeFeedbackProvenance,
+  renderFeedbackProvenanceReport,
+} from '../core/crsi-feedback-provenance'
+import { computeRouterCeiling, renderRouterCeilingReport } from '../core/crsi-router-ceiling'
+import {
+  computePriorReliability,
+  renderPriorReliabilityReport,
+} from '../core/crsi-prior-reliability'
+import { computePairRetest, renderPairRetestReport } from '../core/crsi-pair-retest'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -2159,6 +2171,32 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
       ),
     ),
   )
+
+  // ── 规则离线回放（Anydev-Auto，只读）：会话日志成对调用上的 Reopen / Protect ──
+  lines.push(renderRuleReplayReport(collectRuleReplay()))
+
+  // ── 反馈来源图（survey 2611.37168，只读）：What × Who ──
+  lines.push(renderFeedbackProvenanceReport(computeFeedbackProvenance({ decisions, records })))
+
+  // ── 路由天花板读数（The Trinity，只读）：actual / router / random / oracle ──
+  lines.push(renderRouterCeilingReport(computeRouterCeiling({ records, tasks: allTasks })))
+
+  // ── 先验可靠性三态 ρ（RSI-Anything，只读）：新鲜观测 + 预测未命中率 ──
+  lines.push(
+    renderPriorReliabilityReport(
+      computePriorReliability({
+        records,
+        current: {
+          ...(measurementModel(ctx) ? { model: measurementModel(ctx)! } : {}),
+          batteryDigest: performanceBatteryDigest(),
+          judge: JUDGE_VERSION,
+        },
+      }),
+    ),
+  )
+
+  // ── pair 复测标记（RSI-Anything，只读）：跨组件 / 跨载体装配后的测量 ──
+  lines.push(renderPairRetestReport(computePairRetest({ decisions, records })))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
@@ -3452,6 +3490,20 @@ ${formatDirectionLine(updated)}`,
     lines.push('')
   }
   return { content: lines.join('\n').trimEnd() }
+}
+
+const crsiBriefingCmd: CommandHandler = async (ctx, args) => {
+  const skillName = args[0] && !args[0].startsWith('--') ? args[0] : undefined
+  const current = {
+    ...(measurementModel(ctx) ? { model: measurementModel(ctx)! } : {}),
+    batteryDigest: performanceBatteryDigest(),
+    judge: JUDGE_VERSION,
+  }
+  const briefing = collectCrsiStateBriefing({
+    current,
+    ...(skillName ? { skillName } : {}),
+  })
+  return { content: briefing.text }
 }
 
 const crsiProposeCmd: CommandHandler = async (ctx, args) => {
@@ -12768,6 +12820,7 @@ registry.set('/crsi analyze', crsiAnalyzeCmd)
 registry.set('/crsi restore', crsiRestoreCmd)
 registry.set('/crsi stats', crsiStatsCmd)
 registry.set('/crsi direction', crsiDirectionCmd)
+registry.set('/crsi briefing', crsiBriefingCmd)
 registry.set('/crsi health', crsiHealthCmd)
 registry.set('/crsi inventory', crsiInventoryCmd)
 registry.set('/crsi modify', crsiModifyCmd)
@@ -13054,6 +13107,8 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi restore': 'Restore a disabled or degraded CRSI rule',
   '/crsi stats': 'Show CRSI overall effectiveness statistics',
   '/crsi direction': 'List / end CRSI direction ledger entries (EvalOpt direction continuation)',
+  '/crsi briefing':
+    'Deterministic <=1200-char read-only experiment state briefing (latest measurements, conditioned negative results, open directions, pending measurement)',
   '/crsi health': 'CRSI + SIS unified health dashboard with scoring',
   '/crsi inventory': 'Live capability self-report — CRSI/SIS/constitution state',
   '/crsi modify':
