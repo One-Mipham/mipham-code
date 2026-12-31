@@ -189,6 +189,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.105 实测（2026-12-31）：`.vsix` **113,990 B** / sha256 `23395151…` / **10** 文件 / 包内 `0.85.105`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 RSI 九篇参考来源两批只读诊断 + `/crsi briefing`，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.105`、`LastUpdatedDateString` = `Thu, 31 Dec 2026 06:51:53 GMT`、`0.85.105` 命中 **6** 次、内嵌 `"version":"0.85.105"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 156 → **157 条**、`versions[0].version` = `0.85.105`、`flags` = `validated`、`lastUpdated` = `2026-12-31T06:51:53.87Z`。上传登记 `06:45:40Z`（形态②：公开页 `LastUpdatedDateString` = `06:45:40 GMT`，`Version` 仍上一版；API 156 条）→ 校验窗口 ≈ **6 分 13 秒**（`06:45:40` → `06:51:53`）。
 
+0.85.106 实测（2026-12-31）：`.vsix` **114,250 B** / sha256 `1d6e5e85…` / **10** 文件 / 包内 `0.85.106`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 RSI 九篇参考来源只读诊断第三、四批，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.106`、`LastUpdatedDateString` = `Thu, 31 Dec 2026 08:08:31 GMT`、`0.85.106` 命中 **6** 次、内嵌 `"version":"0.85.106"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 157 → **158 条**、`versions[0].version` = `0.85.106`、`flags` = `validated`、`lastUpdated` = `2026-12-31T08:08:31.48Z`。上传登记 `08:01:42Z`（形态②：公开页 `LastUpdatedDateString` = `08:01:42 GMT`，`Version` 仍上一版；API 157 条）→ 校验窗口 ≈ **6 分 49 秒**（`08:01:42` → `08:08:31`）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
