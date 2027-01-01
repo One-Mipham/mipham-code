@@ -193,6 +193,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.107 实测（2026-12-31）：`.vsix` **114,661 B** / sha256 `a2c3bc93…` / **10** 文件 / 包内 `0.85.107`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 review gate / auto 模式 / `--dump-config` / 凭据告警 / 转录降噪修复 + CLAUDE.md 文档搬迁，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.107`、`LastUpdatedDateString` = `Thu, 31 Dec 2026 10:29:22 GMT`、`0.85.107` 命中 **6** 次、内嵌 `"version":"0.85.107"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 158 → **159 条**、`versions[0].version` = `0.85.107`、`flags` = `validated`、`lastUpdated` = `2026-12-31T10:29:22.857Z`。上传登记 `10:22:33Z`（形态②：公开页 `LastUpdatedDateString` = `10:22:33 GMT`，`Version` 仍上一版；API 158 条）→ 校验窗口 ≈ **6 分 49 秒**（`10:22:33` → `10:29:22`）。
 
+0.85.108 实测（2027-01-01）：`.vsix` **115,009 B** / sha256 `0542a94a…` / **10** 文件 / 包内 `0.85.108`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 CRSI 只读诊断（层级演化空间 / 多维选择护栏回放）+ 会话删除级联清理，扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.108`、`LastUpdatedDateString` = `Fri, 01 Jan 2027 15:40:52 GMT`、`0.85.108` 命中 **6** 次、内嵌 `"version":"0.85.108"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 159 → **160 条**、`versions[0].version` = `0.85.108`、`flags` = `validated`、`lastUpdated` = `2027-01-01T15:40:52.713Z`。上传登记 `15:35:34Z`（形态②：公开页 `LastUpdatedDateString` = `15:35:34 GMT`，`Version` 仍上一版；API 159 条）→ 校验窗口 ≈ **5 分 18 秒**（`15:35:34` → `15:40:52`）。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
