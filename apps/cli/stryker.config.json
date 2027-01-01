@@ -43,6 +43,8 @@
     "src/core/crsi-meta-edit-yield.ts",
     "src/core/crsi-chain-transfer.ts",
     "src/core/crsi-style-confound.ts",
+    "src/core/crsi-evolution-space.ts",
+    "src/core/crsi-selection-guard.ts",
     "src/core/crsi-audit.ts",
     "src/core/crsi-clause-effect.ts",
     "src/core/crsi-clause-ablation.ts",

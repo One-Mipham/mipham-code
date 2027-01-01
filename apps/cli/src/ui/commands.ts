@@ -192,6 +192,8 @@ import { computeAuxChecks, renderAuxChecksReport } from '../core/crsi-aux-checks
 import { computeMetaEditYield, renderMetaEditYieldReport } from '../core/crsi-meta-edit-yield'
 import { computeChainTransfer, renderChainTransferReport } from '../core/crsi-chain-transfer'
 import { computeStyleConfound, renderStyleConfoundReport } from '../core/crsi-style-confound'
+import { computeEvolutionSpace, renderEvolutionSpaceReport } from '../core/crsi-evolution-space'
+import { computeSelectionGuard, renderSelectionGuardReport } from '../core/crsi-selection-guard'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
@@ -2243,6 +2245,12 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
 
   // ── 风格混杂代理读数（RSI Arena，只读）：长度/耗时 vs 分数 ──
   lines.push(renderStyleConfoundReport(computeStyleConfound(records)))
+
+  // ── 层级演化空间（Reelvolve 2612.45391，只读）：instruction / tool / workflow 粒度 ──
+  lines.push(renderEvolutionSpaceReport(computeEvolutionSpace(records)))
+
+  // ── 多维选择护栏回放（Reelvolve 2612.45391 Eq.5，只读）：单维 ε / 严重失败 / 维度冠军 ──
+  lines.push(renderSelectionGuardReport(computeSelectionGuard(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {
     lines.push('', '### 自适应停止提示（只读 · 绝不自动停止 / 不进闸门）')
@@ -10491,12 +10499,21 @@ const resumeDeleteCmd: CommandHandler = async (ctx, args) => {
     return { content: t('commands.resume.delete_current', { name }) }
   }
 
-  const { SessionStore } = await import('../core/session-store')
-  const deleted = SessionStore.delete(name)
+  const { deleteSessionCascade } = await import('../core/session-delete')
+  const result = deleteSessionCascade(name)
 
-  return deleted
-    ? { content: t('commands.resume.delete_confirmed', { name }) }
-    : { content: t('commands.resume.delete_not_found', { name }) }
+  if (!result.deleted) {
+    return { content: t('commands.resume.delete_not_found', { name }) }
+  }
+  const cleaned =
+    result.sideConversations.length + result.cronJobs.length
+      ? '\n' +
+        t('commands.resume.delete_cleaned', {
+          side: String(result.sideConversations.length),
+          cron: String(result.cronJobs.length),
+        })
+      : ''
+  return { content: t('commands.resume.delete_confirmed', { name }) + cleaned }
 }
 
 const resumeCmd: CommandHandler = async (ctx, args) => {

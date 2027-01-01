@@ -224,6 +224,7 @@
       "restored_full_footer": "{loaded} messages loaded into the view. The model's context is unchanged — to continue this session, run: mipham --resume \"{name}\"",
       "delete_usage": "Usage: /resume delete <session-name>\n\nDelete a saved session. Use /resume to list all sessions.",
       "delete_confirmed": "✓ Session \"{name}\" deleted.",
+      "delete_cleaned": "Also cleaned up: {side} side conversation(s), {cron} scheduled task(s).",
       "delete_not_found": "✗ Session \"{name}\" not found. Use /resume to list all sessions.",
       "delete_current": "✗ Session \"{name}\" is the one you are in — it would be written again when this session exits, so deleting it here would not stick. Exit first, then delete it.",
       "empty_footer": "Sessions are auto-saved to ~/.mipham/sessions/ when Mipham Code exits.\nStart a conversation — it will be saved automatically.",

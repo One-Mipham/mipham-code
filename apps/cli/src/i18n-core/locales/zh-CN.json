@@ -224,6 +224,7 @@
       "restored_full_footer": "已载入视图 {loaded} 条消息；模型上下文未变 —— 要接着此会话继续，请运行: mipham --resume \"{name}\"",
       "delete_usage": "用法: /resume delete <session-name>\n\n删除已保存的会话。使用 /resume 列出所有会话。",
       "delete_confirmed": "✓ 会话 \"{name}\" 已删除。",
+      "delete_cleaned": "同时清理: 侧边对话 {side} 个、定时任务 {cron} 个。",
       "delete_not_found": "✗ 未找到会话 \"{name}\"。使用 /resume 列出所有会话。",
       "delete_current": "✗ \"{name}\" 是你当前所在的会话 —— 退出时它会被重新写回，所以在这里删掉不会生效。请先退出，再删除。",
       "empty_footer": "会话在 Mipham Code 退出时自动保存到 ~/.mipham/sessions/。\n开始对话 — 它将自动保存。",

@@ -71,6 +71,13 @@ vi.mock('../../src/core/session-store', () => ({
   },
 }))
 
+// `/resume delete` cascades to cron jobs owned by the session; keep tests off the
+// developer's real ~/.mipham/cron store.
+vi.mock('../../src/tools/scheduling/cron', () => ({
+  readAllJobs: vi.fn(() => []),
+  deleteJobFile: vi.fn(() => false),
+}))
+
 // ── `/rename` persists through the cross-session registry; drive its outcome ──
 const { mockRename } = vi.hoisted(() => ({ mockRename: vi.fn() }))
 vi.mock('../../src/agent/cross-session/discovery', async (importOriginal) => {
