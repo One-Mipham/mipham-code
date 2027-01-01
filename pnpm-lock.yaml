@@ -68,16 +68,16 @@ importers:
         version: 13.1.0
       ink:
         specifier: ^7.1.1
-        version: 7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.0)(react@19.3.1)
+        version: 7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.1)(react@19.3.1)
       ink-text-input:
         specifier: ^6.0.0
-        version: 6.0.0(ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.0)(react@19.3.1))(react@19.3.1)
+        version: 6.0.0(ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.1)(react@19.3.1))(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
       react-devtools-core:
-        specifier: ^8.0.0
-        version: 8.0.0
+        specifier: ^8.0.1
+        version: 8.0.1
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -2504,8 +2504,8 @@ packages:
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
-  react-devtools-core@8.0.0:
-    resolution: {integrity: sha512-DGXJX+sCn2zC3ZalHoJhmZJsvP4QTpERlmCQAOgExc4Vp74ywB9ZnO8992cKw5ZcOS5u8GtpchTUPbjTiu5zaw==}
+  react-devtools-core@8.0.1:
+    resolution: {integrity: sha512-JhdgABVy6Rj6I1xt6Yw0ORaYO/Ph6NjiP7+66BI3B6XrAXBsf7OnUbyCIJdVGjwhC0Z/8saPoYG52/6jOJnqXw==}
 
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
@@ -4109,7 +4109,7 @@ snapshots:
       obug: 3.0.0
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.2.6(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@8.2.6(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
 
   '@vitest/istanbul-lib-coverage@2.1.1': {}
 
@@ -4696,14 +4696,14 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
-  ink-text-input@6.0.0(ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.0)(react@19.3.1))(react@19.3.1):
+  ink-text-input@6.0.0(ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.1)(react@19.3.1))(react@19.3.1):
     dependencies:
       chalk: 5.6.2
-      ink: 7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.0)(react@19.3.1)
+      ink: 7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.1)(react@19.3.1)
       react: 19.3.1
       type-fest: 4.41.0
 
-  ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.0)(react@19.3.1):
+  ink@7.1.1(@types/react@19.3.3)(react-devtools-core@8.0.1)(react@19.3.1):
     dependencies:
       '@alcalzone/ansi-tokenize': 0.3.0
       ansi-escapes: 7.3.0
@@ -4733,7 +4733,7 @@ snapshots:
       yoga-layout: 3.2.1
     optionalDependencies:
       '@types/react': 19.3.3
-      react-devtools-core: 8.0.0
+      react-devtools-core: 8.0.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -5173,7 +5173,7 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
-  react-devtools-core@8.0.0:
+  react-devtools-core@8.0.1:
     dependencies:
       shell-quote: 1.12.0
       ws: 7.5.16
