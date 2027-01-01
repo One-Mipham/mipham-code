@@ -2246,10 +2246,10 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   // ── 风格混杂代理读数（RSI Arena，只读）：长度/耗时 vs 分数 ──
   lines.push(renderStyleConfoundReport(computeStyleConfound(records)))
 
-  // ── 层级演化空间（Reelvolve 2612.45391，只读）：instruction / tool / workflow 粒度 ──
+  // ── 层级演化空间（arXiv:2612.45391，只读）：instruction / tool / workflow 粒度 ──
   lines.push(renderEvolutionSpaceReport(computeEvolutionSpace(records)))
 
-  // ── 多维选择护栏回放（Reelvolve 2612.45391 Eq.5，只读）：单维 ε / 严重失败 / 维度冠军 ──
+  // ── 多维选择护栏回放（arXiv:2612.45391 Eq.5，只读）：单维 ε / 严重失败 / 维度冠军 ──
   lines.push(renderSelectionGuardReport(computeSelectionGuard(records)))
   const stopSuggestions = detectAdaptiveStops(records, parseAdaptiveStopHints())
   if (stopSuggestions.length > 0) {

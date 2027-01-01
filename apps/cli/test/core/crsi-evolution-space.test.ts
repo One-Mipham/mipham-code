@@ -106,7 +106,7 @@ describe('crsi-evolution-space report', () => {
     expect(report.instructionOnly).toBe(true)
     expect(report.instructionOnlyShare).toBe(1)
     const text = renderEvolutionSpaceReport(report)
-    expect(text).toContain('层级演化空间（Reelvolve')
+    expect(text).toContain('层级演化空间（arXiv:2612.45391')
     expect(text).toContain('instruction-only 占比: 100.0%')
     expect(text).toContain('全部可判层修订都停在 instruction 层')
   })

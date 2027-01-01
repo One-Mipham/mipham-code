@@ -1,5 +1,5 @@
 /**
- * 多维选择护栏回放（Reelvolve arXiv:2612.45391 §3.4 Eq.4–5 / 设计原则 4 的只读落点）——
+ * 多维选择护栏回放（arXiv:2612.45391 §3.4 Eq.4–5 / 设计原则 4 的只读落点）——
  * measure-only，永不进任何 verdict / 闸门 / 试用期，不写任何台账。
  *
  * 论文的跨任务选择准则（Eq.5）：候选接受当且仅当
@@ -264,7 +264,7 @@ function fmtChampion(c: DimensionChampion): string {
 
 export function renderSelectionGuardReport(report: SelectionGuardReport): string {
   const lines: string[] = [
-    '### 多维选择护栏回放（Reelvolve 2612.45391 Eq.5，只读 · 未判定 · 不进闸门）',
+    '### 多维选择护栏回放（arXiv:2612.45391 Eq.5，只读 · 未判定 · 不进闸门）',
   ]
   lines.push(
     '说明: 回放 Eq.5 护栏 —— 综合 improved 之外，单维下滑不得超过 ε（通过率 3pp / 耗时·token 涨 3%）、严重失败（brokenTasks）不得新增；每维保留至多一条维度冠军作备选父本。只读回放，不改 verdict、不进闸门。',

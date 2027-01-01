@@ -1,5 +1,5 @@
 /**
- * 层级演化空间诊断（Reelvolve arXiv:2612.45391 §3.3 / 设计原则 2 的只读落点）——
+ * 层级演化空间诊断（arXiv:2612.45391 §3.3 / 设计原则 2 的只读落点）——
  * measure-only，永不进任何 verdict / 闸门 / 试用期，不写任何台账。
  *
  * 论文主张：把生产策略的修订限制在行为指令这一层，解不了低层机制问题；演化空间
@@ -209,7 +209,7 @@ function levelLine(level: EvolutionLevel, s: EvolutionLevelStats): string {
 }
 
 export function renderEvolutionSpaceReport(report: EvolutionSpaceReport): string {
-  const lines: string[] = ['### 层级演化空间（Reelvolve 2612.45391，只读 · 未判定 · 不进闸门）']
+  const lines: string[] = ['### 层级演化空间（arXiv:2612.45391，只读 · 未判定 · 不进闸门）']
   lines.push(
     '说明: 按改动路径把每次 CRSI 修订归到粒度层 —— instruction（行为指令/散文/教训/记忆）/ tool（可复用工具与代码库）/ workflow（编排/规则/配置/工作流）；一次修订可跨多层。只读计数，不改判定、不进闸门。',
   )
@@ -228,7 +228,7 @@ export function renderEvolutionSpaceReport(report: EvolutionSpaceReport): string
   )
   if (report.instructionOnly) {
     lines.push(
-      '- ⚠️ 全部可判层修订都停在 instruction 层（tool 0 · workflow 0）—— Reelvolve 设计原则 2 建议把演化空间扩到工具/代码库与流程层（只读提示）。',
+      '- ⚠️ 全部可判层修订都停在 instruction 层（tool 0 · workflow 0）—— 设计原则 2 建议把演化空间扩到工具/代码库与流程层（只读提示）。',
     )
   }
   lines.push(
