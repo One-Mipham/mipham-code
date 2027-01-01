@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.108 (2027-01-01)
+
+- Version sync with Mipham Code CLI 0.85.108
+- Added: CRSI read-only diagnostics in `/crsi stats` — evolution-space levels (instruction / tool / workflow, multi-level revisions, instruction-only warning) and multi-dimension selection-guard replay (pass Δpp, duration/token % change, broken-task count, epsilon thresholds, masked records, per-dimension champions).
+- Fixed: deleting a saved session (`/resume delete`) now also removes its side conversations and scheduled cron jobs, and reports the cleaned counts.
+
 ## 0.85.107 (2026-12-31)
 
 - Version sync with Mipham Code CLI 0.85.107

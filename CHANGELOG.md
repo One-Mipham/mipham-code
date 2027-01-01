@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.108] — 2027-01-01
+
+### Added
+
+- **CRSI 只读诊断 · 层级演化空间** —— `core/crsi-evolution-space.ts`：按改动路径把每次 CRSI 修订确定性归到粒度层（`instruction` 行为指令/散文/教训/记忆、`tool` 可复用工具与代码库、`workflow` 编排/规则/配置/工作流），报告各层 attempts / improved / regressed / inconclusive / 均值 Δ、多层级联合修订数、覆盖层级与 instruction-only 占比；全部可判层修订都停在 instruction 层时给出「演化空间单一」只读提示；接入 `/crsi stats` 只读段，不改判定、不进任何闸门。
+- **CRSI 只读诊断 · 多维选择护栏回放** —— `core/crsi-selection-guard.ts`：逐条记录回放四维选择护栏（`pass` 通过率差 Δpp / `duration` 与 `tokens` 相对变化 % / `severe-failure` 弄坏题数），阈值 ε = 通过率跌超 3pp、耗时或 token 涨超 3%、弄坏题 > 0；分类 passes / masked（整体 improved 但单维越界）/ not-improved / unmeasured（无维度数据不补 0），按维度保留至多一条「维度冠军」作备选父本；接入 `/crsi stats` 只读段，只读回放、不改 verdict、不进闸门。
+
+### Fixed
+
+- **会话删除级联清理** —— 删除已保存会话时一并清除归属它的侧边对话（`branchedFrom` 传递分支）与定时任务（`~/.mipham/cron/*.json` 中 `sessionId` 归属被删会话的 job）；`/resume delete` 如实报告清理数量（zh-CN / en-US 新增 `commands.resume.delete_cleaned`）；目标会话不存在时不做任何删除；子代理为进程内运行、不单独落盘，无独立文件可清。
+
+### Tests
+
+- 套件 9,288 → **9,306**（9,301 passed + 5 skipped / 691 passed + 1 skipped 文件）；工具 35、命令 165。
+
 ## [0.85.107] — 2026-12-31
 
 ### Fixed
