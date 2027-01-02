@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.112] — 2027-01-02
+
+### Changed
+
+- 版本同步发布：复测 macOS 签名/公证发布链路（release workflow dmg job 自动签名、公证、装订 app 与 DMG）；无功能变更。
+
+### Tests
+
+- 套件 9,413（9,408 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
+
 ## [0.85.111] — 2027-01-02
 
 ### Fixed
