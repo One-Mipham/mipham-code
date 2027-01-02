@@ -23,12 +23,14 @@ function makeRepo(): { root: string; first: string; second: string } {
   git(root, ['init', '-q'])
   git(root, ['config', 'user.email', 'test@example.com'])
   git(root, ['config', 'user.name', 'Test'])
+  // root 路径含随机后缀：把它写进提交信息，同秒内多次造仓也不会撞出相同 commit sha
+  // （recovery 台账按 commitHash 去重，撞 sha 会让第二个用例被误判为「已回滚过」）。
   writeFileSync(join(root, 'a.txt'), 'one\n')
   git(root, ['add', 'a.txt'])
-  git(root, ['commit', '-q', '-m', 'base'])
+  git(root, ['commit', '-q', '-m', `base ${root}`])
   const first = git(root, ['rev-parse', 'HEAD'])
   writeFileSync(join(root, 'a.txt'), 'two\n')
-  git(root, ['commit', '-q', '-am', 'change'])
+  git(root, ['commit', '-q', '-am', `change ${root}`])
   const second = git(root, ['rev-parse', 'HEAD'])
   return { root, first, second }
 }

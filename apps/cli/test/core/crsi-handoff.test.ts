@@ -33,7 +33,7 @@ import {
   loadPerformanceTasks,
   performanceBatteryDigest,
 } from '../../src/core/task-performance'
-import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -1061,6 +1061,10 @@ describe('prepareHandoff 补强', () => {
   })
 
   it('deps 省略时走默认 readLessonsAt/readSignals/isDirty（dirty=true）', () => {
+    // 默认 readSignals 读 per-pid 临时 home；同一进程里先跑的测试文件可能已写进
+    // signal-inbox.jsonl（Stryker / 进程复用），先清掉保证「默认 inbox 为空」的前提。
+    const home = join(tmpdir(), `mipham-test-home-${process.pid}`)
+    rmSync(join(home, '.mipham', 'crsi', 'signal-inbox.jsonl'), { force: true })
     const mockGit = vi.mocked(execFileSync)
     mockGit.mockReset()
     const lesson = '## critical: a\n- 严重度: critical\n- 建议: x\n'
