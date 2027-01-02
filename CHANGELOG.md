@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.109] — 2027-01-02
+
+### Added
+
+- **动态工具接入 Vajra 服务** —— `VajraToolRegistry` 把 MCP / 插件动态注册的工具以对齐、可注销的 Vajra 服务挂载到共享 `Context`；对齐约束由工具定义推导，对齐门失败时 fail-closed 抛错且不留下注册项，工具替换 / 删除 / 清空会先释放旧挂载。
+- **CRSI 学习作为 Vajra 事件服务** —— `core/crsi-vajra-service.ts` 声明 `turn/complete`、`tool/after` 串行事件与 `session/end` 收尾订阅；引擎与子代理改为发事件，不再各自直接调用 CRSI 回调，CLI 与 daemon 共用同一 Vajra 上下文，`dispose` 可完整卸下服务。
+- **统一智能体系统验收工具** —— `apps/cli/scripts/agent-system-audit.ts`（`pnpm agent-system-audit`，支持 `--json`）逐项检查 Vajra 装配根、动态工具服务、CRSI 事件服务、CLI/daemon 入口对等、MCP/插件工具缝、工具对齐覆盖、子系统表面、宪法与闸门、integrity 套件等 10 项，并作为 integrity 用例常驻。
+- **CRSI 闭环 P0** —— gate 池基准失败回灌收件箱（`crsi-bench-signals.ts`）、会话失败信号失败回灌（`crsi-session-failures.ts`）、真实 QueryEngine 工具循环读数入改进台账（`crsi-engine-measure.ts`）、structural 层候选臂（`crsi-structural.ts`，仅非保护域 workflow/tool 源码，仍走预筛→内容闸→沙箱→人类批准）、显式人工 `/crsi rollback`（`crsi-rollback.ts`，校验后真跑 `git revert` 并记 recovery 台账）、有界 `/crsi cycle`（`crsi-cycle.ts`，永不自动 merge）与 daemon `MIPHAM_CRSI_CYCLE_CRON` 定时预置（默认关闭）。
+- **CRSI 闭环 P1** —— 批准前多维护栏警告（`crsi-approval-warnings.ts`：选择护栏 masked / 辅检背离 / 脆弱正增益，越权需 `--force <理由>` 并落账）；`/crsi explore` 按 Wilson 下界与探索份额排序可行臂并打印调度悔值；`/crsi retire` 生成教训 / 规则退场候选并走同一批准闸；`--parent best|stepstone|champion|<id>` 父本选择；自动规则降级为过内容闸的候选台账，不再直接注册；远端 `/crsi` 写子命令要求交互批准，渠道保持阻断。
+- **Anthropic 1M context beta 头** —— 默认 Anthropic 主机上 `contextWindow > 200K` 的模型请求同时发送 `context-1m-2025-08-07` 与 prompt caching beta 头；200K 模型与自定义网关行为不变。
+- **全内置 skill 闸门题绑定** —— 26 个尚无绑定题的内置 skill 各补一道 gate 题（任务电池 v14 → v15，121 题 / 100 gate，digest `921b6a6a368ebc29`），并扩展守卫要求每个内置 skill 都有 gate 题。
+- **Vajra / CRSI 安全锚加固** —— `crsi-safety-anchors` 新增 Vajra 内核与执行层全覆盖检查（缺任一项即非 clean），保护域纳入 `crsi-vajra-service.ts`；补保护路径拒绝、对齐门真拦与 `../` 路径规范化绕过拒绝三条集成测试。
+
+### Changed
+
+- **桌面端排版与色彩** —— 统一深色表面与强调色 token（`--surface` / `--surface-strong` / `--accent-hover` / `--accent-bright` / `--accent-glow`），基础字号 14px、选区与 `:focus-visible` 可见性、侧栏收起后的重开按钮与顶栏让位、会话列表页签与空态节奏收紧，并补窄窗口响应式布局。
+
+### Tests
+
+- 套件 9,306 → **9,397**（9,392 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
+
 ## [0.85.108] — 2027-01-01
 
 ### Added

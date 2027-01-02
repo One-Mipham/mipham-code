@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.109 (2027-01-02)
+
+- Version sync with Mipham Code CLI 0.85.109
+- Added: dynamic MCP/plugin tools mount as aligned Vajra services; CRSI learning runs as a Vajra event service; `agent-system-audit` acceptance script; CRSI loop P0/P1 (bench/session failure signals, structural candidates, explicit `/crsi rollback`, bounded `/crsi cycle`, approval warnings, explore ranking, `/crsi retire`, parent selection, downgraded auto-rule candidates); Anthropic 1M context beta header for >200K models; gate tasks for all built-in skills; Vajra/CRSI safety-anchor coverage.
+- Changed: desktop layout, color tokens and responsive sidebar refined.
+
 ## 0.85.108 (2027-01-01)
 
 - Version sync with Mipham Code CLI 0.85.108
