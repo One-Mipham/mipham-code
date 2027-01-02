@@ -4,6 +4,7 @@ import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../config/defaults'
 import { findWorktreeMarker } from '../../core/paths.ts'
 import { isWithin } from '../../security/path.ts'
 import { getSandboxCommand } from '../../security/sandbox'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -599,6 +600,7 @@ export function createGitTool(
 
 /** Registry entry with credential masking, handed in the same way as Bash's. */
 export const gitToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('Git'),
   apply(ctx) {

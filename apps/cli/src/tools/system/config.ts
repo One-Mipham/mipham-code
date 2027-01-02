@@ -6,6 +6,7 @@ import { ENC_PREFIX, encryptApiKey, getCredentialKey } from '../../config/creden
 import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../config/defaults'
 import { maskOutput } from '../../core/credential-masker'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { withValidation } from '../validation'
 import { toolKey, alignmentForTool } from '../seam'
@@ -132,6 +133,7 @@ export function createConfigTool(
 }
 
 export const configToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('Config'),
   apply(ctx) {

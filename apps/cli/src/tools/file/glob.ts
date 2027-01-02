@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -188,6 +189,7 @@ export function createGlobTool(credentialConfig?: CredentialMaskingConfig): Tool
 }
 
 export const globToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('Glob'),
   apply(ctx) {

@@ -3,6 +3,7 @@ import { join, parse, win32 } from 'node:path'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { ToolDefinition, CredentialMaskingConfig } from '../../shared/index.ts'
 import { resolveSafe } from '../../security/path'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -438,6 +439,7 @@ export function createGrepTool(credentialConfig?: CredentialMaskingConfig): Tool
 }
 
 export const grepToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('Grep'),
   apply(ctx) {

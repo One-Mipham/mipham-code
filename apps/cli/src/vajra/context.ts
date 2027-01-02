@@ -1,4 +1,5 @@
 import type { EventsOfMode } from './events'
+import { TOOL_SERVICE } from './service'
 import type { Service, Mounted, ServiceStatus } from './service'
 import type { Constitution } from './constitution'
 import { CONSTITUTION_KEY } from './constitution'
@@ -13,6 +14,7 @@ export class Context {
   private listeners = new Map<string, Listener[]>()
   private waiters: Array<() => boolean> = []
   private scopes = new Map<unknown, Context>()
+  private allowToolProvide = false
   readonly parent?: Context
 
   constructor(parent?: Context) {
@@ -20,10 +22,16 @@ export class Context {
   }
 
   provide<T>(key: string, value: T): Disposer {
+    if (key === CONSTITUTION_KEY && this.has(key)) {
+      throw new Error('对齐缝不可覆盖：constitution 已挂载（禁止遮蔽或替换）')
+    }
+    if (key.startsWith('tool:') && !this.allowToolProvide) {
+      throw new Error(`工具键 "${key}" 只能经 Vajra 工具服务（toolService）提供`)
+    }
     this.services.set(key, value)
     this.flushWaiters()
     return () => {
-      this.services.delete(key)
+      if (this.services.get(key) === value) this.services.delete(key)
     }
   }
 
@@ -63,12 +71,16 @@ export class Context {
         }
       }
       effectSnapshot = this.effects.length
+      const previousAllowToolProvide = this.allowToolProvide
+      this.allowToolProvide = service[TOOL_SERVICE] === true
       try {
         disposer = service.apply(this) ?? (() => {})
         status = 'active'
       } catch (e) {
         error = e as Error
         status = 'failed'
+      } finally {
+        this.allowToolProvide = previousAllowToolProvide
       }
       return true
     }
@@ -221,6 +233,14 @@ export class Context {
 
   dispose(): void {
     const errors: unknown[] = []
+    for (const child of this.scopes.values()) {
+      try {
+        child.dispose()
+      } catch (e) {
+        errors.push(e)
+      }
+    }
+    this.scopes.clear()
     while (this.effects.length) {
       try {
         this.effects.pop()!()
@@ -229,7 +249,6 @@ export class Context {
       }
     }
     this.services.clear()
-    this.scopes.clear()
     this.listeners.clear()
     if (errors.length) throw new AggregateError(errors)
   }

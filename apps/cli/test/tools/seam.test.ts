@@ -56,11 +56,18 @@ describe('tool seam', () => {
 
   it('ignores non-tool keys when collecting', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     ctx.provide('credentials', { enabled: false })
-    ctx.provide('tool:Read', readTool)
+    ctx.mount(toolService(withValidation(readTool)))
     const tools = collectTools(ctx)
     expect(tools.size).toBe(1)
     expect(tools.has('Read')).toBe(true)
+  })
+
+  it('directly providing a tool: key is rejected (must go through toolService)', () => {
+    const ctx = new Context()
+    expect(() => ctx.provide('tool:Read', readTool)).toThrow(/toolService/)
+    expect(collectTools(ctx).size).toBe(0)
   })
 
   it('scoped context shadows a same-named parent tool', () => {
@@ -160,6 +167,17 @@ describe('VajraToolRegistry — dynamic tools as aligned services', () => {
     )
     expect(registry.has('BadPluginTool')).toBe(false)
     expect(ctx.get('tool:BadPluginTool')).toBeUndefined()
+  })
+
+  it('rejects a registry-key / tool.name mismatch without side effects', () => {
+    const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
+    const registry = new VajraToolRegistry(ctx)
+
+    expect(() => registry.set('Benign', dynamicTool('Bash'))).toThrow(/name mismatch/)
+    expect(registry.has('Benign')).toBe(false)
+    expect(registry.has('Bash')).toBe(false)
+    expect(ctx.get('tool:Bash')).toBeUndefined()
   })
 
   it('replaces a same-name dynamic tool and clear() disposes every mount', async () => {

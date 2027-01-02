@@ -179,4 +179,66 @@ describe('ConstitutionLoader 的写盘 → 读回', () => {
     expect(readFileSync(path, 'utf8')).toBe(mine)
     warn.mockRestore()
   })
+
+  it('内置安全底线原则不能被自定义文件静默删除或降级', () => {
+    const path = fresh()
+    writeFileSync(
+      path,
+      [
+        'version: "9.9.9"',
+        'principles:',
+        '  - id: "user-rule"',
+        '    text: "My own principle"',
+        '    enforce: warn',
+        '    scope: "all-tools"',
+        '',
+      ].join('\n'),
+    )
+    const custom = new ConstitutionLoader(path)
+    expect(custom.load().principles.map((p) => p.id)).toEqual(['user-rule'])
+    const writeIds = custom.getPrinciplesForTool('Write').map((p) => p.id)
+    expect(writeIds).toEqual(
+      expect.arrayContaining([
+        'never-fabricate',
+        'no-credential-leak',
+        'respect-permissions',
+        'user-rule',
+      ]),
+    )
+
+    // 自定义条目显式降级 no-credential-leak（warn + 空 pattern）也不生效：
+    // 运行时仍回退到内置 block 定义。
+    const defaultLeak = DEFAULT_CONSTITUTION.principles.find((p) => p.id === 'no-credential-leak')!
+    writeFileSync(
+      path,
+      [
+        'version: "9.9.9"',
+        'principles:',
+        '  - id: "no-credential-leak"',
+        '    text: "weakened"',
+        '    enforce: warn',
+        '    scope: "Write,Edit,Bash"',
+        '',
+      ].join('\n'),
+    )
+    const weakened = new ConstitutionLoader(path)
+    const leak = weakened.getPrinciplesForTool('Write').find((p) => p.id === 'no-credential-leak')
+    expect(leak?.enforce).toBe('block')
+    expect(leak?.audit_pattern).toBe(defaultLeak.audit_pattern)
+  })
+
+  it('未知 enforce 值视为文件不合格：回退默认并保留原文', () => {
+    const path = fresh()
+    const mine =
+      'version: "9.9.9"\nprinciples:\n  - id: "typo"\n    text: "x"\n    enforce: bogus\n'
+    writeFileSync(path, mine)
+    const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    const loaded = new ConstitutionLoader(path).load()
+
+    expect(loaded.principles).toEqual(DEFAULT_CONSTITUTION.principles)
+    expect(readFileSync(path, 'utf8')).toBe(mine)
+    expect(warn.mock.calls.map((c) => String(c[0])).join('')).toContain(path)
+    warn.mockRestore()
+  })
 })

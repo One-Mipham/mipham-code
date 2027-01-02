@@ -16,6 +16,7 @@ import { killProcessTree } from '../../security/process-kill'
 import { startBackgroundShell } from './background-shells'
 import { resolveShellCommand } from './shell'
 import { splitShellSegments, expandKnownPathVars } from '../../core/permission-rules'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -1935,6 +1936,7 @@ async function settlePipe<T>(read: Promise<T>, release: () => void): Promise<T> 
 }
 
 export const bashToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('Bash'),
   apply(ctx) {

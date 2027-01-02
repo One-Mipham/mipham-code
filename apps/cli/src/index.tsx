@@ -987,9 +987,9 @@ export async function runApp(options: RunOptions): Promise<void> {
     ingestSessionFailureSignals()
     const { refreshPendingLessons, belowThresholdStartupNotice } = await import('./core/crsi-inbox')
     const pending = refreshPendingLessons(process.cwd())
-    if (pending.total > 0) {
+    if (pending.newLessons > 0) {
       process.stderr.write(
-        `📚 CRSI: ${pending.total} 条教训已自动生成（/crsi propose --pending 并入）\n`,
+        `📚 CRSI: ${pending.newLessons} 条新教训待并入（共 ${pending.total} 条，/crsi propose --pending 并入）\n`,
       )
     }
     const notice = belowThresholdStartupNotice(pending.belowThreshold)

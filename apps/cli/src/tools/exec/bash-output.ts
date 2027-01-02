@@ -1,6 +1,7 @@
 import type { CredentialMaskingConfig, ToolDefinition } from '../../shared/index.ts'
 import { replaceNullBytes } from '../../shared/sanitize.ts'
 import { DEFAULT_CREDENTIAL_MASKING_CONFIG } from '../../config/defaults'
+import { TOOL_SERVICE } from '../../vajra'
 import type { Service } from '../../vajra'
 import { toolKey, alignmentForTool } from '../seam'
 import { withValidation } from '../validation'
@@ -91,6 +92,7 @@ export function createBashOutputTool(
 
 /** Registry entry with the same credential masking as Bash. */
 export const bashOutputToolService: Service = {
+  [TOOL_SERVICE]: true,
   inject: ['credentials'],
   align: alignmentForTool('BashOutput'),
   apply(ctx) {

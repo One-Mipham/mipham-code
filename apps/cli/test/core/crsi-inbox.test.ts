@@ -252,6 +252,35 @@ describe('refreshPendingLessons —— 启动时自动生成，无需人操作',
     expect(readPendingLessons(pending())).toContain('## search: B')
   })
 
+  it('newLessons 只统计相对上次 pending 文件的新候选（启动提示去重）', () => {
+    const root = makeRepo('# Lessons\n')
+    appendSignals([signal('timeout', 'A')], inbox())
+    appendSignals([signal('timeout', 'A')], inbox())
+    const first = refreshPendingLessons(root, {
+      ...stateOpts(),
+      timestamp: '2026-11-26T00:00:00.000Z',
+    })
+    expect(first.total).toBe(1)
+    expect(first.newLessons).toBe(1)
+
+    // 同一批候选换了时间戳再启动：总数还在，但没有新增提示。
+    const second = refreshPendingLessons(root, {
+      ...stateOpts(),
+      timestamp: '2026-11-27T00:00:00.000Z',
+    })
+    expect(second.total).toBe(1)
+    expect(second.newLessons).toBe(0)
+
+    appendSignals([signal('search', 'B')], inbox())
+    appendSignals([signal('search', 'B')], inbox())
+    const third = refreshPendingLessons(root, {
+      ...stateOpts(),
+      timestamp: '2026-11-28T00:00:00.000Z',
+    })
+    expect(third.total).toBe(2)
+    expect(third.newLessons).toBe(1)
+  })
+
   it('单次观测不进 pending；belowThreshold 计数（不是静默丢弃）', () => {
     const root = makeRepo('# Lessons\n')
     appendSignals([signal('timeout', 'A')], inbox())

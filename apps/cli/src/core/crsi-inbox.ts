@@ -581,9 +581,18 @@ export function resolveLessonsLocation(
   return { path: user, scope: 'user', exists: existsSync(user) }
 }
 
+function pendingLessonHeadings(markdown: string): string[] {
+  return markdown.match(/^## .*$/gm) ?? []
+}
+
 export interface RefreshResult {
   /** 当前 pending 文件里的教训条数。 */
   total: number
+  /**
+   * 相对上一次 pending 文件新增的候选条数（首次出现为 total；内容未变化为 0）。
+   * 启动提示只据此播报新增项，避免每次启动重复刷同一批待并入候选。
+   */
+  newLessons: number
   /** 未达门槛且尚未并入的收件箱信号数（单次观测，等下次复现）。 */
   belowThreshold: number
   /** 这次派生的教训目标作用域：仓库内或用户级。 */
@@ -641,9 +650,12 @@ export function refreshPendingLessons(
     { revoked, ignored },
   )
   const pendingPath = opts.pendingPath ?? pendingLessonsPath()
+  const previousHeadings = new Set(pendingLessonHeadings(readRegularFileSync(pendingPath) ?? ''))
+  const headings = pendingLessonHeadings(content)
   if (content || existsSync(pendingPath)) writePendingLessons(content, pendingPath)
   return {
-    total: content ? (content.match(/^## /gm)?.length ?? 0) : 0,
+    total: headings.length,
+    newLessons: headings.filter((h) => !previousHeadings.has(h)).length,
     belowThreshold: belowThresholdSignals(signals, merged, MIN_SIGNAL_OCCURRENCES, revoked, ignored)
       .length,
     scope: location.scope,

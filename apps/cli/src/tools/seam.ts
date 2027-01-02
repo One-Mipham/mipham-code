@@ -1,3 +1,4 @@
+import { TOOL_SERVICE } from '../vajra'
 import type { Context, Mounted, Service } from '../vajra'
 import type { ToolDefinition } from '../shared'
 
@@ -33,6 +34,7 @@ export function alignmentForTool(name: string): string[] {
 /** 把普通 ToolDefinition 包装成 Vajra Service（无注入依赖）。 */
 export function toolService(tool: ToolDefinition, alignName: string = tool.name): Service {
   return {
+    [TOOL_SERVICE]: true,
     align: alignmentForTool(alignName),
     apply(ctx) {
       const dispose = ctx.provide(toolKey(tool.name), tool)
@@ -72,11 +74,21 @@ export class VajraToolRegistry extends Map<string, ToolDefinition> {
 
   /** 登记 createToolRegistry 已挂载的内置工具（以便 delete/clear 也能释放它们的服务）。 */
   seedMounted(name: string, tool: ToolDefinition, mounted: Mounted): void {
+    if (name !== tool.name) {
+      throw new Error(
+        `Vajra tool name mismatch: registry key "${name}" != tool.name "${tool.name}"`,
+      )
+    }
     this.mounts.set(name, mounted)
     super.set(name, tool)
   }
 
   override set(name: string, tool: ToolDefinition): this {
+    if (name !== tool.name) {
+      throw new Error(
+        `Vajra tool name mismatch: registry key "${name}" != tool.name "${tool.name}"`,
+      )
+    }
     const previous = this.mounts.get(name)
     if (previous) {
       previous.dispose()

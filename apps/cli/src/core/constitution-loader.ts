@@ -69,6 +69,45 @@ export const DEFAULT_CONSTITUTION: MiphamConstitution = {
   preamble: derivePreamble(),
 }
 
+const VALID_ENFORCE = new Set<ConstitutionalPrinciple['enforce']>(['block', 'warn', 'auto'])
+const SAFETY_BASELINE_PRINCIPLES: readonly ConstitutionalPrinciple[] =
+  DEFAULT_CONSTITUTION.principles.filter((p) => p.enforce === 'block')
+
+/**
+ * 内置 block 原则是安全底线：自定义 guardrails 可以收紧（改更严格的
+ * audit_pattern），但不能静默删除、降级或把 scope 缩到不再覆盖原本的工具。
+ * 自定义覆盖若满足该约束则保留，否则回退到内置定义。
+ */
+export function withSafetyBaseline(
+  principles: readonly ConstitutionalPrinciple[],
+): ConstitutionalPrinciple[] {
+  const baselineById = new Map(SAFETY_BASELINE_PRINCIPLES.map((p) => [p.id, p]))
+  const seen = new Set<string>()
+  const out: ConstitutionalPrinciple[] = []
+  for (const principle of principles) {
+    const baseline = baselineById.get(principle.id)
+    if (!baseline) {
+      out.push(principle)
+      continue
+    }
+    if (seen.has(principle.id)) continue
+    seen.add(principle.id)
+    const keepsSafety = ((): boolean => {
+      if (principle.enforce !== baseline.enforce) return false
+      if (baseline.audit_pattern && !principle.audit_pattern?.trim()) return false
+      if ((principle.scope ?? '') !== (baseline.scope ?? '')) return false
+      const a = principle.tools ?? []
+      const b = baseline.tools ?? []
+      return a.length === b.length && a.every((tool, i) => tool === b[i])
+    })()
+    out.push(keepsSafety ? principle : baseline)
+  }
+  for (const baseline of SAFETY_BASELINE_PRINCIPLES) {
+    if (!seen.has(baseline.id)) out.push(baseline)
+  }
+  return out
+}
+
 // ── Loader ──
 
 /** `"Write,Edit,Bash"` → `["Write","Edit","Bash"]`; surrounding spaces dropped. */
@@ -166,7 +205,7 @@ export class ConstitutionLoader {
   /** Get principles applicable to a specific tool. */
   getPrinciplesForTool(toolName: string): ConstitutionalPrinciple[] {
     const constitution = this.load()
-    return constitution.principles.filter((p) => {
+    return withSafetyBaseline(constitution.principles).filter((p) => {
       if (p.scope === 'all-tools') return true
       if (p.tools && p.tools.includes(toolName)) return true
       // `scope` is also used as a comma-separated tool list — the vocabulary
@@ -190,7 +229,7 @@ export class ConstitutionLoader {
     const constitution = this.load()
     const violations: Array<{ principle: ConstitutionalPrinciple; match: string }> = []
 
-    for (const principle of constitution.principles) {
+    for (const principle of withSafetyBaseline(constitution.principles)) {
       if (!principle.audit_pattern) continue
       try {
         const regex = new RegExp(principle.audit_pattern, 'gi')
@@ -322,7 +361,7 @@ export class ConstitutionLoader {
       !!constitution.version &&
       Array.isArray(constitution.principles) &&
       constitution.principles.length > 0 &&
-      constitution.principles.every((p) => !!p.id && !!p.text && !!p.enforce)
+      constitution.principles.every((p) => !!p.id && !!p.text && VALID_ENFORCE.has(p.enforce))
     )
   }
 

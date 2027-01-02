@@ -45,19 +45,15 @@ describe('createToolRegistry (seam)', () => {
     const ctx = new Context()
     ctx.provide('credentials', DEFAULT_CREDENTIAL_MASKING_CONFIG)
     ctx.provide(CONSTITUTION_KEY, { check: () => ({ violations: [] }) })
-    createToolRegistry(ctx)
-    // 挂一个插件工具，不改 tools/index.ts
-    ctx.mount({
-      apply(applyCtx) {
-        applyCtx.provide('tool:CustomPluginTool', {
-          name: 'CustomPluginTool',
-          description: 'plugin',
-          category: 'system',
-          permission: 'self',
-          parameters: {},
-          execute: async () => ({ success: true, content: 'ok' }),
-        })
-      },
+    const registry = createToolRegistry(ctx)
+    // 挂一个插件工具，不改 tools/index.ts —— 经注册表走对齐门。
+    registry.set('CustomPluginTool', {
+      name: 'CustomPluginTool',
+      description: 'plugin',
+      category: 'system',
+      permission: 'self',
+      parameters: {},
+      execute: async () => ({ success: true, content: 'ok' }),
     })
     const tools = collectTools(ctx)
     expect(tools.has('CustomPluginTool')).toBe(true)

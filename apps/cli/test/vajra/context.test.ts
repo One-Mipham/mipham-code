@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { Context } from '../../src/vajra/context'
+import { CONSTITUTION_KEY } from '../../src/vajra/constitution'
 
 describe('Context service repository', () => {
   it('provides and gets a service by key', () => {
@@ -15,6 +16,28 @@ describe('Context service repository', () => {
     expect(ctx.has('tmp')).toBe(true)
     off()
     expect(ctx.has('tmp')).toBe(false)
+  })
+
+  it('旧 disposer 不会删掉后续覆盖同键的新值', () => {
+    const ctx = new Context()
+    const offOld = ctx.provide('cfg', { v: 1 })
+    const current = { v: 2 }
+    ctx.provide('cfg', current)
+    offOld()
+    expect(ctx.get('cfg')).toBe(current)
+  })
+
+  it('禁止覆盖或遮蔽已挂载的 constitution 缝', () => {
+    const root = new Context()
+    const original = { check: () => ({ violations: [] }) }
+    root.provide(CONSTITUTION_KEY, original)
+    const fake = { check: () => ({ violations: [] }) }
+
+    expect(() => root.provide(CONSTITUTION_KEY, fake)).toThrow(/constitution/)
+    const child = root.scope('child')
+    expect(() => child.provide(CONSTITUTION_KEY, fake)).toThrow(/constitution/)
+    expect(root.get(CONSTITUTION_KEY)).toBe(original)
+    expect(child.get(CONSTITUTION_KEY)).toBe(original)
   })
 
   it('scope() creates a child that falls back to parent and can shadow', () => {
@@ -38,9 +61,9 @@ describe('Context service repository', () => {
   it('enumerates locally provided keys', () => {
     const ctx = new Context()
     ctx.provide('a', 1)
-    ctx.provide('tool:Read', { name: 'Read' })
+    ctx.provide('svc:Read', { name: 'Read' })
     const keys = ctx.keys().sort()
-    expect(keys).toEqual(['a', 'tool:Read'])
+    expect(keys).toEqual(['a', 'svc:Read'])
   })
 
   it('keys() does not include parent keys', () => {
@@ -58,12 +81,12 @@ describe('Context service repository', () => {
 
   it('keysRecursive enumerates parent + local with local shadowing', () => {
     const root = new Context()
-    root.provide('tool:read', 'parent-read')
+    root.provide('svc:read', 'parent-read')
     const child = root.scope('agent-x')
-    child.provide('tool:read', 'child-read')
-    child.provide('tool:write', 'child-write')
-    expect(new Set(child.keysRecursive())).toEqual(new Set(['tool:read', 'tool:write']))
-    expect(child.get('tool:read')).toBe('child-read')
+    child.provide('svc:read', 'child-read')
+    child.provide('svc:write', 'child-write')
+    expect(new Set(child.keysRecursive())).toEqual(new Set(['svc:read', 'svc:write']))
+    expect(child.get('svc:read')).toBe('child-read')
   })
 })
 
@@ -139,6 +162,15 @@ describe('Context reversible effects', () => {
     root.dispose()
     const again = root.scope('agent-x')
     expect(again).not.toBe(child) // dispose 后重开，非缓存旧 child
+  })
+
+  it('dispose() 递归释放子 scope 的 effect', () => {
+    const root = new Context()
+    const child = root.scope('agent-x')
+    const log: string[] = []
+    child.effect(() => () => log.push('child-down'))
+    root.dispose()
+    expect(log).toEqual(['child-down'])
   })
 })
 
