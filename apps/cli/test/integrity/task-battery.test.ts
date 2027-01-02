@@ -8,6 +8,8 @@ import {
   type SelectTask,
 } from '../../src/core/task-performance'
 import { collectBaseNearPairs } from '../../src/core/crsi-tier2-protocol'
+import { BUNDLED_SKILLS } from '../../src/skills/bundled-skills'
+import { parseFrontmatter } from '../../src/skills/loader'
 
 /** select 题的仪器自证：label 必须真的能被判出来，正确/错误两个方向都要判对。 */
 function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
@@ -27,18 +29,62 @@ function selectTaskJudgeable(t: SelectTask, wrongLabel: string): boolean {
 describe('任务电池完整性', () => {
   const tasks = loadPerformanceTasks({ pool: 'all' })
 
-  it('共 95 题，id 唯一', () => {
-    expect(tasks).toHaveLength(95)
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(95)
+  it('共 121 题，id 唯一', () => {
+    expect(tasks).toHaveLength(121)
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(121)
   })
 
-  it('每组题数（untagged 8 / safe-coding 59 / tdd 28）', () => {
+  it('每组题数（untagged 8 / safe-coding 59 / tdd 28 / 其余内置 skill 各 1）', () => {
     const counts = new Map<string, number>()
     for (const t of tasks) {
       const key = t.skill ?? 'untagged'
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    expect(Object.fromEntries(counts)).toEqual({ untagged: 8, 'safe-coding': 59, tdd: 28 })
+    expect(Object.fromEntries(counts)).toEqual({
+      untagged: 8,
+      'safe-coding': 59,
+      tdd: 28,
+      'code-review': 1,
+      'codebase-design': 1,
+      'compassionate-communication': 1,
+      'debug-loop': 1,
+      'doc-generator': 1,
+      'doc-sync': 1,
+      'domain-modeling': 1,
+      'github-ops': 1,
+      'grill-with-docs': 1,
+      implement: 1,
+      memory: 1,
+      'mipham-code-setup': 1,
+      'om-artifact': 1,
+      'om-model-optimize': 1,
+      'om-security': 1,
+      research: 1,
+      'save-to-wiki': 1,
+      'security-review': 1,
+      'self-audit': 1,
+      'self-review': 1,
+      superpower: 1,
+      'to-spec': 1,
+      triage: 1,
+      'trim-process-prose': 1,
+      'web-access': 1,
+      'web-search': 1,
+    })
+  })
+
+  it('每个内置 skill 至少绑定一道 gate 题', () => {
+    const names = BUNDLED_SKILLS.map((skill) => parseFrontmatter(skill.raw).data.name).filter(
+      (name): name is string => typeof name === 'string',
+    )
+    expect(names.length).toBeGreaterThan(0)
+    const gateSkills = new Set(
+      loadPerformanceTasks()
+        .map((t) => t.skill)
+        .filter(Boolean),
+    )
+    const missing = names.filter((name) => !gateSkills.has(name))
+    expect(missing, `未绑定 gate 题的内置 skill：${missing.join(', ')}`).toEqual([])
   })
 
   it('按 kind 自证：generate 参考解过冻结测试；select 恰好一个候选过隐藏套件', () => {
@@ -82,11 +128,11 @@ describe('任务电池完整性', () => {
     const all = countEmptySolutionPasses(loadPerformanceTasks({ pool: 'all' }))
     expect(all.failures).toEqual([])
     expect(all.passed).toBe(0)
-    expect(all.total).toBe(92) // 95 题 − 3 道 select
+    expect(all.total).toBe(118) // 121 题 − 3 道 select
     const gate = countEmptySolutionPasses(loadPerformanceTasks())
     expect(gate.failures).toEqual([])
     expect(gate.passed).toBe(0)
-    expect(gate.total).toBe(71) // 74 gate − 3 道 select
+    expect(gate.total).toBe(97) // 100 gate − 3 道 select
   }, 60_000)
 
   it('label 守卫有正对照：小写 label 的题 oracle 照样过，判题却永远错', () => {

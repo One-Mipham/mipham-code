@@ -2120,7 +2120,7 @@ describe('/crsi propose --prose 把 ε 送进判定侧', () => {
         filePath: PROSE_PROPOSAL.filePath,
         skillName: 'research',
         baselineScores: SAMPLE.postScores,
-        poolSize: 0,
+        poolSize: 1,
         batteryDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
         judge: expect.stringMatching(/^judge\//),
       }),

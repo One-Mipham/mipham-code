@@ -336,7 +336,7 @@ describe('prepareHandoff', () => {
   it('该 skill 没有绑定 gate 题 ⇒ ok:false，并列出可测 skill', () => {
     const got = prepareHandoff({
       ...base,
-      skillName: 'code-review',
+      skillName: 'unbound-skill',
       root: tempRoot(),
       deps: {
         readLessonsAt: () => ({ content: null }),
@@ -1929,7 +1929,7 @@ describe('handoff 第三轮补强', () => {
       ),
     ].join(', ')
     const got = prepareHandoff({
-      skillName: 'code-review',
+      skillName: 'unbound-skill',
       targetFile: 'x',
       sinceCommit: 'abc',
       requested: 1,
@@ -1942,7 +1942,7 @@ describe('handoff 第三轮补强', () => {
     })
     expect(got.ok).toBe(false)
     if (!got.ok) {
-      expect(got.error).toBe(`skill "code-review" 没有绑定的 gate 题（可测：${expected}）`)
+      expect(got.error).toBe(`skill "unbound-skill" 没有绑定的 gate 题（可测：${expected}）`)
       expect(got.error).not.toContain('undefined')
       expect(got.error).not.toContain(', ,')
     }
