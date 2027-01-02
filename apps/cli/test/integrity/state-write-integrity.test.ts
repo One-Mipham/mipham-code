@@ -100,6 +100,7 @@ const SWEPT: Array<{ file: string; helper: 'atomicWriteFileSync' | 'appendRegula
   { file: 'core/memory/memory-manager.ts', helper: 'atomicWriteFileSync' },
   { file: 'core/permission-audit.ts', helper: 'appendRegularFileSync' },
   { file: 'core/crsi-producer.ts', helper: 'appendRegularFileSync' },
+  { file: 'core/crsi-auto-rules.ts', helper: 'atomicWriteFileSync' },
   { file: 'core/rule-engine.ts', helper: 'atomicWriteFileSync' },
   { file: 'core/session-log.ts', helper: 'appendRegularFileSync' },
   { file: 'core/session-store.ts', helper: 'atomicWriteFileSync' },

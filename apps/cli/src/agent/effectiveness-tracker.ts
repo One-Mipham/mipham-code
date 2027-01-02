@@ -85,9 +85,9 @@ export class EffectivenessTracker {
    * Evaluate rule effectiveness and return auto-management actions.
    *
    * @param autoRuleManagement — when false, skip auto-degrade/disable/enable logic
-   *   but still record evaluation history for manual review. Default true.
+   *   but still record evaluation history for manual review. Default false until measured.
    */
-  evaluate(autoRuleManagement = true): {
+  evaluate(autoRuleManagement = false): {
     upgrades: string[]
     degradations: string[]
     disables: string[]

@@ -281,6 +281,28 @@ describe('Daemon HTTP Server', () => {
     expect(missing.status).toBe(404)
   })
 
+  it('POST /api/v1/sessions/:id/crsi denies write subcommands without interactive approval', async () => {
+    const create = await fetchApi('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'crsi-remote-write',
+        cwd: process.cwd(),
+        provider: 'anthropic',
+        model: 'claude-sonnet-5',
+      }),
+    })
+    const { session } = (await create.json()).data
+
+    const res = await fetchApi(`/api/v1/sessions/${session.id}/crsi`, {
+      method: 'POST',
+      body: JSON.stringify({ args: ['modify', '--approve'] }),
+    })
+    const body = await res.json()
+    expect(res.status).toBe(403)
+    expect(body.ok).toBe(false)
+    expect(body.error).toContain('remote approval required')
+  })
+
   it('GET /api/v1/sessions/:id/audit is honest when no engine is live, and 404s unknown ids', async () => {
     const create = await fetchApi('/api/v1/sessions', {
       method: 'POST',

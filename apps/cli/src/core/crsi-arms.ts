@@ -8,7 +8,8 @@
  * 同时给两个读数：
  *   - `wilsonLo`：Wilson 95% 下界 —— **保守排序**用它，低样本不会因 1/1 冲顶；
  *   - `ucb`：UCB1 上界 `mean + sqrt(2·ln N / n)` —— 天然偏爱低样本探索，仅作参考。
- * 两者都不改任何判定、闸门或 `--explore` 路由；也不替人做选择。
+ * 两者都不改任何判定或闸门；`--explore` 只读取同一份读数排序可行臂（见 rankExploreArms），
+ * 不替人做选择。
  */
 import {
   wilsonInterval,
@@ -178,7 +179,7 @@ export function renderArmDiagnostics(d: ArmDiagnostics): string {
     '',
     '### 策略臂 UCB 诊断（只读 · 不进闸）',
     '',
-    '说明: 只统计实测尝试（按 id 去重）；人类拒绝 / 闸门拒绝单列、不并入尝试；未试臂显示「未试」（缺席 ≠ 0）。UCB 上界低样本会天然偏高，保守排序看 Wilson 下界；本段不改判定、闸门或 --explore 路由。',
+    '说明: 只统计实测尝试（按 id 去重）；人类拒绝 / 闸门拒绝单列、不并入尝试；未试臂显示「未试」（缺席 ≠ 0）。UCB 上界低样本会天然偏高，保守排序看 Wilson 下界；本段不改判定或闸门；--explore 用同一读数排序可行臂。',
     '',
     '| 臂 | 尝试 | improved | regressed | inconclusive | 均值奖励 | 探索份额 | Wilson 下界 | UCB 上界 | 人类批/拒 | 闸门拒 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -212,4 +213,43 @@ export function renderArmDiagnostics(d: ArmDiagnostics): string {
     `无来源记录：决定 ${d.missing.decisions} 条、测量 ${d.missing.records} 条（不并入任何臂）；非策略臂（pending/manual/integrate）：决定 ${d.nonStrategy.decisions} 条、测量 ${d.nonStrategy.records} 条（不计入 UCB）`,
   )
   return lines.join('\n')
+}
+
+export interface ExploreArmRank {
+  origin: StrategyArmOrigin
+  /** Wilson 95% 下界；未试臂为 null（按 0 参与保守排序）。 */
+  wilsonLo: number | null
+  /** 实测尝试占全部策略臂的比例；未试臂为 null（按 0 = 最缺探索参与排序）。 */
+  explorationShare: number | null
+  tries: number
+}
+
+/**
+ * `--explore` 的可行臂排序：Wilson 下界降序（只在低样本不会 1/1 冲顶）+ 探索份额升序
+ * （同下界时优先更少被试的臂）；再平局保持传入的固定顺序（lessons → rule → prose → crossover）。
+ * 只读，不改任何判定/闸门。
+ */
+export function rankExploreArms(
+  origins: readonly StrategyArmOrigin[],
+  diagnostics: ArmDiagnostics,
+): ExploreArmRank[] {
+  const byOrigin = new Map(diagnostics.arms.map((a) => [a.origin, a] as const))
+  const order = new Map(origins.map((o, i) => [o, i] as const))
+  return origins
+    .map((origin): ExploreArmRank => {
+      const stat = byOrigin.get(origin)
+      return {
+        origin,
+        wilsonLo: stat?.wilsonLo ?? null,
+        explorationShare: stat?.explorationShare ?? null,
+        tries: stat?.tries ?? 0,
+      }
+    })
+    .sort((a, b) => {
+      const loDiff = (b.wilsonLo ?? 0) - (a.wilsonLo ?? 0)
+      if (loDiff !== 0) return loDiff
+      const shareDiff = (a.explorationShare ?? 0) - (b.explorationShare ?? 0)
+      if (shareDiff !== 0) return shareDiff
+      return (order.get(a.origin) ?? 0) - (order.get(b.origin) ?? 0)
+    })
 }

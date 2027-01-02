@@ -55,6 +55,7 @@
       "/crsi report",
       "/crsi restore",
       "/crsi retention-loo",
+      "/crsi retire",
       "/crsi review",
       "/crsi rollback",
       "/crsi rules",

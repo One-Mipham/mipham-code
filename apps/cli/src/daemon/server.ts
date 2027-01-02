@@ -53,7 +53,7 @@ import { wireDaemonEngine, attachDaemonSessionLog, daemonSkillsFor } from './eng
 import { createDaemonEngine } from './session-engine'
 import { attachListUsage, LIST_USAGE_DISK_BUDGET_BYTES, sessionUsage } from './session-usage'
 import { sessionAudit } from './session-audit'
-import { runCrsiHeadless } from '../ui/crsi-headless'
+import { isCrsiWriteCommand, runCrsiHeadless } from '../ui/crsi-headless'
 import { resumeDaemonWakeups, wakeupHandlerFor, type WakeupTarget } from './wakeup-resume'
 import {
   cancelAllSessionTimers,
@@ -537,12 +537,27 @@ export function createServer(config: ServerConfig): Server<WsData> {
   const runCrsiForSession = async (
     sessionId: string,
     args: string[],
-    opts?: { allowWrite?: boolean },
+    opts?: { allowWrite?: boolean; requireApproval?: boolean },
   ): Promise<{ ok: true; content: string } | { ok: false; error: string }> => {
     const session = db.getSession(sessionId)
     if (!session) return { ok: false, error: 'Session not found' }
     if (session.status === 'closed') return { ok: false, error: 'Session is closed' }
     try {
+      if (opts?.requireApproval === true && isCrsiWriteCommand(args)) {
+        const choice = await requestClientApproval(sessionId, {
+          tool: '/crsi',
+          input: { args },
+          mode: 'default',
+          reason: 'ask-rule',
+          cwd: session.cwd,
+        })
+        if (choice !== 'allow-once' && choice !== 'allow-always') {
+          return {
+            ok: false,
+            error: `/crsi ${args[0]} is a write command; remote approval required and none was granted`,
+          }
+        }
+      }
       const sessionConfig = loadConfig(session.cwd)
       const engine = getOrCreateEngine(sessionId, session.cwd, session.provider, session.model)
       return await runCrsiHeadless(args, {
@@ -1093,14 +1108,19 @@ export function createServer(config: ServerConfig): Server<WsData> {
           return json({ ok: false, error: '"args" must be an array of strings' }, { status: 400 })
         }
         const sessionId = crsiMatch[1]!
-        const outcome = await runCrsiForSession(sessionId, args as string[], { allowWrite: true })
+        const outcome = await runCrsiForSession(sessionId, args as string[], {
+          allowWrite: true,
+          requireApproval: true,
+        })
         if (!outcome.ok) {
           const status =
             outcome.error === 'Session not found'
               ? 404
               : outcome.error === 'Session is closed'
                 ? 400
-                : 500
+                : outcome.error.includes('remote approval required')
+                  ? 403
+                  : 500
           return json({ ok: false, error: outcome.error }, { status })
         }
         return json({ ok: true, data: { content: outcome.content } })
@@ -1502,7 +1522,10 @@ export function createServer(config: ServerConfig): Server<WsData> {
             ) {
               return
             }
-            void runCrsiForSession(sessionId, args as string[], { allowWrite: true })
+            void runCrsiForSession(sessionId, args as string[], {
+              allowWrite: true,
+              requireApproval: true,
+            })
               .then((outcome) => {
                 const reply = outcome.ok
                   ? {

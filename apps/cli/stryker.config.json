@@ -114,7 +114,11 @@
     "src/core/crsi-cycle.ts",
     "src/core/crsi-engine-measure.ts",
     "src/core/crsi-rollback.ts",
-    "src/core/crsi-structural.ts"
+    "src/core/crsi-structural.ts",
+    "src/core/crsi-approval-warnings.ts",
+    "src/core/crsi-auto-rules.ts",
+    "src/core/crsi-parent-select.ts",
+    "src/core/crsi-retire.ts"
   ],
   "thresholds": {
     "high": 80,

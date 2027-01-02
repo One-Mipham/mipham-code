@@ -17,7 +17,8 @@ import { PatternAnalyzer } from './pattern-analyzer.js'
 import { getWorkspaceTrust } from '../core/workspace-trust'
 import { recordToolCall } from '../telemetry/index'
 import type { ExperienceRuleEngine } from '../core/rule-engine.js'
-import { runPreToolGate } from '../core/tool-gate'
+import { submitAutoRuleCandidate } from '../core/crsi-auto-rules'
+import { runPostToolUseGate, runPreToolGate } from '../core/tool-gate'
 import { writtenPathsFor } from '../core/write-paths'
 import { findUnresolvedReplay, isReplaySafeTool } from '../core/tool-policy'
 import { commandFor } from '../core/command-taps'
@@ -135,7 +136,7 @@ export class SubAgent {
   ): Promise<string> {
     const agentType = options.type || 'general'
     const autoPatternAnalysis =
-      options.autoPatternAnalysis ?? this.services?.crsiConfig?.autoPatternAnalysis !== false
+      options.autoPatternAnalysis ?? this.services?.crsiConfig?.autoPatternAnalysis === true
 
     // ── Fire SubagentStart hook ──
     if (this.hooks) {
@@ -189,7 +190,7 @@ export class SubAgent {
             if (patterns.length > 0 && this.ruleEngine) {
               for (const pattern of patterns) {
                 const toolRule = analyzer.toToolRule(pattern)
-                this.ruleEngine.register(toolRule)
+                submitAutoRuleCandidate(toolRule, 'sub-agent', { evidence: pattern.examples })
               }
             }
           } catch {
@@ -222,7 +223,7 @@ export class SubAgent {
           if (patterns.length > 0 && this.ruleEngine) {
             for (const pattern of patterns) {
               const toolRule = analyzer.toToolRule(pattern)
-              this.ruleEngine.register(toolRule)
+              submitAutoRuleCandidate(toolRule, 'sub-agent', { evidence: pattern.examples })
             }
           }
         } catch {
@@ -253,7 +254,7 @@ export class SubAgent {
           if (patterns.length > 0 && this.ruleEngine) {
             for (const pattern of patterns) {
               const toolRule = analyzer.toToolRule(pattern)
-              this.ruleEngine.register(toolRule)
+              submitAutoRuleCandidate(toolRule, 'sub-agent', { evidence: pattern.examples })
             }
           }
         } catch {
@@ -1046,6 +1047,16 @@ export class SubAgent {
               }
             }
 
+            // Post-tool-use constitutional hook (persist-crsi-learning).
+            if (!displayResult.success && this.services) {
+              runPostToolUseGate(
+                tu.name,
+                effectiveInput,
+                displayResult.error || displayResult.content || 'tool failed',
+                this.services.gate,
+              )
+            }
+
             currentMessages.push({
               role: 'assistant' as const,
               content: [
@@ -1107,6 +1118,9 @@ export class SubAgent {
                 .catch(() => {
                   // Hook failures never block execution
                 })
+            }
+            if (this.services) {
+              runPostToolUseGate(tu.name, effectiveInput, String(err), this.services.gate)
             }
 
             currentMessages.push({

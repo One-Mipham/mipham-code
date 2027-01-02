@@ -145,10 +145,16 @@ import {
 } from '../core/crsi-handoff'
 import { PROTECTED_PATHS } from '../core/crsi-sandbox'
 import { buildRsiPositioning, type RsiHumanBaselineSummary } from '../core/rsi-positioning'
-import { loadRevoked, syncRevocations } from '../core/crsi-revocation'
+import { loadRevoked, recordRevocations, syncRevocations } from '../core/crsi-revocation'
 import { buildReviewReport, dueLessons, recordReviews } from '../core/crsi-review'
 import { revocationKey } from '../core/crsi-lesson-key'
 import { buildRetirementReport, readRetirementEvidence } from '../core/crsi-retirement'
+import { submitAutoRuleCandidate } from '../core/crsi-auto-rules'
+import {
+  buildLessonRetirement,
+  buildManagedRuleRetirement,
+  RETIRE_MANAGED_RULES_FILE,
+} from '../core/crsi-retire'
 import { renderArchiveReport } from '../core/crsi-archive'
 import { formatNewlyWrongLine, renderNewlyWrongReport } from '../core/crsi-displacement'
 import { formatSplitHalfLine, renderSplitHalfReport } from '../core/crsi-split-half'
@@ -208,13 +214,29 @@ import { computeChainTransfer, renderChainTransferReport } from '../core/crsi-ch
 import { computeStyleConfound, renderStyleConfoundReport } from '../core/crsi-style-confound'
 import { computeEvolutionSpace, renderEvolutionSpaceReport } from '../core/crsi-evolution-space'
 import { computeSelectionGuard, renderSelectionGuardReport } from '../core/crsi-selection-guard'
+import {
+  approvalAdvisoryWarnings,
+  approvalAdvisoryWarningsForId,
+  formatApprovalWarnings,
+} from '../core/crsi-approval-warnings'
 import { renderErrorBookReport } from '../core/crsi-error-book'
 import { collectSafetyAnchorAudit, renderSafetyAnchorReport } from '../core/crsi-safety-anchors'
 import {
   computeProposalDiversity,
   renderProposalDiversityReport,
 } from '../core/crsi-proposal-diversity'
-import { computeArmDiagnostics, renderArmDiagnostics } from '../core/crsi-arms'
+import {
+  computeArmDiagnostics,
+  rankExploreArms,
+  renderArmDiagnostics,
+  STRATEGY_ORIGINS,
+} from '../core/crsi-arms'
+import {
+  extractParentFlag,
+  formatParentSelection,
+  resolveParentChoice,
+  type ParentSelection,
+} from '../core/crsi-parent-select'
 import { computeParetoFrontier, renderParetoReport } from '../core/crsi-pareto'
 import { auditBatteryHealth, renderBatteryHealthReport } from '../core/crsi-battery-health'
 import {
@@ -1740,17 +1762,20 @@ const crsiAnalyzeCmd: CommandHandler = async (ctx) => {
     return { content: 'No failure patterns found across agents.' }
   }
 
-  let registered = 0
+  let candidates = 0
+  let rejected = 0
   for (const pattern of patterns) {
     const toolRule = analyzer.toToolRule(pattern)
-    engine.register(toolRule)
-    registered++
+    const outcome = submitAutoRuleCandidate(toolRule, 'analyze', { evidence: pattern.examples })
+    if (outcome.accepted) candidates++
+    else rejected++
   }
 
   const lines: string[] = [
     '## CRSI Analysis Complete',
     '',
-    `Found ${patterns.length} patterns, ${registered} rules registered.`,
+    `Found ${patterns.length} patterns, ${candidates} candidates recorded (not activated), ${rejected} rejected by content gate.`,
+    'Candidates go to `~/.mipham/crsi/rule-candidates.jsonl` for review — no active rules are registered automatically.',
     '',
   ]
   for (const p of patterns) {
@@ -2955,6 +2980,13 @@ async function measureModification(
       const advancementLine = formatAdvancementLine(priorAdvancement, report)
       // 与 --approve 同一判据：只接均值会漏掉「弄坏多于修好但均值为正」的合并。
       const blockReason = approvalBlockReason({ verdict: report.verdict, ...pendingCounts(report) })
+      // P1-1：多维护栏只读警告（selection-guard / aux-checks / Onus）。硬拦仍看 blockReason；
+      // 这些警告默认要求 --approve --force <理由>，在测量回执上先亮出来。
+      const advisoryPreview = approvalAdvisoryWarnings(record)
+      const advisoryPreviewLine =
+        advisoryPreview.length > 0
+          ? `\n   ⚠️ 批准前护栏警告（--approve 需 --force <理由>）:\n${formatApprovalWarnings(advisoryPreview)}`
+          : ''
       // 饱和电池回退的出处：阈值在 headroom 不够时不可达，判定来自逐题区间分离 ——
       // 回执必须说清，否则「delta 1.8 / 阈值 20 / improved」读起来像自相矛盾。
       const basisNote =
@@ -2976,7 +3008,8 @@ async function measureModification(
         (flipsLine ? `\n${flipsLine}` : '') +
         (exactPairsLine ? `\n${exactPairsLine}` : '') +
         (advancementLine ? `\n${advancementLine}` : '') +
-        (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '')
+        (blockReason ? `\n   ⚠️ ${blockReason}：--approve 将被拒绝。` : '') +
+        advisoryPreviewLine
     }
   } catch {
     // 测量失败（LLM 不可用等）不阻断 modify 流程——改进信号是可选的。
@@ -2986,6 +3019,15 @@ async function measureModification(
 }
 
 const crsiModifyCmd: CommandHandler = async (ctx, args) => {
+  const parsedParent = extractParentFlag(args)
+  if (parsedParent.error) return { content: `❌ ${parsedParent.error}` }
+  args = parsedParent.args
+  const parentSpec = parsedParent.spec
+  if (parentSpec && args[0] === '--from') {
+    return {
+      content: '❌ `--from` 已显式指定分支基点，不能再与 `--parent` 同时使用。',
+    }
+  }
   if (args[0] === '--fresh') {
     const pendingMod = getPendingModification()
     if (!pendingMod) return { content: '⚠️ 没有待批准的修改，无法新鲜确认。' }
@@ -3071,6 +3113,31 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     if (reason) {
       return { content: `❌ ${reason}，禁止固化。请 /crsi modify --reject 丢弃，或改进后再试。` }
     }
+    // P1-1：多维护栏警告存在时默认拦下，必须 `--force <理由>` 显式越权并记录理由。
+    const forceFlag = args.slice(1).some((a) => a === '--force' || a.startsWith('--force='))
+    let forceReason: string | undefined
+    const forceEq = args.slice(1).find((a) => a.startsWith('--force='))
+    if (forceEq) forceReason = forceEq.slice('--force='.length).trim()
+    const forceIdx = args.indexOf('--force')
+    if (forceIdx >= 0)
+      forceReason = args
+        .slice(forceIdx + 1)
+        .join(' ')
+        .trim()
+    if (forceFlag && !forceReason) {
+      return { content: '❌ `--force` 需要越权理由：`/crsi modify --approve --force <理由>`。' }
+    }
+    const pendingTargetId = getPendingDecisionTarget()?.id
+    const advisoryWarnings = pendingTargetId
+      ? approvalAdvisoryWarningsForId(readImprovements(), pendingTargetId)
+      : []
+    if (advisoryWarnings.length > 0 && !forceReason) {
+      return {
+        content:
+          `⚠️ 批准前多维护栏警告：\n${formatApprovalWarnings(advisoryWarnings)}\n` +
+          '若确认合并，请使用 `/crsi modify --approve --force <理由>` 越权（理由会写入决定台账）；或 `/crsi modify --reject` 丢弃。',
+      }
+    }
     // Freehand 启发式：待批准修改若急增祈使/禁止散文或加入 blanket 禁止，回执上只读提示。
     // 必须在 approvePending() 清空 pendingSandbox 之前取内容；不参与上面的放行判断。
     const pendingMod = getPendingModification()
@@ -3140,7 +3207,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         advisoryLine = null
       }
     }
-    const r = approvePending()
+    const r = approvePending(forceReason ? { forceReason } : undefined)
     setPendingVerdict(null)
     if (!r.success) return { content: `⚠️ ${r.message}` }
     const effectLine = formatApprovalEffectLine(ctx, pendingMod?.filePath)
@@ -3163,6 +3230,10 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       : null
     // Ceiling：批准可能晚于测量，失败构成要跟着进决定现场。
     const composition = formatPendingComposition(measurement)
+    // P1-1：越权/警告现场落在批准回执上（决定台账另记 forced/forceReason）。
+    const forceLine = forceReason ? `\n⚠️ --force 越权批准（理由: ${forceReason}）` : ''
+    const gateWarningLine =
+      advisoryWarnings.length > 0 ? `\n${formatApprovalWarnings(advisoryWarnings)}` : ''
     syncRubricMemoryBestEffort()
     return {
       content:
@@ -3176,6 +3247,8 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
         (advisoryLine ? `\n${advisoryLine}` : '') +
+        forceLine +
+        gateWarningLine +
         approvalReadFace +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : '') +
         effectLine,
@@ -3317,6 +3390,12 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       ...(integrateRubricIds.length > 0 ? { rubricIds: integrateRubricIds } : {}),
     }
 
+    const integrateParentRes = resolveParentIfRequested(parentSpec, filePath)
+    if (!integrateParentRes.ok) return { content: integrateParentRes.content }
+    const integrateParentSel = integrateParentRes.selection
+    const integrateParentLine = integrateParentSel
+      ? `\n${formatParentSelection(integrateParentSel)}`
+      : ''
     const result = await runCrsiModification(
       {
         description,
@@ -3325,6 +3404,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         newContent: integration.content,
         blastRadius: [filePath],
         ...rubricLink,
+        ...(integrateParentSel ? { branchParentId: integrateParentSel.parentId } : {}),
       },
       undefined,
       { origin: 'integrate', proposalTokens: 0 },
@@ -3343,6 +3423,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       origin: 'integrate',
       proposalTokens: 0,
       ...rubricLink,
+      ...(integrateParentSel ? { lineageParentId: integrateParentSel.parentId } : {}),
       ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     const conflictNote = integration.conflicts.length > 0 ? ` · 丢弃冲突 ${conflictList}` : ''
@@ -3351,7 +3432,9 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       : `\n🧬 实现类型（RHE）: ${realizationKind}`
     return {
       content:
-        `✅ 测试通过。🧩 整合：${summary}${conflictNote}${dualLine}\n` +
+        `✅ 测试通过。🧩 整合：${summary}${conflictNote}${dualLine}` +
+        integrateParentLine +
+        `\n` +
         renderGateNote(result) +
         `\n${result.diff}\n` +
         improvementLine +
@@ -3500,6 +3583,10 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     },
   )
 
+  const manualParentRes = resolveParentIfRequested(parentSpec, filePath)
+  if (!manualParentRes.ok) return { content: manualParentRes.content }
+  const manualParentSel = manualParentRes.selection
+  const manualParentLine = manualParentSel ? `\n${formatParentSelection(manualParentSel)}` : ''
   const result = await runCrsiModification(
     {
       description,
@@ -3508,6 +3595,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       originalContent,
       blastRadius: [filePath],
       realizationKind: classifyRealizationKind(filePath),
+      ...(manualParentSel ? { branchParentId: manualParentSel.parentId } : {}),
     },
     undefined,
     { origin: 'manual', proposalTokens: 0 },
@@ -3526,6 +3614,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     newContent,
     origin: 'manual',
     proposalTokens: 0,
+    ...(manualParentSel ? { lineageParentId: manualParentSel.parentId } : {}),
     ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
   })
 
@@ -3535,6 +3624,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
       `✅ 测试通过。审阅下方 diff：\n` +
       (simNote ? `${simNote}\n` : '') +
       renderGateNote(result) +
+      manualParentLine +
       `\n${result.diff}\n` +
       improvementLine +
       (prescriptionLine ? `\n${prescriptionLine}` : '') +
@@ -3604,10 +3694,24 @@ const crsiBriefingCmd: CommandHandler = async (ctx, args) => {
   return { content: briefing.text }
 }
 
+function resolveParentIfRequested(
+  spec: string | undefined,
+  filePath: string,
+): { ok: true; selection: ParentSelection | null } | { ok: false; content: string } {
+  if (!spec) return { ok: true, selection: null }
+  const resolved = resolveParentChoice(spec, readDecisions(), readImprovements(), filePath)
+  if (!resolved.ok) return { ok: false, content: `❌ 父本选择失败：${resolved.error}` }
+  return { ok: true, selection: resolved }
+}
+
 const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   if (hasPending()) {
     return { content: '⚠️ 已有待批准的修改。先 /crsi modify --approve 或 --reject。' }
   }
+  const parsedParent = extractParentFlag(args)
+  if (parsedParent.error) return { content: `❌ ${parsedParent.error}` }
+  args = parsedParent.args
+  const parentSpec = parsedParent.spec
 
   // Mode flags are order-independent: `/crsi propose --session-failures --prose`
   // must reach the prose branch instead of silently falling through to the
@@ -3619,6 +3723,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     '--structural',
     '--crossover',
     '--explore',
+    '--meta',
   ])
   const modeIndex = args.findIndex((arg) => modeFlags.has(arg))
   if (modeIndex > 0) {
@@ -3646,6 +3751,15 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     metaRules = ctx.engine.getMetaRuleEngine?.()?.analyze().metaRules ?? []
   } catch {
     metaRules = []
+  }
+  // P1-3：/crsi meta --apply 的入口 —— 只取 autoApplicable 高置信元规则作为信号源，
+  // 走与普通 propose 相同的 producer → 沙箱 → 人类批准闸，不自动落盘。
+  if (args[0] === '--meta') {
+    metaRules = metaRules.filter((m) => m.autoApplicable && m.confidence === 'high')
+    insights = []
+    if (metaRules.length === 0) {
+      return { content: '没有可自动应用的高置信元规则（autoApplicable && confidence=high）。' }
+    }
   }
 
   // 显式 opt-in：用真实会话失败信号（只读日志聚合）替代默认的会话洞察/收件箱来源。
@@ -3733,6 +3847,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         }
       }
     }
+    if (parentSpec) forwardedSessionFailure.push('--parent', parentSpec)
     const signal = selectCrsiSignal(insights, metaRules)
     const llm = ctx.engine.getLlm?.() ?? ctx.engine.getRegistry?.()
     const structuralFiles = collectStructuralTargets(root)
@@ -3803,13 +3918,33 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       lessons.trim().length > 0 && splitLessonBlocks(lessons).length >= 2 && !!llm
     if (!feasible.crossover) reasons.push('crossover：教训不足两块或无 LLM')
 
-    const pick = stall.untried.find((o) => feasible[o])
+    const armDiag = computeArmDiagnostics(decisionsNow, recordsNow)
+    const feasibleCandidates = STRATEGY_ORIGINS.filter(
+      (o) => o !== stall.origin && feasible[o] === true,
+    )
+    const rankedArms = rankExploreArms(feasibleCandidates, armDiag)
+    const pick = rankedArms[0]?.origin
+    const regret = computeSchedulerRegret(recordsNow)
+    const fmtPct = (x: number | null): string => (x === null ? '未测得' : `${x.toFixed(1)}%`)
+    const regretLine = regret.measured
+      ? `📉 调度悔值（只读）: 加权 regret ${fmtPct(regret.overall.weightedRegretPct)} · 均值 regret ${fmtPct(regret.overall.meanRegretPct)} · skill ${regret.overall.skills} 个（可归一化 ${regret.overall.measurableSkills}）`
+      : `📉 调度悔值（只读）: 未测得（${regret.reason ?? '无记录'}）`
+    const armRankText =
+      rankedArms.length > 0
+        ? rankedArms
+            .map(
+              (a) =>
+                `${a.origin}（Wilson ${a.wilsonLo === null ? '未试' : a.wilsonLo.toFixed(3)} · 探索份额 ${a.explorationShare === null ? '未试' : a.explorationShare.toFixed(3)}）`,
+            )
+            .join(' → ')
+        : '无'
     if (!pick) {
       return {
         content:
           `🔁 停滞：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved。\n` +
           `没有可行的未试机制族（${stall.untried.join('、')}）：\n- ${reasons.join('\n- ')}\n` +
           '补齐前置条件后重试，或显式用 --rule / --prose / --crossover。' +
+          `\n${regretLine}` +
           (negativeBlock ? `\n\n${negativeBlock}` : ''),
       }
     }
@@ -3826,7 +3961,8 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return {
       content:
         `🧭 探索路由：最近 ${stall.measured} 次测量都来自 ${stall.origin} 且 0 improved；` +
-        `改走未试族 ${pick}（按 lessons → rule → prose → crossover 取第一个可行的）。` +
+        `改走可路由族 ${pick}（排除停滞中的 ${stall.origin}，其余可行臂按 Wilson 下界 + 探索份额排序：${armRankText}）。` +
+        `\n${regretLine}` +
         (negativeBlock ? `\n\n${negativeBlock}` : '') +
         `\n\n${inner.content}`,
     }
@@ -3890,6 +4026,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     const inboxContent = userScope
       ? `${current.trim() ? `${current.trimEnd()}\n\n` : USER_LESSONS_HEADER}${fresh.join('\n')}\n`
       : `${current.trimEnd()}\n\n${fresh.join('\n')}\n`
+    const pendingParentRes = resolveParentIfRequested(parentSpec, LESSONS_FILE)
+    if (!pendingParentRes.ok) return { content: pendingParentRes.content }
+    const pendingParentSel = pendingParentRes.selection
+    const pendingParentLine = pendingParentSel ? `\n${formatParentSelection(pendingParentSel)}` : ''
     if (userScope) {
       const staged = stagePendingUserLessons({
         description: inboxDescription,
@@ -3906,6 +4046,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           origin: 'pending',
           proposalTokens: 0,
           realizationKind: classifyRealizationKind(LESSONS_FILE),
+          ...(pendingParentSel ? { parentId: pendingParentSel.parentId } : {}),
           target: { targetFailure: inboxDescription },
         },
       })
@@ -3914,8 +4055,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
       return {
         content:
-          `✅ 已把 ${fresh.length} 条收件箱教训生成用户级待批准提案（${lessonsPath}）。\n` +
-          `审阅新增内容：\n${fresh.join('\n')}\n\n` +
+          `✅ 已把 ${fresh.length} 条收件箱教训生成用户级待批准提案（${lessonsPath}）。` +
+          pendingParentLine +
+          `\n审阅新增内容：\n${fresh.join('\n')}\n\n` +
           '/crsi modify --approve 写入 | /crsi modify --reject 丢弃',
       }
     }
@@ -3927,6 +4069,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         newContent: inboxContent,
         blastRadius: [LESSONS_FILE],
         realizationKind: classifyRealizationKind(LESSONS_FILE),
+        ...(pendingParentSel ? { branchParentId: pendingParentSel.parentId } : {}),
       },
       undefined,
       { origin: 'pending', proposalTokens: 0 },
@@ -3942,12 +4085,14 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       origin: 'pending',
       proposalTokens: 0,
       realizationKind: classifyRealizationKind(LESSONS_FILE),
+      ...(pendingParentSel ? { parentId: pendingParentSel.parentId } : {}),
       target: { targetFailure: inboxDescription },
     })
     return {
       content:
         `✅ 已把 ${fresh.length} 条收件箱教训送进沙箱并跑过测试。审阅 diff：\n` +
         renderGateNote(result) +
+        pendingParentLine +
         `\n${result.diff}\n\n` +
         '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
     }
@@ -4004,6 +4149,9 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     if (!verdict.pass) {
       return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
     }
+    const parentRes = resolveParentIfRequested(parentSpec, proposal.filePath)
+    if (!parentRes.ok) return { content: parentRes.content }
+    const parentSel = parentRes.selection
     const result = await runCrsiModification(
       {
         description: proposal.description,
@@ -4012,6 +4160,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         originalContent: proposal.originalContent,
         blastRadius: proposal.blastRadius,
         realizationKind: classifyRealizationKind(proposal.filePath),
+        ...(parentSel ? { branchParentId: parentSel.parentId } : {}),
       },
       undefined,
       {
@@ -4032,6 +4181,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       origin: 'structural',
       proposalTokens: proposal.proposalTokens ?? 0,
       realizationKind: classifyRealizationKind(proposal.filePath),
+      ...(parentSel ? { lineageParentId: parentSel.parentId } : {}),
       ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
     })
     appendStructuralProposal({
@@ -4047,6 +4197,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         `\n${result.diff}\n` +
         (measureLine ||
           '\n📊 测量：非 skill 目标，任务电池测量不适用（由沙箱测试 + 人类批准验证；未伪造 verdict）。') +
+        (parentSel ? `\n${formatParentSelection(parentSel)}` : '') +
         '\n/crsi modify --approve  合并\n/crsi modify --reject   丢弃',
     }
   }
@@ -4201,6 +4352,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         ? { mechanismChecks: proposal.mechanismChecks }
         : {}),
     }
+    const parentRes = resolveParentIfRequested(parentSpec, proposal.filePath)
+    if (!parentRes.ok) return { content: parentRes.content }
+    const parentSel = parentRes.selection
+    const parentLine = parentSel ? `\n${formatParentSelection(parentSel)}` : ''
     const result = await runCrsiModification(
       {
         description: proposal.description,
@@ -4216,6 +4371,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         ...(proposal.generalizationPlan ? { generalizationPlan: proposal.generalizationPlan } : {}),
         ...proposalDeclarations,
         ...rubricLink,
+        ...(parentSel ? { branchParentId: parentSel.parentId } : {}),
       },
       undefined,
       {
@@ -4245,9 +4401,11 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       }
     }
 
-    // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）。
+    // DGM/AIDE² 谱系：父 = 同文件上一条已合并决定；无则显式根（null）；--parent 覆盖。
     const proseLineage = {
-      parentId: resolveParentDecisionId(readDecisions(), proposal.filePath),
+      parentId: parentSel
+        ? parentSel.parentId
+        : resolveParentDecisionId(readDecisions(), proposal.filePath),
       baseContentHash: contentHash(proposal.originalContent),
       candidateContentHash: contentHash(proposal.newContent),
     }
@@ -4490,6 +4648,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       content:
         `✅ 已生成散文提议并跑过测试。审阅 diff：\n` +
         renderGateNote(result) +
+        parentLine +
         `\n${result.diff}\n\n` +
         predictionLine +
         netChangeLine +
@@ -4527,9 +4686,20 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         content: '没有可固化的规则（category 需为 timeout/tool-params，且同名规则不存在）。',
       }
     }
+    const parentRes = resolveParentIfRequested(parentSpec, proposal.filePath)
+    if (!parentRes.ok) return { content: parentRes.content }
+    const parentSel = parentRes.selection
+    const parentLine = parentSel ? `\n${formatParentSelection(parentSel)}` : ''
+    const ruleParentId = parentSel
+      ? parentSel.parentId
+      : resolveParentDecisionId(readDecisions(), proposal.filePath)
 
     const result = await runCrsiModification(
-      { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+      {
+        ...proposal,
+        realizationKind: classifyRealizationKind(proposal.filePath),
+        ...(parentSel ? { branchParentId: parentSel.parentId } : {}),
+      },
       undefined,
       { origin: 'rule', proposalTokens: 0 },
     )
@@ -4544,6 +4714,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       origin: 'rule',
       proposalTokens: 0,
       realizationKind: classifyRealizationKind(proposal.filePath),
+      ...(parentSel || ruleParentId !== null ? { parentId: ruleParentId } : {}),
       target: { targetFailure: proposal.description },
     })
 
@@ -4551,6 +4722,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       content:
         `✅ 已生成受管理规则并跑过测试。审阅 diff：\n` +
         renderGateNote(result) +
+        parentLine +
         `\n${result.diff}\n\n` +
         '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
     }
@@ -4575,9 +4747,20 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     if (!proposal) {
       return { content: '没有找到可合并的重叠教训对。' }
     }
+    const parentRes = resolveParentIfRequested(parentSpec, proposal.filePath)
+    if (!parentRes.ok) return { content: parentRes.content }
+    const parentSel = parentRes.selection
+    const parentLine = parentSel ? `\n${formatParentSelection(parentSel)}` : ''
+    const crossoverParentId = parentSel
+      ? parentSel.parentId
+      : resolveParentDecisionId(readDecisions(), proposal.filePath)
 
     const result = await runCrsiModification(
-      { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+      {
+        ...proposal,
+        realizationKind: classifyRealizationKind(proposal.filePath),
+        ...(parentSel ? { branchParentId: parentSel.parentId } : {}),
+      },
       undefined,
       {
         origin: 'crossover',
@@ -4597,6 +4780,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       origin: 'crossover',
       ...(proposal.proposalTokens !== undefined ? { proposalTokens: proposal.proposalTokens } : {}),
       realizationKind: classifyRealizationKind(proposal.filePath),
+      ...(parentSel || crossoverParentId !== null ? { parentId: crossoverParentId } : {}),
       target: { targetFailure: proposal.description },
     })
 
@@ -4608,6 +4792,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       content:
         `✅ 已生成合并教训并跑过测试。审阅 diff：\n` +
         renderGateNote(result) +
+        parentLine +
         `${formatSeverityShift(proposal.severityA, proposal.severityB, proposal.mergedSeverity)}\n` +
         `\n${result.diff}\n\n` +
         '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
@@ -4657,6 +4842,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     return { content: '没有足够的失败信号（autoApplicable insight 或高置信元规则）来生成教训。' }
   }
 
+  const lessonsParentRes = resolveParentIfRequested(parentSpec, LESSONS_FILE)
+  if (!lessonsParentRes.ok) return { content: lessonsParentRes.content }
+  const lessonsParentSel = lessonsParentRes.selection
+  const lessonsParentLine = lessonsParentSel ? `\n${formatParentSelection(lessonsParentSel)}` : ''
   if (userScope) {
     const userNewContent = current.trim()
       ? proposal.newContent
@@ -4677,6 +4866,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         origin: 'lessons',
         proposalTokens: 0,
         realizationKind: classifyRealizationKind(LESSONS_FILE),
+        ...(lessonsParentSel ? { parentId: lessonsParentSel.parentId } : {}),
         target: { targetFailure: proposal.description },
       },
     })
@@ -4685,14 +4875,19 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     }
     return {
       content:
-        `✅ 已生成用户级教训待批准提案（${lessonsTargetPath}）。\n\n` +
-        `${userNewContent.trimEnd()}\n\n` +
+        `✅ 已生成用户级教训待批准提案（${lessonsTargetPath}）。` +
+        lessonsParentLine +
+        `\n\n${userNewContent.trimEnd()}\n\n` +
         '/crsi modify --approve 写入 | /crsi modify --reject 丢弃',
     }
   }
 
   const result = await runCrsiModification(
-    { ...proposal, realizationKind: classifyRealizationKind(proposal.filePath) },
+    {
+      ...proposal,
+      realizationKind: classifyRealizationKind(proposal.filePath),
+      ...(lessonsParentSel ? { branchParentId: lessonsParentSel.parentId } : {}),
+    },
     undefined,
     { origin: 'lessons', proposalTokens: 0 },
   )
@@ -4707,6 +4902,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     origin: 'lessons',
     proposalTokens: 0,
     realizationKind: classifyRealizationKind(proposal.filePath),
+    ...(lessonsParentSel ? { parentId: lessonsParentSel.parentId } : {}),
     target: { targetFailure: proposal.description },
   })
 
@@ -4714,6 +4910,7 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
     content:
       `✅ 已生成教训并跑过测试。审阅 diff：\n` +
       renderGateNote(result) +
+      lessonsParentLine +
       `\n${result.diff}\n\n` +
       '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
   }
@@ -6457,13 +6654,207 @@ const crsiHealthCmd: CommandHandler = async (ctx) => {
   return { content: lines.join('\n') }
 }
 
-const crsiMetaCmd: CommandHandler = async (ctx) => {
+const crsiRetireCmd: CommandHandler = async (ctx, args) => {
+  const spec = args.join(' ').trim()
+  if (!spec) {
+    return {
+      content:
+        'Usage: /crsi retire <lesson-key|rule-id>\n' +
+        '- 教训：写入撤回台账（revoked.jsonl）并经沙箱 + 批准闸生成删除候选\n' +
+        '- 受管理规则：生成从 crsi-managed-rules.ts 删除该规则块的候选（同走沙箱 + 批准闸）\n' +
+        '- 运行时规则：直接停用并记撤回台账（/crsi restore <rule-id> 可恢复）',
+    }
+  }
+  if (hasPending()) {
+    return { content: '⚠️ 已有待批准的修改。先 /crsi modify --approve 或 --reject。' }
+  }
+  const engine = ctx.engine.getRuleEngine?.()
+  const rule = engine?.getRule(spec)
+  if (rule) {
+    if (rule.source === 'builtin') {
+      return {
+        content: `❌ 内置规则 ${rule.id} 不可退休（可用 /crsi disable ${rule.id} 临时停用，重启恢复）。`,
+      }
+    }
+    if (rule.source !== 'managed') {
+      if (!engine?.setRuleEnabled(rule.id, false)) {
+        return { content: `❌ 找不到规则 ${rule.id}。` }
+      }
+      try {
+        recordRevocations([{ key: `rule:${rule.id}`, title: `rule: ${rule.id}` }])
+      } catch {
+        // 撤回台账写入失败不改变停用结果
+      }
+      return {
+        content: `🗑️ 已停用运行时规则 ${rule.id} 并写入撤回台账（/crsi restore ${rule.id} 可恢复）。`,
+      }
+    }
+    let root = commandCwd(ctx)
+    try {
+      root = execSync('git rev-parse --show-toplevel', {
+        cwd: root,
+        timeout: 5000,
+        encoding: 'utf-8',
+      }).trim()
+    } catch {
+      // 非 git 目录 → 回退 cwd
+    }
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    let current = ''
+    try {
+      current = readFileSync(join(root, RETIRE_MANAGED_RULES_FILE), 'utf-8')
+    } catch {
+      return { content: `❌ 读不到受管理规则文件：${RETIRE_MANAGED_RULES_FILE}` }
+    }
+    const candidate = buildManagedRuleRetirement(current, rule.id)
+    if (!candidate.ok) return { content: `❌ ${candidate.error}` }
+    try {
+      recordRevocations([{ key: `rule:${rule.id}`, title: `rule: ${rule.id}` }])
+    } catch {
+      // 撤回台账写入失败不阻断候选生成
+    }
+    const description = `CRSI retire managed rule: ${rule.id}`
+    const result = await runCrsiModification(
+      {
+        description,
+        filePath: RETIRE_MANAGED_RULES_FILE,
+        originalContent: current,
+        newContent: candidate.newContent,
+        blastRadius: [RETIRE_MANAGED_RULES_FILE],
+        realizationKind: classifyRealizationKind(RETIRE_MANAGED_RULES_FILE),
+      },
+      undefined,
+      { origin: 'manual', proposalTokens: 0 },
+    )
+    if (!result.applied || result.phase === 'failed') {
+      return { content: `❌ 退休候选未通过（phase: ${result.phase}）。\n${result.error ?? ''}` }
+    }
+    setPendingDecisionTarget({
+      id: proposalDecisionId(RETIRE_MANAGED_RULES_FILE, candidate.newContent),
+      filePath: RETIRE_MANAGED_RULES_FILE,
+      description,
+      problemKey: normalizeProblemKey(description),
+      origin: 'manual',
+      proposalTokens: 0,
+      realizationKind: classifyRealizationKind(RETIRE_MANAGED_RULES_FILE),
+      target: { targetFailure: description },
+    })
+    return {
+      content:
+        `🗑️ 已登记撤回并生成受管理规则退休候选（${rule.id}）。审阅 diff：\n` +
+        renderGateNote(result) +
+        `\n${result.diff}\n\n` +
+        '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
+    }
+  }
+
+  // 教训退休：优先仓库内 crsi-lessons.md，其次用户级 lessons.md。
+  const { existsSync, readFileSync } = await import('node:fs')
+  const repoPath = findRepoLessonsFile(commandCwd(ctx))
+  const userPath = userLessonsPath()
+  const lessonsPath = repoPath ?? (existsSync(userPath) ? userPath : null)
+  if (!lessonsPath) {
+    return {
+      content: `❌ 找不到可退休的 rules 或教训文件（${LESSONS_FILE} / 用户级 lessons.md）。`,
+    }
+  }
+  let current = ''
+  try {
+    current = readFileSync(lessonsPath, 'utf-8')
+  } catch {
+    return { content: `❌ 读不到教训文件：${lessonsPath}` }
+  }
+  const candidate = buildLessonRetirement(current, spec)
+  if (!candidate.ok) return { content: `❌ ${candidate.error}` }
+  try {
+    recordRevocations([{ key: candidate.key, title: candidate.title }])
+  } catch {
+    // 撤回台账写入失败不阻断候选生成
+  }
+  const description = `CRSI retire lesson: ${candidate.title}`
+  if (!repoPath) {
+    const staged = stagePendingUserLessons({
+      description,
+      filePath: lessonsPath,
+      originalContent: current,
+      newContent: candidate.newContent,
+      origin: 'manual',
+      proposalTokens: 0,
+      decisionTarget: {
+        id: proposalDecisionId(lessonsPath, candidate.newContent),
+        filePath: lessonsPath,
+        description,
+        problemKey: normalizeProblemKey(description),
+        origin: 'manual',
+        proposalTokens: 0,
+        realizationKind: classifyRealizationKind(LESSONS_FILE),
+        target: { targetFailure: description },
+      },
+    })
+    if (!staged.ok) return { content: `❌ 退休候选未通过内容闸：${staged.error}` }
+    return {
+      content:
+        `🗑️ 已写入撤回台账（${candidate.key.slice(0, 12)}…）并生成用户级教训删除待批准提案。\n` +
+        '/crsi modify --approve 写入 | /crsi modify --reject 丢弃',
+    }
+  }
+  const result = await runCrsiModification(
+    {
+      description,
+      filePath: LESSONS_FILE,
+      originalContent: current,
+      newContent: candidate.newContent,
+      blastRadius: [LESSONS_FILE],
+      realizationKind: classifyRealizationKind(LESSONS_FILE),
+    },
+    undefined,
+    { origin: 'manual', proposalTokens: 0 },
+  )
+  if (!result.applied || result.phase === 'failed') {
+    return { content: `❌ 退休候选未通过（phase: ${result.phase}）。\n${result.error ?? ''}` }
+  }
+  setPendingDecisionTarget({
+    id: proposalDecisionId(LESSONS_FILE, candidate.newContent),
+    filePath: LESSONS_FILE,
+    description,
+    problemKey: normalizeProblemKey(description),
+    origin: 'manual',
+    proposalTokens: 0,
+    realizationKind: classifyRealizationKind(LESSONS_FILE),
+    target: { targetFailure: description },
+  })
+  return {
+    content:
+      `🗑️ 已写入撤回台账（${candidate.key.slice(0, 12)}…）并生成教训删除候选（${candidate.title}）。审阅 diff：\n` +
+      renderGateNote(result) +
+      `\n${result.diff}\n\n` +
+      '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
+  }
+}
+
+const crsiMetaCmd: CommandHandler = async (ctx, args) => {
   const metaEngine = ctx.engine.getMetaRuleEngine?.()
   if (!metaEngine) {
     return { content: 'MetaRuleEngine 未初始化。请先运行 `/crsi health` 初始化 CRSI 系统。' }
   }
 
   const result = metaEngine.analyze()
+  if (args.includes('--apply')) {
+    const applicable = metaEngine.getAutoApplicable(result.metaRules)
+    if (applicable.length === 0) {
+      return {
+        content: '没有可自动应用的高置信元规则（autoApplicable && confidence=high）。',
+      }
+    }
+    const inner = await crsiProposeCmd(ctx, ['--meta'])
+    return {
+      content:
+        `⚡ 元规则 --apply：把 ${applicable.length} 条可自动应用元规则送入 propose → 沙箱 → 人类批准闸` +
+        '（不会自动合并）。\n\n' +
+        inner.content,
+    }
+  }
   const lines: string[] = ['## 🔮 CRSI 元规则分析 (RSI Level 3)', '']
 
   // ── System Health ──
@@ -6523,7 +6914,9 @@ const crsiMetaCmd: CommandHandler = async (ctx) => {
       lines.push(`- \`${mr.id}\`: ${mr.recommendation}`)
     }
     lines.push('')
-    lines.push('元规则只是建议：当前版本不自动应用，请人工复核后固化。')
+    lines.push(
+      '元规则只是建议：发 `/crsi meta --apply` 送进 propose → 沙箱 → 人类批准闸（不会自动合并）。',
+    )
   }
 
   return { content: lines.join('\n') }
@@ -13248,6 +13641,7 @@ registry.set('/crsi dependencies', crsiDependenciesCmd)
 registry.set('/crsi report', crsiReportCmd)
 registry.set('/crsi inbox', crsiInboxCmd)
 registry.set('/crsi meta', crsiMetaCmd)
+registry.set('/crsi retire', crsiRetireCmd)
 registry.set('/crsi interpret', crsiInterpretCmd)
 registry.set('/crsi critique', crsiCritiqueCmd)
 registry.set('/crsi red-team', crsiRedTeamCmd)

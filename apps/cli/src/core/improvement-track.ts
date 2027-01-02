@@ -556,6 +556,10 @@ export interface CrsiDecision {
   outcome?: 'merged' | 'merge-failed'
   /** 人类理由或闸门的确定性错误串（读取侧再截断）。 */
   reason?: string
+  /** P1-1 多维护栏警告存在时人类用 `--force <理由>` 越权批准；缺席 = 正常批准 / 旧记录。 */
+  forced?: boolean
+  /** 越权理由（有界文本）；缺席 = 未越权 / 旧记录。只记录、不进任何判定。 */
+  forceReason?: string
   /** SIM 分组键（与 ImprovementRecord 同一把尺子）。 */
   problemKey?: string
   filePath?: string

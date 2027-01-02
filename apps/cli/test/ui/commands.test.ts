@@ -1863,8 +1863,10 @@ vi.mock('../../src/core/crsi-modify', async (importOriginal) => {
     getPendingDecisionTarget: h.getPendingDecisionTarget,
     // 默认走真身（既有 --approve 用例靠「没有待批准沙箱」的真空回执驱动）；
     // 只有显式安排了返回值的用例才被代理，好让成功分支的附注可测。
-    approvePending: () =>
-      h.approvePending.getMockImplementation() ? h.approvePending() : actual.approvePending(),
+    approvePending: (opts?: Parameters<typeof actual.approvePending>[0]) =>
+      h.approvePending.getMockImplementation()
+        ? h.approvePending(opts)
+        : actual.approvePending(opts),
   }
 })
 
@@ -4471,7 +4473,7 @@ describe('/crsi stats 的策略臂 UCB 诊断段', () => {
       expect(content).toContain('| lessons | 6')
       expect(content).toContain('| prose | 1 ⚠️低样本 | 1 | 0 | 0 |')
       expect(content).toContain('保守读数最高（Wilson 下界）: lessons')
-      expect(content).toContain('不改判定、闸门或 --explore 路由')
+      expect(content).toContain('不改判定或闸门；--explore 用同一读数排序可行臂')
     } finally {
       h.readImprovements.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
@@ -7838,5 +7840,201 @@ describe('/crsi stats 的因果继承段（只读）', () => {
       h.readImprovements.mockReturnValue([])
       h.readDecisions.mockReturnValue([])
     }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════
+// P1：批准前多维护栏警告 + --force；explore 排序/悔值；retire/meta/parent
+// ═══════════════════════════════════════════════════════════════
+
+describe('/crsi modify --approve 的 P1-1 多维护栏警告闸', () => {
+  const maskedRecord = {
+    id: 'r-p1',
+    timestamp: '2026-12-31T00:00:00Z',
+    skillName: 'tdd',
+    changeSet: ['apps/cli/skills/standard/tdd.SKILL.md'],
+    causal: true,
+    baselineScores: [50, 50],
+    postScores: [70, 70],
+    deltaMean: 20,
+    noise: 0,
+    minEffect: 20,
+    verdict: 'improved',
+    taskEvidence: [{ id: 't1', basePass: 5, baseSeen: 10, postPass: 2, postSeen: 10 }],
+  }
+
+  it('默认拦下并列出警告，不调用 approvePending', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.getPendingDecisionTarget.mockReturnValue({ id: 'r-p1' })
+    h.readImprovements.mockReturnValue([maskedRecord])
+    h.approvePending.mockClear()
+    const result = await getCommand('/crsi modify')!(mkCtx(), ['--approve'])
+    expect(result.content).toContain('批准前多维护栏警告')
+    expect(result.content).toContain('多维选择护栏越界')
+    expect(result.content).toContain('--force')
+    expect(h.approvePending).not.toHaveBeenCalled()
+  })
+
+  it('--force 缺理由报错；带理由放行并把理由交给 approvePending', async () => {
+    h.getPendingMeasurement.mockReturnValue({ verdict: 'improved' })
+    h.getPendingDecisionTarget.mockReturnValue({ id: 'r-p1' })
+    h.readImprovements.mockReturnValue([maskedRecord])
+    h.approvePending.mockClear()
+
+    const missing = await getCommand('/crsi modify')!(mkCtx(), ['--approve', '--force'])
+    expect(missing.content).toContain('理由')
+    expect(h.approvePending).not.toHaveBeenCalled()
+
+    h.approvePending.mockReturnValueOnce({ success: true, message: '已合并（测试桩）' })
+    const forced = await getCommand('/crsi modify')!(mkCtx(), ['--approve', '--force', '人工确认'])
+    expect(h.approvePending).toHaveBeenCalledWith({ forceReason: '人工确认' })
+    expect(forced.content).toContain('--force 越权批准')
+    expect(forced.content).toContain('人工确认')
+  })
+})
+
+describe('/crsi propose --explore 的 P1-2 Wilson 排序与调度悔值', () => {
+  const baseRec = (
+    id: string,
+    origin: string,
+    verdict: 'improved' | 'regressed' | 'inconclusive',
+    day: number,
+  ) => ({
+    id,
+    timestamp: new Date(Date.UTC(2026, 0, day)).toISOString(),
+    skillName: 's',
+    changeSet: ['apps/cli/skills/research/SKILL.md'],
+    causal: true,
+    baselineScores: [0],
+    postScores: [0],
+    deltaMean: 0,
+    noise: 0,
+    minEffect: 20,
+    verdict,
+    origin,
+  })
+
+  it('picks the feasible non-stalled arm with the higher Wilson lower bound and prints regret', async () => {
+    const records = [
+      baseRec('p1', 'prose', 'improved', 1),
+      baseRec('r1', 'rule', 'regressed', 2),
+      ...[3, 4, 5, 6, 7].map((d) => baseRec(`l${d}`, 'lessons', 'inconclusive', d)),
+    ]
+    h.readImprovements.mockReturnValue(records)
+    h.readDecisions.mockReturnValue([])
+    h.selectCrsiSignal.mockReturnValue({
+      category: 'timeout',
+      title: 't',
+      suggestion: 's',
+      evidence: ['e'],
+    })
+    h.produceRuleProposal.mockReturnValue({
+      filePath: 'apps/cli/src/core/crsi-managed-rules.ts',
+      newContent: 'x',
+      originalContent: '',
+      description: 'rule',
+      blastRadius: ['apps/cli/src/core/crsi-managed-rules.ts'],
+    })
+    h.collectSkillFiles.mockReturnValue([PROSE_FILE])
+    h.hasProposedProse.mockReturnValue(false)
+
+    const result = await getCommand('/crsi propose')!(mkProseCtx(), ['--explore'])
+    expect(result.content).toContain('Wilson')
+    expect(result.content).toContain('📉 调度悔值（只读）')
+    expect(h.runCrsiModification).toHaveBeenCalledWith(expect.anything(), undefined, {
+      origin: 'prose',
+    })
+  })
+})
+
+describe('/crsi retire / --parent / meta --apply 基础闸', () => {
+  it('/crsi retire with no args prints usage; unknown key fails closed', async () => {
+    const usage = await getCommand('/crsi retire')!(mkCtx(), [])
+    expect(usage.content).toContain('Usage: /crsi retire')
+    const missing = await getCommand('/crsi retire')!(mkCtx(), ['definitely-not-a-key'])
+    expect(missing.content).toMatch(/找不到|不可退休/)
+  })
+
+  it('--parent requires a value and cannot combine with --from', async () => {
+    const propose = await getCommand('/crsi propose')!(mkCtx(), ['--parent'])
+    expect(propose.content).toContain('需要值')
+    const modify = await getCommand('/crsi modify')!(mkCtx(), ['--parent', 'best', '--from', 'abc'])
+    expect(modify.content).toContain('--from')
+  })
+
+  it('meta --apply with no auto-applicable rules reports so without proposing', async () => {
+    const ctx = mkCtx()
+    ;(ctx as unknown as { engine: Record<string, unknown> }).engine.getMetaRuleEngine = () => ({
+      analyze: () => ({
+        metaRules: [],
+        systemHealth: { score: 0, components: {}, assessment: '' },
+      }),
+      getAutoApplicable: () => [],
+    })
+    const result = await getCommand('/crsi meta')!(ctx, ['--apply'])
+    expect(result.content).toContain('没有可自动应用')
+  })
+})
+
+describe('/crsi retire 成功路径与 meta --apply 送 propose', () => {
+  it('retire lesson writes revocation and stages deletion candidate via modify gate', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mipham-retire-lesson-'))
+    try {
+      mkdirSync(join(root, 'apps', 'cli'), { recursive: true })
+      const title = 'timeout: npm install hangs'
+      const suggestion = 'set timeout 300000ms'
+      writeFileSync(
+        join(root, 'apps', 'cli', 'crsi-lessons.md'),
+        `## ${title}\n- 建议: ${suggestion}\n- 严重度: warning\n`,
+      )
+      const { revocationKey } = await import('../../src/core/crsi-lesson-key')
+      const key = revocationKey(title, suggestion)
+      const ctx = mkCtx()
+      ;(ctx as unknown as { cwd: string }).cwd = root
+      h.runCrsiModification.mockClear()
+      h.runCrsiModification.mockResolvedValueOnce({ applied: true, phase: 'done', diff: 'DIFF' })
+
+      const result = await getCommand('/crsi retire')!(ctx, [key.slice(0, 10)])
+      expect(result.content).toContain('撤回台账')
+      expect(h.runCrsiModification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filePath: 'apps/cli/crsi-lessons.md',
+          newContent: expect.not.stringContaining(title),
+        }),
+        undefined,
+        expect.objectContaining({ origin: 'manual' }),
+      )
+      expect(h.setPendingDecisionTarget).toHaveBeenCalled()
+      const { loadRevoked } = await import('../../src/core/crsi-revocation')
+      expect(loadRevoked().has(key)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('meta --apply feeds auto-applicable high-confidence meta rules into propose', async () => {
+    const metaRule = {
+      id: 'meta-test',
+      category: 'threshold-tuning',
+      description: 'raise threshold',
+      evidence: 'test',
+      confidence: 'high',
+      autoApplicable: true,
+    }
+    const ctx = mkCtx()
+    ;(ctx as unknown as { engine: Record<string, unknown> }).engine.getMetaRuleEngine = () => ({
+      analyze: () => ({
+        metaRules: [metaRule],
+        systemHealth: { score: 50, components: {}, assessment: '' },
+      }),
+      getAutoApplicable: (rules: unknown[]) => rules,
+    })
+    h.produceCrsiProposal.mockClear()
+    h.produceCrsiProposal.mockReturnValueOnce(undefined)
+    const result = await getCommand('/crsi meta')!(ctx, ['--apply'])
+    expect(result.content).toContain('元规则 --apply')
+    expect(h.produceCrsiProposal).toHaveBeenCalled()
+    const passedMeta = h.produceCrsiProposal.mock.calls.at(-1)![1] as unknown[]
+    expect(passedMeta).toEqual([metaRule])
   })
 })

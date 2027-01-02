@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runPreToolGate, toolAuditSurface, type ToolGateDeps } from '../../src/core/tool-gate'
+import {
+  runPostToolUseGate,
+  runPreToolGate,
+  toolAuditSurface,
+  type ToolGateDeps,
+} from '../../src/core/tool-gate'
 import { ErrorSignatureDB } from '../../src/core/error-signature-db'
 import { PreFlightChecker } from '../../src/core/preflight-checker'
 import type { ProviderRegistry } from '../../src/providers/registry'
@@ -321,6 +326,74 @@ describe('runPreToolGate — SIS fix attribution', () => {
       if (outcome.ok) {
         expect(outcome.sisFixSignature).toBeUndefined()
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('runPostToolUseGate (persist-crsi-learning)', () => {
+  const constitutionWith = (ids: string[]) =>
+    ({
+      getPrinciplesForHook: () => ids.map((id) => ({ id, text: '', enforce: 'auto' })),
+    }) as unknown as ConstitutionLoader
+
+  it('invokes the error-signature recorder when the post-tool-use principle is present', () => {
+    const recordErrorSignature = vi.fn()
+    runPostToolUseGate(
+      'Bash',
+      { command: 'npm test' },
+      'command failed',
+      deps({
+        constitution: () => constitutionWith(['persist-crsi-learning']),
+        recordErrorSignature,
+      }),
+    )
+    expect(recordErrorSignature).toHaveBeenCalledWith(
+      'Bash',
+      { command: 'npm test' },
+      'command failed',
+    )
+  })
+
+  it('does nothing when no post-tool-use principle matches', () => {
+    const recordErrorSignature = vi.fn()
+    runPostToolUseGate(
+      'Bash',
+      { command: 'ls' },
+      'failed',
+      deps({ constitution: () => constitutionWith(['think-before-coding']), recordErrorSignature }),
+    )
+    expect(recordErrorSignature).not.toHaveBeenCalled()
+  })
+
+  it('swallows hook/recorder errors so a tool result is never masked', () => {
+    const recordErrorSignature = vi.fn(() => {
+      throw new Error('SIS write failed')
+    })
+    expect(() =>
+      runPostToolUseGate(
+        'Bash',
+        {},
+        'failed',
+        deps({
+          constitution: () => constitutionWith(['persist-crsi-learning']),
+          recordErrorSignature,
+        }),
+      ),
+    ).not.toThrow()
+  })
+
+  it('the shipped vocabulary hooks persist-crsi-learning to post-tool-use', async () => {
+    const { ConstitutionLoader } = await import('../../src/core/constitution-loader')
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'crsi-post-tool-'))
+    try {
+      const loader = new ConstitutionLoader(join(dir, 'ai-guardrails.yml'))
+      const hooks = loader.getPrinciplesForHook('post-tool-use').map((p) => p.id)
+      expect(hooks).toContain('persist-crsi-learning')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -3,6 +3,7 @@ import {
   ARM_LOW_SAMPLE_THRESHOLD,
   UCB_EXPLORATION_SCALE,
   computeArmDiagnostics,
+  rankExploreArms,
   renderArmDiagnostics,
 } from '../../src/core/crsi-arms'
 import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
@@ -159,7 +160,7 @@ describe('renderArmDiagnostics', () => {
     expect(text).toContain('策略臂 UCB 诊断（只读 · 不进闸）')
     expect(text).toContain('| lessons | 0（未试） |')
     expect(text).toContain('尚无策略臂实测记录')
-    expect(text).toContain('不改判定、闸门或 --explore 路由')
+    expect(text).toContain('不改判定或闸门；--explore 用同一读数排序可行臂')
     expect(text).toContain('无来源记录：决定 0 条、测量 0 条')
     expect(text).toContain('非策略臂')
   })
@@ -175,5 +176,28 @@ describe('renderArmDiagnostics', () => {
     expect(text).toContain('⚠️低样本')
     expect(text).toContain('策略臂合计实测 21 次 · improved 13')
     expect(text).toContain('保守读数最高（Wilson 下界）: lessons')
+  })
+})
+
+describe('rankExploreArms', () => {
+  it('ranks by Wilson lower bound descending, then exploration share ascending, then input order', () => {
+    const records = [
+      ...Array.from({ length: 20 }, (_, i) =>
+        rec(`l${i}`, 'lessons', i < 12 ? 'improved' : 'regressed'),
+      ),
+      rec('p0', 'prose', 'improved'),
+    ]
+    const d = computeArmDiagnostics([], records)
+    const ranked = rankExploreArms(['crossover', 'rule', 'prose', 'lessons'], d)
+    expect(ranked.map((r) => r.origin)).toEqual(['lessons', 'prose', 'crossover', 'rule'])
+    expect(ranked[0]!.wilsonLo!).toBeGreaterThan(ranked[1]!.wilsonLo!)
+    expect(ranked[2]!.wilsonLo).toBeNull()
+    expect(ranked[3]!.wilsonLo).toBeNull()
+  })
+
+  it('untried arms keep the passed input order after measured arms', () => {
+    const d = computeArmDiagnostics([], [rec('l1', 'lessons', 'improved')])
+    const ranked = rankExploreArms(['rule', 'crossover', 'lessons', 'prose'], d)
+    expect(ranked.map((r) => r.origin)).toEqual(['lessons', 'rule', 'crossover', 'prose'])
   })
 })

@@ -336,13 +336,14 @@ describe('AutoMemoryEngine', () => {
         fix: () => ({ modified: { command: 'fixed' } }),
       }))
       const patternAnalyzer = { toToolRule } as unknown as PatternAnalyzer
+      const register = vi.fn()
       const ruleEngine = {
-        register: vi.fn(),
+        register,
         getActiveRules: () => [],
       } as unknown as ExperienceRuleEngine
       const tracker = new EffectivenessTracker(testDir)
       engine.setCrsiPipeline(patternAnalyzer, ruleEngine, tracker)
-      return { tracker }
+      return { tracker, register }
     }
 
     function failingTurn(sessionId: string) {
@@ -382,6 +383,14 @@ describe('AutoMemoryEngine', () => {
       )
     })
 
+    it('records auto rules as candidates instead of registering active rules', () => {
+      const { register } = mockPipeline()
+      engine.analyzeTurn(failingTurn('candidate-test'))
+      const reflection = engine.analyzeTurn(failingTurn('candidate-test'))
+      engine.persist(reflection)
+      expect(register).not.toHaveBeenCalled()
+    })
+
     it('does not throw without a bridge', () => {
       mockPipeline()
 
@@ -401,6 +410,7 @@ describe('AutoMemoryEngine', () => {
       const tracker = new EffectivenessTracker(testDir)
       const patternAnalyzer = { toToolRule: vi.fn() } as unknown as PatternAnalyzer
       engine.setCrsiPipeline(patternAnalyzer, ruleEngine, tracker)
+      engine.setCrsiConfig({ autoRuleManagement: true })
       return { tracker, setRuleEnabled }
     }
 
@@ -409,7 +419,7 @@ describe('AutoMemoryEngine', () => {
 
       // Drive a rule to 'degrading': 10 apps, 8 failures → rate 0.8
       for (let i = 0; i < 10; i++) tracker.recordApplication('rule-bad', i >= 8)
-      tracker.evaluate()
+      tracker.evaluate(true)
 
       // More failures → second evaluation disables it
       for (let i = 0; i < 10; i++) tracker.recordApplication('rule-bad', i >= 8)
@@ -423,7 +433,7 @@ describe('AutoMemoryEngine', () => {
 
       // Drive to 'degrading': 10 apps, 8 failures
       for (let i = 0; i < 10; i++) tracker.recordApplication('rule-recover', i >= 8)
-      tracker.evaluate()
+      tracker.evaluate(true)
 
       // Recover: many successes → failure rate drops below 0.4
       for (let i = 0; i < 12; i++) tracker.recordApplication('rule-recover', true)

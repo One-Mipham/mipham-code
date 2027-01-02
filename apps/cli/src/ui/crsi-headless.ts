@@ -36,11 +36,24 @@ export type HeadlessCrsiResult = { ok: true; content: string } | { ok: false; er
  */
 export function isCrsiWriteCommand(args: string[]): boolean {
   const sub = args[0]?.toLowerCase()
-  if (sub === 'rollback' || sub === 'cycle' || sub === 'propose') return true
-  if (sub === 'restore' || sub === 'analyze') return true
+  if (
+    sub === 'rollback' ||
+    sub === 'cycle' ||
+    sub === 'propose' ||
+    sub === 'restore' ||
+    sub === 'analyze' ||
+    sub === 'disable' ||
+    sub === 'prose-clear' ||
+    sub === 'retire'
+  ) {
+    return true
+  }
   if (sub === 'modify') {
     return args.includes('--approve') || args.includes('--reject') || args.includes('--integrate')
   }
+  if (sub === 'meta') return args.includes('--apply')
+  if (sub === 'inbox') return args.includes('--ignore') || args.includes('--clear')
+  if (sub === 'review') return args.includes('--confirm') || args.includes('--advisory')
   return false
 }
 

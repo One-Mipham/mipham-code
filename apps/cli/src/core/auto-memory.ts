@@ -20,6 +20,7 @@ import type { CrsiProvenanceBridge } from '../agent/crsi-provenance-bridge.js'
 import { getMetrics } from './metrics'
 import { miphamHome } from './paths.ts'
 import { appendSignals, insightsToSignals } from './crsi-inbox'
+import { submitAutoRuleCandidate } from './crsi-auto-rules'
 import type { CrsiConfig } from '../shared/types'
 
 // ── Types ──
@@ -96,7 +97,7 @@ export class AutoMemoryEngine {
   private effectivenessTracker?: EffectivenessTracker
   private errorSignatureDB?: ErrorSignatureDB
   private provenanceBridge?: CrsiProvenanceBridge
-  private autoRuleManagement = true
+  private autoRuleManagement = false
 
   /** Accumulated reflections for the current session (not yet persisted to disk). */
   private sessionReflections: TurnReflection[] = []
@@ -139,9 +140,9 @@ export class AutoMemoryEngine {
     this.provenanceBridge = bridge
   }
 
-  /** CRSI feature flags — currently gates automatic rule management. */
+  /** CRSI feature flags — currently gates automatic rule management (opt-in until measured). */
   setCrsiConfig(config: Partial<CrsiConfig> | undefined): void {
-    this.autoRuleManagement = config?.autoRuleManagement !== false
+    this.autoRuleManagement = config?.autoRuleManagement === true
   }
 
   // ── Core API ──
@@ -404,15 +405,19 @@ export class AutoMemoryEngine {
       }
 
       const toolRule = this.patternAnalyzer.toToolRule(pattern)
-      this.ruleEngine.register(toolRule)
+      const outcome = submitAutoRuleCandidate(toolRule, 'auto-memory', {
+        evidence: pattern.examples,
+      })
+      // 自动规则降级为候选：不通过内容闸的不留、不重复记录；本身不注册为活跃规则。
+      if (!outcome.accepted || outcome.duplicate) continue
 
-      // ── CRSI ↔ MegaSystem: record the rule as an auditable decision ──
+      // ── CRSI ↔ MegaSystem: record the candidate as an auditable decision ──
       if (this.provenanceBridge) {
         const confidence = pattern.confidence === 'high' ? 0.9 : 0.6
         this.provenanceBridge
           .recordDecision(
             `[${pattern.category}] ${toolRule.toolName} — ${pattern.examples?.[0] || ''}`,
-            `rule ${toolRule.id} — ${pattern.category} auto-fix`,
+            `rule ${toolRule.id} — ${pattern.category} auto-fix (candidate)`,
             confidence,
           )
           .then((decisionId) => {
@@ -421,11 +426,6 @@ export class AutoMemoryEngine {
             }
           })
           .catch(() => {})
-      }
-
-      // Track the new rule's effectiveness
-      if (this.effectivenessTracker) {
-        this.effectivenessTracker.recordApplication(toolRule.id, true)
       }
 
       // ── SIS: persist error signature for cross-session immunity ──

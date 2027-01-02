@@ -58,7 +58,7 @@ describe('EffectivenessTracker', () => {
     for (let i = 0; i < 10; i++) {
       tracker.recordApplication('rule-bad', i >= 8)
     }
-    const result = tracker.evaluate()
+    const result = tracker.evaluate(true)
     expect(result.degradations).toEqual(['rule-bad'])
 
     const eff = tracker.getEffectiveness('rule-bad')
@@ -72,7 +72,7 @@ describe('EffectivenessTracker', () => {
     for (let i = 0; i < 10; i++) {
       tracker.recordApplication('rule-worsening', i >= 8)
     }
-    tracker.evaluate()
+    tracker.evaluate(true)
     let eff = tracker.getEffectiveness('rule-worsening')
     expect(eff!.status).toBe('degrading')
 
@@ -80,7 +80,7 @@ describe('EffectivenessTracker', () => {
     for (let i = 0; i < 10; i++) {
       tracker.recordApplication('rule-worsening', i >= 8)
     }
-    const result = tracker.evaluate()
+    const result = tracker.evaluate(true)
     expect(result.disables).toContain('rule-worsening')
 
     eff = tracker.getEffectiveness('rule-worsening')
@@ -92,7 +92,7 @@ describe('EffectivenessTracker', () => {
     for (let i = 0; i < 10; i++) {
       tracker.recordApplication('rule-recovering', i >= 8)
     }
-    tracker.evaluate()
+    tracker.evaluate(true)
     let eff = tracker.getEffectiveness('rule-recovering')
     expect(eff!.status).toBe('degrading')
 
@@ -103,7 +103,7 @@ describe('EffectivenessTracker', () => {
     // Failure rate = 8/20 = 0.4. That's not < 0.4, so add 1 more success
     tracker.recordApplication('rule-recovering', true)
     // Now: 8 failures / 21 = ~0.381 < 0.4
-    const result = tracker.evaluate()
+    const result = tracker.evaluate(true)
     expect(result.upgrades).toContain('rule-recovering')
 
     eff = tracker.getEffectiveness('rule-recovering')
@@ -223,7 +223,14 @@ describe('EffectivenessTracker', () => {
       })
     }
 
-    const result = tracker.evaluate()
+    const result = tracker.evaluate(true)
     expect(result.degradations).toEqual(['rule-bad'])
+  })
+
+  it('defaults to no auto-management until explicitly enabled', () => {
+    for (let i = 0; i < 10; i++) tracker.recordApplication('rule-default-off', i >= 8)
+    const result = tracker.evaluate()
+    expect(result.degradations).toEqual([])
+    expect(tracker.getEffectiveness('rule-default-off')!.status).toBe('active')
   })
 })

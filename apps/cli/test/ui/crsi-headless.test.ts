@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { runCrsiHeadless } from '../../src/ui/crsi-headless'
+import { isCrsiWriteCommand, runCrsiHeadless } from '../../src/ui/crsi-headless'
 import type { QueryEngine } from '../../src/core/engine'
 import type { MiphamConfig } from '../../src/shared/index.ts'
 
@@ -50,7 +50,13 @@ describe('runCrsiHeadless', () => {
     })
     expect(rollbackBlocked.ok).toBe(false)
 
-    for (const args of [['cycle'], ['propose', '--pending']]) {
+    for (const args of [
+      ['cycle'],
+      ['propose', '--pending'],
+      ['retire', 'abc'],
+      ['meta', '--apply'],
+      ['inbox', '--ignore', '1'],
+    ]) {
       const res = await runCrsiHeadless(args, {
         engine: {} as QueryEngine,
         sessionId: 'headless-session',
@@ -91,5 +97,18 @@ describe('runCrsiHeadless', () => {
       config: MOCK_CONFIG,
     })
     expect(broken).toEqual({ ok: false, error: 'rule engine exploded' })
+  })
+})
+
+describe('isCrsiWriteCommand', () => {
+  it('covers retire / meta --apply / inbox mutations / review records and leaves reads alone', () => {
+    expect(isCrsiWriteCommand(['retire', 'abc'])).toBe(true)
+    expect(isCrsiWriteCommand(['meta', '--apply'])).toBe(true)
+    expect(isCrsiWriteCommand(['inbox', '--ignore', '1'])).toBe(true)
+    expect(isCrsiWriteCommand(['inbox', '--clear', 'all'])).toBe(true)
+    expect(isCrsiWriteCommand(['review', '--confirm', 'all'])).toBe(true)
+    expect(isCrsiWriteCommand(['meta'])).toBe(false)
+    expect(isCrsiWriteCommand(['inbox'])).toBe(false)
+    expect(isCrsiWriteCommand(['review'])).toBe(false)
   })
 })

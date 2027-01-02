@@ -591,12 +591,16 @@ export function hasPending(): boolean {
 }
 
 /** 人类批准：merge 进仓库并清理 worktree；成功且有测量时开试用期。 */
-export function approvePending(): {
+export function approvePending(opts?: { forceReason?: string }): {
   success: boolean
   message: string
   probationOpened?: boolean
   direction?: CrsiDirection
 } {
+  const forceReason = opts?.forceReason?.trim()
+  const forceFields = forceReason
+    ? { forced: true as const, forceReason: forceReason.slice(0, 500) }
+    : {}
   if (!pendingSandbox && pendingUserLessons) {
     const pending = pendingUserLessons
     const target = pendingDecisionTarget
@@ -621,6 +625,7 @@ export function approvePending(): {
           source: 'human',
           decision: 'approved',
           outcome: written ? 'merged' : 'merge-failed',
+          ...forceFields,
           ...(target.origin ? { origin: target.origin } : {}),
           ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),
           ...(target.problemKey ? { problemKey: target.problemKey } : {}),
@@ -667,6 +672,7 @@ export function approvePending(): {
         source: 'human',
         decision: 'approved',
         outcome: merged.success && merged.commitHash ? 'merged' : 'merge-failed',
+        ...forceFields,
         ...(merged.success && merged.commitHash ? { commitHash: merged.commitHash } : {}),
         ...(target.origin ? { origin: target.origin } : {}),
         ...(target.realizationKind ? { realizationKind: target.realizationKind } : {}),

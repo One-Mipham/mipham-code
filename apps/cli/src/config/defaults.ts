@@ -41,8 +41,8 @@ export const DEFAULT_CONFIG: MiphamConfig = {
   crsi: {
     ruleInjection: true,
     preToolHook: true,
-    autoPatternAnalysis: true,
-    autoRuleManagement: true,
+    autoPatternAnalysis: false,
+    autoRuleManagement: false,
   },
 }
 

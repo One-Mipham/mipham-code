@@ -31,6 +31,11 @@ export interface ToolGateDeps {
   preflight?: () => PreFlightChecker
   constitution?: () => ConstitutionLoader
   selfCritique?: () => SelfCritique
+  /**
+   * post-tool-use 失败钩子（如 `persist-crsi-learning`）的记录落点。
+   * 由引擎注入到 SIS ErrorSignatureDB。
+   */
+  recordErrorSignature?: (toolName: string, params: Record<string, unknown>, error: string) => void
   /** `crsi.preToolHook !== false` — read once by the caller, same as the engine. */
   crsiPreToolHook: boolean
   registry: ProviderRegistry
@@ -50,6 +55,26 @@ export type ToolGateOutcome =
        */
       sisFixSignature?: string
     }
+
+/**
+ * 执行 post-tool-use 阶段的宪法原则（Vajra 词汇表里目前只有
+ * `persist-crsi-learning`）：工具失败时记录 ErrorSignature 到 SIS。
+ * 主循环与子代理循环都经这里调用，原则不再是只存在于词汇表里的死钩子。
+ */
+export function runPostToolUseGate(
+  name: string,
+  params: Record<string, unknown>,
+  errorText: string,
+  deps: ToolGateDeps,
+): void {
+  try {
+    const hooks = deps.constitution?.().getPrinciplesForHook('post-tool-use') ?? []
+    if (!hooks.some((p) => p.id === 'persist-crsi-learning')) return
+    deps.recordErrorSignature?.(name, params, errorText || 'tool failed')
+  } catch {
+    // Hook failures never block the tool result.
+  }
+}
 
 /**
  * The text a principle's `audit_pattern` is matched against.

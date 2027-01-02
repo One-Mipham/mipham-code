@@ -86,7 +86,7 @@ import {
 import { UsageTracker } from './usage-tracker'
 import { getMetrics } from './metrics'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from './inference-hook'
-import { runPreToolGate, type ToolGateDeps } from './tool-gate'
+import { runPostToolUseGate, runPreToolGate, type ToolGateDeps } from './tool-gate'
 import type { SubAgentServices } from '../agent/services'
 import { getFileInboxTransport } from '../agent/cross-session/file-inbox'
 import { registerWakeupHandler, unregisterWakeupHandler } from '../tools/scheduling/schedule-wakeup'
@@ -2557,6 +2557,16 @@ export class QueryEngine {
         }
       }
 
+      // Post-tool-use constitutional hook (persist-crsi-learning): record failures in SIS.
+      if (!result.success) {
+        runPostToolUseGate(
+          name,
+          effectiveParams,
+          result.error || result.content || 'tool failed',
+          this.getToolGateDeps(),
+        )
+      }
+
       // CRSI: Track rule effectiveness after tool execution
       if (hookWarnings.length > 0) {
         const tracker = this.getEffectivenessTracker()
@@ -3438,6 +3448,9 @@ export class QueryEngine {
       preflight: () => this.getPreFlightChecker(),
       constitution: () => this.getConstitutionLoader(),
       selfCritique: () => this.getSelfCritique(),
+      recordErrorSignature: (toolName, params, error) => {
+        this.getAutoCorrector().analyze(toolName, params, error)
+      },
       crsiPreToolHook: this.crsiConfig?.preToolHook !== false,
       registry: this.registry,
       // Same reason as the tool context above: the self-critique call is a

@@ -5,7 +5,7 @@ prompt-exclude:
   - Provider 层（13 家，按字母序）
   - 工具层（35 个工具）
   - Skills 系统（28 个内置技能）
-  - Slash 命令系统（167 个）
+  - Slash 命令系统（168 个）
   - 记忆系统
   - 遥测与崩溃上报（T1 CLI 侧 + T1b 接收端）
   - 核心引擎
@@ -66,7 +66,7 @@ Mipham Code 是开源（Apache 2.0）的多模型智能编程终端，基于 Bun
 cd apps/cli
 pnpm dev          # bun run bin/mipham.ts（开发模式）
 pnpm build        # bun build --compile（生产二进制）
-pnpm test         # vitest run（9341 个测试）
+pnpm test         # vitest run（9382 个测试）
 pnpm typecheck    # tsc --noEmit
 pnpm mutate       # stryker run（变异测试；18 文件 / 9 workers，2026-09-30 实测 33m25s、2026-12-11 本地 7m19s（未独立复核）；CI 全量 run 48738377427 成功 —— 5,439 变异体 / 72.35%（covered 77.54%），**必须在本目录下跑**，见 ROADMAP T3c）
 
@@ -112,7 +112,7 @@ pnpm format       # Prettier
 
 > 完整内容已迁至 [docs/cli-reference.md](docs/cli-reference.md)。
 
-### Slash 命令系统（167 个）
+### Slash 命令系统（168 个）
 
 > 完整内容已迁至 [docs/cli-reference.md](docs/cli-reference.md)。
 
