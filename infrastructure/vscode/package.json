@@ -2,7 +2,7 @@
   "name": "mipham-code",
   "displayName": "Mipham Code",
   "description": "Multi-model AI coding terminal for VS Code — 35 tools, 13 providers, background agents, plan mode",
-  "version": "0.85.111",
+  "version": "0.85.112",
   "publisher": "miphamai",
   "license": "Apache-2.0",
   "repository": "https://github.com/One-Mipham/mipham-code",
