@@ -51,7 +51,7 @@ describe('Context.mount alignment seam', () => {
     expect(applied).toBe(true)
   })
 
-  it('does not gate when no constitution is provided (opt-in)', () => {
+  it('fails closed when a service declares alignment but no constitution is mounted', () => {
     const ctx = new Context()
     let applied = false
     const svc: Service = {
@@ -61,8 +61,9 @@ describe('Context.mount alignment seam', () => {
       },
     }
     const m = ctx.mount(svc)
-    expect(m.status()).toBe('active')
-    expect(applied).toBe(true)
+    expect(m.status()).toBe('failed')
+    expect(m.error?.message).toContain('constitution')
+    expect(applied).toBe(false)
   })
 
   it('defers the alignment check until dependencies are satisfied', () => {

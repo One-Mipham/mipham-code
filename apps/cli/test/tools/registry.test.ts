@@ -10,7 +10,7 @@ vi.mock('node:os', async (importOriginal) => {
 import { mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Context } from '../../src/vajra'
+import { Context, CONSTITUTION_KEY } from '../../src/vajra'
 import type { ToolContext } from '../../src/shared'
 import { createToolRegistry } from '../../src/tools/index'
 import { collectTools } from '../../src/tools/seam'
@@ -44,6 +44,7 @@ describe('createToolRegistry (seam)', () => {
   it('mounts into a caller-provided context so plugins can add tools', () => {
     const ctx = new Context()
     ctx.provide('credentials', DEFAULT_CREDENTIAL_MASKING_CONFIG)
+    ctx.provide(CONSTITUTION_KEY, { check: () => ({ violations: [] }) })
     createToolRegistry(ctx)
     // 挂一个插件工具，不改 tools/index.ts
     ctx.mount({

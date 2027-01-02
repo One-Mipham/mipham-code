@@ -56,7 +56,16 @@ describe('/crsi bench --engine', () => {
   it('wires the live engine prompt/tools/registry and skill text into the engine-eval factory', async () => {
     const cmd = getCommand('/crsi bench')!
     const res = await cmd(mkCtx(), ['--engine', '--skill', 'safe-coding'])
-    expect(factory).toHaveBeenCalledTimes(1)
+    // P0-1: off（不注入 skill）vs on（注入 skill）两臂各建一次 factory。
+    expect(factory).toHaveBeenCalledTimes(2)
+    expect(factory.mock.calls[0]![0]).toEqual({
+      baseSystemPrompt: 'HOST PROMPT',
+      tools,
+      registry,
+      llm,
+      ruleEngine,
+      constitutionLoader,
+    })
     expect(factory).toHaveBeenCalledWith({
       baseSystemPrompt: 'HOST PROMPT',
       skillText: 'SKILL BODY',
@@ -76,7 +85,7 @@ describe('/crsi bench --engine', () => {
     expect(res.content).toContain('QueryEngine + 真实工具')
     expect(res.content).toContain('skill: safe-coding')
     expect(res.content).toContain('score=100')
-    expect(res.content).toContain('不进捕获率')
+    expect(res.content).toContain('已写入改进台账')
   })
 
   it('runs unbound gate tasks with no skillText when no --skill is given', async () => {

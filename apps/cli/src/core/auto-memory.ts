@@ -329,7 +329,9 @@ export class AutoMemoryEngine {
       seen.add(key)
 
       const evidence = this.gatherEvidence(tc, toolCalls)
-      const autoApplicable = ['timeout', 'tool-params'].includes(category)
+      // P0-2：扩大自动可应用类别 —— import / search 有确定性修复建议，不再只限
+      // timeout / tool-params；semantic 仍留给人工审查。
+      const autoApplicable = ['timeout', 'tool-params', 'import', 'search'].includes(category)
 
       const insight: CrsiInsight = {
         category,

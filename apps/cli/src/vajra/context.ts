@@ -46,16 +46,20 @@ export class Context {
       applied = true
       status = 'loading'
       // 对齐缝：挂载前向 constitution 求证声明的原则 id，全部已知才放行。
+      // fail-closed：声明了对齐要求但 constitution 缺席时不能静默放行。
       const align = service.align
       if (align && align.length > 0) {
         const constitution = this.get<Constitution>(CONSTITUTION_KEY)
-        if (constitution) {
-          const { violations } = constitution.check(align)
-          if (violations.length > 0) {
-            error = new Error(`对齐违例：${violations.join(', ')}`)
-            status = 'failed'
-            return true
-          }
+        if (!constitution) {
+          error = new Error('对齐缝不可用：服务声明了 align 但未挂载 constitution')
+          status = 'failed'
+          return true
+        }
+        const { violations } = constitution.check(align)
+        if (violations.length > 0) {
+          error = new Error(`对齐违例：${violations.join(', ')}`)
+          status = 'failed'
+          return true
         }
       }
       effectSnapshot = this.effects.length

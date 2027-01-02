@@ -24,6 +24,7 @@ describe('tool seam', () => {
 
   it('mounts a tool service and collects it', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     ctx.mount(toolService(withValidation(readTool)))
     const tools = collectTools(ctx)
     expect(tools.has('Read')).toBe(true)
@@ -32,6 +33,7 @@ describe('tool seam', () => {
 
   it('adds a new tool by mounting a service — no index.ts edit', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     const custom: ToolDefinition = {
       name: 'CustomTool',
       description: 'a plugin tool',
@@ -57,6 +59,7 @@ describe('tool seam', () => {
 
   it('scoped context shadows a same-named parent tool', () => {
     const root = new Context()
+    root.provide('constitution', { check: () => ({ violations: [] }) })
     const toolA: ToolDefinition = {
       name: 'read',
       description: 'parent read',
@@ -82,6 +85,7 @@ describe('tool seam', () => {
 
   it('scoped context inherits a parent-only tool', () => {
     const root = new Context()
+    root.provide('constitution', { check: () => ({ violations: [] }) })
     root.mount(toolService(withValidation(readTool)))
     const child = root.scope('agent-x')
     // child 未挂任何工具 → collectTools(child) 应继承 root 的 readTool

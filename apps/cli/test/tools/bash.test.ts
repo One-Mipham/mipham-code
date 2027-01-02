@@ -1230,6 +1230,7 @@ describe('bash tool — sandbox violation on exit 0', () => {
 describe('bashToolService (credential injection)', () => {
   it('does not mount without credentials, mounts after provide', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     const mounted = ctx.mount(bashToolService)
     expect(mounted.status()).toBe('inactive')
     expect(collectTools(ctx).has('Bash')).toBe(false)

@@ -9,18 +9,20 @@
 // 诚实边界：本预筛只能证「结构合法」，不能证「散文更好」——
 // 后者是第②层（行为效果）的职责，需要 LLM 生成行为，属另一 A1 边界决策。
 
+import { posix } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { isProtectedPath } from './crsi-sandbox'
 import { MANAGED_RULES_FILE, MANAGED_RULE_MARKER } from './crsi-producer'
 import { validateEffectiveChange } from './crsi-scaffold'
+import { isStructuralScopePath } from './crsi-files'
 
 /** producer 产出的一条「改散文」提议（最小字段集，guard 阶段只消费这些）。 */
 export interface ProducerProposal {
   id: string
   /** 仓库根相对路径 */
   filePath: string
-  /** 最小版只放行两类目标，收窄散文风险面 */
-  kind: 'skill' | 'managed-rule'
+  /** 放行 skill / managed-rule / 非保护域结构层（workflow/tool）三类目标。 */
+  kind: 'skill' | 'managed-rule' | 'structural'
   /** 改后的完整文件内容 */
   newContent: string
   /** 改前内容（可选；给了才能识别「原样返回」的纯 no-op）。 */
@@ -103,14 +105,19 @@ export function prefilterProposal(p: ProducerProposal): PrefilterVerdict {
   }
 
   // ① 受保护路径 + 自引用封闭（isProtectedPath 已含评估机制自身的 5 个补洞）
-  if (isProtectedPath(p.filePath)) {
+  // 与 CrsiSandbox.applyModification 同口径：先规范化路径再判，闭掉 `sub/../` 绕过。
+  const normalizedPath = posix.normalize(p.filePath).replace(/^\.\//, '')
+  if (isProtectedPath(normalizedPath)) {
     reasons.push(`protected path: ${p.filePath} is read-only to the self-improvement loop`)
   }
 
   // ② 目标范围白名单
   const inScope =
     (p.kind === 'skill' && isSkillPath(p.filePath)) ||
-    (p.kind === 'managed-rule' && p.filePath === MANAGED_RULES_FILE)
+    (p.kind === 'managed-rule' && p.filePath === MANAGED_RULES_FILE) ||
+    (p.kind === 'structural' &&
+      isStructuralScopePath(p.filePath) &&
+      !isProtectedPath(normalizedPath))
   if (!inScope) {
     reasons.push(`out of scope: ${p.filePath} is not an allowed ${p.kind} target`)
   }
@@ -122,7 +129,7 @@ export function prefilterProposal(p: ProducerProposal): PrefilterVerdict {
         'skill frontmatter invalid: missing/illegal frontmatter or empty name/description',
       )
     }
-  } else if (!p.newContent.includes(MANAGED_RULE_MARKER)) {
+  } else if (p.kind === 'managed-rule' && !p.newContent.includes(MANAGED_RULE_MARKER)) {
     reasons.push('managed rule missing the producer append marker')
   }
 

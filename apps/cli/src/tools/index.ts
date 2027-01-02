@@ -1,5 +1,8 @@
 import type { ToolDefinition } from '../shared/index.ts'
-import { Context } from '../vajra'
+import { Context, CONSTITUTION_KEY } from '../vajra'
+import type { Service } from '../vajra'
+import { createConstitution } from '../core/constitution-seam'
+import { ConstitutionLoader } from '../core/constitution-loader'
 import { withValidation } from './validation'
 import { toolService, collectTools } from './seam'
 import { readToolService } from './file/read'
@@ -50,6 +53,9 @@ function defaultVajraContext(): Context {
   // （见 `loadUserCredentialMaskingConfig` 的注释），把某个项目的段套上去等于让它溢到
   // 别的会话。交互式 CLI 走 index.tsx 自己的 ctx（含项目级），不经过这里。
   ctx.provide('credentials', loadUserCredentialMaskingConfig())
+  // 对齐缝 fail-closed：无参路径（daemon / workflow / bin）也必须挂 constitution，
+  // 否则所有声明 align 的工具都会在挂载前被对齐门拒绝。
+  ctx.provide(CONSTITUTION_KEY, createConstitution(new ConstitutionLoader()))
   return ctx
 }
 
@@ -101,19 +107,32 @@ export function createToolRegistry(
     cronDeleteTool,
     cronListTool,
   ]
+  const failures: string[] = []
+  const mountChecked = (name: string, service: Service) => {
+    const mounted = ctx.mount(service)
+    if (mounted.status() === 'failed') {
+      failures.push(`${name}: ${mounted.error?.message ?? 'mount failed'}`)
+    }
+  }
+
   for (const tool of plainTools) {
-    ctx.mount(toolService(withValidation(tool)))
+    mountChecked(tool.name, toolService(withValidation(tool)))
   }
   // 注入工具（credentials 依赖）：read + bash + grep + glob + config
   // Config 也在这条线上：它吐出来的正是 `config.yml` 本体，而那份文件里放着
   // provider 的 apiKey、MCP server 的 env、inference hook 的 signing_secret。
-  ctx.mount(readToolService)
-  ctx.mount(bashToolService)
-  ctx.mount(bashOutputToolService)
-  ctx.mount(gitToolService)
-  ctx.mount(grepToolService)
-  ctx.mount(globToolService)
-  ctx.mount(configToolService)
+  mountChecked('Read', readToolService)
+  mountChecked('Bash', bashToolService)
+  mountChecked('BashOutput', bashOutputToolService)
+  mountChecked('Git', gitToolService)
+  mountChecked('Grep', grepToolService)
+  mountChecked('Glob', globToolService)
+  mountChecked('Config', configToolService)
+
+  // 对齐失败必须可见：静默丢掉工具会让系统「启动成功却没有工具」。
+  if (failures.length > 0) {
+    throw new Error(`Vajra alignment failed while mounting tools: ${failures.join('; ')}`)
+  }
 
   return collectTools(ctx)
 }

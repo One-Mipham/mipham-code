@@ -29,7 +29,7 @@ export type ImprovementVerdict = 'improved' | 'regressed' | 'inconclusive'
  * `manual` / `integrate` 是**人类直写**，不是 AI 产出。
  */
 export type CrsiProposalOrigin =
-  'lessons' | 'rule' | 'prose' | 'crossover' | 'pending' | 'manual' | 'integrate'
+  'lessons' | 'rule' | 'prose' | 'crossover' | 'pending' | 'manual' | 'integrate' | 'structural'
 
 export const MIN_EFFECT_FLOOR = 20
 export const NOISE_K = 2
@@ -1690,6 +1690,7 @@ const ORIGIN_ORDER: CrsiProposalOrigin[] = [
   'pending',
   'manual',
   'integrate',
+  'structural',
 ]
 
 /**

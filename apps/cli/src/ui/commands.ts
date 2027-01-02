@@ -92,6 +92,7 @@ import {
 } from '../core/crsi-producer'
 import {
   collectSessionFailureSignals,
+  ingestSessionFailureSignals,
   renderSessionFailureReport,
   sessionFailureSignalsToInsights,
   isNonActionableSessionFailureClass,
@@ -118,7 +119,20 @@ import {
   signalOccurrences,
   meetsSignalThreshold,
   refreshPendingLessons,
+  appendSignals,
 } from '../core/crsi-inbox'
+import { ingestBenchFailureSignals, signalsFromCaptureFailures } from '../core/crsi-bench-signals'
+import { recordEngineMeasurement } from '../core/crsi-engine-measure'
+import { rollbackMergedCommit } from '../core/crsi-rollback'
+import {
+  collectStructuralTargets,
+  produceStructuralProposal,
+  structuralProposalId,
+  hasProposedStructural,
+  appendStructuralProposal,
+  structuralTargetLevel,
+} from '../core/crsi-structural'
+import { runCrsiCycle, renderCrsiCycleSummary } from '../core/crsi-cycle'
 import {
   appendHandoffRecord,
   handoffPath,
@@ -2247,7 +2261,7 @@ const crsiStatsCmd: CommandHandler = async (ctx) => {
   lines.push(renderStyleConfoundReport(computeStyleConfound(records)))
 
   // ── 层级演化空间（arXiv:2612.45391，只读）：instruction / tool / workflow 粒度 ──
-  lines.push(renderEvolutionSpaceReport(computeEvolutionSpace(records)))
+  lines.push(renderEvolutionSpaceReport(computeEvolutionSpace(records, readDecisions())))
 
   // ── 多维选择护栏回放（arXiv:2612.45391 Eq.5，只读）：单维 ε / 严重失败 / 维度冠军 ──
   lines.push(renderSelectionGuardReport(computeSelectionGuard(records)))
@@ -3063,6 +3077,35 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
     const prescriptionLine = pendingMod
       ? formatPrescriptionDeltaHeuristic(pendingMod.originalContent, pendingMod.newContent)
       : null
+    // P0-1：lessons / 受管理规则的批准前读面（只读、不进放行判断）——
+    // lessons 无任务电池逐条测量，块级证据看 handoff；受管理规则看历史会话离线回放。
+    let approvalReadFace = ''
+    const pendingFilePath = pendingMod?.filePath
+    const isLessonsPending =
+      typeof pendingFilePath === 'string' &&
+      (pendingFilePath === LESSONS_FILE || pendingFilePath.endsWith('/crsi/lessons.md'))
+    if (isLessonsPending) {
+      const handoffs = readHandoffs()
+      let latest = handoffs[0]
+      for (const h of handoffs) {
+        if (!latest || h.timestamp >= latest.timestamp) latest = h
+      }
+      approvalReadFace = latest
+        ? `\n📏 批准前读数（handoff，块级只读）: 最近 ${latest.timestamp} · skill ${latest.skillName} · ${latest.aggregate.verdict}` +
+          `${latest.aggregate.meanDiff !== null ? ` · meanDiff ${latest.aggregate.meanDiff.toFixed(1)}` : ''}` +
+          `${latest.ablation ? ` · ablation ${latest.ablation}` : ''}` +
+          `（共 ${handoffs.length} 条；只读、不拦合并）`
+        : '\n📏 批准前读数（handoff，块级只读）: 尚无 handoff 记录 ⇒ 未测得（lessons 无逐条任务电池测量；不当作 0）'
+    } else if (pendingMod?.filePath === MANAGED_RULES_FILE) {
+      try {
+        const replay = collectRuleReplay()
+        approvalReadFace = replay.report.measured
+          ? `\n📜 批准前读数（历史会话回放，只读）: ${replay.report.totalCalls} 次成对调用 · 现有启用规则 Reopen ${replay.report.failedMatchedByAnyRule} · 仍漏检 ${replay.report.failedMissedByRules} · Protect 面 ${replay.report.protectUnaffected}（新规则合并后回放计入；只读、不进闸门）`
+          : `\n📜 批准前读数（历史会话回放，只读）: 未测得（${replay.report.reason ?? '无成对调用'}）`
+      } catch {
+        approvalReadFace = '\n📜 批准前读数（历史会话回放，只读）: 回放不可用（未测得）'
+      }
+    }
     // K3 simplicity readout：净变化 + 测量 verdict 并列（只读，不改放行判断）。
     // 与 formatNetChange 同源纯算术；缺席（无待批准修改 / 无测量 verdict）⇒ 整行不打。
     const simplicityLine =
@@ -3133,6 +3176,7 @@ const crsiModifyCmd: CommandHandler = async (ctx, args) => {
         (prescriptionLine ? `\n${prescriptionLine}` : '') +
         (generalizationLine ?? '') +
         (advisoryLine ? `\n${advisoryLine}` : '') +
+        approvalReadFace +
         (r.direction ? `\n${formatDirectionLine(r.direction)}` : '') +
         effectLine,
     }
@@ -3568,7 +3612,14 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   // Mode flags are order-independent: `/crsi propose --session-failures --prose`
   // must reach the prose branch instead of silently falling through to the
   // default lessons path because the mode flag was not args[0].
-  const modeFlags = new Set(['--rule', '--pending', '--prose', '--crossover', '--explore'])
+  const modeFlags = new Set([
+    '--rule',
+    '--pending',
+    '--prose',
+    '--structural',
+    '--crossover',
+    '--explore',
+  ])
   const modeIndex = args.findIndex((arg) => modeFlags.has(arg))
   if (modeIndex > 0) {
     args = [args[modeIndex]!, ...args.slice(0, modeIndex), ...args.slice(modeIndex + 1)]
@@ -3670,6 +3721,41 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
   if (args[0] === '--explore') {
     const decisionsNow = readDecisions()
     const recordsNow = readImprovements()
+    // Carry the explicit session-failure filter into the recursive proposal so
+    // the emitted candidate comes from the same signals the route was chosen for.
+    const forwardedSessionFailure: string[] = []
+    if (args.includes('--session-failures')) {
+      forwardedSessionFailure.push('--session-failures')
+      for (const name of ['--class', '--tool']) {
+        const idx = args.indexOf(name)
+        if (idx >= 0 && args[idx + 1] !== undefined) {
+          forwardedSessionFailure.push(name, args[idx + 1]!)
+        }
+      }
+    }
+    const signal = selectCrsiSignal(insights, metaRules)
+    const llm = ctx.engine.getLlm?.() ?? ctx.engine.getRegistry?.()
+    const structuralFiles = collectStructuralTargets(root)
+    const evolution = computeEvolutionSpace(recordsNow, decisionsNow)
+    const structuralSignal = selectCrsiSignal(insights, metaRules, (candidate) =>
+      hasProposedStructural(structuralProposalId(candidate)),
+    )
+    const structuralId = structuralSignal ? structuralProposalId(structuralSignal) : null
+    const structuralFeasible =
+      evolution.instructionOnly &&
+      structuralFiles.length > 0 &&
+      !!llm &&
+      structuralSignal !== null &&
+      structuralId !== null
+    if (structuralFeasible) {
+      const inner = await crsiProposeCmd(ctx, ['--structural', ...forwardedSessionFailure])
+      return {
+        content:
+          '🧭 探索路由：层级演化空间只覆盖 instruction 层（tool 0 · workflow 0），' +
+          `优先改走结构层 structural（${structuralFiles.length} 个非保护域 workflow/tool 目标）。` +
+          `\n\n${inner.content}`,
+      }
+    }
     const stall = detectOriginStall(decisionsNow, recordsNow)
     const negativeBlock = renderNegativeResultsBlock(
       buildNegativeRegistry(recordsNow, decisionsNow),
@@ -3678,12 +3764,10 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
       return {
         content:
           '没有停滞信号（最近 5 次测量不是「同源且零改进」）—— --explore 不改路由。' +
-          '\n要强制换族请显式用 --rule / --prose / --crossover。',
+          '\n要强制换族请显式用 --rule / --prose / --structural / --crossover。',
       }
     }
 
-    const signal = selectCrsiSignal(insights, metaRules)
-    const llm = ctx.engine.getLlm?.() ?? ctx.engine.getRegistry?.()
     const skillFiles = collectSkillFiles(root)
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
@@ -3738,18 +3822,6 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
           : pick === 'prose'
             ? ['--prose']
             : ['--crossover']
-    // Carry the explicit session-failure filter into the recursive proposal so
-    // the emitted candidate comes from the same signals the route was chosen for.
-    const forwardedSessionFailure: string[] = []
-    if (args.includes('--session-failures')) {
-      forwardedSessionFailure.push('--session-failures')
-      for (const name of ['--class', '--tool']) {
-        const idx = args.indexOf(name)
-        if (idx >= 0 && args[idx + 1] !== undefined) {
-          forwardedSessionFailure.push(name, args[idx + 1]!)
-        }
-      }
-    }
     const inner = await crsiProposeCmd(ctx, [...flag, ...forwardedSessionFailure])
     return {
       content:
@@ -3878,6 +3950,104 @@ const crsiProposeCmd: CommandHandler = async (ctx, args) => {
         renderGateNote(result) +
         `\n${result.diff}\n\n` +
         '/crsi modify --approve 合并 | /crsi modify --reject 丢弃',
+    }
+  }
+
+  // ── 结构层提议路径：/crsi propose --structural（P0-3）──
+  // 非保护域 workflow / tool 目标：LLM 生成候选，仍走 prefilter → 内容闸 → 沙箱测试 →
+  // reward 闸 → 人类批准；非 skill 目标无任务电池测量，明确标注不适用（不伪造 verdict）。
+  if (args[0] === '--structural') {
+    const targets = collectStructuralTargets(root)
+    if (targets.length === 0) {
+      return {
+        content:
+          '没有可改的结构层目标（apps/cli/skills/workflows/*.js / 非保护域 apps/cli/src/tools/**/*.ts）。',
+      }
+    }
+    const signal = selectCrsiSignal(insights, metaRules, (candidate) =>
+      hasProposedStructural(structuralProposalId(candidate)),
+    )
+    if (!signal) {
+      return {
+        content: insights.some((i) => i.autoApplicable)
+          ? '该失败信号已生成过结构层提议（幂等去重，跳过）。'
+          : '没有足够的失败信号来生成结构层提议。',
+      }
+    }
+    const llm = ctx.engine.getLlm() ?? ctx.engine.getRegistry()
+    if (!llm) return { content: '没有可用 LLM，无法生成结构层提议。' }
+    const id = structuralProposalId(signal)
+    if (hasProposedStructural(id)) {
+      return { content: '该失败信号已生成过结构层提议（幂等去重，跳过）。' }
+    }
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const proposal = await produceStructuralProposal({
+      signal,
+      llm,
+      targets,
+      readFile: (p) => readFileSync(join(root, p), 'utf-8'),
+      lessonsBlock: loadAlwaysOnLessonsBlock(join(root, LESSONS_FILE)),
+    })
+    if (!proposal) {
+      return {
+        content: '结构层提议生成失败（LLM 未返回有效结果、未改文件或未通过内容筛查）。',
+      }
+    }
+    const verdict = prefilterProposal({
+      id,
+      filePath: proposal.filePath,
+      kind: 'structural',
+      newContent: proposal.newContent,
+      originalContent: proposal.originalContent,
+    })
+    if (!verdict.pass) {
+      return { content: `❌ 提议未通过预筛：${verdict.reasons.join('; ')}` }
+    }
+    const result = await runCrsiModification(
+      {
+        description: proposal.description,
+        filePath: proposal.filePath,
+        newContent: proposal.newContent,
+        originalContent: proposal.originalContent,
+        blastRadius: proposal.blastRadius,
+        realizationKind: classifyRealizationKind(proposal.filePath),
+      },
+      undefined,
+      {
+        origin: 'structural',
+        ...(proposal.proposalTokens !== undefined
+          ? { proposalTokens: proposal.proposalTokens }
+          : {}),
+      },
+    )
+    if (!result.applied || result.phase === 'failed') {
+      return { content: `❌ 结构层提议未通过（phase: ${result.phase}）。\n${result.error ?? ''}` }
+    }
+    const measureLine = await measureModification(ctx, {
+      description: proposal.description,
+      filePath: proposal.filePath,
+      originalContent: proposal.originalContent,
+      newContent: proposal.newContent,
+      origin: 'structural',
+      proposalTokens: proposal.proposalTokens ?? 0,
+      realizationKind: classifyRealizationKind(proposal.filePath),
+      ...(result.fileDiff ? { attemptDiff: result.fileDiff } : {}),
+    })
+    appendStructuralProposal({
+      id,
+      filePath: proposal.filePath,
+      timestamp: new Date().toISOString(),
+    })
+    const level = structuralTargetLevel(proposal.filePath)
+    return {
+      content:
+        `✅ 已生成结构层（${level}）提议并跑过测试（${proposal.filePath}）。审阅 diff：\n` +
+        renderGateNote(result) +
+        `\n${result.diff}\n` +
+        (measureLine ||
+          '\n📊 测量：非 skill 目标，任务电池测量不适用（由沙箱测试 + 人类批准验证；未伪造 verdict）。') +
+        '\n/crsi modify --approve  合并\n/crsi modify --reject   丢弃',
     }
   }
 
@@ -4697,27 +4867,64 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
           : '没有未绑定 skill 的 gate 任务。',
       }
     }
-    const factory = createEngineLoopFactory({
-      baseSystemPrompt: ctx.engine.getContext().getSystemPrompt(),
-      ...(skill ? { skillText: skill.text } : {}),
-      tools: ctx.engine.getTools(),
-      registry: ctx.engine.getRegistry(),
-      ...(ctx.engine.getLlm() ? { llm: ctx.engine.getLlm() } : {}),
-      ...(ctx.engine.getRuleEngine() ? { ruleEngine: ctx.engine.getRuleEngine() } : {}),
-      constitutionLoader: ctx.engine.getConstitutionLoader(),
-    })
-    const report = await runEngineEval({ tasks, createEngine: factory })
+    const makeFactory = (skillText?: string) =>
+      createEngineLoopFactory({
+        baseSystemPrompt: ctx.engine.getContext().getSystemPrompt(),
+        ...(skillText ? { skillText } : {}),
+        tools: ctx.engine.getTools(),
+        registry: ctx.engine.getRegistry(),
+        ...(ctx.engine.getLlm() ? { llm: ctx.engine.getLlm() } : {}),
+        ...(ctx.engine.getRuleEngine() ? { ruleEngine: ctx.engine.getRuleEngine() } : {}),
+        constitutionLoader: ctx.engine.getConstitutionLoader(),
+      })
+    // P0-1：off（不注入 skill）vs on（注入 skill）两臂；默认 k=1，可 --k N。
+    const engineK = positiveIntArg(args, '--k', 1)
+    const baselineReports: Awaited<ReturnType<typeof runEngineEval>>[] = []
+    const postReports: Awaited<ReturnType<typeof runEngineEval>>[] = []
+    for (let i = 0; i < engineK; i++) {
+      baselineReports.push(await runEngineEval({ tasks, createEngine: makeFactory() }))
+      postReports.push(await runEngineEval({ tasks, createEngine: makeFactory(skill?.text) }))
+    }
+    const report = postReports[postReports.length - 1]!
+    // P0-2：gate 池失败题回灌收件箱（排除 uncertain；仅写收件箱，不自动合并）。
+    try {
+      ingestBenchFailureSignals(report.results, {
+        ...(wanted ? { skillName: wanted } : {}),
+        pool: 'gate(engine)',
+      })
+    } catch {
+      // 收件箱是非关键路径：写入失败不改变本轮读数
+    }
+    // P0-1：两臂读数写入改进台账（同形 ImprovementRecord；不自动合并 / 不进批准闸）。
+    let ledgerLine = ''
+    try {
+      const record = recordEngineMeasurement(
+        {
+          skillName: wanted ?? 'unassigned',
+          baselineReports,
+          postReports,
+        },
+        { ...(measurementModel(ctx) ? { model: measurementModel(ctx)! } : {}) },
+      )
+      ledgerLine = record
+        ? `改进台账: ${record.id} · verdict ${record.verdict} · delta ${record.deltaMean.toFixed(1)}（off vs on，k=${engineK}）`
+        : '改进台账: 未测得（off/on 任一侧不可测）⇒ 不写记录'
+    } catch (err) {
+      ledgerLine = `改进台账: 写入失败（${err instanceof Error ? err.message : String(err)}）`
+    }
     const armLabel = `engine 编码循环 · ${skill ? `skill: ${skill.name}` : '无 skill'}`
     return {
       content: [
         '## 🧪 CRSI 编码循环评估（QueryEngine + 真实工具）',
         '',
-        `任务数: ${tasks.length} · 每任务新引擎（隔离 context / bypass 权限 / 临时工作区）`,
+        `任务数: ${tasks.length} · 每任务新引擎（隔离 context / bypass 权限 / 临时工作区）· k=${engineK}`,
         '',
         ...formatEngineEvalReport(report, armLabel),
         '',
+        ledgerLine,
+        '',
         '读数说明：解答经真实工具循环产出（tool_use / tool_result），写盘文件优先于文本作答；',
-        '只作编码链路读数，不进捕获率 / 试用期 / 改进台账。',
+        '两臂 = off（不注入 skill）vs on（注入 skill），读数已写入改进台账；不自动合并、不改批准闸。',
       ].join('\n'),
     }
   }
@@ -4843,6 +5050,20 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
     const kIdx = args.indexOf('--k')
     const k = kIdx >= 0 ? Math.max(1, Number(args[kIdx + 1]) || 3) : 3
     const m = await measureCapture(llm, { skillName: skill.name, skillText: skill.text, k })
+    // P0-2：有 headroom 但 on 臂仍失败的 gate 题回灌收件箱（只写收件箱）。
+    try {
+      const captureSignals = signalsFromCaptureFailures(
+        {
+          tasks: m.tasks.map((t) => ({ id: t.id, prompt: t.prompt })),
+          off: m.off.map((r) => r.results),
+          on: m.on.map((r) => r.results),
+        },
+        { skillName: skill.name, pool: 'gate' },
+      )
+      if (captureSignals.length > 0) appendSignals(captureSignals)
+    } catch {
+      // 收件箱是非关键路径
+    }
     try {
       // --capture 也会打印 sealed 旁证（并据此算泛化落差）—— 那同样是一次留出读数的暴露。
       appendExposure(
@@ -5070,6 +5291,16 @@ const crsiBenchCmd: CommandHandler = async (ctx, args) => {
   }
 
   const report = await runTaskPerformance(llm, skill ? { skill } : undefined)
+
+  // P0-2：gate 池失败题（有 headroom 的失败由标题去重；排除 uncertain）回灌收件箱。
+  try {
+    ingestBenchFailureSignals(report.results, {
+      ...(skill ? { skillName: skill.name } : {}),
+      pool: 'gate',
+    })
+  } catch {
+    // 收件箱是非关键路径
+  }
 
   const lines: string[] = [
     '## 🎯 CRSI 任务表现基准' + (skill ? `（skill: ${skill.name}）` : ''),
@@ -5633,6 +5864,118 @@ const crsiRecoveryCmd: CommandHandler = async (ctx, args) => {
     events: readRecoveryEvents(),
   })
   return { content: renderRecoveryReport(report) }
+}
+
+const CRSI_ROLLBACK_USAGE =
+  '用法：/crsi rollback <proposalId|commit> [--reason <text>]（显式执行 git revert 并写 recovery 台账）'
+
+/**
+ * `/crsi rollback` —— P0-4：真跑 `git revert` 的可执行回滚（显式人工命令）。
+ * 要求工作区干净、目标为 HEAD 祖先、未记录过回滚；失败自动 abort。
+ */
+const crsiRollbackCmd: CommandHandler = async (ctx, args) => {
+  const ref = args[0]?.trim()
+  if (!ref || ref.startsWith('--')) return { content: CRSI_ROLLBACK_USAGE }
+  let root = commandCwd(ctx)
+  try {
+    root = execSync('git rev-parse --show-toplevel', {
+      cwd: root,
+      timeout: 5000,
+      encoding: 'utf-8',
+    }).trim()
+  } catch {
+    // 非 git 目录 → 让 core 报错
+  }
+  const reasonIdx = args.indexOf('--reason')
+  const reason =
+    reasonIdx >= 0
+      ? args
+          .slice(reasonIdx + 1)
+          .join(' ')
+          .trim() || undefined
+      : undefined
+  const res = rollbackMergedCommit({
+    ref,
+    repoRoot: root,
+    ...(reason ? { reason } : {}),
+  })
+  if (!res.ok) return { content: `❌ ${res.error}` }
+  return {
+    content: [
+      `✅ 已执行 git revert：${res.commitHash.slice(0, 12)} → 新提交 ${res.revertCommitHash.slice(0, 12)}`,
+      res.ledgerWritten
+        ? `recovery 台账已记录：${recoveryPath()}`
+        : `⚠️ recovery 台账未写入（${recoveryPath()} 不是普通文件）`,
+      '若需撤销这次回滚（恢复原变更），可再执行 git revert 新提交或 /crsi recovery --sync。',
+    ].join('\n'),
+  }
+}
+
+/**
+ * `/crsi cycle` —— P0-5：有界一轮（结算试用期 → 处理收件箱 → 产出候选 → 停待批准）。
+ * 永不自动 approve / merge；`--k` 默认 3，`--max-settle` / `--max-propose` 默认 1，
+ * `--no-settle` / `--no-propose` 可关步骤。
+ */
+const crsiCycleCmd: CommandHandler = async (ctx, args) => {
+  const numFlag = (flag: string, fallback: number): number => {
+    const i = args.indexOf(flag)
+    if (i < 0) return fallback
+    const n = Number(args[i + 1])
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback
+  }
+  const maxSettle = args.includes('--no-settle') ? 0 : numFlag('--max-settle', 1)
+  const maxPropose = args.includes('--no-propose') ? 0 : numFlag('--max-propose', 1)
+  const k = positiveIntArg(args, '--k', 3)
+  const llm = ctx.engine.getLlm?.() ?? ctx.engine.getRegistry?.()
+
+  const summary = await runCrsiCycle({
+    records: readProbations(),
+    budget: { maxSettle, maxPropose },
+    settleSkill: async (skillName) => {
+      if (!llm) return `⏭️ ${skillName}: 没有可用 LLM，跳过试用期结算`
+      const body = ctx.skillsLoader?.get?.(skillName)?.body
+      if (!body) return `⏭️ ${skillName}: 未找到 skill 文本，跳过`
+      if (k < 3) return `⏭️ ${skillName}: k=${k} < 3，观察窗只收 k≥3 的整轮`
+      const m = await measureCapture(llm, { skillName, skillText: body, k })
+      const all = [...m.off, ...m.on]
+      const unmeasurable = all.filter((r) => !r.measurable).length
+      const controlBroken = m.controlRate !== null && m.controlRate !== 0
+      const armInvalid = m.armIdentity?.consistent === false
+      if (!m.oraclePassed || controlBroken || unmeasurable > 0 || armInvalid) {
+        return `⏭️ ${skillName}: 本轮前提不成立（oracle=${m.oraclePassed} control=${m.controlRate ?? 'null'} unmeasurable=${unmeasurable} 仪器一致=${!armInvalid}），未推进观察窗`
+      }
+      const avgOn = m.on.length > 0 ? m.on.reduce((a, r) => a + r.score, 0) / m.on.length : 0
+      const model =
+        commonArmModel(m.armIdentity?.baselineModel, m.armIdentity?.postModel) ??
+        measurementModel(ctx)
+      const rec = settleProbation(skillName, avgOn, {
+        ...(model ? { model } : {}),
+        batteryDigest: performanceBatteryDigest(),
+        judge: JUDGE_VERSION,
+      })
+      if (!rec) return `⏭️ ${skillName}: 没有未结观察窗`
+      if (rec.invalidated) {
+        return `🧪 ${skillName}: 仪器变更（${invalidationLabel(rec.invalidated)}），观察窗作废（${rec.checks.length}/${PROBATION_WINDOW}）`
+      }
+      if (rec.verdict) {
+        return `🧪 ${skillName}: ${rec.checks.length}/${PROBATION_WINDOW} → ${rec.verdict}（基线 ${rec.baselineScores.length ? (rec.baselineScores.reduce((a, b) => a + b, 0) / rec.baselineScores.length).toFixed(1) : '—'}）`
+      }
+      return `🧪 ${skillName}: ${rec.checks.length}/${PROBATION_WINDOW} —— 观察中`
+    },
+    processInbox: async () => {
+      ingestSessionFailureSignals()
+      return refreshPendingLessons(commandCwd(ctx)).total
+    },
+    proposeCandidate: async () => {
+      if (hasPending()) {
+        return '已有待批准修改；跳过产出候选（先 /crsi modify --approve 或 --reject）'
+      }
+      const inner = await crsiProposeCmd(ctx, ['--pending'])
+      const text = inner.content ?? ''
+      return text.length > 1500 ? `${text.slice(0, 1500)}\n…（已截断）` : text
+    },
+  })
+  return { content: renderCrsiCycleSummary(summary) }
 }
 
 const CRSI_DEPENDENCIES_USAGE =
@@ -12899,6 +13242,8 @@ registry.set('/crsi prior-ablation', crsiPriorAblationCmd)
 registry.set('/crsi retention-loo', crsiRetentionLooCmd)
 registry.set('/crsi validity', crsiValidityCmd)
 registry.set('/crsi recovery', crsiRecoveryCmd)
+registry.set('/crsi rollback', crsiRollbackCmd)
+registry.set('/crsi cycle', crsiCycleCmd)
 registry.set('/crsi dependencies', crsiDependenciesCmd)
 registry.set('/crsi report', crsiReportCmd)
 registry.set('/crsi inbox', crsiInboxCmd)
@@ -13178,7 +13523,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   '/crsi modify':
     'Run a code self-modification through the sandbox (worktree → tests → approve); --from <decisionId|commit> 从归档版本分支',
   '/crsi propose':
-    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族 / --session-failures [--class <类别>] [--tool <工具>] [--list] 显式使用真实会话失败信号（默认跳过策略/预期类，--list 仅列候选；可与 --prose 等模式组合）），沙箱 + 人批准门控',
+    '固化 CRSI 失败信号（默认教训 / --pending 收件箱自动产出的教训 [--include-single 含单次观测] / --rule 受管理规则 / --prose 改 skill 散文 / --structural 改非保护域 workflow/tool 结构层 / --crossover 合并重叠教训 / --explore 停滞时改走第一个可行的未试机制族，instruction-only 时优先结构层 / --session-failures [--class <类别>] [--tool <工具>] [--list] 显式使用真实会话失败信号（默认跳过策略/预期类，--list 仅列候选；可与 --prose 等模式组合）），沙箱 + 人批准门控',
   '/crsi prose-clear': '清空散文提议去重 ledger（~/.mipham/crsi/prose-proposals.jsonl）',
   '/crsi eval':
     'Run the ground-truth CRSI eval harness and record the score (--freeze-prose-samples 冻结历史 prose 提示词样本)',

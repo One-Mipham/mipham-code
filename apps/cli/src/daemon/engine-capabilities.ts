@@ -47,6 +47,7 @@ import { spentBeforeThisProcess } from './session-budget'
 import { CostBudget } from '../core/budget'
 import { loadPriceBook } from '../providers/pricing'
 import { refreshPendingLessons } from '../core/crsi-inbox'
+import { ingestSessionFailureSignals } from '../core/crsi-session-failures'
 import { PrefixCacheTracker } from '../core/context-token'
 import { buildMcpInstructionsBlock } from '../mcp/instructions'
 import { McpClient } from '../mcp/client'
@@ -395,6 +396,7 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
 
   // CRSI 收件箱产出（与 CLI 启动路径同一件事）：把攒下的失败信号渲染成待并入教训。
   try {
+    ingestSessionFailureSignals()
     refreshPendingLessons(opts.cwd)
   } catch {
     // Non-critical: an unreadable inbox must not block engine wiring.

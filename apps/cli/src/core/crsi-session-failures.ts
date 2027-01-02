@@ -22,6 +22,8 @@ import {
   type LoadedSessionLogs,
 } from './session-insights'
 import type { CrsiInsight } from './auto-memory'
+import type { CrsiSignal } from './crsi-producer'
+import { upsertObservedSignals } from './crsi-inbox'
 
 export type SessionFailureClass =
   | 'permission'
@@ -342,4 +344,39 @@ export function sessionFailureSignalsToInsights(signals: SessionFailureSignal[])
     autoApplicable: true,
     problemKey: signal.problemKey,
   }))
+}
+
+/**
+ * 会话失败信号 → 收件箱形状（P0-2：默认纳入收件箱，策略/预期类仍默认跳过）。
+ * `occurrences` 取 `sessionCount`：同一失败跨 2 个会话复现即达入库门槛；
+ * 用 `upsertObservedSignals` 幂等写入，反复重启不会把一次失败数成多次。
+ */
+export function sessionFailureSignalsToCrsiSignals(signals: SessionFailureSignal[]): CrsiSignal[] {
+  return signals.map((signal) => ({
+    category: 'session-failure',
+    title: signal.title,
+    severity: signal.sessionCount >= 2 ? 'critical' : 'warning',
+    suggestion: signal.suggestion,
+    evidence: signal.evidence,
+    problemKey: signal.problemKey,
+    occurrences: Math.max(1, signal.sessionCount),
+    taskIds: [signal.problemKey],
+  }))
+}
+
+/** 把真实会话失败信号（默认跳过策略/预期类）写入收件箱；返回新增键数。 */
+export function ingestSessionFailureSignals(
+  opts: {
+    path?: string
+    onlyActionable?: boolean
+  } = {},
+): { added: number; matched: number } {
+  const { report } = collectSessionFailureSignals()
+  const matched =
+    opts.onlyActionable === false
+      ? report.signals
+      : report.signals.filter((s) => !isNonActionableSessionFailureClass(s.failureClass))
+  if (matched.length === 0) return { added: 0, matched: 0 }
+  const added = upsertObservedSignals(sessionFailureSignalsToCrsiSignals(matched), opts.path)
+  return { added, matched: matched.length }
 }

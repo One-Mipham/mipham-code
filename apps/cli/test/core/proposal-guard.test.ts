@@ -231,3 +231,43 @@ describe('prefilterProposal — E3 渲染注入内容校验与 scaffold 声明',
     expect(v.pass).toBe(true)
   })
 })
+
+describe('P0 保护域补齐与路径规范化', () => {
+  it('execution / permission / security / command surfaces are protected', () => {
+    for (const p of [
+      'apps/cli/src/core/tool-gate.ts',
+      'apps/cli/src/core/engine.ts',
+      'apps/cli/src/core/hooks.ts',
+      'apps/cli/src/core/hooks-executor.ts',
+      'apps/cli/src/core/permission.ts',
+      'apps/cli/src/core/permission-config.ts',
+      'apps/cli/src/core/permission-rules.ts',
+      'apps/cli/src/security/gate.ts',
+      'apps/cli/src/tools/index.ts',
+      'apps/cli/src/tools/validation.ts',
+      'apps/cli/src/tools/file/write.ts',
+      'apps/cli/src/tools/file/edit.ts',
+      'apps/cli/src/tools/file/apply-patch.ts',
+      'apps/cli/src/tools/exec/bash.ts',
+      'apps/cli/src/ui/commands.ts',
+      'apps/cli/src/ui/crsi-headless.ts',
+    ]) {
+      expect(isProtectedPath(p), p).toBe(true)
+    }
+  })
+
+  it('normalizes ./ and ../ traversal before protected-path matching', () => {
+    expect(isProtectedPath('./apps/cli/src/core/tool-gate.ts')).toBe(true)
+    expect(isProtectedPath('apps/cli/src/core/../core/tool-gate.ts')).toBe(true)
+    expect(isProtectedPath('apps/cli/src/security/../security/gate.ts')).toBe(true)
+    expect(isProtectedPath('apps/cli/src/tools/../core/engine.ts')).toBe(true)
+    expect(isProtectedPath('apps/cli/src/tools/file/../../core/engine.ts')).toBe(true)
+    const v = prefilterProposal(
+      skillProposal({
+        filePath: 'apps/cli/src/core/../core/tool-gate.ts',
+      }),
+    )
+    expect(v.pass).toBe(false)
+    expect(v.reasons.join(' ')).toContain('protected path')
+  })
+})

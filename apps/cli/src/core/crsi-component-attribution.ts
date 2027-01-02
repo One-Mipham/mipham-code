@@ -135,6 +135,7 @@ function componentsForOrigin(origin?: CrsiProposalOrigin): ComponentKind[] {
     case 'crossover':
       return ['prompt']
     case 'rule':
+    case 'structural':
       return ['harness']
     case 'prose':
       return ['skill']

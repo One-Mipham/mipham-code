@@ -19,7 +19,12 @@
  * instruction-only 占比；当全部可判层修订都停在 instruction 层时给出只读提示（演化
  * 空间单一）。只读计数，不改判定、不进闸门。
  */
-import type { CrsiProposalOrigin, ImprovementRecord, ImprovementVerdict } from './improvement-track'
+import type {
+  CrsiDecision,
+  CrsiProposalOrigin,
+  ImprovementRecord,
+  ImprovementVerdict,
+} from './improvement-track'
 
 export type EvolutionLevel = 'instruction' | 'tool' | 'workflow'
 
@@ -38,6 +43,8 @@ export interface EvolutionSpaceReport {
   totalRecords: number
   knownRecords: number
   unknownRecords: number
+  /** 决定台账里的结构层尝试数（structural / rule，未跑任务电池，计 inconclusive）。 */
+  decisionAttempts: number
   byLevel: Record<EvolutionLevel, EvolutionLevelStats>
   /** 同一次修订跨 ≥2 层的记录数。 */
   multiLevelAttempts: number
@@ -70,8 +77,10 @@ function isInstructionPath(path: string): boolean {
 /** 单路径确定性分层；无法判定默认落 workflow（其余 harness 路径 = 运行时结构）。 */
 export function classifyEvolutionLevelPath(path: string): EvolutionLevel {
   const p = path.trim().replace(/\\/g, '/')
-  if (isInstructionPath(p)) return 'instruction'
+  // workflow 目录优先于 instruction：`apps/cli/skills/workflows/*.js` 是编排脚本，
+  // 不是行为指令散文（两者都在 `skills/` 下，只看 skills/ 会把结构层误归 instruction）。
   if (WORKFLOW_PATH_RE.test(p)) return 'workflow'
+  if (isInstructionPath(p)) return 'instruction'
   if (CODE_EXT_RE.test(p)) return 'tool'
   if (INSTRUCTION_EXT_RE.test(p)) return 'instruction'
   return 'workflow'
@@ -85,6 +94,7 @@ function levelsForOrigin(origin?: CrsiProposalOrigin): EvolutionLevel[] {
     case 'prose':
       return ['instruction']
     case 'rule':
+    case 'structural':
       return ['workflow']
     default:
       return []
@@ -129,7 +139,12 @@ function countVerdict(stats: EvolutionLevelStats, verdict: ImprovementVerdict): 
   else stats.inconclusive++
 }
 
-export function computeEvolutionSpace(records: ImprovementRecord[]): EvolutionSpaceReport {
+const DECISION_ATTEMPT_ORIGINS: ReadonlySet<CrsiProposalOrigin> = new Set(['structural', 'rule'])
+
+export function computeEvolutionSpace(
+  records: ImprovementRecord[],
+  decisions: readonly CrsiDecision[] = [],
+): EvolutionSpaceReport {
   const rows = dedupeLatestById(records)
   const byLevel: Record<EvolutionLevel, EvolutionLevelStats> = {
     instruction: emptyLevelStats(),
@@ -143,6 +158,7 @@ export function computeEvolutionSpace(records: ImprovementRecord[]): EvolutionSp
   }
   let knownRecords = 0
   let unknownRecords = 0
+  let decisionAttempts = 0
   let multiLevelAttempts = 0
   let instructionOnlyAttempts = 0
 
@@ -167,24 +183,42 @@ export function computeEvolutionSpace(records: ImprovementRecord[]): EvolutionSp
     }
   }
 
+  // 决定台账里的结构层尝试（structural / rule）：这些路径没有任务电池测量，
+  // 如实计 inconclusive、不进均值 Δ；只读计数，让演化空间看得到结构层确实被走过。
+  for (const d of dedupeLatestById([...decisions])) {
+    if (!d.origin || !DECISION_ATTEMPT_ORIGINS.has(d.origin)) continue
+    const levels =
+      d.origin === 'rule'
+        ? levelsForOrigin(d.origin)
+        : classifyEvolutionLevels({
+            ...(d.filePath ? { filePath: d.filePath } : {}),
+            origin: d.origin,
+          })
+    if (levels.length === 0) continue
+    decisionAttempts++
+    for (const level of levels) countVerdict(byLevel[level], 'inconclusive')
+  }
+
   for (const level of EVOLUTION_LEVELS) {
     const d = deltaSums[level]
     byLevel[level].meanDelta = d.n > 0 ? d.sum / d.n : null
   }
 
+  const knownAttempts = knownRecords + decisionAttempts
   const levelsCovered = EVOLUTION_LEVELS.filter((l) => byLevel[l].attempts > 0).length
   const instructionOnly =
-    knownRecords > 0 && byLevel.tool.attempts === 0 && byLevel.workflow.attempts === 0
-  const measured = knownRecords > 0
+    knownAttempts > 0 && byLevel.tool.attempts === 0 && byLevel.workflow.attempts === 0
+  const measured = knownAttempts > 0
   return {
     measured,
     totalRecords: rows.length,
     knownRecords,
     unknownRecords,
+    decisionAttempts,
     byLevel,
     multiLevelAttempts,
     instructionOnlyAttempts,
-    instructionOnlyShare: knownRecords > 0 ? instructionOnlyAttempts / knownRecords : null,
+    instructionOnlyShare: knownAttempts > 0 ? instructionOnlyAttempts / knownAttempts : null,
     levelsCovered,
     instructionOnly,
     ...(measured
@@ -226,6 +260,11 @@ export function renderEvolutionSpaceReport(report: EvolutionSpaceReport): string
   lines.push(
     `- 多层级联合修订: ${report.multiLevelAttempts} 条 · 覆盖层级: ${report.levelsCovered}/3 · instruction-only 占比: ${pct(report.instructionOnlyShare)}`,
   )
+  if (report.decisionAttempts > 0) {
+    lines.push(
+      `- 含决定台账结构尝试 ${report.decisionAttempts} 条（structural/rule，未跑任务电池 ⇒ 计 inconclusive、不进均值 Δ）`,
+    )
+  }
   if (report.instructionOnly) {
     lines.push(
       '- ⚠️ 全部可判层修订都停在 instruction 层（tool 0 · workflow 0）—— 设计原则 2 建议把演化空间扩到工具/代码库与流程层（只读提示）。',

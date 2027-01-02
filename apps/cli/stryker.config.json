@@ -109,7 +109,12 @@
     "src/core/crsi-flips.ts",
     "src/core/crsi-onus-pairs.ts",
     "src/core/crsi-advancement.ts",
-    "src/core/crsi-consolidation.ts"
+    "src/core/crsi-consolidation.ts",
+    "src/core/crsi-bench-signals.ts",
+    "src/core/crsi-cycle.ts",
+    "src/core/crsi-engine-measure.ts",
+    "src/core/crsi-rollback.ts",
+    "src/core/crsi-structural.ts"
   ],
   "thresholds": {
     "high": 80,

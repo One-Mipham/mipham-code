@@ -981,6 +981,8 @@ export async function runApp(options: RunOptions): Promise<void> {
   // 这一段不需要人在场 —— 信号在每轮 persist 时已同步落盘，这里只负责产出。
   // 合并仍走 `/crsi propose --pending` → 沙箱 → 批准，自动化的是「产出」不是「合并」。
   try {
+    const { ingestSessionFailureSignals } = await import('./core/crsi-session-failures')
+    ingestSessionFailureSignals()
     const { refreshPendingLessons, belowThresholdStartupNotice } = await import('./core/crsi-inbox')
     const pending = refreshPendingLessons(process.cwd())
     if (pending.total > 0) {

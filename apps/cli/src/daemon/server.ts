@@ -537,6 +537,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
   const runCrsiForSession = async (
     sessionId: string,
     args: string[],
+    opts?: { allowWrite?: boolean },
   ): Promise<{ ok: true; content: string } | { ok: false; error: string }> => {
     const session = db.getSession(sessionId)
     if (!session) return { ok: false, error: 'Session not found' }
@@ -552,6 +553,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
         modelId: session.model,
         config: sessionConfig,
         skillsLoader: daemonSkillsFor(session.cwd, sessionConfig.skills?.paths),
+        ...(opts?.allowWrite === true ? { allowWrite: true } : {}),
       })
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -563,6 +565,29 @@ export function createServer(config: ServerConfig): Server<WsData> {
   // inbound prompt or `set_mode`. Handing it the same factory the WS handlers use
   // makes a due schedule able to bring its own worker up.
   scheduleManager.setWorkerSpawner((sessionId) => getOrCreateWorker(sessionId))
+  // 定时触发的 `/crsi` 命令走 headless 运行器（slash 命令不会被 worker 的
+  // processPrompt 解释）；cron 预设由用户显式设置 env 开启，允许写型子命令。
+  scheduleManager.setCrsiCommandRunner((sessionId, args) =>
+    runCrsiForSession(sessionId, args, { allowWrite: true }),
+  )
+
+  // P0-5：daemon cron 预设 —— 设置 MIPHAM_CRSI_CYCLE_CRON（如 `0 3 * * *`）后，
+  // 为所有未关闭会话幂等安装 `/crsi cycle` 定时任务；未设置 = 不装（默认关闭）。
+  const crsiCycleCron = process.env.MIPHAM_CRSI_CYCLE_CRON?.trim() || ''
+  if (crsiCycleCron) {
+    try {
+      const openIds = sm
+        .listSessions()
+        .filter((s) => s.status !== 'closed')
+        .map((s) => s.id)
+      const created = scheduleManager.ensureCrsiCycleSchedules(openIds, crsiCycleCron)
+      if (created > 0) {
+        logger.info('installed CRSI cycle cron preset', { created, cron: crsiCycleCron })
+      }
+    } catch (err) {
+      logger.error('failed to install CRSI cycle cron preset', { error: err })
+    }
+  }
 
   // Durable CronCreate jobs are owned per session (`job.sessionId`). Route them
   // to that session's worker (spawning it if needed); jobs with no session id
@@ -897,6 +922,13 @@ export function createServer(config: ServerConfig): Server<WsData> {
           (body.provider as string) || 'unknown',
           (body.model as string) || 'unknown',
         )
+        if (crsiCycleCron) {
+          try {
+            scheduleManager.ensureCrsiCycleSchedules([session.id], crsiCycleCron)
+          } catch {
+            // 预设安装失败不影响会话创建
+          }
+        }
         return json({ ok: true, data: { session } }, { status: 201 })
       }
 
@@ -1061,7 +1093,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
           return json({ ok: false, error: '"args" must be an array of strings' }, { status: 400 })
         }
         const sessionId = crsiMatch[1]!
-        const outcome = await runCrsiForSession(sessionId, args as string[])
+        const outcome = await runCrsiForSession(sessionId, args as string[], { allowWrite: true })
         if (!outcome.ok) {
           const status =
             outcome.error === 'Session not found'
@@ -1470,7 +1502,7 @@ export function createServer(config: ServerConfig): Server<WsData> {
             ) {
               return
             }
-            void runCrsiForSession(sessionId, args as string[])
+            void runCrsiForSession(sessionId, args as string[], { allowWrite: true })
               .then((outcome) => {
                 const reply = outcome.ok
                   ? {

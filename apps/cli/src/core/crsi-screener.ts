@@ -21,7 +21,7 @@
 
 import { stripDangerousUnicode } from '../shared/sanitize'
 import { SecurityGate } from '../security/gate'
-import { LESSONS_FILE, MANAGED_RULES_FILE } from './crsi-files'
+import { LESSONS_FILE, MANAGED_RULES_FILE, isStructuralScopePath } from './crsi-files'
 import { isSkillFile, loadPerformanceTasks } from './task-performance'
 import type { CrsiProposalOrigin } from './improvement-track'
 
@@ -277,6 +277,10 @@ const ORIGIN_TARGETS: Partial<
   crossover: { matches: (p) => p === LESSONS_FILE, want: LESSONS_FILE },
   rule: { matches: (p) => p === MANAGED_RULES_FILE, want: MANAGED_RULES_FILE },
   prose: { matches: isSkillFile, want: 'apps/cli/skills/<dir>/*.SKILL.md' },
+  structural: {
+    matches: isStructuralScopePath,
+    want: 'apps/cli/skills/workflows/*.js or non-protected apps/cli/src/tools/**/*.ts',
+  },
 }
 
 export function validateProposalOrigin(

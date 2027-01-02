@@ -329,6 +329,57 @@ export function appendSignals(signals: CrsiSignal[], path = signalInboxPath()): 
 }
 
 /**
+ * 按「累计观测次数」upsert 信号（幂等，不随调用次数虚增）。
+ *
+ * 用于来自外部聚合源的信号（例如真实会话日志的 `sessionCount`）：同一份日志
+ * 被重复读取时，`occurrences` 取 `max(旧值, 新观测值)`，而不是每次调用 +1。
+ * 与 `appendSignals`（每次调用 = 一次新观察）分开：两把尺子，不混用。
+ */
+export function upsertObservedSignals(signals: CrsiSignal[], path = signalInboxPath()): number {
+  if (signals.length === 0) return 0
+
+  const existing = readSignals(path)
+  const indexByKey = new Map(existing.map((signal, index) => [signalKey(signal), index]))
+  let added = 0
+
+  for (const signal of signals) {
+    const key = signalKey(signal)
+    const index = indexByKey.get(key)
+    const observed = Math.max(1, Math.floor(signal.occurrences ?? 1))
+    const occurrenceKeys = [...signalIncidentKeys(signal), ...(signal.distinctTasks ?? [])]
+    if (index !== undefined) {
+      const prev = existing[index]!
+      const mergedKeys = dedupeStrings([...(prev.distinctTasks ?? []), ...occurrenceKeys])
+      const severity =
+        prev.severity === 'critical' || signal.severity === 'critical' ? 'critical' : prev.severity
+      existing[index] = {
+        ...prev,
+        ...(severity ? { severity } : {}),
+        occurrences: Math.max(signalOccurrences(prev), observed),
+        ...(mergedKeys.length > 0 ? { distinctTasks: mergedKeys } : {}),
+      }
+      continue
+    }
+    indexByKey.set(key, existing.length)
+    existing.push({
+      ...signal,
+      occurrences: observed,
+      ...(occurrenceKeys.length > 0 ? { distinctTasks: dedupeStrings(occurrenceKeys) } : {}),
+    })
+    added++
+  }
+
+  mkdirSync(dirname(path), { recursive: true })
+  const payload = existing.map((s) => JSON.stringify(s)).join('\n') + '\n'
+  try {
+    atomicWriteFileSync(path, payload, { mode: 0o600 })
+    return added
+  } catch {
+    return 0
+  }
+}
+
+/**
  * E7 分歧/熵感知的信号优先级 + 20% 哈希随机锚（只读排序，不改门槛）。
  *
  * 排序是确定性启发式（不是统计结论）：

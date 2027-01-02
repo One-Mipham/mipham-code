@@ -24,14 +24,38 @@ export interface HeadlessCrsiOptions {
   skillsLoader?: SkillsLoader
   version?: string
   t?: CommandContext['t']
+  /** 远程/渠道路径默认不允许写入型子命令（approve/reject/integrate/rollback）。 */
+  allowWrite?: boolean
 }
 
 export type HeadlessCrsiResult = { ok: true; content: string } | { ok: false; error: string }
+
+/**
+ * 会改变仓库/规则/合并状态的 `/crsi` 子命令。远端（WS/REST/渠道）默认拒绝，
+ * 需本地 CLI 人工执行；WS/REST 若已通过 bearer 鉴权可显式 allowWrite。
+ */
+export function isCrsiWriteCommand(args: string[]): boolean {
+  const sub = args[0]?.toLowerCase()
+  if (sub === 'rollback' || sub === 'cycle' || sub === 'propose') return true
+  if (sub === 'restore' || sub === 'analyze') return true
+  if (sub === 'modify') {
+    return args.includes('--approve') || args.includes('--reject') || args.includes('--integrate')
+  }
+  return false
+}
 
 export async function runCrsiHeadless(
   args: string[],
   opts: HeadlessCrsiOptions,
 ): Promise<HeadlessCrsiResult> {
+  if (isCrsiWriteCommand(args) && opts.allowWrite !== true) {
+    return {
+      ok: false,
+      error:
+        `/crsi ${args[0]} is a write command and is not allowed over remote/channel surfaces; ` +
+        'run it locally in the CLI (WS/REST may set allowWrite after bearer auth)',
+    }
+  }
   const handler = getCommand('/crsi')
   if (!handler) return { ok: false, error: '/crsi is not registered' }
 

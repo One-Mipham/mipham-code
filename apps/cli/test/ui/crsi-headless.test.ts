@@ -32,6 +32,44 @@ describe('runCrsiHeadless', () => {
     }
   })
 
+  it('blocks write subcommands on remote/channel surfaces unless allowWrite is set', async () => {
+    const blocked = await runCrsiHeadless(['modify', '--approve'], {
+      engine: {} as QueryEngine,
+      sessionId: 'headless-session',
+      cwd: tmpdir(),
+      config: MOCK_CONFIG,
+    })
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.error).toContain('write command')
+
+    const rollbackBlocked = await runCrsiHeadless(['rollback', 'abc1234'], {
+      engine: {} as QueryEngine,
+      sessionId: 'headless-session',
+      cwd: tmpdir(),
+      config: MOCK_CONFIG,
+    })
+    expect(rollbackBlocked.ok).toBe(false)
+
+    for (const args of [['cycle'], ['propose', '--pending']]) {
+      const res = await runCrsiHeadless(args, {
+        engine: {} as QueryEngine,
+        sessionId: 'headless-session',
+        cwd: tmpdir(),
+        config: MOCK_CONFIG,
+      })
+      expect(res.ok).toBe(false)
+    }
+
+    // Non-write commands stay allowed (usage output, same as the existing test).
+    const readOnly = await runCrsiHeadless(['not-a-real-subcommand'], {
+      engine: {} as QueryEngine,
+      sessionId: 'headless-session',
+      cwd: tmpdir(),
+      config: MOCK_CONFIG,
+    })
+    expect(readOnly.ok).toBe(true)
+  })
+
   it('returns handler errors as {ok:false,error} instead of throwing', async () => {
     const result = await runCrsiHeadless(['not-a-real-subcommand'], {
       engine: {} as QueryEngine,

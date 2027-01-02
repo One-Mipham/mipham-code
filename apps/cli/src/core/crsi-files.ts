@@ -7,7 +7,7 @@
  * `crsi-producer.ts` 原样 re-export，既有调用方的 import 路径不变。
  */
 
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { miphamHome } from './paths'
 
 /** 教训文件（相对仓库根）。预建，沙箱只能改已存在文件。 */
@@ -23,3 +23,14 @@ export const USER_LESSONS_HEADER = '# CRSI Lessons\n\n'
 
 /** 受管理规则文件（相对仓库根）。 */
 export const MANAGED_RULES_FILE = 'apps/cli/src/core/crsi-managed-rules.ts'
+
+/** 结构层（workflow / tool）可改范围：仅路径形状，保护域由调用方另判。 */
+export const STRUCTURAL_WORKFLOW_DIR = 'apps/cli/skills/workflows/'
+export const STRUCTURAL_TOOLS_DIR = 'apps/cli/src/tools/'
+
+export function isStructuralScopePath(filePath: string): boolean {
+  const p = posix.normalize(filePath).replace(/^\.\//, '')
+  if (p.startsWith(STRUCTURAL_WORKFLOW_DIR) && p.endsWith('.js')) return true
+  if (p.startsWith(STRUCTURAL_TOOLS_DIR) && p.endsWith('.ts') && !p.endsWith('.d.ts')) return true
+  return false
+}

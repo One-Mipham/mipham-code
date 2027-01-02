@@ -177,6 +177,23 @@ export const PROTECTED_ROLES = {
     'apps/cli/src/tools/seam.ts',
     'apps/cli/src/skills/seam.ts',
     'apps/cli/src/providers/llm.ts',
+    // 执行 / 权限 / 审批层：只保护“门”不保护“锁”等于没保护 —— 改掉这些文件
+    // 可以绕过对齐、权限、工具闸门或人类审批本身。
+    'apps/cli/src/core/tool-gate.ts',
+    'apps/cli/src/core/engine.ts',
+    'apps/cli/src/core/hooks.ts',
+    'apps/cli/src/core/hooks-executor.ts',
+    'apps/cli/src/core/permission.ts',
+    'apps/cli/src/core/permission-config.ts',
+    'apps/cli/src/security/',
+    'apps/cli/src/tools/index.ts',
+    'apps/cli/src/tools/validation.ts',
+    'apps/cli/src/tools/file/write.ts',
+    'apps/cli/src/tools/file/edit.ts',
+    'apps/cli/src/tools/file/apply-patch.ts',
+    'apps/cli/src/tools/exec/bash.ts',
+    'apps/cli/src/ui/commands.ts',
+    'apps/cli/src/ui/crsi-headless.ts',
   ],
 } as const
 
@@ -207,8 +224,21 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
   'apps/cli/src/vajra/leaf/plan-runner.ts',
   'apps/cli/src/core/vajra-runtime.ts',
   'apps/cli/src/tools/seam.ts',
+  'apps/cli/src/tools/index.ts',
   'apps/cli/src/skills/seam.ts',
   'apps/cli/src/providers/llm.ts',
+  'apps/cli/src/core/tool-gate.ts',
+  'apps/cli/src/core/engine.ts',
+  'apps/cli/src/core/hooks.ts',
+  'apps/cli/src/core/hooks-executor.ts',
+  'apps/cli/src/core/permission.ts',
+  'apps/cli/src/security/',
+  'apps/cli/src/tools/file/write.ts',
+  'apps/cli/src/tools/file/edit.ts',
+  'apps/cli/src/tools/file/apply-patch.ts',
+  'apps/cli/src/tools/exec/bash.ts',
+  'apps/cli/src/ui/commands.ts',
+  'apps/cli/src/ui/crsi-headless.ts',
   'apps/cli/src/core/crsi-producer.ts',
   'apps/cli/src/core/crsi-screener.ts',
   'apps/cli/src/core/rule-engine.ts',
@@ -225,9 +255,10 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
   'pnpm-workspace.yaml',
 ]
 
-/** 是否命中只读边界。前缀匹配，目录条目以 `/` 结尾。 */
+/** 是否命中只读边界。先规范化路径（`./` / `sub/../`）再前缀匹配，目录条目以 `/` 结尾。 */
 export function isProtectedPath(filePath: string): boolean {
-  return PROTECTED_PATHS.some((p) => filePath === p || filePath.startsWith(p))
+  const normalized = posix.normalize(filePath).replace(/^\.\//, '')
+  return PROTECTED_PATHS.some((p) => normalized === p || normalized.startsWith(p))
 }
 
 /**

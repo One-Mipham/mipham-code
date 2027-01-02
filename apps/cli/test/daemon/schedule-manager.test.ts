@@ -90,3 +90,62 @@ describe('ScheduleManager.checkAndFire', () => {
     expect(fired).toEqual([])
   })
 })
+
+describe('ScheduleManager CRSI cycle preset', () => {
+  it('runs /crsi cycle through the headless runner instead of sending it to the LLM', async () => {
+    const fired: number[] = []
+    const due = [
+      {
+        id: 7,
+        sessionId: 's1',
+        prompt: '/crsi cycle',
+        cronExpr: '0 3 * * *',
+        enabled: true,
+        lastFired: null,
+        nextFire: '2000-01-01T00:00:00.000Z',
+      },
+    ]
+    const db = {
+      getDueSchedules: () => due,
+      updateScheduleFireTimes: (id: number) => fired.push(id),
+    } as unknown as DaemonDatabase
+    const pool = {
+      getWorker: () => {
+        throw new Error('should not spawn/use a worker for /crsi commands')
+      },
+    } as unknown as WorkerPool
+    const manager = new ScheduleManager(db, pool)
+    const calls: Array<{ sessionId: string; args: string[] }> = []
+    manager.setCrsiCommandRunner(async (sessionId, args) => {
+      calls.push({ sessionId, args })
+      return { ok: true }
+    })
+
+    manager.checkAndFire()
+    await Promise.resolve()
+    expect(calls).toEqual([{ sessionId: 's1', args: ['cycle'] }])
+    expect(fired).toEqual([7])
+  })
+
+  it('ensureCrsiCycleSchedules installs once per session (idempotent)', () => {
+    const schedules = new Map<string, Array<{ enabled: boolean; prompt: string }>>()
+    const created: Array<{ sessionId: string; cron: string; prompt: string }> = []
+    const db = {
+      getSchedules: (sessionId: string) => schedules.get(sessionId) ?? [],
+      createSchedule: (input: { sessionId: string; cronExpr: string; prompt: string }) => {
+        created.push({ sessionId: input.sessionId, cron: input.cronExpr, prompt: input.prompt })
+        const list = schedules.get(input.sessionId) ?? []
+        list.push({ enabled: true, prompt: input.prompt })
+        schedules.set(input.sessionId, list)
+        return created.length
+      },
+    } as unknown as DaemonDatabase
+    const manager = new ScheduleManager(db, {} as WorkerPool)
+    expect(manager.ensureCrsiCycleSchedules(['s1', 's2'], '0 3 * * *')).toBe(2)
+    expect(manager.ensureCrsiCycleSchedules(['s1', 's2'], '0 3 * * *')).toBe(0)
+    expect(created).toEqual([
+      { sessionId: 's1', cron: '0 3 * * *', prompt: '/crsi cycle' },
+      { sessionId: 's2', cron: '0 3 * * *', prompt: '/crsi cycle' },
+    ])
+  })
+})

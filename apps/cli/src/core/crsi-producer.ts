@@ -776,7 +776,7 @@ function buildSelectSkillPrompt(signal: CrsiSignal, skillFiles: string[]): strin
  * 收集一次 LLM 调用（producer 生成侧）的文本与 token 用量。
  * `tokens` 缺席 = provider 未报 usage（不补 0 —— 未测得 ≠ 免费）。
  */
-async function collectLlmResult(
+export async function collectLlmResult(
   llm: Llm,
   prompt: string,
 ): Promise<{ text: string; tokens?: number }> {

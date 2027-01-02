@@ -278,6 +278,7 @@ describe('Read tool — 大文件与行窗口', () => {
 describe('readToolService (credential injection)', () => {
   it('does not mount without credentials (inject gating)', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     const mounted = ctx.mount(readToolService)
     expect(mounted.status()).toBe('inactive')
     expect(collectTools(ctx).has('Read')).toBe(false)
@@ -285,6 +286,7 @@ describe('readToolService (credential injection)', () => {
 
   it('mounts once credentials are provided', () => {
     const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: [] }) })
     const mounted = ctx.mount(readToolService)
     ctx.provide('credentials', {
       enabled: true,

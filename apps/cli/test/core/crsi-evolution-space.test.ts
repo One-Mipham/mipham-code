@@ -5,7 +5,7 @@ import {
   computeEvolutionSpace,
   renderEvolutionSpaceReport,
 } from '../../src/core/crsi-evolution-space'
-import type { ImprovementRecord } from '../../src/core/improvement-track'
+import type { CrsiDecision, ImprovementRecord } from '../../src/core/improvement-track'
 
 function record(over: Partial<ImprovementRecord> = {}): ImprovementRecord {
   return {
@@ -130,5 +130,78 @@ describe('crsi-evolution-space report', () => {
     const unknown = computeEvolutionSpace([record({ changeSet: [], origin: 'integrate' })])
     expect(unknown.measured).toBe(false)
     expect(unknown.unknownRecords).toBe(1)
+  })
+})
+
+describe('crsi-evolution-space decision attempts', () => {
+  it('counts structural/rule decisions as inconclusive attempts without delta', () => {
+    const decisions: CrsiDecision[] = [
+      {
+        id: 'd1',
+        source: 'human',
+        decision: 'approved',
+        origin: 'structural',
+        filePath: 'apps/cli/skills/workflows/review.js',
+        timestamp: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'd2',
+        source: 'human',
+        decision: 'rejected',
+        origin: 'rule',
+        filePath: 'apps/cli/src/core/crsi-managed-rules.ts',
+        timestamp: '2026-12-02T00:00:00.000Z',
+      },
+      {
+        id: 'd3',
+        source: 'human',
+        decision: 'approved',
+        origin: 'prose',
+        filePath: 'apps/cli/skills/standard/tdd.SKILL.md',
+        timestamp: '2026-12-03T00:00:00.000Z',
+      },
+    ]
+    const report = computeEvolutionSpace(
+      [record({ id: 'r1', changeSet: ['skills/tdd/SKILL.md'] })],
+      decisions,
+    )
+    expect(report.decisionAttempts).toBe(2)
+    expect(report.byLevel.workflow).toEqual({
+      attempts: 2,
+      improved: 0,
+      regressed: 0,
+      inconclusive: 2,
+      meanDelta: null,
+    })
+    expect(report.byLevel.instruction.attempts).toBe(1)
+    expect(report.instructionOnly).toBe(false)
+    expect(report.instructionOnlyShare).toBeCloseTo(1 / 3)
+    const text = renderEvolutionSpaceReport(report)
+    expect(text).toContain('决定台账结构尝试 2 条')
+  })
+
+  it('dedupes decisions by id', () => {
+    const decisions: CrsiDecision[] = [
+      {
+        id: 'd1',
+        source: 'gate',
+        decision: 'rejected',
+        origin: 'structural',
+        filePath: 'apps/cli/src/tools/file/read.ts',
+        timestamp: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'd1',
+        source: 'gate',
+        decision: 'rejected',
+        origin: 'structural',
+        filePath: 'apps/cli/src/tools/file/read.ts',
+        timestamp: '2026-12-01T00:00:01.000Z',
+      },
+    ]
+    const report = computeEvolutionSpace([], decisions)
+    expect(report.decisionAttempts).toBe(1)
+    expect(report.byLevel.tool.attempts).toBe(1)
+    expect(report.measured).toBe(true)
   })
 })
