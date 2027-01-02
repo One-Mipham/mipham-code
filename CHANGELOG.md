@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Anthropic 1M context beta 头** —— 默认 Anthropic 主机上 `contextWindow > 200K` 的模型请求同时发送 `context-1m-2025-08-07` 与 prompt caching beta 头；200K 模型与自定义网关行为不变。
 - **全内置 skill 闸门题绑定** —— 26 个尚无绑定题的内置 skill 各补一道 gate 题（任务电池 v14 → v15，121 题 / 100 gate，digest `921b6a6a368ebc29`），并扩展守卫要求每个内置 skill 都有 gate 题。
 - **Vajra / CRSI 安全锚加固** —— `crsi-safety-anchors` 新增 Vajra 内核与执行层全覆盖检查（缺任一项即非 clean），保护域纳入 `crsi-vajra-service.ts`；补保护路径拒绝、对齐门真拦与 `../` 路径规范化绕过拒绝三条集成测试。
+- **变异测试关键文件棘轮** —— `stryker.config.json` 现覆盖 `crsi-managed-rules` / `crsi-modify` / `crsi-producer` / `crsi-sandbox` 四个关键文件并设 `thresholds.break = 83`（实测 2,245 变异体 / 84.86%，11m19s）；全量 114 文件清单移至 `stryker.full.config.json`（`pnpm mutate:full` 手动趋势扫描）；同步补 `runTests()` 成功/失败/子进程异常三分支与 `approvePending` 的 `forceReason` / 写入失败 / 合并失败测试。
 
 ### Changed
 
@@ -26,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
-- 套件 9,306 → **9,397**（9,392 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
+- 套件 9,306 → **9,405**（9,400 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
 
 ## [0.85.108] — 2027-01-01
 

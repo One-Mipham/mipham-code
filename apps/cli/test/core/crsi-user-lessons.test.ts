@@ -28,6 +28,7 @@ const {
   hasPending,
   getPendingModification,
 } = await import('../../src/core/crsi-modify')
+const { readDecisions } = await import('../../src/core/improvement-track')
 
 let root: string
 let project: string
@@ -112,6 +113,45 @@ describe('installed-user online learning', () => {
     expect(rejectPending('no thanks').success).toBe(true)
     expect(readFileSync(target, 'utf-8')).toBe(newContent)
     expect(hasPending()).toBe(false)
+  })
+
+  it('approvePending forceReason 落账（trim + forced 字段）', () => {
+    const target = userLessonsPath()
+    const newContent = `${USER_LESSONS_HEADER}## timeout: forced\n\n- 建议: 加 timeout\n`
+    const staged = stagePendingUserLessons({
+      description: 'forced proposal',
+      filePath: target,
+      originalContent: '',
+      newContent,
+      origin: 'pending',
+      decisionTarget: { id: 'proposal:user-forced', filePath: target },
+    })
+    expect(staged.ok).toBe(true)
+    const approved = approvePending({ forceReason: '  人工确认  ' })
+    expect(approved.success).toBe(true)
+    const decision = readDecisions().find((d) => d.id === 'proposal:user-forced')!
+    expect(decision.forced).toBe(true)
+    expect(decision.forceReason).toBe('人工确认')
+  })
+
+  it('approvePending 写入失败：success false 且决定记 merge-failed', () => {
+    const dirTarget = join(home.current, 'as-directory')
+    mkdirSync(dirTarget, { recursive: true })
+    const newContent = `${USER_LESSONS_HEADER}## timeout: fail\n\n- 建议: 加 timeout\n`
+    const staged = stagePendingUserLessons({
+      description: 'unwritable proposal',
+      filePath: dirTarget,
+      originalContent: '',
+      newContent,
+      origin: 'pending',
+      decisionTarget: { id: 'proposal:user-fail', filePath: dirTarget },
+    })
+    expect(staged.ok).toBe(true)
+    const approved = approvePending()
+    expect(approved.success).toBe(false)
+    expect(approved.message).toContain('写入用户级教训失败')
+    const decision = readDecisions().find((d) => d.id === 'proposal:user-fail')!
+    expect(decision.outcome).toBe('merge-failed')
   })
 
   it('stagePendingUserLessons rejects content that fails the prompt content gate', () => {

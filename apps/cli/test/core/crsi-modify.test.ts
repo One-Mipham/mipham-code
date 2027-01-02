@@ -1279,3 +1279,48 @@ describe('S1-7 泛化声明进决定记录', () => {
     expect(gate.mechanismChecks).toEqual(checks)
   })
 })
+
+describe('approvePending 分支（力推理由与合并失败）', () => {
+  async function openPending(tag: string): Promise<CrsiSandbox> {
+    const sandbox = new CrsiSandbox(sandboxRepo)
+    vi.spyOn(sandbox, 'runTests').mockReturnValue({
+      passed: true,
+      totalTests: 0,
+      failedTests: 0,
+      output: '',
+    })
+    await runCrsiModification(
+      {
+        description: tag,
+        filePath: WORKTREE_FILE,
+        newContent: `${tag}\n`,
+        blastRadius: [WORKTREE_FILE],
+      },
+      sandbox,
+    )
+    expect(hasPending()).toBe(true)
+    return sandbox
+  }
+
+  it('forceReason 写入决定记录（trim 后）', async () => {
+    await openPending('force-approve')
+    setPendingDecisionTarget({ id: 'proposal:force-approve', filePath: WORKTREE_FILE })
+    const approved = approvePending({ forceReason: '  请人工放行  ' })
+    expect(approved.success).toBe(true)
+    const decision = readDecisions().find((d) => d.id === 'proposal:force-approve')!
+    expect(decision.forced).toBe(true)
+    expect(decision.forceReason).toBe('请人工放行')
+  })
+
+  it('merge 失败：决定记 merge-failed 且不登记试用期', async () => {
+    const sandbox = await openPending('merge-fail')
+    vi.spyOn(sandbox, 'merge').mockReturnValue({ success: false, message: 'merge refused' })
+    setPendingDecisionTarget({ id: 'proposal:merge-fail', filePath: WORKTREE_FILE })
+    const approved = approvePending()
+    expect(approved.success).toBe(false)
+    expect(approved.probationOpened).toBeUndefined()
+    const decision = readDecisions().find((d) => d.id === 'proposal:merge-fail')!
+    expect(decision.outcome).toBe('merge-failed')
+    expect(readProbations().some((p) => p.proposalId === 'proposal:merge-fail')).toBe(false)
+  })
+})

@@ -19,6 +19,7 @@ import {
   realpathSync,
   rmSync,
   writeFileSync,
+  chmodSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
@@ -879,5 +880,124 @@ describe('CrsiSandbox 守卫与报告分支', () => {
     } finally {
       mkdirSync(dir, { recursive: true })
     }
+  })
+})
+
+describe('runTests() 分支', () => {
+  let root: string
+  let sb: CrsiSandbox
+  let binDir: string
+  let origPath: string | undefined
+  let logFile: string
+  const mod = (filePath: string, originalContent: string, newContent: string) => ({
+    id: `m-${filePath}`,
+    description: 'd',
+    filePath,
+    newContent,
+    originalContent,
+    timestamp: 't',
+  })
+
+  beforeEach(() => {
+    root = initSandboxRepo()
+    sb = new CrsiSandbox(root)
+    binDir = mkdtempSync(join(tmpdir(), 'crsi-fake-bin-'))
+    origPath = process.env.PATH
+    process.env.PATH = `${binDir}:${origPath ?? ''}`
+    logFile = join(binDir, 'calls.log')
+    process.env.FAKE_CRSI_LOG = logFile
+    delete process.env.FAKE_CRSI_EXIT
+    delete process.env.FAKE_CRSI_STDERR
+    delete process.env.FAKE_CRSI_TEST_OUTPUT
+    for (const name of ['pnpm', 'bun']) {
+      const script = join(binDir, name)
+      writeFileSync(
+        script,
+        `#!/bin/sh
+printf '%s %s\n' '${name}' "$*" >> "$FAKE_CRSI_LOG"
+if [ -n "$FAKE_CRSI_EXIT" ] && [ "$FAKE_CRSI_EXIT" != "0" ]; then
+  if [ -n "$FAKE_CRSI_STDERR" ]; then printf '%s' "$FAKE_CRSI_STDERR" >&2; fi
+  exit "$FAKE_CRSI_EXIT"
+fi
+if [ '${name}' = pnpm ] && [ "$1" = test ] && [ -n "$FAKE_CRSI_TEST_OUTPUT" ]; then
+  printf '%s\n' "$FAKE_CRSI_TEST_OUTPUT"
+fi
+`,
+      )
+      chmodSync(script, 0o755)
+    }
+  })
+
+  afterEach(() => {
+    try {
+      sb.removeWorktree()
+    } catch {
+      // best-effort
+    }
+    process.env.PATH = origPath
+    delete process.env.FAKE_CRSI_LOG
+    delete process.env.FAKE_CRSI_EXIT
+    delete process.env.FAKE_CRSI_STDERR
+    delete process.env.FAKE_CRSI_TEST_OUTPUT
+    rmSync(binDir, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('成功：跑 install + test，解析 totalTests 并把 applied 推进到 passed', () => {
+    sb.createWorktree()
+    const applied = sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, `${FIXTURE_BODY}x\n`))
+    expect(applied.applied).toBe(true)
+    process.env.FAKE_CRSI_TEST_OUTPUT = 'Tests 42 passed (42 total)'
+    const res = sb.runTests()
+    expect(res).toMatchObject({ passed: true, totalTests: 42, failedTests: 0 })
+    expect(applied.phase).toBe('passed')
+    expect(sb.getReport().summary.passed).toBe(1)
+    const log = readFileSync(logFile, 'utf-8')
+    expect(log).toContain('install --offline --frozen-lockfile --ignore-scripts')
+    expect(log).toContain('pnpm test')
+  })
+
+  it('失败输出：解析 failed 数并把 applied 标 failed', () => {
+    sb.createWorktree()
+    const applied = sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, `${FIXTURE_BODY}x\n`))
+    expect(applied.applied).toBe(true)
+    process.env.FAKE_CRSI_TEST_OUTPUT = 'Tests 2 failed | 5 passed (7)'
+    const res = sb.runTests()
+    expect(res.passed).toBe(false)
+    expect(res.failedTests).toBe(2)
+    expect(applied.phase).toBe('failed')
+    expect(sb.getReport().summary.passed).toBe(0)
+  })
+
+  it('触及 skill：额外运行 bundled-skills 生成器', () => {
+    const { worktreePath } = sb.createWorktree()
+    const skillPath = 'apps/cli/skills/standard/tdd.SKILL.md'
+    mkdirSync(join(worktreePath, 'apps/cli/skills/standard'), { recursive: true })
+    writeFileSync(join(worktreePath, skillPath), 'old\n')
+    const applied = sb.applyModification(mod(skillPath, 'old\n', 'new\n'))
+    expect(applied.applied).toBe(true)
+    process.env.FAKE_CRSI_TEST_OUTPUT = 'Tests 3 passed (3 total)'
+    const res = sb.runTests()
+    expect(res.passed).toBe(true)
+    const log = readFileSync(logFile, 'utf-8')
+    expect(log).toContain('bun run scripts/generate-bundled-skills.ts')
+  })
+
+  it('子进程失败：保留 stderr，applied/testing 都标 failed', () => {
+    const { worktreePath } = sb.createWorktree()
+    const first = sb.applyModification(mod(WORKTREE_FILE, FIXTURE_BODY, `${FIXTURE_BODY}x\n`))
+    writeFileSync(join(worktreePath, 'apps/cli/SECOND.md'), 'second\n')
+    const second = sb.applyModification(mod('apps/cli/SECOND.md', 'second\n', 'changed\n'))
+    expect(first.applied).toBe(true)
+    expect(second.applied).toBe(true)
+    second.phase = 'testing'
+    process.env.FAKE_CRSI_EXIT = '1'
+    process.env.FAKE_CRSI_STDERR = 'fake-install-stderr'
+    const res = sb.runTests()
+    expect(res.passed).toBe(false)
+    expect(res.failedTests).toBe(1)
+    expect(res.output).toContain('fake-install-stderr')
+    expect(first.phase).toBe('failed')
+    expect(second.phase).toBe('failed')
   })
 })

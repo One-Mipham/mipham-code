@@ -1,11 +1,12 @@
 name: Mutation Testing
 
-# 每周全量跑一次 Stryker（`apps/cli/stryker.config.json` 的 mutate 清单），
-# 手动可随时触发。**监控性质**：`thresholds.break` 为 null ⇒ 分数低不会让本次
-# 运行变红，报告作为 artifact 留下；它在意的信号是「变异体还杀得死吗」——
-# 测试断言变弱时，存活变异体会变多，而覆盖率读数看不出这一点。
+# 每周跑一次 Stryker 关键文件棘轮（`apps/cli/stryker.config.json`：crsi-managed-rules /
+# crsi-modify / crsi-producer / crsi-sandbox），手动可随时触发。**门槛在跑**：
+# `thresholds.break = 83`（实测基线 84.86%，2,245 变异体 / 11m19s）⇒ 分数跌破即失败；
+# 报告作为 artifact 留下。全量 114 文件清单在 `stryker.full.config.json`（34,453 变异体，
+# 1,724 static 变异体约占 67% 时间），当前只作手动趋势扫描，不进每周预算。
 #
-# 为什么不进 PR 门禁：全量约 30 分钟，按 PR 跑会把每次提交的反馈时间翻倍。
+# 为什么不进 PR 门禁：关键文件棘轮 ~11 分钟，按 PR 跑会把每次提交的反馈时间拉长。
 on:
   schedule:
     # 每周日 18:00 UTC（北京时间周一 02:00）
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   mutation:
-    name: Stryker (full scope)
+    name: Stryker (key-file ratchet)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -37,7 +38,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
-      - name: Run mutation tests (full scope)
+      - name: Run mutation tests (key-file ratchet)
         run: pnpm --filter @miphamai/cli mutate
       - name: Summarise mutation score
         if: always()

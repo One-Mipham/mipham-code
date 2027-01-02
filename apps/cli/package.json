@@ -1,7 +1,7 @@
 {
   "name": "@miphamai/cli",
   "version": "0.85.109",
-  "description": "Mipham Code — Multi-model open-core intelligent coding terminal by MiphamAI",
+  "description": "Mipham Code \u2014 Multi-model open-core intelligent coding terminal by MiphamAI",
   "keywords": [
     "ai",
     "coding",
@@ -43,7 +43,8 @@
     "agent-system-audit": "bun run ./scripts/agent-system-audit.ts",
     "knip": "knip --production --no-progress --no-exit-code",
     "coverage": "vitest run --coverage --reporter=default --reporter=json --outputFile.json=coverage/vitest-report.json",
-    "mutate": "stryker run"
+    "mutate": "stryker run",
+    "mutate:full": "stryker run stryker.full.config.json"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0",

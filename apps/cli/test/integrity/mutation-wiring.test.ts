@@ -23,6 +23,7 @@ import { join } from 'node:path'
 
 const CLI_DIR = join(import.meta.dirname, '..', '..')
 const CONFIG_PATH = join(CLI_DIR, 'stryker.config.json')
+const FULL_CONFIG_PATH = join(CLI_DIR, 'stryker.full.config.json')
 const MANIFEST_PATH = join(CLI_DIR, 'package.json')
 const CORE_DIR = join(CLI_DIR, 'src', 'core')
 
@@ -41,8 +42,18 @@ interface Manifest {
 }
 
 const CONFIG = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8')) as StrykerConfig
+const FULL_CONFIG = JSON.parse(readFileSync(FULL_CONFIG_PATH, 'utf-8')) as StrykerConfig
 const MANIFEST = JSON.parse(readFileSync(MANIFEST_PATH, 'utf-8')) as Manifest
-const MUTATE = CONFIG.mutate ?? []
+const MUTATE = FULL_CONFIG.mutate ?? []
+
+/** 活性棘轮覆盖的关键文件（全量清单里必须包含它们）。 */
+const RATCHET_FILES = [
+  'src/core/crsi-managed-rules.ts',
+  'src/core/crsi-modify.ts',
+  'src/core/crsi-producer.ts',
+  'src/core/crsi-sandbox.ts',
+]
+const RATCHET_BREAK_FLOOR = 83
 
 /**
  * ROADMAP 规定的范围（`ROADMAP.md` 的 T3c 条目：`src/core/crsi-*` + `src/core/permission*`）。
@@ -87,6 +98,7 @@ function isPlainPath(entry: string): boolean {
 describe('变异测试的范围与配置有守卫', () => {
   it('能读到配置与清单，且范围内的文件确实被枚举到', () => {
     expect(existsSync(CONFIG_PATH)).toBe(true)
+    expect(existsSync(FULL_CONFIG_PATH)).toBe(true)
     expect(existsSync(MANIFEST_PATH)).toBe(true)
     // 空转守卫：枚举为空的话，下面每条集合断言都会零次通过。
     expect(IN_SCOPE.length).toBeGreaterThan(0)
@@ -119,6 +131,8 @@ describe('变异测试的范围与配置有守卫', () => {
     // `run` 是必需的子命令：没有它 stryker 只会打印 help 并以 0 退出 —— 又是一次
     // 「有定义、无施加点」，而且退出码还是绿的。
     expect(script).toMatch(/\bstryker\s+run\b/)
+    const fullScript = MANIFEST.scripts?.['mutate:full'] ?? ''
+    expect(fullScript).toMatch(/\bstryker\s+run\s+stryker\.full\.config\.json/)
   })
 
   it('stryker 两个包都是 devDependency，不进生产依赖树、不进发布产物', () => {
@@ -131,14 +145,23 @@ describe('变异测试的范围与配置有守卫', () => {
     // plugins 里声明的必须就是已装的那个 vitest runner，且 testRunner 与它配套。
     expect(CONFIG.testRunner).toBe('vitest')
     expect(CONFIG.plugins).toEqual(['@stryker-mutator/vitest-runner'])
+    expect(FULL_CONFIG.testRunner).toBe('vitest')
+    expect(FULL_CONFIG.plugins).toEqual(['@stryker-mutator/vitest-runner'])
   })
 
-  it('基线期不设 break 阈值；perTest 分析器要在（成本的主要杠杆）', () => {
-    // 分数未知前设阈值是赌博，且会让本地按需运行随时变红 —— 决策见 ROADMAP。
-    // 将来要上棘轮时，这里与 stryker.config.json 一起改，改就是一次显式动作。
-    expect(CONFIG.thresholds?.break ?? null).toBeNull()
+  it('活性配置是四个关键文件的递增棘轮；全量监控配置保留 break=null', () => {
+    // 2027-01-02：基线已重测（2,245 变异体 / 84.59%），活性配置设 break 83 起棘轮。
+    // 全量 114 文件 ≈34,453 变异体（1,724 static 占 67% 时间），单轮不可在 CI 预算内跑完，
+    // 保留为手动趋势扫描（stryker.full.config.json，break=null）。
+    expect(CONFIG.mutate).toEqual(RATCHET_FILES)
+    expect(RATCHET_FILES.every((f) => MUTATE.includes(f))).toBe(true)
+    expect(CONFIG.thresholds?.break).toBeGreaterThanOrEqual(RATCHET_BREAK_FLOOR)
+    expect(CONFIG.thresholds?.low).toBeGreaterThan(CONFIG.thresholds!.break!)
+    expect(CONFIG.thresholds?.high).toBeGreaterThan(CONFIG.thresholds!.low!)
+    expect(FULL_CONFIG.thresholds?.break ?? null).toBeNull()
     // `all` 会让每个变异体重跑整套测试；`perTest` 只跑覆盖它的那些（实测均 12 个）。
     expect(CONFIG.coverageAnalysis).toBe('perTest')
+    expect(FULL_CONFIG.coverageAnalysis).toBe('perTest')
   })
 
   it('检测器认得出平铺路径与 glob/取反的区别', () => {
