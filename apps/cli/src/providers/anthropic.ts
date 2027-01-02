@@ -74,6 +74,12 @@ interface AnthropicSSEEvent {
  */
 const NO_TOOL_OUTPUT = '(no output)'
 
+/** Anthropic beta flags — sent comma-separated in a single `anthropic-beta` header. */
+const PROMPT_CACHING_BETA = 'prompt-caching-2024-07-31'
+const CONTEXT_1M_BETA = 'context-1m-2025-08-07'
+/** Models above this window need the 1M-context beta opt-in on Anthropic's API. */
+const CONTEXT_1M_THRESHOLD = 200_000
+
 /**
  * An empty text block is not a stylistic wart — Anthropic rejects it with a 400,
  * and since every message in the request is history, one such block makes the
@@ -120,6 +126,23 @@ export class AnthropicProvider implements ProviderInstance {
     } catch {
       return false
     }
+  }
+
+  /**
+   * Beta headers this request needs on Anthropic's own gateway.
+   *
+   * The 1M-context opt-in is only sent for models whose declared context window
+   * exceeds 200K, so 200K models keep the minimal prompt-caching-only header.
+   * Custom gateways get none (see `isDefaultApiHost`).
+   */
+  private betaHeadersFor(modelId: string): string[] {
+    if (!this.isDefaultApiHost) return []
+    const headers = [PROMPT_CACHING_BETA]
+    const model = this.config.models.find((m) => m.id === modelId)
+    if (model && model.contextWindow > CONTEXT_1M_THRESHOLD) {
+      headers.push(CONTEXT_1M_BETA)
+    }
+    return headers
   }
 
   async *chat(req: ChatRequest): AsyncGenerator<StreamChunk> {
@@ -206,13 +229,14 @@ export class AnthropicProvider implements ProviderInstance {
       body.tools = tools
     }
 
+    const betaHeaders = this.betaHeadersFor(req.model)
     const response = await fetchWithRetry(`${this.baseUrl}/messages`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...auth,
         'anthropic-version': this.anthropicVersion,
-        ...(this.isDefaultApiHost ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
+        ...(betaHeaders.length > 0 ? { 'anthropic-beta': betaHeaders.join(',') } : {}),
       },
       body: JSON.stringify(body),
       // Same as `openai-compat`: without this the caller's signal never reaches

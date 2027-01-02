@@ -928,7 +928,29 @@ describe('AnthropicProvider', () => {
     await collectChunks(provider.chat({ model: 'claude-sonnet-4-6', messages: [] }))
 
     expect(capturedHeaders['anthropic-version']).toBe('2023-06-01')
-    expect(capturedHeaders['anthropic-beta']).toBe('prompt-caching-2024-07-31')
+    expect(capturedHeaders['anthropic-beta']).toBe(
+      'prompt-caching-2024-07-31,context-1m-2025-08-07',
+    )
+  })
+
+  it('should request the 1M-context beta only for >200K models on the default host', async () => {
+    const captureHeaders = async (provider: AnthropicProvider, model: string) => {
+      let capturedHeaders: Record<string, string> = {}
+      globalThis.fetch = vi.fn().mockImplementation(async (_url, opts) => {
+        capturedHeaders = (opts.headers || {}) as Record<string, string>
+        return makeSSEResponse(['data: {"type":"message_stop"}'])
+      }) as unknown as typeof fetch
+      await collectChunks(provider.chat({ model, messages: [] }))
+      return capturedHeaders
+    }
+
+    const local = new AnthropicProvider(makeConfig())
+    expect((await captureHeaders(local, 'claude-haiku-4-5'))['anthropic-beta']).toBe(
+      'prompt-caching-2024-07-31',
+    )
+
+    const gateway = new AnthropicProvider(makeConfig({ baseUrl: 'https://gateway.example.com/v1' }))
+    expect((await captureHeaders(gateway, 'claude-sonnet-4-6'))['anthropic-beta']).toBeUndefined()
   })
 
   // ═══════════════════════════════════════════
