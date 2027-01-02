@@ -603,7 +603,7 @@ export const gitToolService: Service = {
   align: alignmentForTool('Git'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Git'), withValidation(createGitTool(credentialConfig)))
+    return ctx.provide(toolKey('Git'), withValidation(createGitTool(credentialConfig)))
   },
 }
 

@@ -1939,6 +1939,6 @@ export const bashToolService: Service = {
   align: alignmentForTool('Bash'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Bash'), withValidation(createBashTool(credentialConfig)))
+    return ctx.provide(toolKey('Bash'), withValidation(createBashTool(credentialConfig)))
   },
 }

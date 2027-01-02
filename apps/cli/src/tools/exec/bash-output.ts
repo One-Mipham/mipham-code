@@ -95,7 +95,10 @@ export const bashOutputToolService: Service = {
   align: alignmentForTool('BashOutput'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('BashOutput'), withValidation(createBashOutputTool(credentialConfig)))
+    return ctx.provide(
+      toolKey('BashOutput'),
+      withValidation(createBashOutputTool(credentialConfig)),
+    )
   },
 }
 

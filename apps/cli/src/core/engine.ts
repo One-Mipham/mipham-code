@@ -86,7 +86,18 @@ import {
 import { UsageTracker } from './usage-tracker'
 import { getMetrics } from './metrics'
 import { buildRequest, sendInferenceCheck, isInferenceHookEnabled } from './inference-hook'
-import { runPostToolUseGate, runPreToolGate, type ToolGateDeps } from './tool-gate'
+import { runPreToolGate, type ToolGateDeps } from './tool-gate'
+import { Context, CONSTITUTION_KEY } from '../vajra'
+import type { Disposer } from '../vajra'
+import { createConstitution } from './constitution-seam'
+import {
+  createCrsiService,
+  CRSI_SERVICE_KEY,
+  emitCrsiToolAfter,
+  emitCrsiTurnComplete,
+  type CrsiServiceDeps,
+  type CrsiServiceHandle,
+} from './crsi-vajra-service'
 import type { SubAgentServices } from '../agent/services'
 import { getFileInboxTransport } from '../agent/cross-session/file-inbox'
 import { registerWakeupHandler, unregisterWakeupHandler } from '../tools/scheduling/schedule-wakeup'
@@ -244,6 +255,10 @@ export class QueryEngine {
   private _patternAnalyzer?: PatternAnalyzer
   private _effectivenessTracker?: EffectivenessTracker
   private _autoMemory?: AutoMemoryEngine
+  /** Vajra context receiving CRSI turn/tool events; falls back to a private one. */
+  private vajraEventContext?: Context
+  private vajraEventDisposer?: Disposer
+  private ownsVajraEventContext = false
   private _errorSignatureDB?: ErrorSignatureDB
   private _preflightChecker?: PreFlightChecker
   private _postFlightChecker?: PostFlightChecker
@@ -717,6 +732,77 @@ export class QueryEngine {
   setCrsiConfig(config: Partial<CrsiConfig> | undefined): void {
     this.crsiConfig = config
     this._autoMemory?.setCrsiConfig(config)
+  }
+
+  /**
+   * Bind CRSI learning to a Vajra context: the CRSI service is mounted on that
+   * context (aligned + disposable) and receives `turn/complete` / `tool/after`
+   * / `session/end` events. Passing undefined detaches and leaves a private
+   * fallback context for hand-built engines.
+   */
+  setVajraContext(ctx: Context | undefined): void {
+    if (ctx === this.vajraEventContext) return
+    this.detachVajraEventContext()
+    if (!ctx) return
+    this.vajraEventContext = ctx
+    this.ownsVajraEventContext = false
+    this.vajraEventDisposer = this.attachCrsiService(ctx)
+  }
+
+  private attachCrsiService(ctx: Context): Disposer {
+    if (ctx.keys().includes(CRSI_SERVICE_KEY)) {
+      const existing = ctx.get<CrsiServiceHandle>(CRSI_SERVICE_KEY)
+      existing?.dispose?.()
+    }
+    return ctx.effect(() => {
+      const mounted = ctx.mount(createCrsiService(this.getCrsiServiceDeps()))
+      if (mounted.status() === 'failed') {
+        throw new Error(
+          `Vajra alignment failed while mounting CRSI service: ${mounted.error?.message ?? 'mount failed'}`,
+        )
+      }
+      return () => mounted.dispose()
+    })
+  }
+
+  private detachVajraEventContext(): void {
+    if (this.vajraEventDisposer) {
+      try {
+        this.vajraEventDisposer()
+      } catch {
+        // Teardown is best-effort; a broken service must not wedge the engine.
+      }
+      this.vajraEventDisposer = undefined
+    }
+    if (this.ownsVajraEventContext && this.vajraEventContext) {
+      try {
+        this.vajraEventContext.dispose()
+      } catch {
+        // ignore
+      }
+    }
+    this.vajraEventContext = undefined
+    this.ownsVajraEventContext = false
+  }
+
+  /** 未由入口注入 Vajra Context 时，用私有 Context 承载同一套 CRSI 事件服务。 */
+  private getVajraEventContext(): Context {
+    if (!this.vajraEventContext) {
+      const ctx = new Context()
+      ctx.provide(CONSTITUTION_KEY, createConstitution(this.getConstitutionLoader()))
+      this.vajraEventContext = ctx
+      this.ownsVajraEventContext = true
+      this.vajraEventDisposer = this.attachCrsiService(ctx)
+    }
+    return this.vajraEventContext
+  }
+
+  private getCrsiServiceDeps(): CrsiServiceDeps {
+    return {
+      autoMemory: () => this.getAutoMemory(),
+      effectivenessTracker: () => this.getEffectivenessTracker(),
+      gate: () => this.getToolGateDeps(),
+    }
   }
 
   /** The CRSI feature flags currently in effect (undefined = all defaults on). */
@@ -1584,26 +1670,17 @@ export class QueryEngine {
     // Automatic language-server check for files this round wrote (opt-in).
     await this.injectLspDiagnostics(writtenThisRound, signal)
 
-    // ── CRSI Reflection: Wire AutoMemoryEngine.analyzeTurn() into main loop ──
-    // This is the primary CRSI learning mechanism — every turn's tool calls,
-    // successes, and failures are analyzed for patterns and fed into the
-    // CRSI pipeline (PatternAnalyzer → ExperienceRuleEngine → ErrorSignatureDB).
+    // ── CRSI reflection through Vajra events (mounted CRSI service subscribes) ──
     if (toolCallRecords.length > 0) {
-      try {
-        const autoMemory = this.getAutoMemory()
-        const reflection = autoMemory.analyzeTurn({
-          sessionId: this.sessionId,
-          userMessage: userInput,
-          assistantContent,
-          toolCalls: toolCallRecords,
-          modelProvider: this.registry.getActive().config.id,
-          modelId: this.registry.getActiveModel(),
-          turnDurationMs: turnStart ? Date.now() - turnStart : 0,
-        })
-        autoMemory.persist(reflection)
-      } catch {
-        // Reflection is non-critical — failures must not break the main loop
-      }
+      await emitCrsiTurnComplete(this.getVajraEventContext(), {
+        sessionId: this.sessionId,
+        userMessage: userInput,
+        assistantContent,
+        toolCalls: toolCallRecords,
+        modelProvider: this.registry.getActive().config.id,
+        modelId: this.registry.getActiveModel(),
+        turnDurationMs: turnStart ? Date.now() - turnStart : 0,
+      })
     }
 
     // Record API token usage for this turn, attributed to executed tools
@@ -2557,30 +2634,20 @@ export class QueryEngine {
         }
       }
 
-      // Post-tool-use constitutional hook (persist-crsi-learning): record failures in SIS.
-      if (!result.success) {
-        runPostToolUseGate(
-          name,
-          effectiveParams,
-          result.error || result.content || 'tool failed',
-          this.getToolGateDeps(),
-        )
-      }
-
-      // CRSI: Track rule effectiveness after tool execution
-      if (hookWarnings.length > 0) {
-        const tracker = this.getEffectivenessTracker()
-        for (const warning of hookWarnings) {
-          const match = warning.match(/^\[rule:([^\]]+)\]/)
-          const ruleId = match?.[1]
-          if (ruleId) {
-            tracker.recordApplication(ruleId, result.success, {
-              error: result.error,
-            })
-          }
-        }
-        tracker.persist()
-      }
+      // CRSI tool-after event (failure learning via persist-crsi-learning +
+      // rule effectiveness tracking) is handled by the mounted Vajra service.
+      const ruleIds = hookWarnings
+        .map((warning) => warning.match(/^\[rule:([^\]]+)\]/)?.[1])
+        .filter((id): id is string => Boolean(id))
+      await emitCrsiToolAfter(this.getVajraEventContext(), {
+        sessionId: this.sessionId,
+        toolName: name,
+        params: effectiveParams,
+        success: result.success,
+        error: result.success ? undefined : result.error || result.content || 'tool failed',
+        ...(ruleIds.length > 0 ? { ruleIds } : {}),
+        source: 'engine',
+      })
 
       // Accumulate graft token savings from "[graft] tokens saved ≈ N" footers
       accumulateGraftSavings(result.content)
@@ -3477,6 +3544,8 @@ export class QueryEngine {
       // Direct `tool.execute` paths (sub-agents, workflows) record their
       // intents/outcomes here — the same log the main loop reads.
       sessionLog: this.context.getLog(),
+      // Sub-agent tool-after events ride the same Vajra context/service.
+      eventContext: this.getVajraEventContext(),
     }
   }
 

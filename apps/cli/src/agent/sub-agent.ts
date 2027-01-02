@@ -18,7 +18,8 @@ import { getWorkspaceTrust } from '../core/workspace-trust'
 import { recordToolCall } from '../telemetry/index'
 import type { ExperienceRuleEngine } from '../core/rule-engine.js'
 import { submitAutoRuleCandidate } from '../core/crsi-auto-rules'
-import { runPostToolUseGate, runPreToolGate } from '../core/tool-gate'
+import { runPreToolGate } from '../core/tool-gate'
+import { emitCrsiToolAfter } from '../core/crsi-vajra-service'
 import { writtenPathsFor } from '../core/write-paths'
 import { findUnresolvedReplay, isReplaySafeTool } from '../core/tool-policy'
 import { commandFor } from '../core/command-taps'
@@ -1047,14 +1048,22 @@ export class SubAgent {
               }
             }
 
-            // Post-tool-use constitutional hook (persist-crsi-learning).
-            if (!displayResult.success && this.services) {
-              runPostToolUseGate(
-                tu.name,
-                effectiveInput,
-                displayResult.error || displayResult.content || 'tool failed',
-                this.services.gate,
-              )
+            // Tool-after event → CRSI service (failure learning + rule effectiveness).
+            if (this.services?.eventContext) {
+              const ruleIds = gateWarnings
+                .map((warning) => warning.match(/^\[rule:([^\]]+)\]/)?.[1])
+                .filter((id): id is string => Boolean(id))
+              await emitCrsiToolAfter(this.services.eventContext, {
+                sessionId: toolContext.parentSessionId ?? 'sub-agent',
+                toolName: tu.name,
+                params: effectiveInput,
+                success: displayResult.success,
+                error: displayResult.success
+                  ? undefined
+                  : displayResult.error || displayResult.content || 'tool failed',
+                ...(ruleIds.length > 0 ? { ruleIds } : {}),
+                source: 'sub-agent',
+              })
             }
 
             currentMessages.push({
@@ -1119,8 +1128,15 @@ export class SubAgent {
                   // Hook failures never block execution
                 })
             }
-            if (this.services) {
-              runPostToolUseGate(tu.name, effectiveInput, String(err), this.services.gate)
+            if (this.services?.eventContext) {
+              await emitCrsiToolAfter(this.services.eventContext, {
+                sessionId: toolContext.parentSessionId ?? 'sub-agent',
+                toolName: tu.name,
+                params: effectiveInput,
+                success: false,
+                error: String(err),
+                source: 'sub-agent',
+              })
             }
 
             currentMessages.push({

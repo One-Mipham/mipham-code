@@ -118,7 +118,8 @@
     "src/core/crsi-approval-warnings.ts",
     "src/core/crsi-auto-rules.ts",
     "src/core/crsi-parent-select.ts",
-    "src/core/crsi-retire.ts"
+    "src/core/crsi-retire.ts",
+    "src/core/crsi-vajra-service.ts"
   ],
   "thresholds": {
     "high": 80,

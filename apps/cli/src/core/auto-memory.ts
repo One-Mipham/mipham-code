@@ -102,6 +102,9 @@ export class AutoMemoryEngine {
   /** Accumulated reflections for the current session (not yet persisted to disk). */
   private sessionReflections: TurnReflection[] = []
 
+  /** Closeout runs at most once (service session/end + daemon release both arrive). */
+  private finalized = false
+
   constructor(memoryDir: string = DEFAULT_MEMORY_DIR) {
     this.memoryManager = new MemoryManager(memoryDir)
     this.memoryManager.loadAll()
@@ -248,6 +251,8 @@ export class AutoMemoryEngine {
    * CRSI pipeline.
    */
   finalizeSession(): void {
+    if (this.finalized) return
+    this.finalized = true
     if (this.sessionReflections.length > 0) {
       this.writeSessionSummary()
     }

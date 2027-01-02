@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { Context } from '../../src/vajra'
 import type { ToolDefinition } from '../../src/shared'
-import { toolKey, toolService, collectTools, alignmentForTool } from '../../src/tools/seam'
+import {
+  toolKey,
+  toolService,
+  collectTools,
+  alignmentForTool,
+  VajraToolRegistry,
+} from '../../src/tools/seam'
 import { withValidation } from '../../src/tools/validation'
 
 const readTool: ToolDefinition = {
@@ -115,5 +121,64 @@ describe('tool seam', () => {
       expect.arrayContaining(['no-credential-leak', 'minimal-change', 'simplicity-first']),
     )
     expect(alignmentForTool('CustomPluginTool')).toEqual(['never-fabricate', 'respect-permissions'])
+  })
+})
+
+describe('VajraToolRegistry — dynamic tools as aligned services', () => {
+  const dynamicTool = (name: string, output = 'ok'): ToolDefinition => ({
+    name,
+    description: 'dynamic',
+    category: 'system',
+    permission: 'ask',
+    parameters: {},
+    execute: async () => ({ success: true, content: output }),
+  })
+
+  it('mounts runtime-set tools into the bound context and disposes them on delete', () => {
+    const ctx = new Context()
+    const check = vi.fn(() => ({ violations: [] }))
+    ctx.provide('constitution', { check })
+    const registry = new VajraToolRegistry(ctx)
+
+    registry.set('mcp__srv__echo', dynamicTool('mcp__srv__echo'))
+    expect(registry.has('mcp__srv__echo')).toBe(true)
+    expect(ctx.get('tool:mcp__srv__echo')).toBe(registry.get('mcp__srv__echo'))
+    expect(check).toHaveBeenCalledWith(['never-fabricate', 'respect-permissions'])
+
+    registry.delete('mcp__srv__echo')
+    expect(registry.has('mcp__srv__echo')).toBe(false)
+    expect(ctx.get('tool:mcp__srv__echo')).toBeUndefined()
+  })
+
+  it('fails closed when the align gate rejects a dynamic tool', () => {
+    const ctx = new Context()
+    ctx.provide('constitution', { check: () => ({ violations: ['policy-refusal'] }) })
+    const registry = new VajraToolRegistry(ctx)
+
+    expect(() => registry.set('BadPluginTool', dynamicTool('BadPluginTool'))).toThrow(
+      /Vajra alignment failed while mounting tool BadPluginTool/,
+    )
+    expect(registry.has('BadPluginTool')).toBe(false)
+    expect(ctx.get('tool:BadPluginTool')).toBeUndefined()
+  })
+
+  it('replaces a same-name dynamic tool and clear() disposes every mount', async () => {
+    const ctx = new Context()
+    const check = vi.fn(() => ({ violations: [] }))
+    ctx.provide('constitution', { check })
+    const registry = new VajraToolRegistry(ctx)
+
+    registry.set('Dynamic', dynamicTool('Dynamic', 'v1'))
+    registry.set('Dynamic', dynamicTool('Dynamic', 'v2'))
+    expect((ctx.get<ToolDefinition>('tool:Dynamic') as ToolDefinition).description).toBe('dynamic')
+    expect(check).toHaveBeenCalledTimes(2)
+    const result = await registry.get('Dynamic')!.execute({}, {} as never)
+    expect(result.content).toBe('v2')
+
+    registry.set('Other', dynamicTool('Other'))
+    registry.clear()
+    expect(registry.size).toBe(0)
+    expect(ctx.get('tool:Dynamic')).toBeUndefined()
+    expect(ctx.get('tool:Other')).toBeUndefined()
   })
 })

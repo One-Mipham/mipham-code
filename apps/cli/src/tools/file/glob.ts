@@ -192,6 +192,6 @@ export const globToolService: Service = {
   align: alignmentForTool('Glob'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Glob'), withValidation(createGlobTool(credentialConfig)))
+    return ctx.provide(toolKey('Glob'), withValidation(createGlobTool(credentialConfig)))
   },
 }

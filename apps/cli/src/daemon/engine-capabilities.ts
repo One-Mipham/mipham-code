@@ -318,6 +318,9 @@ export function wireDaemonEngine(engine: QueryEngine, opts: DaemonEngineCapabili
   engine.setApprovalPrompter(opts.approvalPrompter)
   engine.setConstitutionLoader(opts.vajra?.constitutionLoader ?? new ConstitutionLoader())
   engine.setCrsiConfig(opts.crsiConfig)
+  // CRSI service mounts on the session scope: turn/tool/session-end events ride
+  // Vajra; releasing the scope disposes the service and its subscriptions.
+  engine.setVajraContext(sessionContext)
 
   // 按模型的提示/工具面：工具面每次请求解析（会话中途 `/model` 下一次就生效），
   // 提示密度在构建与重建时读取。与 CLI 同一个 resolver。

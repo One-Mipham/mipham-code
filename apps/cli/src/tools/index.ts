@@ -1,10 +1,10 @@
 import type { ToolDefinition } from '../shared/index.ts'
 import { Context, CONSTITUTION_KEY } from '../vajra'
-import type { Service } from '../vajra'
+import type { Mounted, Service } from '../vajra'
 import { createConstitution } from '../core/constitution-seam'
 import { ConstitutionLoader } from '../core/constitution-loader'
 import { withValidation } from './validation'
-import { toolService, collectTools } from './seam'
+import { toolService, collectTools, VajraToolRegistry } from './seam'
 import { readToolService } from './file/read'
 import { writeTool } from './file/write'
 import { editTool } from './file/edit'
@@ -108,10 +108,13 @@ export function createToolRegistry(
     cronListTool,
   ]
   const failures: string[] = []
+  const mountedByName = new Map<string, Mounted>()
   const mountChecked = (name: string, service: Service) => {
     const mounted = ctx.mount(service)
     if (mounted.status() === 'failed') {
       failures.push(`${name}: ${mounted.error?.message ?? 'mount failed'}`)
+    } else {
+      mountedByName.set(name, mounted)
     }
   }
 
@@ -134,5 +137,10 @@ export function createToolRegistry(
     throw new Error(`Vajra alignment failed while mounting tools: ${failures.join('; ')}`)
   }
 
-  return collectTools(ctx)
+  const registry = new VajraToolRegistry(ctx)
+  for (const [name, tool] of collectTools(ctx)) {
+    const mounted = mountedByName.get(name)
+    if (mounted) registry.seedMounted(name, tool, mounted)
+  }
+  return registry
 }

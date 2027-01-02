@@ -442,6 +442,6 @@ export const grepToolService: Service = {
   align: alignmentForTool('Grep'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Grep'), withValidation(createGrepTool(credentialConfig)))
+    return ctx.provide(toolKey('Grep'), withValidation(createGrepTool(credentialConfig)))
   },
 }

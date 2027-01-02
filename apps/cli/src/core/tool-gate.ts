@@ -65,7 +65,7 @@ export function runPostToolUseGate(
   name: string,
   params: Record<string, unknown>,
   errorText: string,
-  deps: ToolGateDeps,
+  deps: Pick<ToolGateDeps, 'constitution' | 'recordErrorSignature'>,
 ): void {
   try {
     const hooks = deps.constitution?.().getPrinciplesForHook('post-tool-use') ?? []

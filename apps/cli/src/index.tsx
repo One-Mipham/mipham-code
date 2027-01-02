@@ -54,6 +54,7 @@ import { loadPlugins } from './plugin/plugin-loader'
 import { clearClaudeCommands, listClaudeCommands } from './plugin/claude-commands'
 import { createReviewRunner } from './core/review-gate'
 import { createVajraRuntime, type SessionLifecycleEvent } from './core/vajra-runtime'
+import { CRSI_SERVICE_KEY, type CrsiServiceHandle } from './core/crsi-vajra-service'
 import { SKILLS_KEY } from './skills/seam'
 import { LLM_KEY } from './providers/llm'
 import { McpClient } from './mcp/client'
@@ -892,6 +893,7 @@ export async function runApp(options: RunOptions): Promise<void> {
   engine.setSkills(vajraContext.get(SKILLS_KEY)!)
   engine.setLlm(vajraContext.get(LLM_KEY)!)
   engine.setConstitutionLoader(vajraRuntime.constitutionLoader)
+  engine.setVajraContext(vajraContext)
 
   // Path-scoped rules (.mipham/rules/*.md) — injected when the AI touches a
   // matching file. Loaded once at startup; setRulesLoader performs the load.
@@ -1159,14 +1161,9 @@ export async function runApp(options: RunOptions): Promise<void> {
     // and a server that ignores EOF would outlive the CLI.
     McpClient.shutdownSync()
     persistSession()
-    // Finalize the session — write session summary + flush CRSI effectiveness
-    // (evaluate rules and apply auto-degrade/disable). Best-effort: the
-    // self-improvement closeout must never block session exit.
-    try {
-      engine.getAutoMemory().finalizeSession()
-    } catch {
-      // ignore — CRSI closeout is non-critical
-    }
+    // CRSI closeout (session summary + effectiveness flush) runs in the mounted
+    // CRSI service's `session/end` listener above; this handle is the same
+    // idempotent entry point for paths that cannot await serial dispatch.
     saved = true
     getMetrics().activeSessions.dec()
   }
@@ -1198,7 +1195,7 @@ export async function runApp(options: RunOptions): Promise<void> {
     // (daemon worker / crash / kill) that bypass saveAndExit.
     if (!saved) {
       try {
-        engine.getAutoMemory().finalizeSession()
+        vajraContext.get<CrsiServiceHandle>(CRSI_SERVICE_KEY)?.finalizeSession()
       } catch {
         // ignore — CRSI closeout is non-critical
       }

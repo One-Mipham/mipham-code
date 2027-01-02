@@ -1,4 +1,4 @@
-import type { Context, Service } from '../vajra'
+import type { Context, Mounted, Service } from '../vajra'
 import type { ToolDefinition } from '../shared'
 
 /** 工具服务键前缀。一个已挂载工具以 `tool:<name>` 注册于 Context。 */
@@ -31,11 +31,12 @@ export function alignmentForTool(name: string): string[] {
 }
 
 /** 把普通 ToolDefinition 包装成 Vajra Service（无注入依赖）。 */
-export function toolService(tool: ToolDefinition): Service {
+export function toolService(tool: ToolDefinition, alignName: string = tool.name): Service {
   return {
-    align: alignmentForTool(tool.name),
+    align: alignmentForTool(alignName),
     apply(ctx) {
-      ctx.provide(toolKey(tool.name), tool)
+      const dispose = ctx.provide(toolKey(tool.name), tool)
+      return () => dispose()
     },
   }
 }
@@ -49,4 +50,62 @@ export function collectTools(ctx: Context): Map<string, ToolDefinition> {
     if (tool) map.set(tool.name, tool)
   }
   return map
+}
+
+/**
+ * 与 Vajra Context 绑定的动态工具注册表。
+ *
+ * 内置工具由 `createToolRegistry` 挂载；MCP / 插件在运行时通过 `.set()` 注入的工具
+ * 也在这里作为 Vajra Service 挂载（声明 align 并过对齐门），`.delete()` / `.clear()`
+ * 与替换会 dispose 对应服务。对齐失败时不落表、抛错（fail-closed），不会悄悄留下
+ * 一个绕过对齐门的裸工具。
+ *
+ * 仍实现 `Map<string, ToolDefinition>`，因此 MCP 注册、插件清理、命令层与测试里的
+ * 普通 Map 用法无需改写；只有拿到真正绑定上下文的那张表时才走服务化路径。
+ */
+export class VajraToolRegistry extends Map<string, ToolDefinition> {
+  private readonly mounts = new Map<string, Mounted>()
+
+  constructor(private readonly ctx: Context) {
+    super()
+  }
+
+  /** 登记 createToolRegistry 已挂载的内置工具（以便 delete/clear 也能释放它们的服务）。 */
+  seedMounted(name: string, tool: ToolDefinition, mounted: Mounted): void {
+    this.mounts.set(name, mounted)
+    super.set(name, tool)
+  }
+
+  override set(name: string, tool: ToolDefinition): this {
+    const previous = this.mounts.get(name)
+    if (previous) {
+      previous.dispose()
+      this.mounts.delete(name)
+    }
+    const mounted = this.ctx.mount(toolService(tool, name))
+    if (mounted.status() === 'failed') {
+      super.delete(name)
+      throw new Error(
+        `Vajra alignment failed while mounting tool ${name}: ${mounted.error?.message ?? 'mount failed'}`,
+      )
+    }
+    this.mounts.set(name, mounted)
+    super.set(name, tool)
+    return this
+  }
+
+  override delete(name: string): boolean {
+    const mounted = this.mounts.get(name)
+    if (mounted) {
+      mounted.dispose()
+      this.mounts.delete(name)
+    }
+    return super.delete(name)
+  }
+
+  override clear(): void {
+    for (const mounted of this.mounts.values()) mounted.dispose()
+    this.mounts.clear()
+    super.clear()
+  }
 }

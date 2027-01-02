@@ -136,6 +136,6 @@ export const configToolService: Service = {
   align: alignmentForTool('Config'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Config'), withValidation(createConfigTool(credentialConfig)))
+    return ctx.provide(toolKey('Config'), withValidation(createConfigTool(credentialConfig)))
   },
 }

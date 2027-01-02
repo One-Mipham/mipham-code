@@ -2,6 +2,7 @@ import type { InferenceHookConfig, CrsiConfig } from '../shared/index.ts'
 import type { ToolGateDeps } from '../core/tool-gate'
 import type { HarnessProfile } from '../core/harness-profile'
 import type { SessionLog } from '../core/session-log'
+import type { Context } from '../vajra'
 
 /**
  * Services the engine hands to every sub-agent it can reach.
@@ -39,4 +40,9 @@ export interface SubAgentServices {
    * behaviour: no logging, no guard.
    */
   sessionLog?: SessionLog
+  /**
+   * Vajra event context carrying `tool/after` for CRSI learning. Absent in
+   * hand-built runtimes — sub-agent tool results then simply skip CRSI events.
+   */
+  eventContext?: Context
 }

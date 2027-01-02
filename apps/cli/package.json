@@ -40,6 +40,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "harness-audit": "bun run ./scripts/harness-audit.ts",
+    "agent-system-audit": "bun run ./scripts/agent-system-audit.ts",
     "knip": "knip --production --no-progress --no-exit-code",
     "coverage": "vitest run --coverage --reporter=default --reporter=json --outputFile.json=coverage/vitest-report.json",
     "mutate": "stryker run"

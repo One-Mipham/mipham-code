@@ -212,7 +212,10 @@ export class Context {
 
   async serial(event: EventsOfMode<'serial'>, ...args: unknown[]): Promise<unknown[]> {
     const out: unknown[] = []
-    for (const fn of this.listeners.get(event) ?? []) out.push(await fn(...args))
+    for (const fn of this.listeners.get(event) ?? []) {
+      const result = await fn(...args)
+      if (result !== undefined) out.push(result)
+    }
     return out
   }
 

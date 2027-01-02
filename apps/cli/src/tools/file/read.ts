@@ -542,6 +542,6 @@ export const readToolService: Service = {
   align: alignmentForTool('Read'),
   apply(ctx) {
     const credentialConfig = ctx.get<CredentialMaskingConfig>('credentials')
-    ctx.provide(toolKey('Read'), withValidation(createReadTool(credentialConfig)))
+    return ctx.provide(toolKey('Read'), withValidation(createReadTool(credentialConfig)))
   },
 }
