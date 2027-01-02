@@ -47,7 +47,7 @@
     "mutate:full": "stryker run stryker.full.config.json"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "^1.77.0",
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "commander": "^13.1.0",
     "ink": "^7.1.1",
     "ink-text-input": "^6.0.0",
