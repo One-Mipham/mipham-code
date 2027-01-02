@@ -3,6 +3,12 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.110 (2027-01-02)
+
+- Version sync with Mipham Code CLI 0.85.110
+- Fixed: CRSI startup now only announces newly added pending lessons instead of repeating existing pending candidates on every launch.
+- Security: Vajra alignment hardening — built-in block guardrail principles cannot be silently removed or downgraded; the constitution seam cannot be overwritten or shadowed; tool keys require `toolService`; registry key / `tool.name` mismatches are rejected; child scopes are disposed recursively.
+
 ## 0.85.109 (2027-01-02)
 
 - Version sync with Mipham Code CLI 0.85.109

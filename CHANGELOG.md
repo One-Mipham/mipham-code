@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.110] — 2027-01-02
+
+### Fixed
+
+- **CRSI 启动提示去噪** —— 启动时只在 pending 教训相对上一次 `pending-lessons.md` 新增候选时提示，文案改为「N 条新教训待并入（共 M 条，/crsi propose --pending 并入）」；已有的待并入候选不再每次启动重复刷屏。
+
+### Security
+
+- **Vajra 对齐缝加固** —— `ConstitutionLoader` 以 `withSafetyBaseline()` 保留内置 `enforce: block` 安全底线：自定义 `ai-guardrails.yml` 可以收紧规则，但不能静默删除、降级或缩小 scope；未知 `enforce` 值视为配置不合格并回退默认。`Context.provide()` 的 disposer 增加所有权校验，已挂载的 `constitution` 缝禁止覆盖与子作用域遮蔽；`tool:` 键只能经带受信标记的 `toolService` 提供；`VajraToolRegistry.set()` / `seedMounted()` 拒绝注册键与 `tool.name` 不一致；`Context.dispose()` 递归释放子作用域 effects。
+
+### Tests
+
+- 套件 9,405 → **9,413**（9,408 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
+
 ## [0.85.109] — 2027-01-02
 
 ### Added
