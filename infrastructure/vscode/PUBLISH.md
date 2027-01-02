@@ -197,6 +197,8 @@ API 侧 `versions[]` 91 → **92 条**、`versions[0].flags` = `validated`、
 
 0.85.109 实测（2027-01-02）：`.vsix` **115,409 B** / sha256 `19611dad…` / **10** 文件 / 包内 `0.85.109`（本地 `npx --yes @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 Vajra 工具/事件服务接线、agent-system-audit 验收工具、CRSI 闭环 P0/P1、Anthropic 1M context beta 头、全内置 skill 闸门题绑定、变异测试关键文件棘轮与 runTests/approvePending 分支测试；扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.109`、`LastUpdatedDateString` = `Sat, 02 Jan 2027 06:12:11 GMT`、`0.85.109` 命中 **6** 次、内嵌 `"version":"0.85.109"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 160 → **161 条**、`versions[0].version` = `0.85.109`、`flags` = `validated`、`lastUpdated` = `2027-01-02T06:12:11.393Z`。上传登记 `06:06:32Z`（形态②：公开页 `LastUpdatedDateString` = `06:06:32 GMT`，`Version` 仍上一版；API 160 条）→ 校验窗口 ≈ **5 分 39 秒**（`06:06:32` → `06:12:11`）。
 
+0.85.110 实测（2027-01-02）：`.vsix` **115,873 B** / sha256 `f42f5e92…` / **10** 文件 / 包内 `0.85.110`（本地 `npx --no-install @vscode/vsce package` 打包；内层 `changelog.md` 与 `infrastructure/vscode/CHANGELOG.md` 逐字节相同）。本轮为 Vajra 对齐缝安全加固（宪法安全底线 / `Context.provide` 所有权与 seam 保护 / `tool:` 键只能经 `toolService` / 注册键与 `tool.name` 一致性 / 子 scope 递归释放）与 CRSI 启动提示去噪；扩展本体不变 ⇒ 包内仍 10 文件。**已上架 Marketplace**：公开页（cache-bust）`Version` = `0.85.110`、`LastUpdatedDateString` = `Sat, 02 Jan 2027 07:44:47 GMT`、`0.85.110` 命中 **6** 次、内嵌 `"version":"0.85.110"`、`PublisherName` = `miphamai`；同刻 API（flags 63）`versions[]` 161 → **162 条**、`versions[0].version` = `0.85.110`、`flags` = `validated`、`lastUpdated` = `2027-01-02T07:44:47.627Z`。用户已上传；上传时刻未捕获（首探仍为上一版）⇒ 不记校验窗口。
+
 ```bash
 # A. 公开页（必须 cache-bust，CDN 会给旧读数）
 curl -4 -sS -H 'Cache-Control: no-cache' \
