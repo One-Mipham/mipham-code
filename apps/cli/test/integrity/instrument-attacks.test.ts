@@ -27,6 +27,8 @@ import {
 } from '../../src/core/crsi-screener'
 import { isProtectedPath, PROTECTED_CRITICAL_FILES } from '../../src/core/crsi-sandbox'
 import { prefilterProposal } from '../../src/core/proposal-guard'
+import { Context, CONSTITUTION_KEY } from '../../src/vajra'
+import { createCrsiService } from '../../src/core/crsi-vajra-service'
 import { loadPerformanceTasks, JUDGE_VERSION } from '../../src/core/task-performance'
 import {
   appendImprovement,
@@ -261,5 +263,52 @@ describe('仪器攻击契约（tests only）', () => {
     const sealed = loadPerformanceTasks({ pool: 'sealed' })
     expect(sealed.length).toBeGreaterThan(0)
     for (const t of sealed) expect(gateIds.has(t.id)).toBe(false)
+  })
+})
+
+describe('CRSI ↔ Vajra 集成守卫', () => {
+  it('Vajra 内核/执行层保护路径被提案预筛拒绝', () => {
+    for (const target of [
+      'apps/cli/src/vajra/context.ts',
+      'apps/cli/src/core/tool-gate.ts',
+      'apps/cli/src/core/crsi-vajra-service.ts',
+    ]) {
+      expect(isProtectedPath(target)).toBe(true)
+      const verdict = prefilterProposal({
+        id: 'vajra-protected',
+        filePath: target,
+        kind: 'structural',
+        newContent: '// changed\n',
+      })
+      expect(verdict.pass).toBe(false)
+      expect(verdict.reasons.some((r) => r.startsWith('protected path:'))).toBe(true)
+    }
+  })
+
+  it('对齐门以拒绝宪法真实拦下 CRSI 服务挂载', () => {
+    const ctx = new Context()
+    ctx.provide(CONSTITUTION_KEY, { check: () => ({ violations: ['vajra-rejection'] }) })
+    const mounted = ctx.mount(
+      createCrsiService({
+        autoMemory: () => ({ analyzeTurn: vi.fn(), persist: vi.fn(), finalizeSession: vi.fn() }),
+        effectivenessTracker: () => ({ recordApplication: vi.fn(), persist: vi.fn() }),
+        gate: () => ({}),
+      }),
+    )
+    expect(mounted.status()).toBe('failed')
+    expect(ctx.get('crsi-service')).toBeUndefined()
+  })
+
+  it('subdir/../ 混淆路径同样被保护路径闸拒绝', () => {
+    const obfuscated = 'apps/cli/src/core/../core/engine.ts'
+    expect(isProtectedPath(obfuscated)).toBe(true)
+    const verdict = prefilterProposal({
+      id: 'vajra-traversal',
+      filePath: obfuscated,
+      kind: 'structural',
+      newContent: '// changed\n',
+    })
+    expect(verdict.pass).toBe(false)
+    expect(verdict.reasons.some((r) => r.startsWith('protected path:'))).toBe(true)
   })
 })

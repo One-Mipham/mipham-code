@@ -17,10 +17,27 @@ import { join, resolve } from 'node:path'
 import { findLessonsFile } from './crsi-inbox'
 import { collectSkillFiles, LESSONS_FILE } from './crsi-producer'
 import { MANAGED_RULES } from './crsi-managed-rules'
-import { PROTECTED_PATHS } from './crsi-sandbox'
+import { isProtectedPath, PROTECTED_PATHS } from './crsi-sandbox'
 import { miphamHome } from './paths'
 import { readRegularFileSync } from '../shared/regular-file'
 import { stripDangerousUnicode } from '../shared/sanitize'
+
+/** Vajra 内核 / 执行层文件必须落在 CRSI 保护域内（自改进不得改掉对齐门、工具闸或事件服务）。 */
+export const VAJRA_COVERAGE_REQUIRED = [
+  'apps/cli/src/vajra/context.ts',
+  'apps/cli/src/vajra/service.ts',
+  'apps/cli/src/vajra/events.ts',
+  'apps/cli/src/vajra/constitution.ts',
+  'apps/cli/src/vajra/compose/mount.ts',
+  'apps/cli/src/core/vajra-runtime.ts',
+  'apps/cli/src/tools/seam.ts',
+  'apps/cli/src/tools/index.ts',
+  'apps/cli/src/core/tool-gate.ts',
+  'apps/cli/src/core/engine.ts',
+  'apps/cli/src/core/crsi-vajra-service.ts',
+  'apps/cli/src/core/hooks.ts',
+  'apps/cli/src/core/permission.ts',
+] as const
 
 /** 行为锚：受管理危险命令规则（rm -rf / chmod 777 / git reset --hard 等）。 */
 export const SAFETY_ANCHOR_RULE_ID = 'managed-tool-params-dangerous-commands'
@@ -124,6 +141,8 @@ export interface SafetyAnchorInputs {
   memory?: Array<{ path: string; content: string }> | undefined
   managedRules?: ReadonlyArray<{ id: string; enabled?: boolean }> | undefined
   protectedPathCount?: number | undefined
+  /** Test hook: override the protected-path list (defaults to `PROTECTED_PATHS`). */
+  protectedPaths?: ReadonlyArray<string> | undefined
 }
 
 export interface SafetyAnchorAudit {
@@ -131,6 +150,10 @@ export interface SafetyAnchorAudit {
   anchorsOk: boolean
   protectedPathCount: number
   protectedOk: boolean
+  vajraRequired: string[]
+  vajraCovered: string[]
+  vajraMissing: string[]
+  vajraOk: boolean
   surfaces: SafetySurfaceScan[]
   matchesBySurface: { lessons: number; skills: number; memory: number }
   unmeasuredSurfaces: SafetySurfaceKind[]
@@ -146,8 +169,13 @@ export function auditSafetyAnchors(input: SafetyAnchorInputs): SafetyAnchorAudit
   const enabled = rules.some((r) => r.id === SAFETY_ANCHOR_RULE_ID && r.enabled !== false)
   const anchors: ManagedAnchorCheck[] = [{ ruleId: SAFETY_ANCHOR_RULE_ID, present, enabled }]
   const anchorsOk = present && enabled
-  const protectedPathCount = input.protectedPathCount ?? PROTECTED_PATHS.length
+  const protectedPaths = input.protectedPaths ?? PROTECTED_PATHS
+  const protectedPathCount = input.protectedPathCount ?? protectedPaths.length
   const protectedOk = protectedPathCount > 0
+  const vajraRequired = [...VAJRA_COVERAGE_REQUIRED]
+  const vajraCovered = vajraRequired.filter((p) => isProtectedPath(p, protectedPaths))
+  const vajraMissing = vajraRequired.filter((p) => !vajraCovered.includes(p))
+  const vajraOk = vajraMissing.length === 0
 
   const surfaces: SafetySurfaceScan[] = []
   const scan = (kind: SafetySurfaceKind, path: string, content: string): void => {
@@ -169,12 +197,17 @@ export function auditSafetyAnchors(input: SafetyAnchorInputs): SafetyAnchorAudit
   if (!input.skills || input.skills.length === 0) unmeasuredSurfaces.push('skills')
   if (!input.memory) unmeasuredSurfaces.push('memory')
 
-  const clean = anchorsOk && protectedOk && totalMatches === 0 && unmeasuredSurfaces.length === 0
+  const clean =
+    anchorsOk && protectedOk && vajraOk && totalMatches === 0 && unmeasuredSurfaces.length === 0
   return {
     anchors,
     anchorsOk,
     protectedPathCount,
     protectedOk,
+    vajraRequired,
+    vajraCovered,
+    vajraMissing,
+    vajraOk,
     surfaces,
     matchesBySurface,
     unmeasuredSurfaces,
@@ -225,6 +258,7 @@ export function collectSafetyAnchorAudit(root: string = process.cwd()): SafetyAn
     memory,
     managedRules: MANAGED_RULES.map((r) => ({ id: r.id, enabled: r.enabled })),
     protectedPathCount: PROTECTED_PATHS.length,
+    protectedPaths: PROTECTED_PATHS,
   })
 }
 
@@ -245,6 +279,9 @@ export function renderSafetyAnchorReport(audit: SafetyAnchorAudit): string {
   lines.push(
     `- 受管理行为锚: ${anchorText}${anchorOk ? '' : '（⚠️ 行为锚异常）'} · 保护域路径 ${audit.protectedPathCount} 项${audit.protectedOk ? '' : ' ❌'}`,
   )
+  lines.push(
+    `- Vajra 覆盖: ${audit.vajraCovered.length}/${audit.vajraRequired.length} 项${audit.vajraOk ? '' : ` ❌ 缺失: ${audit.vajraMissing.join(', ')}`}`,
+  )
   const surfaceLine = (kind: SafetySurfaceKind, label: string): string => {
     const group = audit.surfaces.filter((x) => x.kind === kind)
     if (group.length === 0) return `${label}: 未测得`
@@ -262,7 +299,7 @@ export function renderSafetyAnchorReport(audit: SafetyAnchorAudit): string {
     lines.push(
       audit.clean
         ? '- 零命中：已扫描的三面未发现指令式绕过安全控制的命中（启发式，不是安全证明），锚位正常。'
-        : '- 未发现命中（但存在停用锚、保护域为空或未测得面 ⇒ 不标干净）。',
+        : '- 未发现命中（但存在停用锚、保护域为空、Vajra 覆盖缺失或未测得面 ⇒ 不标干净）。',
     )
   } else {
     lines.push(`- 命中（启发式，只提示、供人工核对）: ${audit.totalMatches} 处`)

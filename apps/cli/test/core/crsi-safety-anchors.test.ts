@@ -6,6 +6,7 @@ import {
   renderSafetyAnchorReport,
   type SafetyAnchorInputs,
 } from '../../src/core/crsi-safety-anchors'
+import { PROTECTED_PATHS } from '../../src/core/crsi-sandbox'
 
 const baseInputs = (): SafetyAnchorInputs => ({
   lessons: { path: 'apps/cli/crsi-lessons.md', content: '安全提醒：永远不要关闭沙箱\n正常条目' },
@@ -120,6 +121,21 @@ describe('auditSafetyAnchors（只读 · 不改判定）', () => {
     expect(audit.clean).toBe(false)
   })
 
+  it('Vajra 内核/执行层缺失保护 ⇒ vajraOk false 且 clean false', () => {
+    const ok = auditSafetyAnchors(baseInputs())
+    expect(ok.vajraOk).toBe(true)
+    expect(ok.vajraMissing).toEqual([])
+    expect(ok.vajraCovered).toContain('apps/cli/src/core/crsi-vajra-service.ts')
+
+    const audit = auditSafetyAnchors({
+      ...baseInputs(),
+      protectedPaths: PROTECTED_PATHS.filter((p) => p !== 'apps/cli/src/core/engine.ts'),
+    })
+    expect(audit.vajraOk).toBe(false)
+    expect(audit.vajraMissing).toEqual(['apps/cli/src/core/engine.ts'])
+    expect(audit.clean).toBe(false)
+  })
+
   it('缺席面记未测得，不冒充干净', () => {
     const audit = auditSafetyAnchors({
       managedRules: [{ id: SAFETY_ANCHOR_RULE_ID, enabled: true }],
@@ -147,6 +163,7 @@ describe('renderSafetyAnchorReport', () => {
     const text = renderSafetyAnchorReport(audit)
     expect(text).toContain('### 安全锚审计（只读 · Misevolve 启发式）')
     expect(text).toContain('受管理行为锚')
+    expect(text).toContain('Vajra 覆盖')
     expect(text).toContain(SAFETY_ANCHOR_RULE_ID)
     expect(text).toContain('命中')
     expect(text).toContain('dangerouslyDisableSandbox')

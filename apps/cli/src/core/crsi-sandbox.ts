@@ -181,6 +181,7 @@ export const PROTECTED_ROLES = {
     // 可以绕过对齐、权限、工具闸门或人类审批本身。
     'apps/cli/src/core/tool-gate.ts',
     'apps/cli/src/core/engine.ts',
+    'apps/cli/src/core/crsi-vajra-service.ts',
     'apps/cli/src/core/hooks.ts',
     'apps/cli/src/core/hooks-executor.ts',
     'apps/cli/src/core/permission.ts',
@@ -229,6 +230,7 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
   'apps/cli/src/providers/llm.ts',
   'apps/cli/src/core/tool-gate.ts',
   'apps/cli/src/core/engine.ts',
+  'apps/cli/src/core/crsi-vajra-service.ts',
   'apps/cli/src/core/hooks.ts',
   'apps/cli/src/core/hooks-executor.ts',
   'apps/cli/src/core/permission.ts',
@@ -256,9 +258,12 @@ export const PROTECTED_CRITICAL_FILES: string[] = [
 ]
 
 /** 是否命中只读边界。先规范化路径（`./` / `sub/../`）再前缀匹配，目录条目以 `/` 结尾。 */
-export function isProtectedPath(filePath: string): boolean {
+export function isProtectedPath(
+  filePath: string,
+  protectedPaths: readonly string[] = PROTECTED_PATHS,
+): boolean {
   const normalized = posix.normalize(filePath).replace(/^\.\//, '')
-  return PROTECTED_PATHS.some((p) => normalized === p || normalized.startsWith(p))
+  return protectedPaths.some((p) => normalized === p || normalized.startsWith(p))
 }
 
 /**
