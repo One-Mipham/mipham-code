@@ -22,7 +22,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context, CONSTITUTION_KEY } from '../src/vajra'
 import { createVajraRuntime } from '../src/core/vajra-runtime'
@@ -40,7 +40,17 @@ import {
 } from '../src/core/crsi-vajra-service'
 
 const CLI_DIR = fileURLToPath(new URL('..', import.meta.url))
-const REPO_ROOT = join(CLI_DIR, '..', '..')
+// 沙箱（Stryker、副本）里 CLI_DIR 会更深一层；逐级上找 pnpm-workspace.yaml 才是仓库根。
+function findRepoRoot(from: string): string {
+  let dir = from
+  for (;;) {
+    if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return join(from, '..', '..')
+    dir = parent
+  }
+}
+const REPO_ROOT = findRepoRoot(CLI_DIR)
 const ALLOW_CONSTITUTION = { check: () => ({ violations: [] }) }
 
 export interface AuditCheck {
