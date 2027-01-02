@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > 0.68.0 之后的条目于 2026-09-14 依据 git 提交记录回溯补全（标签日期为准）。
 
+## [0.85.111] — 2027-01-02
+
+### Fixed
+
+- **macOS 应用签名与公证** —— `infrastructure/macos/create-dmg.sh` 改为先签名并公证/装订 `.app`，再生成 DMG，随后对 DMG 签名、公证并装订（此前是先打 DMG 再对本地 `.app` 签名，DMG 内实际是未签名副本）；公证凭据支持 App Store Connect API key、Apple ID App 专用密码、notarytool keychain profile 三种方式。
+- **DMG 增加 `Applications` 符号链接** —— 客户打开 DMG 后可直接把 `Mipham Code` 拖入 Applications。
+
+### CI
+
+- release workflow `dmg` job 导入 Developer ID 证书（`APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD`）并传入 `APPLE_*` secrets，对 app 与 DMG 签名、公证、装订；未配置 secrets 时告警并继续产出未签名 DMG。
+
+### Tests
+
+- 套件 9,413（9,408 passed + 5 skipped / 704 文件）；工具 35、命令 168、Provider 13。
+
 ## [0.85.110] — 2027-01-02
 
 ### Fixed

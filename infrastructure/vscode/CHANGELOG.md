@@ -3,6 +3,11 @@
 > Entries for 0.75.0–0.81.2 were backfilled on 2026-09-14 from the root `CHANGELOG.md`
 > (tag dates). The extension is a thin launcher, so CLI-facing changes are listed here too.
 
+## 0.85.111 (2027-01-02)
+
+- Version sync with Mipham Code CLI 0.85.111
+- Fixed: macOS app is now signed and notarized before DMG packaging (previously the DMG shipped the unsigned copy), and the DMG includes an `Applications` symlink for drag-to-install.
+
 ## 0.85.110 (2027-01-02)
 
 - Version sync with Mipham Code CLI 0.85.110
