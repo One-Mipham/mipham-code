@@ -11,6 +11,7 @@
 #   APPLE_SIGNING_IDENTITY   "Developer ID Application: … (TEAMID)" or SHA-1 fingerprint
 #   APPLE_KEYCHAIN           keychain path holding the identity (optional)
 #   APPLE_KEYCHAIN_PASSWORD  password to unlock APPLE_KEYCHAIN (optional)
+#   APPLE_TIMESTAMP_URL      codesign timestamp server (default http://timestamp.apple.com/ts01)
 #   Notarization credentials — one of:
 #     APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER  (App Store Connect API key; base64 .p8)
 #     APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD        (Apple ID app-specific password)
@@ -41,6 +42,7 @@ fi
 rm -f "$DMG_PATH"
 
 SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
+TIMESTAMP_URL="${APPLE_TIMESTAMP_URL:-http://timestamp.apple.com/ts01}"
 
 notary_mode() {
     if [ -n "${APPLE_API_KEY:-}" ]; then echo api
@@ -97,7 +99,7 @@ if [ -n "$SIGN_IDENTITY" ]; then
     fi
 
     echo "==> Signing with identity: $SIGN_IDENTITY"
-    codesign --force --options runtime --timestamp \
+    codesign --force --options runtime --timestamp="$TIMESTAMP_URL" \
         --entitlements "$SCRIPT_DIR/entitlements.plist" \
         --sign "$SIGN_IDENTITY" \
         "$APP_DIR"
@@ -147,7 +149,7 @@ echo "==> Done: $DMG_PATH"
 
 # --- Sign + notarize the DMG itself so Gatekeeper accepts it offline ---
 if [ -n "$SIGN_IDENTITY" ]; then
-    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
+    codesign --force --timestamp="$TIMESTAMP_URL" --sign "$SIGN_IDENTITY" "$DMG_PATH"
 
     if [ "$(notary_mode)" != "none" ]; then
         echo "==> Notarizing DMG..."

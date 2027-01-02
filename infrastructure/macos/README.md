@@ -50,6 +50,7 @@ Optional keychain settings (local dedicated keychain):
 ```bash
 export APPLE_KEYCHAIN="$HOME/Library/Keychains/mipham-signing.keychain-db"
 export APPLE_KEYCHAIN_PASSWORD="…"
+export APPLE_TIMESTAMP_URL="http://timestamp.apple.com/ts01"   # optional; default is this value
 ```
 
 Notarization credentials — use **one** of these three:
