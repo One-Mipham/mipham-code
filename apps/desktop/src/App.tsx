@@ -727,6 +727,11 @@ export default function App() {
           />
         </div>
 
+        <div className="sessions-label">
+          <span>Sessions</span>
+          <span>{filteredSessions.length}</span>
+        </div>
+
         <div className="session-list">
           {filteredSessions.length === 0 && (
             <p className="empty-list">
@@ -775,12 +780,24 @@ export default function App() {
           </div>
           <div className="foot-meta">
             <span>v{boot.desktopVersion}</span>
-            <span title={boot.home}>{shortPath(boot.home, boot.home) || '~/.mipham'}</span>
+            <span title={boot.home}>~/.mipham</span>
           </div>
         </div>
       </aside>
 
-      <main className="main">
+      <main className={`main ${sidebarOpen ? '' : 'sidebar-off'}`}>
+        {!sidebarOpen && (
+          <button
+            className="icon-btn sidebar-reopen"
+            title="Show sidebar"
+            onClick={() => setSidebarOpen(true)}
+          >
+            <Icon>
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </Icon>
+          </button>
+        )}
         {!activeSession ? (
           <WelcomeView
             config={boot.config}
@@ -802,7 +819,7 @@ export default function App() {
                 <div className="session-title">
                   <h2>{activeSession.name}</h2>
                   <span className="path-chip" title={activeSession.cwd}>
-                    {Icons.folder} {shortPath(activeSession.cwd, boot.home)}
+                    {Icons.folder} <span>{shortPath(activeSession.cwd, boot.home)}</span>
                   </span>
                 </div>
               </div>
@@ -1305,7 +1322,7 @@ function WelcomeView({
             </strong>
             <span>
               {workspaces[0]
-                ? basename(workspaces[0])
+                ? `${basename(workspaces[0])}${workspaces.length > 1 ? ` +${workspaces.length - 1} more` : ''}`
                 : config
                   ? `${config.defaultProvider} / ${config.defaultModel}`
                   : 'Add a folder when creating a session.'}
